@@ -3,6 +3,7 @@ import Foundation
 
 struct CommentAttempt: Codable, Equatable, Sendable {
   let body: String
+  let version: Int
   let known: [String]
 }
 
@@ -26,9 +27,9 @@ struct CommentDraftKey: Hashable, Sendable {
 
 @MainActor
 final class CommentDraftStore {
-  static let maxAge: TimeInterval = 30 * 24 * 60 * 60
+  nonisolated static let maxAge: TimeInterval = 30 * 24 * 60 * 60
 
-  private let root: URL
+  nonisolated private let root: URL
   private var closings: [String: Int] = [:]
   private var accounts: [String: Set<String>] = [:]
   private var sends: [String: Task<Void, Never>] = [:]
@@ -71,7 +72,7 @@ final class CommentDraftStore {
     }
   }
 
-  func prune(now: Date = Date()) {
+  nonisolated func prune(now: Date = Date()) {
     let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
     guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys)) else { return }
     for case let file as URL in files {
@@ -94,12 +95,12 @@ final class CommentDraftStore {
     do {
       try FileManager.default.createDirectory(
         at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
-        attributes: [.protectionKey: FileProtectionType.complete])
+        attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
       var folder = root
       var values = URLResourceValues()
       values.isExcludedFromBackup = true
       try folder.setResourceValues(values)
-      try data.write(to: file, options: [.atomic, .completeFileProtection])
+      try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
       return true
     } catch {
       return false

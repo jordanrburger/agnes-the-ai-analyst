@@ -57,7 +57,7 @@ final class CommentComposer {
 
   @ObservationIgnored private let backend: any CommentsBackend
   @ObservationIgnored private let drafts: CommentDraftScope?
-  @ObservationIgnored private let known: () -> CommentListing?
+  @ObservationIgnored private let ready: () -> Bool
   @ObservationIgnored private let onPosted: () async -> Void
   @ObservationIgnored private let onRefused: () async -> Void
   @ObservationIgnored private let onUnauthorized: () -> Void
@@ -65,11 +65,11 @@ final class CommentComposer {
   @ObservationIgnored private var attempt: CommentAttempt?
   @ObservationIgnored private var saving: Task<Void, Never>?
   @ObservationIgnored private var searching: Task<Void, Never>?
-  @ObservationIgnored private(set) var work: Task<Void, Never>?
+  private(set) var work: Task<Void, Never>?
 
   init(
     shown: CommentTarget, threadID: String?, backend: any CommentsBackend, drafts: CommentDraftScope?,
-    known: @escaping () -> CommentListing?, onPosted: @escaping () async -> Void,
+    ready: @escaping () -> Bool, onPosted: @escaping () async -> Void,
     onRefused: @escaping () async -> Void, onUnauthorized: @escaping () -> Void,
     checkDelays: [Duration] = [.zero, .seconds(2), .seconds(5)]
   ) {
@@ -78,7 +78,7 @@ final class CommentComposer {
     target = shown
     self.backend = backend
     self.drafts = drafts
-    self.known = known
+    self.ready = ready
     self.onPosted = onPosted
     self.onRefused = onRefused
     self.onUnauthorized = onUnauthorized
@@ -99,7 +99,10 @@ final class CommentComposer {
       : body.unicodeScalars.count > CommentLimits.replyCharacters
   }
 
-  var canSend: Bool { phase == .editing && hasText && !tooLong }
+  var canSend: Bool {
+    phase == .editing && hasText && !tooLong && work == nil && drafts?.isOpen == true
+      && drafts?.sending(key) == nil && ready()
+  }
 
   func edit(_ value: String) {
     guard phase == .editing, value != text else { return }
@@ -144,35 +147,87 @@ final class CommentComposer {
   }
 
   func send() {
-    guard canSend, let drafts, drafts.isOpen, drafts.sending(key) == nil, let listing = known() else { return }
+    guard phase == .editing, hasText, !tooLong else { return }
+    guard canSend else {
+      message = CommentText.cannotPost
+      return
+    }
+    flush()
     cancelSuggestions()
     message = nil
-    let attempt = CommentAttempt(body: body, known: matching(body, in: listing))
-    self.attempt = attempt
-    persist()
-    phase = .sending
-    start { await self.post(attempt) }
+    if let attempt {
+      phase = .checking
+      start { await self.resume(attempt) }
+    } else {
+      phase = .sending
+      start { await self.submit() }
+    }
   }
 
   func tryAgain() {
     guard case .unconfirmed = phase, let drafts, drafts.isOpen, drafts.sending(key) == nil, let attempt else { return }
     phase = .checking
-    start {
-      switch await self.find(attempt) {
-      case .some(true): await self.finish()
-      case .some(false) where drafts.isOpen:
-        self.phase = .sending
-        await self.post(attempt)
-      default: self.phase = .unconfirmed(checked: false)
-      }
-    }
+    start { await self.resume(attempt) }
   }
 
   func editAgain() {
     guard case .unconfirmed = phase else { return }
-    attempt = nil
     phase = .editing
-    persist()
+  }
+
+  private func submit() async {
+    phase = .sending
+    let body = body
+    do {
+      let known = try await matches(body, version: target.version, author: nil)
+      let fresh = CommentAttempt(body: body, version: target.version, known: known)
+      let previous = attempt
+      attempt = fresh
+      guard persist() else {
+        reopen(keeping: previous, message: CommentText.notSavedNotPosted)
+        return
+      }
+      await post(fresh, refusedKeeps: nil)
+    } catch {
+      switch CommentOutcome.of(error) {
+      case .unknown:
+        reopen(keeping: attempt, message: CommentText.unreachableNotPosted)
+      case .unauthorized:
+        reopen(keeping: attempt, message: nil)
+        onUnauthorized()
+      case .refused(let text):
+        reopen(keeping: attempt, message: text)
+        await onRefused()
+      }
+    }
+  }
+
+  private func resume(_ earlier: CommentAttempt) async {
+    switch await find(earlier) {
+    case .some(true):
+      await landed(earlier)
+    case .some(false) where drafts?.isOpen == true:
+      guard isSame(earlier) else { return await submit() }
+      attempt = earlier
+      guard persist() else {
+        reopen(keeping: earlier, message: CommentText.notSavedNotPosted)
+        return
+      }
+      phase = .sending
+      await post(earlier, refusedKeeps: earlier)
+    default:
+      phase = .unconfirmed(checked: false)
+    }
+  }
+
+  private func isSame(_ earlier: CommentAttempt) -> Bool {
+    Self.identical(body, earlier.body) && (threadID != nil || earlier.version == target.version)
+  }
+
+  private func landed(_ earlier: CommentAttempt) async {
+    if isSame(earlier) { return await finish() }
+    reopen(keeping: nil, message: CommentText.earlierPosted)
+    await onPosted()
   }
 
   func addMention(_ person: CommentPerson) {
@@ -210,7 +265,7 @@ final class CommentComposer {
     drafts?.track(task, for: key)
   }
 
-  private func post(_ attempt: CommentAttempt) async {
+  private func post(_ attempt: CommentAttempt, refusedKeeps kept: CommentAttempt?) async {
     do {
       let people = mentions.map(\.id)
       if let threadID {
@@ -225,17 +280,17 @@ final class CommentComposer {
       case .unknown:
         await check(attempt, delays: checkDelays)
       case .unauthorized:
-        reopen(message: nil)
+        reopen(keeping: kept, message: nil)
         onUnauthorized()
       case .refused(let text):
-        reopen(message: text)
+        reopen(keeping: kept, message: text)
         await onRefused()
       }
     }
   }
 
-  private func reopen(message: String?) {
-    attempt = nil
+  private func reopen(keeping kept: CommentAttempt?, message: String?) {
+    attempt = kept
     phase = .editing
     self.message = message
     persist()
@@ -248,7 +303,7 @@ final class CommentComposer {
       if delay > .zero { try? await Task.sleep(for: delay) }
       guard drafts?.isOpen == true else { break }
       let found = await find(attempt)
-      if found == true { return await finish() }
+      if found == true { return await landed(attempt) }
       answered = found != nil
     }
     phase = .unconfirmed(checked: answered)
@@ -256,15 +311,8 @@ final class CommentComposer {
 
   private func find(_ attempt: CommentAttempt) async -> Bool? {
     do {
-      let found: [String]
-      if let threadID {
-        let account = try await backend.accountID()
-        let thread = try await backend.comment(artifactID: target.artifactID, threadID: threadID)
-        found = thread.replies.filter { $0.body == attempt.body && $0.authorID == account }.map(\.id)
-      } else {
-        let listing = try await backend.comments(artifactID: target.artifactID, pageID: target.pageID)
-        found = matching(attempt.body, in: listing)
-      }
+      let author = threadID == nil ? nil : try await backend.accountID()
+      let found = try await matches(attempt.body, version: attempt.version, author: author)
       return found.contains { !attempt.known.contains($0) }
     } catch {
       if CommentOutcome.of(error) == .unauthorized { onUnauthorized() }
@@ -272,12 +320,21 @@ final class CommentComposer {
     }
   }
 
-  private func matching(_ body: String, in listing: CommentListing) -> [String] {
-    guard let threadID else {
-      return listing.threads.filter { target.matches($0) && $0.body == body }.map(\.id)
+  private func matches(_ body: String, version: Int, author: String?) async throws -> [String] {
+    if let threadID {
+      let thread = try await backend.comment(artifactID: target.artifactID, threadID: threadID)
+      return thread.replies
+        .filter { Self.identical($0.body, body) && (author == nil || $0.authorID == author) }
+        .map(\.id)
     }
-    let thread = listing.threads.first { $0.id == threadID }
-    return (thread?.replies ?? []).filter { $0.body == body }.map(\.id)
+    var about = target
+    about.version = version
+    let listing = try await backend.comments(artifactID: about.artifactID, pageID: about.pageID)
+    return listing.threads.filter { about.matches($0) && Self.identical($0.body, body) }.map(\.id)
+  }
+
+  private static func identical(_ left: String, _ right: String) -> Bool {
+    left.utf8.elementsEqual(right.utf8)
   }
 
   private func finish() async {
@@ -305,18 +362,20 @@ final class CommentComposer {
     }
   }
 
-  private func persist() {
+  @discardableResult
+  private func persist() -> Bool {
     saving?.cancel()
     saving = nil
-    guard let drafts, drafts.isOpen else { return }
+    guard let drafts, drafts.isOpen else { return false }
     if text.isEmpty, mentions.isEmpty, attempt == nil {
       drafts.remove(key)
       draftFailed = false
-      return
+      return true
     }
     let draft = CommentDraft(
       text: text, mentions: mentions, version: threadID == nil ? target.version : nil, attempt: attempt)
     draftFailed = !drafts.save(draft, for: key)
+    return !draftFailed
   }
 
   private func cancelSuggestions() {

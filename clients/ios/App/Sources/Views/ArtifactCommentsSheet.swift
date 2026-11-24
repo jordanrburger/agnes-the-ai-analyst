@@ -341,7 +341,7 @@ private struct CommentComposeView: View {
             .font(.footnote)
         }
         if model.mayComment {
-          CommentComposerView(composer: composer, placeholder: CommentText.commentPlaceholder, lines: 5...12)
+          CommentComposerView(composer: composer, placeholder: CommentText.commentPlaceholder, lines: 5...12, focusesOnOpen: true)
         } else {
           ClosedComposerView(composer: composer, explain: model.listing?.mayComment == false)
         }
@@ -388,6 +388,7 @@ private struct CommentComposerView: View {
   let composer: CommentComposer
   let placeholder: String
   var lines: ClosedRange<Int> = 1...6
+  var focusesOnOpen = false
   @FocusState private var focused: Bool
 
   var body: some View {
@@ -406,7 +407,10 @@ private struct CommentComposerView: View {
       notes
       controls
     }
-    .task { composer.restore() }
+    .task {
+      composer.restore()
+      if focusesOnOpen { focused = true }
+    }
     .onDisappear { composer.flush() }
     .onChange(of: composer.postedCount) { _, _ in announce(CommentText.posted) }
     .onChange(of: composer.phase) { _, _ in if let text = phaseText { announce(text) } }

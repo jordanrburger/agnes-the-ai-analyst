@@ -46,7 +46,7 @@ final class ArtifactCommentsModel: Identifiable {
     if let composer = composers[threadID] { return composer }
     let composer = CommentComposer(
       shown: target, threadID: threadID, backend: backend, drafts: drafts,
-      known: { [weak self] in self?.listing },
+      ready: { [weak self] in self?.listing != nil },
       onPosted: { [weak self] in await self?.reload() },
       onRefused: { [weak self] in await self?.reload() },
       onUnauthorized: onUnauthorized)

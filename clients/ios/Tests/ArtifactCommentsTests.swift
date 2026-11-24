@@ -13,12 +13,14 @@ final class FakeComments: CommentsBackend, @unchecked Sendable {
   var hold: CheckedContinuation<Void, Never>?
   var holdsPosts = false
   private(set) var posted: [(target: CommentTarget, body: String, mentions: [String])] = []
+  private(set) var reads = 0
   private(set) var replied: [String] = []
   private(set) var moves: [(status: CommentStatus, version: Int?, note: String?)] = []
 
   init(_ listing: CommentListing) { self.listing = listing }
 
   func comments(artifactID: String, pageID: String?) async throws -> CommentListing {
+    reads += 1
     if let readError { throw readError }
     return listing
   }
@@ -46,6 +48,7 @@ final class FakeComments: CommentsBackend, @unchecked Sendable {
 
   func postReply(artifactID: String, threadID: String, body: String, mentions: [String]) async throws {
     replied.append(body)
+    whilePosting?()
     if postError == nil || landsDespiteError,
       let index = listing.threads.firstIndex(where: { $0.id == threadID })
     {
@@ -121,7 +124,7 @@ final class ArtifactCommentsTests: XCTestCase {
   ) -> CommentComposer {
     CommentComposer(
       shown: shown, threadID: threadID, backend: backend, drafts: store.scope(for: session),
-      known: { [weak backend] in backend?.listing }, onPosted: {}, onRefused: {}, onUnauthorized: onUnauthorized,
+      ready: { true }, onPosted: {}, onRefused: {}, onUnauthorized: onUnauthorized,
       checkDelays: [.zero])
   }
 
@@ -196,9 +199,9 @@ final class ArtifactCommentsTests: XCTestCase {
     backend.landsDespiteError = true
     let composer = composer(backend)
     composer.edit("  Please fix\n")
+    backend.whilePosting = { XCTAssertEqual(backend.reads, 1) }
     composer.send()
     composer.send()
-    XCTAssertNotNil(draft?.attempt)
     await composer.work?.value
     XCTAssertEqual(backend.posted.map(\.body), ["Please fix"])
     XCTAssertEqual(composer.postedCount, 1)
@@ -255,8 +258,10 @@ final class ArtifactCommentsTests: XCTestCase {
     backend.postError = lost
     let composer = composer(backend, threadID: "t1")
     composer.edit("Agreed")
+    backend.whilePosting = {
+      backend.listing.threads = [Make.thread("t1", replies: [Make.reply("r0", body: "Agreed", author: "someone")])]
+    }
     composer.send()
-    backend.listing.threads = [Make.thread("t1", replies: [Make.reply("r0", body: "Agreed", author: "someone")])]
     await composer.work?.value
     XCTAssertEqual(composer.phase, .unconfirmed(checked: true))
 
@@ -271,7 +276,7 @@ final class ArtifactCommentsTests: XCTestCase {
     let backend = FakeComments(Make.listing([Make.thread("t9", body: "Please fix", mine: true)]))
     let scope = store.scope(for: session)
     _ = scope.save(
-      CommentDraft(text: "Please fix", version: 3, attempt: CommentAttempt(body: "Please fix", known: [])),
+      CommentDraft(text: "Please fix", version: 3, attempt: CommentAttempt(body: "Please fix", version: 3, known: [])),
       for: CommentDraftKey(artifactID: "a1", pageID: nil, threadID: nil))
     let composer = composer(backend)
     composer.restore()
@@ -300,6 +305,130 @@ final class ArtifactCommentsTests: XCTestCase {
     XCTAssertEqual(backend.posted.count, 1)
     XCTAssertEqual(second.phase, .editing)
     XCTAssertEqual(second.text, "")
+  }
+
+  func testAnIdenticalCommentPostedElsewhereBeforeTheAttemptIsNotTakenForTheLostOne() async {
+    let backend = FakeComments(Make.listing())
+    backend.postError = lost
+    let document = composer(backend)
+    document.edit("Agreed")
+    backend.listing.threads = [Make.thread("web", body: "Agreed", mine: true)]
+    document.send()
+    await document.work?.value
+    XCTAssertEqual(document.postedCount, 0)
+    XCTAssertEqual(draft?.text, "Agreed")
+
+    backend.listing.threads = [Make.thread("t1", replies: [Make.reply("web", body: "Agreed", author: "me")])]
+    let reply = composer(backend, threadID: "t1")
+    reply.edit("Agreed")
+    reply.send()
+    await reply.work?.value
+    XCTAssertEqual(reply.postedCount, 0)
+    XCTAssertEqual(reply.phase, .unconfirmed(checked: true))
+  }
+
+  func testNothingIsPostedWhenTheReadBeforeItFails() async {
+    let backend = FakeComments(Make.listing())
+    backend.readError = lost
+    let composer = composer(backend)
+    composer.edit("Agreed")
+    composer.send()
+    await composer.work?.value
+    XCTAssertEqual(backend.posted.count, 0)
+    XCTAssertEqual(composer.message, CommentText.unreachableNotPosted)
+    XCTAssertEqual(draft?.text, "Agreed")
+    XCTAssertNil(draft?.attempt)
+  }
+
+  func testEditingAfterAnUnknownOutcomeStillChecksBeforeItPosts() async {
+    for edited in ["Please fix", "Please fix it"] {
+      let backend = FakeComments(Make.listing())
+      backend.postError = lost
+      backend.landsDespiteError = true
+      backend.whilePosting = { backend.readError = APIError.transport("offline") }
+      let composer = composer(backend)
+      composer.edit("Please fix")
+      composer.send()
+      await composer.work?.value
+      XCTAssertEqual(composer.phase, .unconfirmed(checked: false))
+      composer.editAgain()
+      composer.edit(edited)
+      composer.flush()
+      XCTAssertNotNil(draft?.attempt)
+
+      composer.send()
+      await composer.work?.value
+      XCTAssertEqual(backend.posted.count, 1)
+      XCTAssertEqual(composer.phase, .unconfirmed(checked: false))
+
+      backend.readError = nil
+      composer.editAgain()
+      composer.send()
+      await composer.work?.value
+      XCTAssertEqual(backend.posted.count, 1)
+      if edited == "Please fix" {
+        XCTAssertEqual(composer.postedCount, 1)
+        XCTAssertNil(draft)
+      } else {
+        XCTAssertEqual(composer.text, edited)
+        XCTAssertEqual(composer.message, CommentText.earlierPosted)
+        XCTAssertNil(draft?.attempt)
+      }
+      store.purge(origin: session.origin)
+    }
+  }
+
+  func testNothingIsPostedWhenTheAttemptCannotBeSaved() async throws {
+    let backend = FakeComments(Make.listing([Make.thread("t1")]))
+    try Data().write(to: root)
+    for threadID in [nil, "t1"] {
+      let composer = composer(backend, threadID: threadID)
+      composer.edit("Please fix")
+      composer.send()
+      await composer.work?.value
+      XCTAssertEqual(composer.message, CommentText.notSavedNotPosted)
+      XCTAssertEqual(composer.text, "Please fix")
+      XCTAssertEqual(composer.phase, .editing)
+    }
+    XCTAssertEqual(backend.posted.count, 0)
+    XCTAssertEqual(backend.replied.count, 0)
+  }
+
+  func testPostIsOffWhileThereIsNoListOrNoAccountAndSaysSoIfItIsPressedAnyway() {
+    let backend = FakeComments(Make.listing())
+    let unlisted = CommentComposer(
+      shown: Make.target(), threadID: nil, backend: backend, drafts: store.scope(for: session), ready: { false },
+      onPosted: {}, onRefused: {}, onUnauthorized: {})
+    let unowned = CommentComposer(
+      shown: Make.target(), threadID: nil, backend: backend, drafts: nil, ready: { true },
+      onPosted: {}, onRefused: {}, onUnauthorized: {})
+    let closed = composer(backend)
+    store.purge(origin: session.origin)
+    for composer in [unlisted, unowned, closed] {
+      composer.edit("Please fix")
+      XCTAssertFalse(composer.canSend)
+      composer.send()
+      XCTAssertNil(composer.work)
+      XCTAssertEqual(composer.message, CommentText.cannotPost)
+    }
+  }
+
+  func testTheSearchForALostCommentComparesBytesBecauseTheServerStoresThemUnchanged() async {
+    let backend = FakeComments(Make.listing())
+    backend.postError = lost
+    let composer = composer(backend)
+    composer.edit("Caf\u{E9}")
+    backend.whilePosting = {
+      backend.listing.threads = [Make.thread("nfd", body: "Cafe\u{301}", mine: true)]
+    }
+    composer.send()
+    await composer.work?.value
+    XCTAssertEqual(composer.postedCount, 0)
+    composer.tryAgain()
+    backend.whilePosting = nil
+    backend.postError = nil
+    await composer.work?.value
+    XCTAssertEqual(backend.posted.map(\.body.unicodeScalars.count), [4, 4])
   }
 
   func testARefusalKeepsTheDraftAndSaysWhy() async {
