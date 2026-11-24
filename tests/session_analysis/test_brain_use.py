@@ -99,3 +99,13 @@ def test_summary_counts_used_and_accepted():
     assert (result["analysed"], result["with_definition"], result["used"]) == (5, 3, 3)
     assert (result["used_and_accepted"], result["with_problem"]) == (1, 1)
     assert {r["kind"]: r["used_and_accepted"] for r in result["by_kind"]} == {"metric": 1, "glossary": 0}
+
+
+def test_prompt_hash_changes_when_a_definition_arrives():
+    from src.session_analysis.extract import rendered_prompt_hash
+
+    record = _arr_conversation()
+    common = {"knowledge_signals": False, "model": "m", "owner_source": None}
+    before = rendered_prompt_hash(record, brain_definitions=(), **common)
+    assert before == rendered_prompt_hash(record, **common)
+    assert before != rendered_prompt_hash(record, brain_definitions=select(looked_up(record)), **common)

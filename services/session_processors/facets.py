@@ -24,7 +24,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 
@@ -453,6 +453,7 @@ class FacetsProcessor:
         force: bool = False,
         arrived_at: datetime | None = None,
         capture_memory: bool = True,
+        brain_definitions: tuple | None | Literal["resolve"] = "resolve",
     ) -> ProcessorResult:
         thread_id = record.thread_id
         if not record.has_conversation:
@@ -505,7 +506,9 @@ class FacetsProcessor:
                 model=self._model,
                 timeout_s=_call_budget(),
                 knowledge_signals=self._knowledge_signals,
-                brain_definitions=definitions_for_record(record),
+                brain_definitions=(
+                    definitions_for_record(record) if brain_definitions == "resolve" else brain_definitions
+                ),
             )
         except FacetExtractionError as exc:
             refusal = provider_refusal(exc, self._model)

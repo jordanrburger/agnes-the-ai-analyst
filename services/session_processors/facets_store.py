@@ -78,12 +78,13 @@ def _analyse_store(
     processor: FacetsProcessor, session: Mapping[str, Any], store: Any, fingerprint: str
 ) -> tuple[ProcessorResult, str, bool]:
     record = record_from_store(session, store.events(session["id"]))
+    brain_definitions = definitions_for_record(record)
     text = rendered_prompt_hash(
         record,
         knowledge_signals=processor.knowledge_signals,
         model=processor.model,
         owner_source=session.get("owner_source"),
-        brain_definitions=definitions_for_record(record),
+        brain_definitions=brain_definitions,
     )
     analysed_as = f"{fingerprint}{_TEXT_MARK}{text}"
     facets = session_facets_repo()
@@ -105,7 +106,10 @@ def _analyse_store(
                 expected_extracted_at=stored["extracted_at"],
             )
         return ProcessorResult(items_count=0, free=True), analysed_as, True
-    return processor.analyse(record, force=True, capture_memory=feeds_memory(session)), analysed_as, False
+    result = processor.analyse(
+        record, force=True, capture_memory=feeds_memory(session), brain_definitions=brain_definitions
+    )
+    return result, analysed_as, False
 
 
 def feeds_memory(session: Mapping[str, Any]) -> bool:
