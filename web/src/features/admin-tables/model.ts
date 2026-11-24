@@ -152,3 +152,11 @@ export function refreshNudgeRows(rows: TableRow[]): TableRow[] {
 export function policyEligible(row: RegistryRow): boolean {
   return row.query_mode === 'remote' || row.server_only === true
 }
+
+export function unknownGroupPolicies(rows: TableRow[]): { table: string; groups: string[] }[] {
+  return rows.flatMap((t) =>
+    t.row.policy_unknown_groups && t.row.policy_unknown_groups.length > 0
+      ? [{ table: t.name, groups: t.row.policy_unknown_groups }]
+      : [],
+  )
+}

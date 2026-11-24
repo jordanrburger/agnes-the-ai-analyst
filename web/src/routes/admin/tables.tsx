@@ -37,6 +37,7 @@ import { editHref, TABLE_COLUMNS } from '../../features/admin-tables/columns'
 import {
   DEFAULT_SORT,
   keboolaDisconnected,
+  unknownGroupPolicies,
   NO_PACKAGE,
   refreshNudgeRows,
   searchText,
@@ -412,6 +413,14 @@ function AdminTablesRoute() {
       title: 'Keboola is not connected',
       detail: `${pluralize(disconnected, 'registered table points', 'registered tables point')} at it and cannot sync until a project is connected.`,
       action: { label: 'Connect a project', href: '/admin/data-sources?add=1' },
+    })
+  const unknownGroups = all ? unknownGroupPolicies(all) : []
+  if (unknownGroups.length > 0)
+    notices.push({
+      id: 'policy-unknown-groups',
+      tone: 'warn',
+      title: `${pluralize(unknownGroups.length, 'table has a policy that names', 'tables have policies that name')} a group that does not exist`,
+      detail: `${unknownGroups.map((u) => `${u.table}: ${u.groups.join(', ')}`).join('; ')}. Nobody is in these groups, so the policy gives that audience no rows. Use the group's key as shown on Access, for example okta:…, in the policy.`,
     })
   if (cache.item) notices.push(cache.item)
   if (drafts > 0)

@@ -51337,6 +51337,7 @@ export interface components {
             platforms: string[];
             policy_mapping?: boolean | null;
             policy_mapping_status?: components["schemas"]["RegistryPolicyMappingStatus"][] | null;
+            policy_unknown_groups?: string[] | null;
             precision_notice?: string[] | null;
             primary_key?: string[] | null;
             profile_after_sync?: boolean | null;

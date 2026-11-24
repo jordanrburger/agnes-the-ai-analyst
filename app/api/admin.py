@@ -18771,6 +18771,19 @@ def _read_registry():
                 s["last_sync"] = ls.isoformat() if hasattr(ls, "isoformat") else ls
             t["policy_mapping_status"] = statuses
 
+        try:
+            from src.repositories import user_groups_repo
+
+            known_group_names = {str(g.get("name")) for g in user_groups_repo().list_all()}
+            for t in tables:
+                if not t.get("access_policy_sql"):
+                    continue
+                unknown_groups = _policy_unknown_group_literals(t["access_policy_sql"], known_group_names)
+                if unknown_groups:
+                    t["policy_unknown_groups"] = unknown_groups
+        except Exception:
+            logger.exception("Failed to compute policy_unknown_groups for registry")
+
     return {"tables": tables, "count": len(tables), "packaged_read_ok": packaged_read_ok}
 
 
@@ -21621,6 +21634,13 @@ def apply_table_update(
     }
     if _policy_body_written and _final_access_policy_sql and _final_access_policy_sql.strip():
         response.update(_data_app_share_warning_fields(table_id, user.get("id")))
+        try:
+            unknown_groups = _policy_unknown_group_literals(_final_access_policy_sql)
+        except Exception:
+            logger.warning("policy unknown-group check failed for table %s", table_id, exc_info=True)
+            unknown_groups = []
+        if unknown_groups:
+            response["policy_unknown_groups"] = unknown_groups
     return response, _policy_body_written
 
 
@@ -22969,6 +22989,19 @@ def _policy_preview_group_set_personas(table_id: str, *, max_group_sets: int) ->
             continue
         seen[groups] = list(groups)
     return list(seen.values()), truncated
+
+
+def _policy_unknown_group_literals(policy_sql: str | None, known_group_names: set[str] | None = None) -> list[str]:
+    if not policy_sql or not policy_sql.strip():
+        return []
+    literals = _policy_preview_referenced_group_literals(policy_sql)
+    if not literals:
+        return []
+    if known_group_names is None:
+        from src.repositories import user_groups_repo
+
+        known_group_names = {str(g.get("name")) for g in user_groups_repo().list_all()}
+    return sorted(name for name in literals if name not in known_group_names)
 
 
 def _policy_preview_referenced_group_literals(policy_sql: str) -> list[str]:

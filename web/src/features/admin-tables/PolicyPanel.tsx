@@ -1,7 +1,16 @@
 import { Button, Switch } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { AppLink, ConfirmAction, KindTile, Note, SidePanel, SidePanelSection } from '../../patterns'
+import {
+  AppLink,
+  ConfirmAction,
+  KindTile,
+  Note,
+  pluralize,
+  pluralWord,
+  SidePanel,
+  SidePanelSection,
+} from '../../patterns'
 import { useFormSections, type FormValues, type SubmitConfirm } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 import { policyEligible } from './model'
@@ -33,6 +42,12 @@ function storedDraft(row: RegistryRow, key = 0): Draft {
     note: row.access_policy_note ?? '',
     origin: 'stored',
   }
+}
+
+function unknownGroupWarning(result: unknown): string | null {
+  const groups = (result as { policy_unknown_groups?: string[] }).policy_unknown_groups ?? []
+  if (groups.length === 0) return null
+  return `This policy names ${pluralize(groups.length, 'group')} that ${pluralWord(groups.length, 'does', 'do')} not exist: ${groups.join(', ')}. Nobody is in ${pluralWord(groups.length, 'it', 'them')}, so that audience gets no rows. Use the group's key as shown on Access, for example okta:….`
 }
 
 function shareWarning(result: unknown): string | null {
@@ -181,6 +196,8 @@ export function PolicyPanel({
       toast.success('Access policy saved.')
       const warning = shareWarning(result)
       if (warning) toast(warning, 'warning')
+      const unknown = unknownGroupWarning(result)
+      if (unknown) toast(unknown, 'warning')
     }
     void refresh()
     setSaved(true)
