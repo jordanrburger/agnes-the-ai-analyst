@@ -28,7 +28,7 @@ def _arr_conversation(**overrides):
             _tool("mcp__agnes__glossary_get", {"term_id": "churn"}, "", is_error=True),
             _tool(
                 "mcp__agnes__get_semantic_context",
-                {"semantic_type": "metric", "ids": ["revenue/mrr", "revenue/margin"]},
+                {"semantic_type": "metric", "ids": ["Revenue/MRR", "revenue/margin"]},
                 '{"results": [{"objects": [{"id": "revenue/mrr"}]}]}',
             ),
             _tool("Bash", {"command": "agnes glossary show active-customer"}, "active-customer: bought in 90 days"),
@@ -43,7 +43,7 @@ def test_lookups_count_only_definitions_that_came_back():
     found = {(d.kind, d.ref, d.how) for d in looked_up(_arr_conversation())}
     assert found == {
         ("metric", "revenue/arr", LOOKED_UP),
-        ("metric", "revenue/mrr", LOOKED_UP),
+        ("metric", "Revenue/MRR", LOOKED_UP),
         ("glossary", "active-customer", LOOKED_UP),
     }
 
@@ -73,7 +73,7 @@ def test_facet_call_judges_definitions_only_when_there_are_some():
     assert "BEGIN BRAIN DEFINITIONS" in call["prompt"] and "contracts WHERE country" in call["prompt"]
     assert "brain_definitions" in call["schema"]["properties"]
     stored = {e["ref"]: e for e in row["brain_definitions"]}
-    assert stored["revenue/arr"]["used"] is True and stored["revenue/mrr"]["applies"] is False
+    assert stored["revenue/arr"]["used"] is True and stored["Revenue/MRR"]["applies"] is False
 
     plain = FakeExtractor()
     assert extract_facets(record, plain, model="m", brain_definitions=()).to_row()["brain_definitions"] == []

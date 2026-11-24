@@ -105,7 +105,7 @@ def _clean(text: str) -> str:
 
 def _excerpt(output: str, ref: str) -> str:
     text = _clean(output)
-    at = text.find(ref) if ref else -1
+    at = text.casefold().find(ref.casefold()) if ref else -1
     start = max(0, at - 40) if at > 0 else 0
     return text[start : start + EXCERPT_CHARS]
 
@@ -133,6 +133,10 @@ def _shell_refs(command: str) -> list[tuple[str, str]]:
     return []
 
 
+def _returned(ref: str, output: str) -> bool:
+    return ref.casefold() in output.casefold()
+
+
 def _from_tool(result: ToolResult) -> list[BrainDefinition]:
     if result.is_error or not result.output.strip():
         return []
@@ -146,9 +150,9 @@ def _from_tool(result: ToolResult) -> list[BrainDefinition]:
     elif name in _CONTEXT_TOOLS and _is_metric_type(args.get("semantic_type")):
         ids = args.get("ids")
         requested = [_ref(i) for i in (ids if isinstance(ids, list) else []) if isinstance(i, str)]
-        refs.extend((METRIC, ref) for ref in requested if ref and ref in result.output)
+        refs.extend((METRIC, ref) for ref in requested if ref and _returned(ref, result.output))
     elif name in _SHELL_TOOLS and isinstance(args.get("command"), str):
-        refs.extend((kind, _ref(ref)) for kind, ref in _shell_refs(args["command"]) if ref in result.output)
+        refs.extend((kind, _ref(ref)) for kind, ref in _shell_refs(args["command"]) if _returned(ref, result.output))
     return [
         BrainDefinition(kind=kind, ref=ref, how=LOOKED_UP, name=ref[:NAME_CHARS], excerpt=_excerpt(result.output, ref))
         for kind, ref in refs
