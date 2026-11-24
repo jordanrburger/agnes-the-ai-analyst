@@ -76,6 +76,7 @@ artifacts:
 YAML
 
 export DATA_DIR="$STATE/data"
+export SESSION_DATA_DIR="$STATE/data/user_sessions"
 export STATE_DIR="$STATE/data/state"
 export CONFIG_DIR="$STATE/config"
 export DATABASE_URL="$DB_URL"
