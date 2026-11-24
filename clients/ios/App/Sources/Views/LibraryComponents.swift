@@ -200,12 +200,9 @@ struct AccountToolbar: ToolbarContent {
             Button {
               app.select(account.origin)
             } label: {
-              Label {
-                Text(account.session.displayHost)
-                Text(PhoneText.serverStatus(email: account.session.email, newCount: app.counts[account.origin]))
-              } icon: {
-                Image(systemName: account.origin == session.origin ? "checkmark" : "server.rack")
-              }
+              Label(
+                PhoneText.serverTitle(account.session.displayHost, newCount: app.shownCounts[account.origin]),
+                systemImage: account.origin == session.origin ? "checkmark" : "server.rack")
             }
           }
           Button {
@@ -213,6 +210,19 @@ struct AccountToolbar: ToolbarContent {
           } label: {
             Label(PhoneText.addServer, systemImage: "plus")
           }
+        }
+        if app.push.showsAlertLevel(origin: session.origin) {
+          Picker(
+            selection: Binding(
+              get: { app.push.alertLevel(origin: session.origin) },
+              set: { app.push.setAlertLevel($0, origin: session.origin) })
+          ) {
+            Text(PhoneText.alertEverything).tag(AlertLevel.everything)
+            Text(PhoneText.alertNeedsYou).tag(AlertLevel.needsYou)
+          } label: {
+            Label(PhoneText.notifications, systemImage: "bell")
+          }
+          .pickerStyle(.menu)
         }
         if app.push.canEnable {
           Button(PhoneText.enableNotifications) {

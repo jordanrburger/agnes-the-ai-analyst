@@ -1,3 +1,4 @@
+import { apiErrorCode, humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import { SHARING_LABEL } from '../../patterns'
 import { LEVELS } from '../share-dialog/model'
@@ -135,6 +136,7 @@ export function passwordProblem(
 
 export function serverMessage(error: Error): string {
   if (!(error instanceof ApiError)) return error.message
+  if (apiErrorCode(error) === 'audience_exceeded') return humanError(error)
   const [firstFieldError] = error.fieldErrors
   if (firstFieldError) return firstFieldError.message
   if (error.detail && typeof error.detail === 'object') {

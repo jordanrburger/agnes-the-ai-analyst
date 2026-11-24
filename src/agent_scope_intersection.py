@@ -5,7 +5,7 @@ C2.2's D-C2 resolution — ``docs/superpowers/plans/
 Mirrors ``src/grant_intersection.py``'s shape (fail-closed, builds on
 ``_allowed_ids_for_user``, routed through the repo factory — never raw SQL
 on ``conn``) but for a *single* agent's ``agent_scope`` rows plus its four
-``*_mode`` columns instead of N co-session participants.
+``*_mode`` columns instead of N users.
 
 ``tables_mode`` governs the whole DATA axis — ``TABLE`` plus
 ``DATA_PACKAGE`` and ``COLLECTION`` (``TABLES_MODE_EXTRA_TYPES``). That is

@@ -33,6 +33,8 @@ final class PushRegistrar {
   static let maxRetryAfterSeconds: UInt64 = 3600
   static let defaultRetryAfterSeconds: UInt64 = 60
   static let explainedKey = "pushExplained"
+  static let alertLevelPrefix = "pushAlertLevel."
+  static let alertOwnerPrefix = "pushAlertOwner."
   static let reassertInterval: TimeInterval = 3600
 
   private(set) var explainerVisible = false
@@ -40,6 +42,8 @@ final class PushRegistrar {
   private(set) var unavailableOrigins: Set<String> = []
   private(set) var remoteRegistrationFailed = false
   private(set) var bindings: [String: PushBinding] = [:]
+  private(set) var alertLevels: [String: AlertLevel] = [:]
+  private(set) var alertLevelOrigins: Set<String> = []
 
   @ObservationIgnored var onUnauthorized: (String, String) -> Void = { _, _ in }
   @ObservationIgnored let badges: BadgeStoring?
@@ -59,6 +63,7 @@ final class PushRegistrar {
   @ObservationIgnored private var deviceToken: String?
   @ObservationIgnored private var assertedAt: [String: Date] = [:]
   @ObservationIgnored private var registeredToken: [String: String] = [:]
+  @ObservationIgnored private var registeredLevel: [String: AlertLevel] = [:]
   @ObservationIgnored private var inFlightToken: [String: String] = [:]
   @ObservationIgnored private var registerTasks: [String: Task<Void, Never>] = [:]
 
@@ -99,6 +104,11 @@ final class PushRegistrar {
     stop(origin)
     epoch += 1
     contexts[origin] = Context(session: account.session, credential: account.credential)
+    let owner = Self.alertOwner(account.session)
+    if defaults.string(forKey: Self.alertOwnerPrefix + origin) != owner { forgetAlertLevel(origin) }
+    defaults.set(owner, forKey: Self.alertOwnerPrefix + origin)
+    alertLevels[origin] = storedAlertLevel(origin)
+    alertLevelOrigins.remove(origin)
     unavailableOrigins.remove(origin)
     explainerVisible = false
     remoteRegistrationFailed = false
@@ -114,6 +124,37 @@ final class PushRegistrar {
       bindings[origin] = nil
       store.wipe(origin: origin)
     }
+    scheduleRegistration(origin)
+  }
+
+  private static func alertOwner(_ session: AuthSession) -> String {
+    session.email.isEmpty ? session.tokenID : session.email.lowercased()
+  }
+
+  private func storedAlertLevel(_ origin: String) -> AlertLevel {
+    defaults.string(forKey: Self.alertLevelPrefix + origin).flatMap(AlertLevel.init(rawValue:)) ?? .everything
+  }
+
+  private func forgetAlertLevel(_ origin: String) {
+    alertLevels[origin] = nil
+    alertLevelOrigins.remove(origin)
+    defaults.removeObject(forKey: Self.alertLevelPrefix + origin)
+    defaults.removeObject(forKey: Self.alertOwnerPrefix + origin)
+  }
+
+  func alertLevel(origin: String) -> AlertLevel {
+    alertLevels[origin] ?? .everything
+  }
+
+  func showsAlertLevel(origin: String) -> Bool {
+    authorization == .authorized && bindings[origin] != nil && alertLevelOrigins.contains(origin)
+  }
+
+  func setAlertLevel(_ level: AlertLevel, origin: String) {
+    guard contexts[origin] != nil, alertLevel(origin: origin) != level else { return }
+    alertLevels[origin] = level
+    defaults.set(level.rawValue, forKey: Self.alertLevelPrefix + origin)
+    guard inFlightToken[origin] == nil else { return }
     scheduleRegistration(origin)
   }
 
@@ -180,6 +221,7 @@ final class PushRegistrar {
     epoch += 1
     contexts[origin] = nil
     unavailableOrigins.remove(origin)
+    forgetAlertLevel(origin)
     store.wipe(origin: origin)
     if contexts.isEmpty { endAll() }
     return removed
@@ -190,6 +232,7 @@ final class PushRegistrar {
     let stored = store.load(origin: origin)
     if let stored { tombstoneBadge(stored) }
     tombstoneAccountBadge(origin)
+    forgetAlertLevel(origin)
     store.wipe(origin: origin)
     return stored
   }
@@ -198,7 +241,10 @@ final class PushRegistrar {
     for binding in bindings.values { tombstoneBadge(binding) }
     pendingReactivation = [:]
     if let badges { persistBadge("retain") { badges.tombstoneAll(except: []) } }
-    for origin in Array(contexts.keys) { stop(origin) }
+    for origin in Array(contexts.keys) {
+      stop(origin)
+      forgetAlertLevel(origin)
+    }
     for origin in Array(bindings.keys) { store.wipe(origin: origin) }
     epoch += 1
     contexts = [:]
@@ -214,6 +260,7 @@ final class PushRegistrar {
     registerTasks[origin]?.cancel()
     registerTasks[origin] = nil
     registeredToken[origin] = nil
+    registeredLevel[origin] = nil
     inFlightToken[origin] = nil
     assertedAt[origin] = nil
   }
@@ -282,7 +329,8 @@ final class PushRegistrar {
 
   private func reassertRegistration(_ origin: String) {
     guard let token = deviceToken, inFlightToken[origin] == nil else { return }
-    if token == registeredToken[origin], let asserted = assertedAt[origin],
+    if token == registeredToken[origin], registeredLevel[origin] == alertLevel(origin: origin),
+      let asserted = assertedAt[origin],
       now().timeIntervalSince(asserted) < Self.reassertInterval
     {
       return
@@ -345,7 +393,8 @@ final class PushRegistrar {
     while isCurrent(context) {
       let delay: UInt64
       do {
-        let result = try await backend.registerPushDevice(token: token, environment: environment)
+        let level = alertLevel(origin: context.origin)
+        let result = try await backend.registerPushDevice(token: token, environment: environment, alertLevel: level)
         guard isCurrent(context) else { return }
         let bound = PushBinding(
           id: result.id, generation: result.generation, origin: context.origin,
@@ -354,8 +403,16 @@ final class PushRegistrar {
         bindings[context.origin] = bound
         registeredToken[context.origin] = token
         assertedAt[context.origin] = now()
+        registeredLevel[context.origin] = level
+        if result.alertLevelSupported {
+          alertLevelOrigins.insert(context.origin)
+        } else {
+          alertLevelOrigins.remove(context.origin)
+        }
         _ = store.save(bound)
-        return
+        guard level != alertLevel(origin: context.origin) else { return }
+        attempt = 0
+        continue
       } catch APIError.pushNotEnabled {
         guard isCurrent(context) else { return }
         unavailableOrigins.insert(context.origin)

@@ -9,6 +9,7 @@ import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { toast } from '../../patterns/toast'
 import { discardBody, pagesNoun } from './documentPages'
+import { workingCopyApi, workingCopyKey } from '../agnes-panel/workingCopy'
 import { editorApi, KEYS, readableError, type WorkingCopySummary } from './api'
 
 const VISIBLE = 5
@@ -43,7 +44,13 @@ export function useMyWorkingCopies(client: ApiClient, enabled = true, fetchAll =
   return list
 }
 
+export const copyHref = (copy: WorkingCopySummary) =>
+  copy.kind === 'html' && copy.artifact_id
+    ? `/artifacts/${encodeURIComponent(copy.artifact_id)}`
+    : editorPath(copy.id)
+
 export function copyStatus(copy: WorkingCopySummary): string {
+  if (copy.kind === 'html') return 'Unpublished changes'
   if (!copy.artifact_id) return 'New artifact, never published'
   return copy.page_id && copy.artifact_title
     ? `Page of ${copy.artifact_title} · Unpublished changes`
@@ -63,6 +70,17 @@ export function copyDetail(copy: WorkingCopySummary): string {
   ]
     .filter(Boolean)
     .join(' · ')
+}
+
+const ONLY_YOU = 'Only you see them until you publish.'
+
+export function collapsedSummary(rows: WorkingCopySummary[], more = false): string {
+  const names = rows
+    .map((row) =>
+      row.access_lost ? 'an artifact you can no longer open' : row.title || 'Untitled document',
+    )
+    .join(', ')
+  return `${formatNumber(rows.length)}${more ? '+' : ''} with unpublished changes: ${names}`
 }
 
 export function hasUnpublishedChanges(copy: WorkingCopySummary): boolean {
@@ -96,10 +114,15 @@ export function WorkingCopiesSection({
   const [term, setTerm] = useState('')
   const list = useMyWorkingCopies(client)
   const remove = useMutation({
-    mutationFn: (id: string) => api.remove(id),
-    onSuccess: () => {
+    mutationFn: (row: WorkingCopySummary) =>
+      row.kind === 'html' && row.artifact_id
+        ? workingCopyApi(client, row.artifact_id).discard()
+        : api.remove(row.id),
+    onSuccess: (_result, row) => {
       setAsking(null)
       void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+      if (row.artifact_id)
+        void queryClient.invalidateQueries({ queryKey: workingCopyKey(row.artifact_id) })
     },
     meta: { errorShownInline: true },
   })
@@ -147,7 +170,7 @@ export function WorkingCopiesSection({
                     type="button"
                     variant="secondary"
                     size="small"
-                    onClick={() => window.location.assign(editorPath(row.id))}
+                    onClick={() => window.location.assign(copyHref(row))}
                   >
                     Open
                   </Button>
@@ -202,7 +225,7 @@ export function WorkingCopiesSection({
       busy={remove.isPending}
       error={remove.isError ? readableError(remove.error, 'Could not discard it') : undefined}
       onCancel={() => setAsking(null)}
-      onConfirm={() => asking && remove.mutate(asking.id)}
+      onConfirm={() => asking && remove.mutate(asking)}
     />
   )
   if (compact)
@@ -222,7 +245,7 @@ export function WorkingCopiesSection({
               Unpublished changes
             </h2>
             <p style={{ margin: '2px 0 8px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
-              Made in the editor. Only you see them until you publish.
+              {ONLY_YOU}
             </p>
             {listBody}
           </Popover.Content>
@@ -258,7 +281,7 @@ export function WorkingCopiesSection({
             color: 'var(--ds-text-muted)',
           }}
         >
-          {`${expanded ? 'Made in the editor. Only you see them until you publish.' : `${all.length}${list.hasNextPage ? '+' : ''} in the editor: ${all.map((row) => (row.access_lost ? 'an artifact you can no longer open' : row.title || 'Untitled document')).join(', ')}`}`}
+          {expanded ? ONLY_YOU : collapsedSummary(all, list.hasNextPage)}
         </span>
         <Button
           type="button"

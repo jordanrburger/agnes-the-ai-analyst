@@ -301,6 +301,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "readiness_failed": Rule(REPORT, "none"),
     "workflow_paused": Rule("Resume it from the workflow page", "owner", WORKFLOW_PAGE),
     "owner_inactive": _admin("reactivate the owner's account or hand the workflow to someone else", "/admin/users"),
+    "no_steps": _designer("add the first step"),
     "budget_cap_missing": _designer("set the workflow's dollar budget"),
     "form_schema": _designer("correct the form definition"),
     "form_submitter": _designer("name a submitter who is an active person"),

@@ -20,6 +20,7 @@ import { browserSocket, chatApi, errorCode, errorStatus, type HistoryPage } from
 import { openMainConversation } from './useAgentLink'
 import {
   chatErrorCopy,
+  chatErrorRetryable,
   chatLimitCopy,
   chatLimitOf,
   forbiddenCopy,
@@ -150,6 +151,7 @@ export interface ChatSession {
   reconcile: (chatId: string) => Promise<boolean>
   currentChatId: () => string | null
   resend: (clientMsgId: string) => string
+  askAgain: (clientMsgId: string) => void
   discard: (clientMsgId: string) => void
   stop: () => void
   canSteer: boolean
@@ -980,7 +982,10 @@ export const useChatSession = ({
           const done = frame.client_msg_id
           updatePending(id, (list) => list.filter((s) => s.id !== done))
           if (/^artifact/i.test(frame.kind)) giveBackRefused(done)
-          else if (frame.persisted !== false) {
+          else if (
+            frame.persisted !== false &&
+            !(frame.persisted && chatErrorRetryable(frame.kind))
+          ) {
             submitExtras.current.delete(done)
             submitContext.current.delete(done)
           }
@@ -1478,6 +1483,19 @@ export const useChatSession = ({
     [deliver],
   )
 
+  const askAgain = useCallback(
+    (clientMsgId: string) => {
+      const text = messageText(live.current.state, clientMsgId)
+      const extras = submitExtras.current.get(clientMsgId) ?? EMPTY_TAKEN
+      const context = submitContext.current.get(clientMsgId) ?? EMPTY_CONTEXT
+      if (!text && extras.artifacts.length === 0) return
+      submitExtras.current.delete(clientMsgId)
+      submitContext.current.delete(clientMsgId)
+      send(text, extras, context)
+    },
+    [send],
+  )
+
   const discard = useCallback((clientMsgId: string) => {
     const id = live.current.chatId
     if (id) updatePending(id, (list) => list.filter((s) => s.id !== clientMsgId))
@@ -1701,6 +1719,7 @@ export const useChatSession = ({
     reconcile,
     currentChatId,
     resend,
+    askAgain,
     discard,
     stop,
     canSteer,

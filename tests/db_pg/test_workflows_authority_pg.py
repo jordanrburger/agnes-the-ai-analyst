@@ -228,6 +228,9 @@ def test_readiness_names_each_seeded_fault(world):
         return {c.code for c in report.checks if c.status == "red"}
 
     assert red(_save(world, usd=None)) == {"budget_cap_missing"}
+    empty = {"workflow": "new", "goal": "g", "trigger": "manual", "budget": {"usd": 1}, "do": []}
+    draft = workflows.create_workflow(actor={"id": OWNER}, title="New", raw=empty, artifacts_service=world.svc)
+    assert red(draft["artifact_id"]) == {"no_steps"}
     with_consent = _save(world, consent=True)
     assert red(with_consent) == {"consent_missing"}
 

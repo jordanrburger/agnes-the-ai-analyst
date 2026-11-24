@@ -887,6 +887,23 @@ def absolute_http_origin(raw: str | None) -> str:
     return ""
 
 
+def get_public_link_base() -> str:
+    from urllib.parse import urlsplit, urlunsplit
+
+    sources = (
+        lambda: os.environ.get("PUBLIC_URL"),
+        lambda: get_value("server", "public_url", default=""),
+        lambda: os.environ.get("AGNES_BASE_URL"),
+        lambda: os.environ.get("SERVER_URL"),
+    )
+    for source in sources:
+        value = absolute_http_origin(str(source() or ""))
+        if value:
+            parts = urlsplit(value)
+            return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), "", ""))
+    return ""
+
+
 def _pinned_public_origin() -> str:
     """``AGNES_BASE_URL`` / ``SERVER_URL`` when it is an absolute http(s) URL, else ``""``.
 
@@ -1360,16 +1377,10 @@ def get_data_app_discuss_chat_enabled() -> bool:
     return bool(switch_value("data_app_discuss_chat"))
 
 
-def get_data_app_in_agnes_view_enabled() -> bool:
+def get_agent_data_app_access_enabled() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("data_app_in_agnes_view"))
-
-
-def get_app_nav_pins_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("app_nav_pins")) and get_data_app_in_agnes_view_enabled()
+    return bool(switch_value("agent_data_app_access"))
 
 
 def get_unsaved_changes_guard_enabled() -> bool:
@@ -3067,6 +3078,12 @@ def get_mcp_source_url_strict() -> bool:
     return feature_enabled("mcp", "source_url_strict", env_var="AGNES_MCP_SOURCE_URL_STRICT", default=False)
 
 
+def get_connect_page_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("connect_page"))
+
+
 def get_mcp_connector_ui_enabled() -> bool:
     """Whether the user-facing MCP connector surface is exposed: the
     ``/me/ai-connector`` and ``/mcp-connect`` install-instruction pages, the
@@ -4563,6 +4580,7 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
             hi=timeout_hi,
         ),
         http_retries=_sensitivity_int("http", "retries"),
+        http_gzip=bool(switch_value("session_sensitivity_http_gzip")),
         actions=_sensitivity_actions(),
         erase_hold_days=get_session_sensitivity_hold_days(),
         owner_reads_restricted=coerce_flag_value(

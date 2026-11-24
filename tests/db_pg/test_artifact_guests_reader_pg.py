@@ -115,7 +115,7 @@ def _request_code(client, email: str, share: str = SHARE):
 def _sent(world, email: str) -> tuple[str, str, str]:
     to, body = world["mail"][-1]
     assert to == email
-    code = re.search(r"is (\d{6})", body).group(1)
+    code = re.search(r"^(\d{6})$", body, re.M).group(1)
     link = re.search(r"https://\S+/guest/link\?c=(agc_[0-9a-f]+)&t=([A-Za-z0-9_-]+)", body)
     return code, link.group(1), link.group(2)
 

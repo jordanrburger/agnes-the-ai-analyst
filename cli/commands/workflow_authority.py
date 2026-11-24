@@ -110,6 +110,13 @@ def _echo_readiness(body: dict[str, Any]) -> None:
         typer.echo(f"  acknowledge with --acknowledge {pair['pair_id']}: {pair['text']}")
 
 
+def _not_activated_reason(readiness: dict[str, Any]) -> str:
+    pending = (readiness.get("disclosure") or {}).get("acknowledgements_required") or []
+    if pending and not readiness.get("blocking_count"):
+        return "confirm each disclosure listed below with --acknowledge <pair_id>, then activate again."
+    return "fix the checks listed below, then activate again."
+
+
 def _echo_fix(check: dict[str, Any]) -> None:
     if check.get("steps"):
         typer.echo(f"      steps: {', '.join(step['label'] for step in check['steps'])}")
@@ -158,9 +165,11 @@ def workflow_activate(
         and isinstance(resp.json().get("detail"), dict)
         and resp.json()["detail"].get("readiness")
     ):
-        if _print(resp.json()["detail"]["readiness"], as_json):
+        readiness = resp.json()["detail"]["readiness"]
+        if _print(readiness, as_json):
             raise typer.Exit(1)
-        _echo_readiness(resp.json()["detail"]["readiness"])
+        typer.echo(f"Not activated: {_not_activated_reason(readiness)}")
+        _echo_readiness(readiness)
         raise typer.Exit(1)
     if resp.status_code != 200:
         _fail(resp)
@@ -188,7 +197,7 @@ def workflow_grant_job(
     job: str = typer.Argument(..., metavar="JOB", help="The job's name in the app's jobs.json."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Grant an instance workflow the one service app job it may start (admins)."""
+    """Grant a service workflow the one service app job it may start (admins)."""
     resp = api_put(f"/api/workflows/{artifact_id}/job-grant", json={"app": app, "job": job})
     if resp.status_code != 200:
         _fail(resp)
@@ -199,7 +208,7 @@ def workflow_grant_job(
 
 @workflow_app.command("revoke-job", rich_help_panel="Admin")
 def workflow_revoke_job(artifact_id: str = _WORKFLOW):
-    """Revoke an instance workflow's job grant (admins).
+    """Revoke a service workflow's job grant (admins).
 
     New runs can no longer start the job.
     """

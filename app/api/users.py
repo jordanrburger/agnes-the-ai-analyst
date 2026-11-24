@@ -531,7 +531,9 @@ async def create_user(
         if invite_door:
             sign_in_url = build_sign_in_url(request, "/login")
             invite_url = None if link_withheld else sign_in_url
-            invite_email_sent = send_sign_in_invite_email(email, sign_in_url, invite_door.label)
+            invite_email_sent = send_sign_in_invite_email(
+                email, sign_in_url, invite_door.label, inviter=user.get("name") or user.get("email")
+            )
         else:
             token = secrets.token_urlsafe(32)
             repo.update(
@@ -540,7 +542,7 @@ async def create_user(
                 setup_token_created=datetime.now(UTC),
             )
             invite_url = None if link_withheld else build_setup_url(request, email, token)
-            invite_email_sent = send_setup_email(request, email, token)
+            invite_email_sent = send_setup_email(request, email, token, inviter=user.get("name") or user.get("email"))
         _audit(conn, user["id"], "user.invite", user_id, {"email": email, "email_sent": invite_email_sent})
         product_events.record(
             "user.invited",
@@ -979,7 +981,7 @@ async def reset_password(
     # user sets a new password, NOT to the magic-link verify endpoint (which would
     # log them in without prompting for a new password).
     reset_url = None if link_withheld else build_reset_url(request, target["email"], token)
-    email_sent = send_reset_email(request, target["email"], token)
+    email_sent = send_reset_email(request, target["email"], token, reset_by=user.get("name") or user.get("email"))
     return ResetPasswordResponse(email=target["email"], reset_url=reset_url, email_sent=email_sent)
 
 

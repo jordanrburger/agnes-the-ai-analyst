@@ -54,12 +54,10 @@ import { replyHeadline } from './runCards'
 import { RunCard } from '../agent-conversation/RunCard'
 import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
-import { useWorkflowBridge } from './useWorkflowBridge'
+import { useFirstAskSend, useWorkflowBridge } from './useWorkflowBridge'
 import { cannotContinue } from './useWorkflowSession'
 import { CallButton } from './CallButton'
-import { CoPresence } from './CoPresence'
 import { useCollabMenu } from './collab/useCollabMenu'
-import { useParticipants } from './useParticipants'
 import { useVoiceCall } from './useVoiceCall'
 import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
@@ -144,7 +142,7 @@ import { ToolsNote } from './ToolsNote'
 import { sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
 import { copyTranscript } from './transcriptExport'
-import { lastUserText, transcriptReducer } from './transcriptReducer'
+import { answerStarted, lastUserText, transcriptReducer } from './transcriptReducer'
 import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
@@ -167,6 +165,7 @@ import { useIdlePrefetch } from './useIdlePrefetch'
 import { useLanding } from './useLanding'
 import { useRailSync } from './useRailSync'
 import { useNotifyNudge } from './useNotifyNudge'
+import { greetingFor } from './welcomeGreeting'
 import { useWelcomeTour } from './useWelcomeTour'
 import { NotifyOfferCard } from './NotifyOfferCard'
 import { QuestionOfferCard } from './QuestionOfferCard'
@@ -308,9 +307,6 @@ export const usePaneMainConversation = ({
   return looking
 }
 
-const greetingFor = (brand: string) =>
-  `Hi, I'm **${brand}** \`icon:hand\` I'll answer using the company knowledge in your Stack, and I'll always say where an answer came from.`
-
 const BUSY_PHASES: ReadonlySet<string> = new Set(['connecting', 'reconnecting', 'quiescing'])
 const NO_ARTIFACTS: readonly ConversationArtifact[] = []
 const NO_SCHEDULES: readonly ScheduleRow[] = []
@@ -366,7 +362,7 @@ export const ChatPage = ({
   const [handoff, setHandoff] = useState(() =>
     link.q ? null : handoffQuestion(peekHomeAsk(), chatId, draft.value),
   )
-  const viewport = useViewportRest()
+  const viewport = useViewportRest(proposeEdits ? 0 : undefined)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const attachmentsRef = useRef<ComposerAttachments | null>(null)
   const memoryRef = useRef<MemoryChoice | null>(null)
@@ -492,8 +488,6 @@ export const ChatPage = ({
     }
   }, [journeys])
 
-  const participants = useParticipants(chatId)
-
   const prepareConversation = conversationPrewarm && !workflow && !landingPreview && !link.artifact
   const session = useChatSession({
     api,
@@ -535,7 +529,6 @@ export const ChatPage = ({
     onFrame: (frame) => {
       appPreview.onFrame(frame)
       workflowBridge.onFrame(frame)
-      participants.onFrame(frame)
       if (frame.type === 'tool_call') browserOpener.current(frame.tool)
       if (
         backgroundRuns &&
@@ -573,7 +566,6 @@ export const ChatPage = ({
     recovered: draft.recovered,
     ensureChat: session.ensureChat,
     currentChatId: session.currentChatId,
-    coDrive: participants.coDrive,
   })
 
   useEffect(() => {
@@ -1025,6 +1017,14 @@ export const ChatPage = ({
     onSend: (text: string) => submit(text),
     onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
+      if (attachments.count > 0) {
+        if (draft.value.trim() === '') suggest.onPick(text, turnId)
+        else {
+          toast.info('Send or clear your message and attachments first, then pick this suggestion.')
+          textareaRef.current?.focus()
+        }
+        return
+      }
       seedRef.current = { text, turnId }
       submit(text)
     },
@@ -1246,6 +1246,7 @@ export const ChatPage = ({
   const nudge = useNotifyNudge({
     chatId,
     turnInFlight: session.state.turnInFlight,
+    answerStarted: answerStarted(session.state),
     client: lifecycle,
   })
   const questionOffer = useQuestionOffer({
@@ -1335,7 +1336,7 @@ export const ChatPage = ({
       picks.map((pick) => stack.subscribe(pick.resource_type, pick.id)),
     )
     if (!results.some((result) => result.status === 'fulfilled')) {
-      toast.error("Couldn't add those packages to your Stack. Try again.")
+      toast.error("Couldn't add those packages. Try again.")
       return false
     }
     await stack.markStackSetup()
@@ -1361,7 +1362,6 @@ export const ChatPage = ({
   }
 
   const bootTool = (action: UploadAction) => {
-    if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
     setTool(action)
   }
   const linkedAgent =
@@ -1384,6 +1384,13 @@ export const ChatPage = ({
     settled: (sending) => {
       if (!sending) setHandoff(null)
     },
+  })
+  useFirstAskSend({
+    text: proposeEdits ? workflowBridge.firstAsk : null,
+    ready: !session.loading,
+    hasTurns,
+    send: (text) => submit(text),
+    clear: workflowBridge.clearFirstAsk,
   })
   useAgentLink({
     agentRef: linkedAgent,
@@ -1514,7 +1521,7 @@ export const ChatPage = ({
       onValueChange={setDraft}
       onSend={submit}
       onStop={session.stop}
-      onSteer={session.canSteer && !participants.coDrive ? session.steer : undefined}
+      onSteer={session.canSteer ? session.steer : undefined}
       steeringPending={session.steeringPending}
       onFocus={session.prewarm}
       quietPreparation={prepareConversation}
@@ -1785,7 +1792,6 @@ export const ChatPage = ({
               shared={sharedLine}
               unavailableTools={unavailableToolsText(sharedTools.data ?? 0)}
               memoryOff={memory.headerOff}
-              presence={<CoPresence participants={participants.participants} />}
               menu={menu}
               titleOpensAgent={embeddedAgent !== null}
               onOpenAgent={
@@ -2072,8 +2078,10 @@ export const ChatPage = ({
             onContinue={readOnly ? null : () => session.send('continue')}
             onFeedback={feedback}
             onAskAgain={askAgain}
+            onAskAgainMessage={readOnly ? null : session.askAgain}
             notes={{ client, chatId, agentId: agentId ?? null }}
             suggest={suggest}
+            setupChoices={agentChatSetup}
             citations={{ onOpen: citationPane.open }}
             paneErrored={appPreview.paneErrored}
             onOpenApp={appPreview.open}

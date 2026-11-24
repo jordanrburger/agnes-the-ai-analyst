@@ -130,8 +130,7 @@ def client_kind_from_user(user) -> str:
     4. anything else → 'web'
 
     ``user`` is a plain dict for almost every caller, but a restricted
-    principal (``SessionPrincipal`` / ``AgentPrincipal`` — co-session or
-    agent-session, V1d) is a frozen dataclass with no ``.get``. Neither kind
+    principal (``AgentPrincipal``, agent-session, V1d) is a frozen dataclass with no ``.get``. Neither kind
     of token is ever PAT- or scheduler-authenticated, so "web" is the
     correct answer without needing to know which principal shape it is —
     this must stay a supertype-agnostic ``not isinstance(user, dict)`` check
@@ -176,13 +175,12 @@ def identity_for_audit(user) -> tuple:
     not inherit its owner's admin bit; see ``_bq_guardrail_inputs`` in
     ``app/api/query.py``).
 
-    A restricted principal (co-session / agent-session, V1d) is a frozen
+    A restricted principal (agent-session, V1d) is a frozen
     dataclass with no ``.get``: an ``AgentPrincipal`` reports its owner
     (the request legitimately runs on the owner's behalf, just
     intersection-narrowed); a ``DataAppViewerPrincipal`` reports its VIEWER
     (the request runs on the viewer's behalf — attributing it to the app
-    owner would misname who read what); a ``SessionPrincipal`` reports
-    neither. Supertype-agnostic ``isinstance(user, dict)`` check for the same
+    owner would misname who read what). Supertype-agnostic ``isinstance(user, dict)`` check for the same
     future-proofing reason as ``client_kind_from_user`` above.
     """
     if user is None:

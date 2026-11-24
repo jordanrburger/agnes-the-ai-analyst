@@ -6,17 +6,22 @@ struct NeedsYouView: View {
   @Environment(AppModel.self) private var app
   let session: AuthSession
   var revision: Int? = nil
-  @State private var path: [ArtifactRoute] = []
+  @State private var path: [ScreenRoute] = []
   @State private var opener = ArtifactLinkOpener()
   @State private var confirmingSignOut = false
   @State private var signingOut = false
+  @Environment(\.horizontalSizeClass) private var sizeClass
 
   var body: some View {
     let model = app.needsYou
-    NavigationStack(path: $path) {
+    ListDetailView(
+      path: $path, firstRow: model.items.first?.id, emptyText: PhoneText.pickNeedsYou, emptySymbol: "bell"
+    ) {
       List {
+        otherServers
         content(model)
       }
+      .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
       .navigationTitle(PhoneText.needsYouTitle)
@@ -25,22 +30,25 @@ struct NeedsYouView: View {
       .toolbar {
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
       }
-      .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
       .overlay(alignment: .top) {
         if opener.resolving { ResolvingBadge() }
       }
-      .navigationDestination(for: ArtifactRoute.self) { route in
-        if let api = app.api {
-          ArtifactScreen(route: route, api: api)
-        }
+    } detail: { route in
+      if let api = app.api, case .artifact(let artifact) = route {
+        ArtifactScreen(route: artifact, api: api)
       }
     }
-    .environment(\.pushArtifact) { route in path.append(route) }
+    .environment(\.pushArtifact) { route in path.append(.artifact(route)) }
     .tint(Paper.action)
-    .onAppear { app.setNeedsYouListShowing(path.isEmpty, revision: revision) }
-    .onChange(of: path.isEmpty) { _, empty in
-      app.setNeedsYouListShowing(empty, revision: revision)
-      if empty { Task { await app.needsYouListShownAgain(afterSheet: false) } }
+    .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
+    .onAppear { app.setNeedsYouListShowing(listShowing, revision: revision) }
+    .onChange(of: app.needsYouRequests) { _, _ in path = [] }
+    .onChange(of: listShowing) { _, showing in
+      app.setNeedsYouListShowing(showing, revision: revision)
+      if showing { Task { await app.needsYouListShownAgain(afterSheet: false) } }
+    }
+    .onChange(of: path.first) { _, _ in
+      if sizeClass == .regular { Task { await app.needsYouListShownAgain(afterSheet: false) } }
     }
     .onChange(of: app.push.explainerVisible) { _, visible in
       if !visible { Task { await app.needsYouListShownAgain(afterSheet: true) } }
@@ -48,6 +56,41 @@ struct NeedsYouView: View {
     .onDisappear {
       app.setNeedsYouListShowing(false, revision: revision)
       opener.cancel()
+    }
+  }
+
+  private var listShowing: Bool {
+    sizeClass == .regular || path.isEmpty
+  }
+
+  @ViewBuilder
+  private var otherServers: some View {
+    let others = app.otherServersWithNew
+    if !others.isEmpty {
+      Section {
+        ForEach(others, id: \.account.origin) { other in
+          Button {
+            app.select(other.account.origin)
+          } label: {
+            HStack(spacing: 12) {
+              Image(systemName: "server.rack")
+                .foregroundStyle(Paper.action)
+                .accessibilityHidden(true)
+              Text(PhoneText.newOnServer(other.count, host: other.account.session.displayHost))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Paper.text)
+              Spacer(minLength: 8)
+              Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Paper.textMuted)
+                .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+          }
+          .accessibilityHint(PhoneText.switchesServer)
+          .listRowBackground(Paper.surface)
+        }
+      }
     }
   }
 
@@ -73,7 +116,7 @@ struct NeedsYouView: View {
           Button {
             act(on: item)
           } label: {
-            NeedsYouRowView(item: item, external: opensInSafari(item))
+            NeedsYouRowView(item: item, external: opensInSafari(item), isNew: model.isNew(item)).keepsListPlace(item.id)
           }
           .listRowBackground(Paper.surface)
           .onAppear {
@@ -97,12 +140,12 @@ struct NeedsYouView: View {
     guard let api = app.api else { return }
     switch NeedsYouAction.of(item, api: api, classify: { app.linkTarget(for: $0)?.link }) {
     case .artifact(_, let url):
-      opener.open(url, app: app) { route in path.append(route) }
+      opener.open(url, app: app) { route in path = [.artifact(route)] }
     case .web(let url):
       UIApplication.shared.open(url)
-    case .conversation(let sessionID):
+    case .conversation(let sessionID, let requestID):
       let webURL = item.url.flatMap(api.resolve)
-      Task { await app.openConversation(sessionID: sessionID, webURL: webURL) }
+      Task { await app.openConversation(sessionID: sessionID, requestID: requestID, webURL: webURL) }
     case .unavailable:
       return
     }
@@ -112,6 +155,7 @@ struct NeedsYouView: View {
 struct NeedsYouRowView: View {
   let item: NeedsYouItem
   let external: Bool
+  var isNew = false
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
@@ -120,6 +164,14 @@ struct NeedsYouRowView: View {
         .foregroundStyle(Paper.warnInk)
         .frame(width: 36, height: 36)
         .background(Circle().fill(Paper.warnBackground))
+        .overlay(alignment: .topTrailing) {
+          if isNew {
+            Circle()
+              .fill(Paper.action)
+              .frame(width: 10, height: 10)
+              .overlay(Circle().stroke(Paper.surface, lineWidth: 2))
+          }
+        }
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 3) {
         Text(item.title)
@@ -148,6 +200,7 @@ struct NeedsYouRowView: View {
     .padding(.vertical, 4)
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
+    .accessibilityValue(isNew ? PhoneText.newItem : "")
     .accessibilityHint(external ? PhoneText.appOpensInSafari : "")
   }
 

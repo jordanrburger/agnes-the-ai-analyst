@@ -51,7 +51,7 @@ const CATALOGUE: EditorCatalogue = {
       service: 'Apps',
       service_icon: 'app',
       description: 'Starts one job.',
-      reason: 'Only an instance workflow runs a job of an app.',
+      reason: 'Only a service workflow runs a job of an app.',
     },
   ],
 }
@@ -174,7 +174,7 @@ describe('the kind menu behind a +', () => {
     expect(groups.slice(0, 4).every((item) => !item.disabled && item.icon)).toBe(true)
     expect(groups[4]).toMatchObject({
       disabled: true,
-      disabledReason: 'Only an instance workflow runs a job of an app.',
+      disabledReason: 'Only a service workflow runs a job of an app.',
     })
     expect(labels(groups[4]!.items ?? [])).toEqual(['Run a job of an app'])
     const [email, slack, linear] = [groups[1]!, groups[2]!, groups[3]!].map(
@@ -189,7 +189,7 @@ describe('the kind menu behind a +', () => {
     expect(onPick).toHaveBeenLastCalledWith('switch')
   })
 
-  it('offers an instance workflow only its job, and only in its own list', () => {
+  it('offers a service workflow only its job, and only in its own list', () => {
     const onPick = vi.fn()
     const ready = { ...CATALOGUE, unavailable_actions: [] }
     const base = { catalogue: ready, loading: false, contracts: CONTRACTS, onPick }
@@ -204,7 +204,7 @@ describe('the kind menu behind a +', () => {
     expect(kindMenu({ ...base, instance: true, root: false })).toEqual([
       expect.objectContaining({
         disabled: true,
-        disabledReason: 'An instance workflow keeps all its steps in one list.',
+        disabledReason: 'A service workflow keeps all its steps in one list.',
       }),
     ])
     expect(kindMenu({ ...base, contracts: [], instance: true, root: true })[0]).toMatchObject({

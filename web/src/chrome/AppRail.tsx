@@ -142,7 +142,7 @@ export function AppRail({ nav }: { nav: Nav }) {
   useRailUnread(can.can_notifications === true)
   const navPinsOn = useRouteContext({
     from: '__root__',
-    select: (context) => context.bootstrap?.switches?.app_nav_pins === true,
+    select: (context) => context.bootstrap?.switches?.agent_data_app_access === true,
   })
   const navPins = useNavPins(navPinsOn)
   const bellNews = can.can_notifications === true && (bell.needs_you_new || bell.updates_unread)
@@ -349,16 +349,6 @@ export function AppRail({ nav }: { nav: Nav }) {
       on={is('people')}
       icon={icon('group', is('people'))}
       label="People"
-      extra={tucked ? { role: 'menuitem' } : undefined}
-    />
-  ) : null
-  const computersRow = can.can_computers ? (
-    <Row
-      id="nav-computers"
-      href="/computers"
-      on={is('computers')}
-      icon={<Glyphs.computers />}
-      label="Computers"
       extra={tucked ? { role: 'menuitem' } : undefined}
     />
   ) : null
@@ -614,7 +604,6 @@ export function AppRail({ nav }: { nav: Nav }) {
               {!tucked && (named || !lookNext || sectioned) ? chatsRow : null}
               {!tucked && named && can.can_agent_profiles && !sectioned ? agentsRow : null}
               {!tucked && named && !sectioned ? peopleRow : null}
-              {!tucked && named && !sectioned ? computersRow : null}
             </div>
             <div
               className={
@@ -627,7 +616,6 @@ export function AppRail({ nav }: { nav: Nav }) {
                 ? agentsRow
                 : null}
               {!tucked && (sectioned || (lookNext && !named)) ? peopleRow : null}
-              {!tucked && (sectioned || (lookNext && !named)) ? computersRow : null}
               {can.can_artifacts ? (
                 <Row
                   id="nav-artifacts"
@@ -678,7 +666,6 @@ export function AppRail({ nav }: { nav: Nav }) {
                 ? agentsRow
                 : null}
               {!tucked && !lookNext && !named && !sectioned ? peopleRow : null}
-              {!tucked && !lookNext && !named && !sectioned ? computersRow : null}
               {named ? (
                 <>
                   <Row
@@ -875,7 +862,6 @@ export function AppRail({ nav }: { nav: Nav }) {
                 {chatsRow}
                 {can.can_agent_profiles ? agentsRow : null}
                 {peopleRow}
-                {computersRow}
               </>
             ) : null}
           </div>

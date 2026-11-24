@@ -1,28 +1,41 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
+import { chatApi } from './api'
 import { AppPreviewPane } from './AppPreviewPane'
-import type { AppPreview } from './useAppPreview'
+import { type AppPreview, useAppPreview } from './useAppPreview'
+import { useSidePane } from './useSidePane'
 
 vi.mock('@keboola/design/editors', () => ({
   CodeEditor: ({
     value,
+    onChange,
     readOnly,
     ariaLabel,
   }: {
     value: string
+    onChange?: (next: string) => void
     readOnly?: boolean
     ariaLabel?: string
   }) => (
-    <div role="textbox" aria-label={ariaLabel} aria-readonly={readOnly ? 'true' : 'false'}>
-      {value.split('\n').map((line, index) => (
-        <div key={index} className="cm-line">
-          {line}
-        </div>
-      ))}
-    </div>
+    <>
+      <div role="textbox" aria-label={ariaLabel} aria-readonly={readOnly ? 'true' : 'false'}>
+        {value.split('\n').map((line, index) => (
+          <div key={index} className="cm-line">
+            {line}
+          </div>
+        ))}
+      </div>
+      <textarea
+        aria-label={`Type into ${ariaLabel}`}
+        value={value}
+        readOnly={readOnly}
+        onChange={(event) => onChange?.(event.target.value)}
+      />
+    </>
   ),
 }))
 
@@ -57,7 +70,10 @@ interface Extra {
 
 function stubServer(extra: Extra = {}) {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const request = new Request(input, init)
+    const request = new Request(
+      typeof input === 'string' ? new URL(input, 'http://localhost') : input,
+      init,
+    )
     const { pathname, searchParams } = new URL(request.url)
     const handled = await extra.handle?.(pathname, request.clone())
     if (handled) return handled
@@ -150,9 +166,30 @@ function mount(
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
+
+function OpenedFromChat({ slug }: { slug: string }): ReactNode {
+  const api = createApiClient('csrf', 'http://localhost')
+  const preview = useAppPreview(chatApi(api), 'chat_demo', useSidePane())
+  const opened = useRef(false)
+  useEffect(() => {
+    if (opened.current) return
+    opened.current = true
+    preview.open(slug, `/apps/${slug}/`)
+  }, [preview, slug])
+  return (
+    <AppPreviewPane
+      preview={preview}
+      api={api}
+      turnInFlight={false}
+      onAsk={() => undefined}
+      onSendToAgnes={() => undefined}
+    />
+  )
+}
 
 describe('AppPreviewPane tabs', () => {
   it('reads no code until Code opens, then shows the change count', async () => {
@@ -180,6 +217,10 @@ describe('AppPreviewPane tabs', () => {
     expect(
       screen.getByText('Agnes is working on the app. You can edit again when she finishes.'),
     ).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Full screen' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Full screen' }).getAttribute('aria-disabled')).toBe(
+      'true',
+    )
   })
 
   it('restarts the preview after a turn in which Agnes changed files', async () => {
@@ -217,6 +258,57 @@ describe('AppPreviewPane tabs', () => {
     head = 'h2'
     view.rerender(pane(false))
     expect(await screen.findByText('Restarting the draft')).toBeTruthy()
+  })
+
+  it('previews the new draft on this origin after the first save, also when the app has its own address', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const grants: string[] = []
+    const live = {
+      ...DRAFT,
+      slug: 'demo',
+      is_draft: false,
+      parent_slug: null,
+      url: 'https://demo.apps.example.com/',
+      last_deploy_at: new Date().toISOString(),
+      drafts: [],
+    }
+    stubServer({
+      handle: async (pathname, request) => {
+        const grant = /^\/api\/data-apps\/([^/]+)\/preview-grant$/.exec(pathname)
+        if (grant && request.method === 'POST') {
+          grants.push(decodeURIComponent(grant[1] ?? ''))
+          return json({})
+        }
+        if (pathname === '/api/data-apps/demo') return json(live)
+        if (pathname === '/api/data-apps/demo/drafts' && request.method === 'POST')
+          return json({ slug: 'demo--zs', branch: 'zs' }, 201)
+        if (pathname === '/api/data-apps/demo--zs')
+          return json({ ...DRAFT, url: 'https://demo--zs.apps.example.com/' })
+        if (pathname.endsWith('/deploy')) return json({})
+        if (pathname.endsWith('/code/commit')) return json({ sha: 'c'.repeat(40), reload: 'none' })
+        return undefined
+      },
+    })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <OpenedFromChat slug="demo" />
+      </QueryClientProvider>,
+    )
+    const frame = () => {
+      const src = screen.getByTitle('App preview').getAttribute('src') ?? ''
+      return `${new URL(src).origin === window.location.origin ? '' : 'elsewhere:'}${new URL(src).pathname}`
+    }
+    await waitFor(() => expect(frame()).toBe('/apps/demo/'))
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    await user.click(screen.getByRole('radio', { name: 'Code' }))
+    await user.type(await screen.findByLabelText('Type into Code of public/app.js'), 'y')
+    await user.keyboard('{Meta>}s{/Meta}')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3500)
+    })
+    await waitFor(() => expect(frame()).toBe('/apps/demo--zs/'))
+    expect(grants).toEqual(['demo', 'demo--zs'])
   })
 
   it('attaches selected lines as a code ask', async () => {

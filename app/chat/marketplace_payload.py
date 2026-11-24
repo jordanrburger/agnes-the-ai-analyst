@@ -328,7 +328,16 @@ _SKILLS_DEST = ".claude/skills"
 #: content is admin-registered but authored elsewhere, so the name is reserved
 #: here rather than trusted. Pinned to the runner's constant by
 #: ``tests/test_chat_marketplace_payload.py``.
-RESERVED_MCP_SERVER_NAMES = frozenset({"agnes", "agnes-delegation", "agnes-foundation", "agnes-wallet", "browser", "host"})
+RESERVED_MCP_SERVER_NAMES = frozenset({"agnes", "agnes-delegation", "agnes-foundation", "agnes-wallet", "host"})
+BROWSER_MCP_SERVER_NAME = "browser"
+
+
+def reserved_mcp_server_names() -> frozenset[str]:
+    from src.computers.config import browser_enabled
+
+    if browser_enabled():
+        return RESERVED_MCP_SERVER_NAMES | {BROWSER_MCP_SERVER_NAME}
+    return RESERVED_MCP_SERVER_NAMES
 
 
 _LOGGED_SHADOWED_SKILLS: set[tuple[str, str]] = set()
@@ -448,7 +457,7 @@ def materialize_plugin_components(
                 "mcpServers",
                 mcp_servers,
                 plugin,
-                reserved=RESERVED_MCP_SERVER_NAMES,
+                reserved=reserved_mcp_server_names(),
             )
 
     return files, hooks, mcp_servers

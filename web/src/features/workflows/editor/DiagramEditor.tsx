@@ -28,13 +28,13 @@ import { useElementWidth } from '../../../patterns/useElementWidth'
 import { workflowsApi } from '../api'
 import { refusalOf, savedText, type EditStart } from '../DefinitionEditor'
 import { definitionProblems, staleBaseHead } from '../definitionCheck'
+import type { DesignerAbout, DesignerDock } from '../DesignerBubble'
 import { diagramModel, WORKFLOW_LANES, type ActionInfo } from '../diagram'
 import { workflowError } from '../errors'
 import { ALL_OF, DSL_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from '../keys'
 import { APP_JOB, isObj } from '../present'
 import { useAppJobChoices, useServiceAppNames } from '../ServiceJobPicker'
 import type { Definition, WorkflowShow } from '../types'
-import type { AskDesignerAbout, DesignerAsk } from './AskDesigner'
 import { useBindingEditor } from './BindingsSection'
 import { EditBar, type EditBarFold } from './EditBar'
 import { contractMap, destinationChanged, stepsOf, titleOf } from './ops'
@@ -55,7 +55,6 @@ const WIDE_MIN = 900
 const FULL_ROW_MIN = 560
 const SHORT_ROW_MIN = 360
 const PANEL_COVER = 416
-const PANEL_GAP = 16
 const CANVAS_MIN = 520
 
 function foldAt(width: number): EditBarFold {
@@ -91,7 +90,8 @@ export interface DiagramEditorView {
   dialogs: ReactNode
   restart: (start: EditorStart) => void
   onDesignerMessage: DesignerBridge['onMessage']
-  clearRight: number
+  dock: DesignerDock | null
+  focusStep: DesignerAbout | null
   actions: ReadonlyMap<string, ActionInfo>
 }
 
@@ -106,7 +106,7 @@ export function useDiagramEditor({
   canActivate,
   onSaved,
   onEditAsYaml,
-  onAskDesigner,
+  clearedStep = null,
   designing = false,
   onDesignerProposed,
   onDesignerSaved,
@@ -121,7 +121,7 @@ export function useDiagramEditor({
   canActivate: boolean
   onSaved: (version: number) => void
   onEditAsYaml?: (start: Required<EditStart>) => void
-  onAskDesigner?: AskDesignerAbout
+  clearedStep?: string | null
   designing?: boolean
   onDesignerProposed?: () => void
   onDesignerSaved?: (version: number | null) => void
@@ -140,22 +140,25 @@ export function useDiagramEditor({
   const panelBox = useRef<HTMLDivElement | null>(null)
   const [paneHost, setPaneHost] = useState<HTMLDivElement | null>(null)
   const host = useMemo(() => ({ element: paneHost }), [paneHost])
-  const [clearRight, setClearRight] = useState(0)
+  const [dock, setDock] = useState<DesignerDock | null>(null)
   const opened = target ? targetKey(target) : null
   const overlaid = !stacked && opened !== null
   useEffect(() => {
-    if (!overlaid || !paneHost) {
-      setClearRight(0)
+    if (!frame) {
+      setDock(null)
       return
     }
-    const measure = () =>
-      setClearRight(
-        window.innerWidth - paneHost.getBoundingClientRect().right + PANEL_COVER + PANEL_GAP,
+    const measure = () => {
+      const box = frame.getBoundingClientRect()
+      const next = { left: Math.round(box.left), right: Math.round(window.innerWidth - box.right) }
+      setDock((prev) =>
+        prev && prev.left === next.left && prev.right === next.right ? prev : next,
       )
+    }
     measure()
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
-  }, [overlaid, paneHost, width])
+  }, [frame, width])
   useEffect(() => {
     if (!stacked || opened === null) return
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
@@ -184,15 +187,18 @@ export function useDiagramEditor({
     editor,
     onEditAsYaml: onEditAsYaml ? handOver : undefined,
   })
-  const designer = useMemo<DesignerAsk | undefined>(
-    () => (onAskDesigner ? { ask: onAskDesigner } : undefined),
-    [onAskDesigner],
+  const focusName = editing && target?.kind === 'step' ? target.name : null
+  const focusStep = useMemo<DesignerAbout | null>(
+    () =>
+      focusName === null ? null : { name: focusName, title: titleOf(editor.titles, focusName) },
+    [focusName, editor.titles],
   )
   const headYaml = show.version?.version_number === editor.base ? (show.version.yaml ?? null) : null
   const bridge = useDesignerBridge({
     artifactId: id,
     editor,
     headYaml,
+    selectedStep: focusName !== null && focusName !== clearedStep ? focusName : null,
     onProposed: onDesignerProposed,
     onSaved: onDesignerSaved,
   })
@@ -210,7 +216,7 @@ export function useDiagramEditor({
     retry: false,
     enabled: live || target !== null,
   })
-  const catalogue = dsl.data?.editor
+  const catalogue = dsl.data?.editor ?? undefined
   const contracts = useMemo(() => contractMap(dsl.data?.contracts), [dsl.data])
   const preview = editor.preview
   const fresh = preview !== null && preview.base_version === editor.base
@@ -233,7 +239,7 @@ export function useDiagramEditor({
     definition,
     editor,
     isOwner,
-    schema: dsl.data?.json_schema,
+    schema: dsl.data?.json_schema ?? undefined,
   })
   const appNames = useServiceAppNames(client, instance)
   const actions = useMemo(
@@ -476,7 +482,8 @@ export function useDiagramEditor({
           label="Workflow diagram"
           nodes={model.nodes}
           edges={model.edges}
-          lanes={WORKFLOW_LANES}
+          lanes={instance ? undefined : WORKFLOW_LANES}
+          wrap
           selectedId={selectedNode}
           onOpen={open}
           insertMenu={live ? structure.insertMenu : undefined}
@@ -504,7 +511,6 @@ export function useDiagramEditor({
         onRetryCatalogue={() => void dsl.refetch()}
         onClose={() => setTarget(null)}
         onEditAsYaml={live ? yaml.editAsYaml : undefined}
-        designer={live ? designer : undefined}
         bindings={live ? bindingEditor.tools : undefined}
         readOnly={!live}
         instance={instance}
@@ -630,7 +636,8 @@ export function useDiagramEditor({
     dialogs,
     restart,
     onDesignerMessage: bridge.onMessage,
-    clearRight,
+    dock,
+    focusStep,
     actions,
   }
 }

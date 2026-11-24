@@ -103,6 +103,7 @@ from app.chat.agent_conversations import (
     refuse_agent_thread,
 )
 from app.chat.artifact_chat import is_artifact_bound
+from app.chat.client_surface import CLIENT_HEADER, client_surface
 from app.chat.context_clear import ContextClearRefused, is_clear_command
 from app.chat.manager import (
     APPROVAL_DECISIONS,
@@ -422,7 +423,7 @@ def require_session_principal(
 ) -> SessionRuntimePrincipal:
     """Auth dependency for every `/api/v1/sessions/{id}/...` route.
 
-    A co-session (`SessionPrincipal`) credential carries no single owner
+    A restricted-principal credential carries no single owner
     identity — hard-denied, same posture as
     `require_agent_runtime_principal`. Every other failure (session
     missing, agent missing/deleted, wrong caller, agent PAT bound to a
@@ -454,9 +455,8 @@ def require_session_principal(
     IS NULL`` — a Slack DM, a headless ``run_one_shot`` without an agent, a
     web row created before ``_resolve_agent_id`` landed — is driveable by
     its CREATOR (``session.user_email == user["email"]``), with
-    ``principal.agent = None``. Three exclusions come first and are not
-    negotiable: a CO-session (different authority model — the broker mints a
-    participant-intersection JWT), an agent PAT (an agent credential must
+    ``principal.agent = None``. Two exclusions come first and are not
+    negotiable: an agent PAT (an agent credential must
     never drive a session outside its binding, and ``/api/v1/sessions/`` is
     in ``_AGENT_PAT_ALLOWED_PREFIXES``), and any non-creator. No default
     agent is substituted and no persona/memories are materialized: the
@@ -473,12 +473,6 @@ def require_session_principal(
     pat_agent_id = agent_id_from_request(request)
 
     if session.agent_id is None:
-        # SOLO agent-less session: the creator, and only the creator, may
-        # drive it. Ordered deliberately — a co-session and an agent PAT are
-        # refused BEFORE the creator comparison, so neither can be reached by
-        # a caller who happens to also be the creator.
-        if session.is_co_session:
-            raise HTTPException(status_code=404, detail={"code": "session_not_found"})
         if pat_agent_id is not None:
             raise HTTPException(status_code=404, detail={"code": "session_not_found"})
         if session.user_email != user["email"]:
@@ -1121,6 +1115,7 @@ async def answer_session_approval(
             by_person=is_person_credential(request, principal.user),
             by_agent=is_agent_credential(request, principal.user),
             idempotency_key=idempotency_key or None,
+            answered_from=client_surface(request.headers.get(CLIENT_HEADER)),
         )
     except SessionNotFound:
         # Defensive only — neither `deliver_approval_decision` nor
@@ -1146,6 +1141,7 @@ async def answer_session_question(
     session_id: str,
     request_id: str,
     body: QuestionAnswerBody,
+    request: Request,
     principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
     idempotency_key: str | None = _IDEMPOTENCY_KEY,
 ) -> dict:
@@ -1194,6 +1190,7 @@ async def answer_session_question(
             dismissed=wants_dismiss,
             sender_email=principal.user["email"],
             idempotency_key=idempotency_key or None,
+            answered_from=client_surface(request.headers.get(CLIENT_HEADER)),
         )
     except SessionNotFound:
         # Defensive only — see the matching comment in answer_session_approval.

@@ -14,6 +14,9 @@ instance:
 auth:
   allowed_domain: "example.com"
 
+server:
+  gateway_url: "http://gateway:8000"
+
 # Multi-process coordination backend (app/coordination/factory.py) — the
 # `redis` service in docker-compose.mtier.yml is its real target (WS auth
 # tickets, session-routing leases, rate-limit storage); the multi-process

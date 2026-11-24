@@ -87,8 +87,7 @@ broker-observed (provider-reported) usage; agent
 personas and memories DO reach an engine turn — ``GET /api/kai/workspace``
 packs them into the per-session tarball (``_agent_workspace_members``) and a
 scoped agent's tools resolve to a live ``AgentPrincipal`` at
-``/api/kai/mcp`` — but the co-drive grant-intersection workspace still does
-not (a co-session runs as a conversation without host data access), and the
+``/api/kai/mcp`` — and the
 agent memory WRITE side has no engine channel (the remember endpoint is
 unreachable from the engine sandbox, so ``memory_write_mode`` is read-only
 there); ``chat.per_tool_call_seconds`` and ``chat.tool_calls_per_turn_budget``
@@ -2482,29 +2481,17 @@ class KaiEngineProvider:
         )
 
     @staticmethod
-    def _uploads_dir(workdir: Path, user_email: str, *, is_co_session: bool) -> Path | None:
+    def _uploads_dir(workdir: Path, user_email: str) -> Path | None:
         """The caller's chat uploads, or ``None`` for a session that has none.
-
-        ``is_co_session`` is checked FIRST and is authoritative — it comes
-        from ``AGNES_CO_SESSION`` on ``env``, set by the server before spawn
-        and never handed to the agent to rewrite, the same signal
-        ``resume()`` already trusts alone. The marker-file check below is a
-        second, independent gate, not a substitute for it: the ephemeral
-        session dir a co-drive agent runs in is agent-writable, so an agent
-        could otherwise plant its own ``uploads/`` + marker and have this
-        method believe a server sync had run, handing a co-drive
-        participant the OWNER's personal uploads — exactly the leak SR-6
-        forbids (#2869, round 6).
 
         ``prepare_session_dir`` populates ``uploads`` (a real directory of
         PER-FILE symlinks, chat-filtered — TEAG-212's
         ``WorkdirManager._sync_visible_uploads``, keyed off the same
         ``WORKSPACE_LINK_ENTRIES`` this provider's docker sibling also mounts
-        from); ``prepare_ephemeral_session_dir`` creates nothing under that
-        name at all. Checked via ``UPLOADS_SYNC_MARKER``, a file only that
-        sync writes, rather than mere directory existence: a co-drive
-        agent's own ordinary scratch directory happening to be named
-        ``uploads`` must not be mistaken for a server-synced one — exactly
+        from). Checked via ``UPLOADS_SYNC_MARKER``, a file only that sync
+        writes, rather than mere directory existence: an agent's own ordinary
+        scratch directory happening to be named ``uploads`` must not be
+        mistaken for a server-synced one — exactly
         the mixup a plain ``is_dir()`` would make. Before TEAG-212 scoped
         delivery per chat, ``uploads`` here was itself a whole-directory
         symlink and this checked ``is_symlink()`` for the same "does this
@@ -2522,8 +2509,6 @@ class KaiEngineProvider:
         ``visible_upload_names`` — this only gates whether there is anything
         to filter.
         """
-        if is_co_session:
-            return None
         try:
             if not (workdir / UPLOADS_DIRNAME / UPLOADS_SYNC_MARKER).is_file():
                 return None
@@ -2544,11 +2529,7 @@ class KaiEngineProvider:
             chat_id=env.get("AGNES_SESSION_ID", ""),
             user_email=env.get("AGNES_USER_EMAIL", ""),
             env=env,
-            uploads_dir=self._uploads_dir(
-                workdir,
-                env.get("AGNES_USER_EMAIL", ""),
-                is_co_session=str(env.get("AGNES_CO_SESSION", "")) == "1",
-            ),
+            uploads_dir=self._uploads_dir(workdir, env.get("AGNES_USER_EMAIL", "")),
         )
 
     @property
@@ -2664,12 +2645,7 @@ class KaiEngineProvider:
             if session is None:
                 raise RuntimeError(f"no session row for {chat_id!r}")
             user_email = session.user_email
-        # No session dir here (the Protocol hands resume env, not a workdir),
-        # so the uploads link `spawn` reads is resolved from the layout that
-        # created it. The co-session case `spawn` gets for free from the
-        # absent link is carried on env instead — a co-drive session has no
-        # personal workspace to deliver, and must not acquire its owner's.
-        uploads_dir = None if str(env.get("AGNES_CO_SESSION", "")) == "1" else user_uploads_dir(user_email)
+        uploads_dir = user_uploads_dir(user_email)
         return self._handle(chat_id=chat_id, user_email=user_email, env=env, uploads_dir=uploads_dir)
 
     async def keepalive(self, handle: KaiEngineHandle, *, timeout_seconds: int) -> None:

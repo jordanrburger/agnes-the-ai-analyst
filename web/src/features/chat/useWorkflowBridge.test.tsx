@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
-import { useWorkflowBridge } from './useWorkflowBridge'
+import { useFirstAskSend, useWorkflowBridge } from './useWorkflowBridge'
 import { WORKING_COPY_WAIT_MS, WorkingCopyMissing } from './workflowPropose'
 
 const call = (id: string, artifact: string, tool = 'mcp__agnes__workflow_update') =>
@@ -145,5 +145,44 @@ describe('useWorkflowBridge', () => {
     hook.current.onFrame(preview('p1', 'wf-1'))
     hook.current.onFrame(result('p1'))
     expect(post).not.toHaveBeenCalled()
+  })
+
+  it('takes the first message of a new workflow from the page once per frame', () => {
+    const { send } = fromParent()
+    const { result: hook } = renderHook(() => useWorkflowBridge('wf-1', true))
+    const ask = (text: unknown, artifactId = 'wf-1') =>
+      send({ type: 'agnes:workflow-first-ask', artifactId, text })
+    ask('Every Monday', 'wf-2')
+    ask(42)
+    ask('x'.repeat(4001))
+    expect(hook.current.firstAsk).toBeNull()
+    send({ type: 'agnes:workflow-first-ask', artifactId: 'wf-1', text: 'Hi' }, window)
+    expect(hook.current.firstAsk).toBeNull()
+    ask('Every Monday, tell finance')
+    expect(hook.current.firstAsk).toBe('Every Monday, tell finance')
+    act(() => hook.current.clearFirstAsk())
+    ask('Every Monday, tell finance')
+    expect(hook.current.firstAsk).toBeNull()
+  })
+})
+
+describe('useFirstAskSend', () => {
+  const run = (hasTurns: boolean, ready = true) => {
+    const send = vi.fn()
+    const clear = vi.fn()
+    renderHook(() => useFirstAskSend({ text: 'Build it', ready, hasTurns, send, clear }))
+    return { send, clear }
+  }
+
+  it('sends the first message only into an empty, loaded conversation', () => {
+    const empty = run(false)
+    expect(empty.send).toHaveBeenCalledWith('Build it')
+    expect(empty.clear).toHaveBeenCalled()
+    const busy = run(true)
+    expect(busy.send).not.toHaveBeenCalled()
+    expect(busy.clear).toHaveBeenCalled()
+    const loading = run(false, false)
+    expect(loading.send).not.toHaveBeenCalled()
+    expect(loading.clear).not.toHaveBeenCalled()
   })
 })

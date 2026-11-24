@@ -22,6 +22,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import Depends, HTTPException, Path, Request
@@ -74,30 +75,27 @@ def at_least(level: str | None, required: str) -> bool:
 
 
 def human_id(user: Any) -> str:
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 
     if isinstance(user, AgentPrincipal):
         return str(user.caller_user_id or user.owner_user_id)
     if isinstance(user, DataAppViewerPrincipal):
         return str(user.viewer_user_id)
-    if isinstance(user, SessionPrincipal):
-        return str(user.participant_user_ids[0])
     return str(user["id"])
 
 
 def require_person(user: Any) -> str:
     """The signed-in person's id, or ``403 principal_not_supported`` for a
-    restricted principal (agent / co-session / data-app viewer credential).
+    restricted principal (agent / data-app viewer credential).
 
     For the surfaces that act as, or on the private state of, the PERSON —
-    their design systems, their private tags, publishing on behalf of a
-    co-session — which a principal's intersection cannot express."""
+    their design systems, their private tags — which a principal's intersection cannot express."""
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(
             status_code=403,
             detail={
                 "error": "principal_not_supported",
-                "message": "this action needs a person's own credential, not an agent or shared-session one",
+                "message": "this action needs a person's own credential, not an agent one",
             },
         )
     return human_id(user)
@@ -304,6 +302,39 @@ def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None)
     return levels
 
 
+def locked_level_reader(user: Any) -> Callable[[dict, Any], str | None]:
+    if isinstance(user, PRINCIPAL_TYPES):
+        return lambda artifact, conn: effective_level(user, artifact)
+    if admin_sees_every_artifact(user):
+        return lambda artifact, conn: None if artifact.get("import_state") else "admin"
+    uid = human_id(user)
+
+    def level(artifact: dict, conn: Any) -> str | None:
+        if artifact.get("import_state"):
+            return None
+        if artifact["owner_user_id"] == uid:
+            return "owner"
+        if artifact.get("status") == "trashed":
+            return None
+        from app.auth.access import reaches_everyone_from_row
+        from src.repositories import artifacts_repo
+
+        facts = artifacts_repo().grant_facts_in(conn, artifact["id"], uid)
+        reach = reaches_everyone_from_row(facts["user_row"])
+        granted = facts["group_level"]
+        if not granted and (facts["read_by_group"] or (reach and facts["read_by_everyone"])):
+            granted = "read"
+        if not granted and reach and everyone_column_active(artifact):
+            granted = "read"
+        if granted == "manage":
+            return granted
+        if _rank(facts["user_level"]) > _rank(granted):
+            return facts["user_level"]
+        return granted
+
+    return level
+
+
 def readable_artifact_ids(user: Any) -> frozenset[str] | None:
     from app.auth.elevation import admin_reach
     from src.repositories import artifacts_repo
@@ -425,7 +456,7 @@ def agent_read_level(user: Any, artifact: dict, ref: str) -> str | None:
       the id outlives a link rotation (it is in URLs, data tokens,
       responses), and "Rotate link" must cut every link-holder off here as
       it does on the reader host;
-    - a restricted principal (agent / co-session / data-app viewer) keeps
+    - a restricted principal (agent / data-app viewer) keeps
       :func:`effective_level` alone — its authority is its intersection,
       never the open web's;
     - a trashed artifact is served by no reader route, so it opens nothing;

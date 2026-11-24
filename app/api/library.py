@@ -944,8 +944,8 @@ def _dispatch_membership(
     new one, and it is cheap next to the mutation itself.
 
     Defense in depth for the one case `_access_block` cannot rule out by
-    construction: a caller whose principal is not a plain dict (a co-session
-    `SessionPrincipal`, or any future `PRINCIPAL_TYPES` member) reaches here
+    construction: a caller whose principal is not a plain dict (an agent
+    principal, or any other `PRINCIPAL_TYPES` member) reaches here
     despite that gate. Every downstream service function below takes a
     plain `user: dict` and unconditionally subscripts it (`user["id"]`) —
     calling one with a frozen dataclass raises a raw `TypeError`, which

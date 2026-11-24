@@ -47,7 +47,6 @@ def require_monitoring_credential(request: Request | None, user: Any) -> Any:
         if (
             session is None
             or session.user_email != user.get("email")
-            or session.is_co_session
             or session.channel_thread_id
             or is_action_mode_session(session)
             or session_run_is_yielded(session_id)

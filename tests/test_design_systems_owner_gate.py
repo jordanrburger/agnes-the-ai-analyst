@@ -13,7 +13,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api import design_systems as ds
-from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+from app.auth.session_principal import AgentPrincipal
 
 
 def _agent() -> AgentPrincipal:
@@ -22,16 +22,7 @@ def _agent() -> AgentPrincipal:
     )
 
 
-def _co_session() -> SessionPrincipal:
-    return SessionPrincipal(
-        session_id="s",
-        participant_user_ids=["the-human", "other"],
-        participant_emails=["h@example.com", "o@example.com"],
-        intersection={},
-    )
-
-
-@pytest.mark.parametrize("make", [_agent, _co_session], ids=["agent", "co-session"])
+@pytest.mark.parametrize("make", [_agent], ids=["agent"])
 def test_restricted_principal_of_an_admin_cannot_manage_someone_elses_design_system(monkeypatch, make):
     monkeypatch.setattr(ds, "is_user_admin", lambda uid: True)
     with pytest.raises(HTTPException) as exc:
@@ -39,7 +30,7 @@ def test_restricted_principal_of_an_admin_cannot_manage_someone_elses_design_sys
     assert exc.value.status_code == 403
 
 
-@pytest.mark.parametrize("make", [_agent, _co_session], ids=["agent", "co-session"])
+@pytest.mark.parametrize("make", [_agent], ids=["agent"])
 def test_restricted_principal_cannot_act_on_its_own_humans_design_system(monkeypatch, make):
     monkeypatch.setattr(ds, "is_user_admin", lambda uid: False)
     with pytest.raises(HTTPException) as exc:

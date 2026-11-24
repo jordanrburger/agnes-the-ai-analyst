@@ -1,3 +1,4 @@
+import type { AgnesPassage } from '../agnes-panel/panel'
 import type { Editor } from '@tiptap/core'
 import type { ReactNode } from 'react'
 import type { EditorApi } from './api'
@@ -16,6 +17,7 @@ export interface PanelTab {
   flag?: string
   fill?: boolean
   body: ReactNode
+  footer?: ReactNode
 }
 
 export interface EditorSlotContext {
@@ -43,6 +45,14 @@ export interface EditorSlotContext {
   applyEdit: (operations: EditOperation[], expected: PmNode) => ApplyResult
   editHolds: (candidate: PmNode) => boolean
   comments?: EditorCommentLink
+  agnes?: EditorAgnesLink
+}
+
+export interface EditorAgnesLink {
+  brand: string
+  busy: boolean
+  ask: (question: string, about: AgnesPassage | null) => void
+  open: (about: AgnesPassage | null) => void
 }
 
 export interface EditorCommentRef {

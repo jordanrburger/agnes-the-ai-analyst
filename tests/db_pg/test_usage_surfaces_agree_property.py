@@ -16,6 +16,7 @@ USERS = ("u1", "u2", "u3")
 MODELS = ("claude-sonnet-5", "claude-haiku-4-5", "claude-haiku-5-5")
 PERIODS = (1, 7, 30, 90)
 USD = 1e-6
+HOME_TOKEN_KEYS = ("input_tokens", "output_tokens", "cache_read", "cache_creation")
 
 _turn = st.tuples(
     st.integers(0, 4),
@@ -151,6 +152,9 @@ def _assert_surfaces_agree() -> dict:
             by_day = repo.summary_activity_by_day(user, since)
             assert prompts == sum(d["prompts"] for d in by_day) == usage[user]["prompts"], (user, period)
             assert prompts == board.get(user, {"prompts": 0})["prompts"], (user, period)
+            home = repo.home_stats(user, user, since)
+            assert sum(home[k] for k in HOME_TOKEN_KEYS) == view["total"], (user, period)
+            assert (home["sessions"], home["prompts"]) == (view["sessions"], prompts), (user, period)
             seen[user, period] = view, by_day
         instance = usage_stats.cost_usd_for_user(None, period)
         assert instance == pytest.approx(usage_stats.summed_cost(usage.values()), abs=USD * len(USERS))
@@ -241,3 +245,56 @@ def test_a_straddling_session_is_priced_per_model_from_its_turns(backend):
             cost = sum(usage_stats.price(model, counts) for model, counts in by_model.items())
             assert view["cost_usd"] == pytest.approx(cost, abs=USD), (rollup, period)
             assert view["tokens_source"] == "turns"
+
+
+def test_home_counts_the_turns_inside_its_window(backend):
+    if backend != "pg":
+        pytest.skip("turns are recorded on Postgres only")
+    since = usage_stats.period_start(2) + timedelta(hours=12)
+    _clear(backend)
+    sessions = {
+        "resumed": (
+            since - timedelta(days=20),
+            [(since - timedelta(days=20), 1_000, 1), (since + timedelta(hours=1), 70, 2)],
+        ),
+        "straddling": (
+            since - timedelta(hours=3),
+            [(since - timedelta(hours=1), 500, 1), (since + timedelta(hours=13), 9, 1)],
+        ),
+        "partial": (since + timedelta(hours=1), [(since + timedelta(hours=2), 40_000, 1)]),
+    }
+    for name, (started, turns) in sessions.items():
+        usage_repo().upsert_summary(
+            {
+                "session_file": f"u1/{name}.jsonl",
+                "session_id": name,
+                "username": "u1",
+                "user_id": "u1",
+                "started_at": started,
+                "ended_at": turns[-1][0],
+                "user_messages": 50,
+                "primary_model": MODELS[0],
+                "input_tokens": sum(t[1] for t in turns) + (1 if name == "partial" else 0),
+            },
+            processor_version=13,
+        )
+        usage_turns_repo().insert_batch(
+            [
+                {
+                    "session_file": f"u1/{name}.jsonl",
+                    "session_id": name,
+                    "user_id": "u1",
+                    "turn_uuid": f"{name}#{k}",
+                    "model": MODELS[0],
+                    "input_tokens": input_tokens,
+                    "occurred_at": at,
+                    "prompts": prompts,
+                }
+                for k, (at, input_tokens, prompts) in enumerate(turns)
+            ]
+        )
+    for rollup in (True, False):
+        if not rollup:
+            _drop_rollup()
+        home = usage_repo().home_stats("u1", "u1", since)
+        assert (home["sessions"], home["prompts"], home["input_tokens"]) == (3, 53, 40_080), rollup
