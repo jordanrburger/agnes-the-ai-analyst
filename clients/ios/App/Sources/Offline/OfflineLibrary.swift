@@ -566,7 +566,10 @@ final class OfflineLibrary {
     }
     var checked = OfflineManifest(
       copyID: saved.copyID, kind: saved.kind, facts: policy.facts, readerOrigin: saved.readerOrigin,
-      savedAt: saved.savedAt, checkedAt: saved.checkedAt, documents: kept, gaps: saved.gaps, suspended: saved.suspended)
+      savedAt: saved.savedAt, checkedAt: saved.checkedAt, documents: kept, gaps: saved.gaps, suspended: saved.suspended, homeID: saved.homeID,
+      aliases: saved.aliases.filter { alias in
+        alias.value == OfflineManifest.home || kept.contains { $0.pageID == alias.value }
+      })
     if kept.count == saved.documents.count, saved.facts == policy.facts { checked = saved }
     if policy.offered {
       checked.checkedAt = device.now()

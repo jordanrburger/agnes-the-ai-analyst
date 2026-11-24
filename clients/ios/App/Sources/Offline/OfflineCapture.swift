@@ -155,12 +155,13 @@ struct OfflineCapture {
     var refs: [String] = []
     for document in documents {
       guard let data = scope.read(document.html.sha256, capture: id) else { throw OfflineStoreError.closed }
-      for ref in OfflineBytes.pageRefs(data, share: policy.facts.shareID) where !listed.contains(ref) && !refs.contains(ref) {
-        refs.append(ref)
-      }
+      try Task.checkCancellation()
+      refs += OfflineBytes.pageRefs(
+        data, share: policy.facts.shareID, excluding: listed.union(refs), limit: OfflineLimits.aliases - refs.count)
+      if refs.count >= OfflineLimits.aliases { break }
     }
     var found: [String: String] = [:]
-    for ref in refs.prefix(OfflineLimits.aliases) {
+    for ref in refs {
       try Task.checkCancellation()
       do {
         switch try await backend.linkedPage(artifactID: artifactID, ref: ref) {

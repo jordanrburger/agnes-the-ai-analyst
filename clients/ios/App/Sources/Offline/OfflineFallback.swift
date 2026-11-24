@@ -195,10 +195,16 @@ final class OfflineFallback {
     guard let content, opening.savedCopyID != nil, let document = content.manifest.document(pageID: pageID),
       pinned == nil || pinned == document.version
     else { return false }
+    guard content.document.pageID != pageID else {
+      self.pageID = pageID
+      self.pinned = pinned
+      return true
+    }
+    guard let library, let next = library.content(artifactID, pageID: pageID, origin: origin),
+      pinned == nil || pinned == next.document.version
+    else { return false }
     self.pageID = pageID
     self.pinned = pinned
-    if content.document.pageID == pageID { return true }
-    guard let library, let next = library.content(artifactID, pageID: pageID, origin: origin) else { return false }
     replace(next)
     return true
   }

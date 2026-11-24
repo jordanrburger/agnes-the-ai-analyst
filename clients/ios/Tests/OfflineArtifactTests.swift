@@ -1456,6 +1456,18 @@ final class OfflineArtifactTests: XCTestCase {
       let route = library.route(for: ArtifactLink(ref: .share("share1"), pageID: ref), origin: origin)
       XCTAssertEqual(route.map(\.pageID), expected, name)
     }
+    backend.set("title", .string("Renamed"))
+    _ = await library.verify("art_1", origin: origin)
+    let renamed = try XCTUnwrap(library.copy("art_1", origin: origin)).manifest
+    XCTAssertEqual(renamed.facts.title, "Renamed")
+    XCTAssertEqual(renamed.aliases, manifest.aliases)
+    XCTAssertEqual(renamed.homeID, manifest.homeID)
+  }
+
+  func testPageReferencesAreDistinctAndLimitedWhileScanning() {
+    let many = (0..<20_000).map { "/p/share1/pages/pg_\($0) /p/share1/pages/pg_\($0)" }.joined(separator: " ")
+    let refs = OfflineBytes.pageRefs(Data(many.utf8), share: "share1", excluding: ["pg_0"], limit: 50)
+    XCTAssertEqual(refs, (1...50).map { "pg_\($0)" })
   }
 
   func testALinkInAPinnedSavedPageUsesTheVersionOfItsTarget() async throws {
