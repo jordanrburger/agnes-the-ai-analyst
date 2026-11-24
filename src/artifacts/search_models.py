@@ -928,7 +928,9 @@ def _rerank_builtin(
 
     def run(call: _Call) -> list[float] | None:
         try:
-            return reranker.score(config.model, query, documents)
+            return reranker.score(config.model, query, documents, block=False, cancelled=lambda: call.closed)
+        except reranker.Skipped as exc:
+            raise SearchModelSkipped(str(exc)) from None
         finally:
             call.finished_at = time.monotonic()
             _SLOTS.release()

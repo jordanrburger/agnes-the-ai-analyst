@@ -1,5 +1,6 @@
 import logging
 import threading
+from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +47,21 @@ def status(hf_id: str) -> str:
     return "loading"
 
 
-def score(hf_id: str, query: str, passages: list[str]) -> list[float] | None:
+class Skipped(Exception):
+    pass
+
+
+def score(
+    hf_id: str, query: str, passages: list[str], *, block: bool = True, cancelled: Callable[[], bool] | None = None
+) -> list[float] | None:
     model = _load(hf_id)
     if model is None:
         return None
-    with _score_lock:
+    if not _score_lock.acquire(blocking=block):
+        raise Skipped("another re-ranking is running")
+    try:
+        if cancelled is not None and cancelled():
+            raise Skipped("the search stopped waiting")
         return [float(x) for x in model.predict([(query, p) for p in passages], show_progress_bar=False)]
+    finally:
+        _score_lock.release()
