@@ -17350,8 +17350,9 @@ def register_foundation_tools(
         clear_writing_style: bool = False,
         parts: dict[str, Any] | None = None,
     ) -> dict:
-        """Publish a new version of an existing artifact (report, dashboard, document): fix or change its HTML or Markdown, its charts and scripts, as an Editor or an explicitly granted agent with current independent read access; its live-data SQL queries as an Editor.
-        Load the artifact-publisher skill first, and read what you change: an HTML page with ``artifact_read(representation="html")``, Markdown with ``representation="source"`` (both Editors; the html where the Space reader is on), its queries with ``artifact_data`` (the served version: to change queries while an older version is pinned, do not resend those). Leave ``queries`` out to keep them.
+        """Publish a new version of an existing artifact (report, dashboard, document): fix or change its HTML or Markdown, charts, scripts; Editors also its live-data SQL queries.
+        Load the artifact-publisher skill first. Read the page with ``artifact_read(representation="html")`` (Markdown: ``"source"``) and the queries with ``artifact_data``; leave ``queries`` out to keep them, and never resend those of a pinned older version.
+        For an Editor, or an explicitly granted agent with current independent read access.
 
         A Sheet is written only through ``artifact_sheet_write`` and
         ``artifact_sheet_publish``; this tool answers it ``409 kind_mismatch``.
@@ -18325,7 +18326,7 @@ def register_foundation_tools(
     # test_every_tool_title_says_what_calling_it_does.
     @tool(read_only=True, title="Get Artifact Data")
     async def artifact_data(artifact_id: str) -> dict:
-        """Read an artifact's live data: which queries feed its charts and numbers in the served version, each query's SQL (Editors), and the current snapshots; no queries while live data is off.
+        """Read an artifact's live data: which queries feed its charts and numbers in the head version (the pinned one while pinned), each query's SQL (Editors), and the current snapshots; no queries while live data is off.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
@@ -20030,7 +20031,7 @@ def register_foundation_tools(
         limit: int = 200,
         working_copy: bool = False,
     ) -> dict:
-        """List the editable text spans of one version of an HTML artifact (the head version when version is left out), paged, each with where it sits on the page; any reader. Pass a span id to artifact_edit as {"op": "replace_text", "span": ID, "new": TEXT}; when two spans have the same text, tell them apart by path, heading, before and after. On a composed version it also lists the blocks and datasets. It never shows scripts or queries; an Editor gets scripts from artifact_read(representation="html") and queries from artifact_data.
+        """List the editable text spans of one version of an HTML artifact, paged (head when version is left out); any reader. Pass a span id to artifact_edit as {"op": "replace_text", "span": ID, "new": TEXT}; a composed version also lists its blocks and datasets. Never shows scripts or queries: an Editor reads those with artifact_read(representation="html") and artifact_data. When two spans have the same text, tell them apart by path, heading, before and after.
 
         Each span carries index (reading order), path (the enclosing
         elements, nearest last, such as body > div.card > p), heading (the
