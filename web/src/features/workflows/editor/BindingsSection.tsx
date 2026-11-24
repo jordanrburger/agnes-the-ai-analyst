@@ -440,16 +440,25 @@ function BindingChecklist({
           >
             {fixed.map((text) => {
               const shown = clip(text, 60)
-              const fromData = text.startsWith('$')
+              const binding = text.startsWith('$bindings.') ? text.slice('$bindings.'.length) : null
+              const fromData = binding === null && text.startsWith('$')
               return (
                 <li key={`fixed-${text}`}>
                   <ListRow
                     interactive={false}
-                    title={fromData ? `From ${shown}` : `Fixed value: ${shown}`}
+                    title={
+                      binding !== null
+                        ? `Binding ${humanize(binding)}`
+                        : fromData
+                          ? `From ${shown}`
+                          : `Fixed value: ${shown}`
+                    }
                     sub={
-                      fromData
-                        ? 'Filled in from the run when it sends; change it with Edit as YAML.'
-                        : 'Written in the definition; change it with Edit as YAML.'
+                      binding !== null
+                        ? 'Not one of the bindings this field takes; change it with Edit as YAML.'
+                        : fromData
+                          ? 'Filled in from the run when it sends; change it with Edit as YAML.'
+                          : 'Written in the definition; change it with Edit as YAML.'
                     }
                     tooltip={text}
                   />
