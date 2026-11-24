@@ -342,11 +342,16 @@ struct ArtifactScreen: View {
   }
 
   private func offerComments(_ info: ArtifactInfo, page: ArtifactPageInfo?, version: Int) {
-    comments = ArtifactCommentsModel(
+    let model = ArtifactCommentsModel(
       target: CommentTarget(
         artifactID: info.id, artifactTitle: info.title, pageID: page?.id, pageTitle: page?.title ?? PhoneText.homePage,
         version: version),
       backend: api, drafts: app.commentDrafts(for: api), onUnauthorized: { [app, api] in app.expire(rejecting: api) })
+    model.onPosted = { [weak model] anchor in
+      guard let model, comments === model else { return }
+      Task { await passages.deselect(anchor) }
+    }
+    comments = model
   }
 
   private var contentsMenu: some View {
@@ -510,7 +515,8 @@ struct ReaderWebView: UIViewRepresentable {
     let view = ReaderPageView(frame: .zero, configuration: configuration)
     script.attach(view)
     script.onSelection = { [weak passages, weak script] selected in
-      if let script { passages?.selectionChanged(selected, from: script) }
+      guard let passages, let script else { return }
+      Task { await passages.selectionChanged(selected, from: script) }
     }
     passages.attach(script)
     view.offersComment = { [weak passages] in passages?.hasSelection == true }

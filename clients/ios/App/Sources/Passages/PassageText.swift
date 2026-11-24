@@ -57,16 +57,16 @@ final class PassageText: Sendable {
     flat = Self.collapse(units)
   }
 
-  func anchor(start: Int, end: Int, selected: String) -> PassageAnchor? {
-    if start >= 0, end > start, end <= units.count { return anchor(start..<end) }
+  func quoted(start: Int, end: Int, selected: String) -> (anchor: PassageAnchor, range: Range<Int>?)? {
+    if start >= 0, end > start, end <= units.count { return quoted(start..<end) }
     let wanted = Array(selected.utf16)
     guard wanted.contains(where: { !Self.isSpace($0) }) else { return nil }
-    if let at = Self.occurrences(of: wanted, in: units, limit: 1).first { return anchor(at..<(at + wanted.count)) }
-    if let range = loose(wanted, limit: 1).first { return anchor(range) }
-    return Self.quote(selected).map { PassageAnchor(exact: $0) }
+    if let at = Self.occurrences(of: wanted, in: units, limit: 1).first { return quoted(at..<(at + wanted.count)) }
+    if let range = loose(wanted, limit: 1).first { return quoted(range) }
+    return Self.quote(selected).map { (PassageAnchor(exact: $0), nil) }
   }
 
-  func anchor(_ range: Range<Int>) -> PassageAnchor? {
+  func quoted(_ range: Range<Int>) -> (anchor: PassageAnchor, range: Range<Int>?)? {
     guard range.lowerBound >= 0, range.upperBound <= units.count else { return nil }
     let bounds = Self.bounds(units, range)
     guard !bounds.isEmpty else { return nil }
@@ -74,10 +74,11 @@ final class PassageText: Sendable {
     if before < bounds.lowerBound, Self.isLow(units[before]) { before += 1 }
     var after = min(units.count, bounds.upperBound + PassageLimits.context)
     if after > bounds.upperBound, Self.isHigh(units[after - 1]) { after -= 1 }
-    return PassageAnchor(
+    let anchor = PassageAnchor(
       exact: String(decoding: units[bounds], as: UTF16.self),
       prefix: String(decoding: units[before..<bounds.lowerBound], as: UTF16.self),
       suffix: String(decoding: units[bounds.upperBound..<after], as: UTF16.self))
+    return (anchor, bounds)
   }
 
   func locate(_ anchor: PassageAnchor) -> PassagePlace {

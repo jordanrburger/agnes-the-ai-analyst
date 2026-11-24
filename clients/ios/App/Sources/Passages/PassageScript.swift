@@ -12,10 +12,14 @@ enum PassageScript {
   static let handler = "selection"
   static let timeout: TimeInterval = 2
 
-  static let read = "return passages.read(token);"
+  static let read = "return passages.read(token, slot);"
   static let mark = "return passages.mark(token, offsets);"
   static let reveal = "return passages.reveal(token, start, end);"
   static let hit = "return passages.hit(token, pageX, pageY);"
+
+  static let clear = "passages.clear();"
+  static let selecting = "return passages.selecting();"
+  static let deselect = "passages.deselect();"
 
   static let install = """
     (() => {
@@ -29,7 +33,10 @@ enum PassageScript {
       const shadowOf = getter(Element, 'shadowRoot');
       const slotOf = getter(Element, 'assignedSlot');
       const hostOf = getter(ShadowRoot, 'host');
-      const closest = Element.prototype.closest;
+      const lengthOf = getter(CharacterData, 'length');
+      const substring = CharacterData.prototype.substringData;
+      const contains = Node.prototype.contains;
+      const caretAt = Document.prototype.caretRangeFromPoint;
       const matches = Element.prototype.matches;
       const makeWalker = Document.prototype.createTreeWalker;
       const makeRange = Document.prototype.createRange;
@@ -38,13 +45,13 @@ enum PassageScript {
       const channel = window.webkit.messageHandlers.selection;
       const MAX_TEXT = \(PassageLimits.text);
       const MAX_SELECTED = \(PassageLimits.selected);
-      const MAX_NODES = 100000;
-      const MAX_RECTS = 2000;
+      const MAX_NODES = 200000;
+      const RECHECK = 500;
       const BUDGET = 500;
       const EMPHASIS = 6000;
-      const CONTROL = 'a[href],area[href],button,input,select,textarea,summary,label,video,audio,[contenteditable],[role=button],[role=link]';
+      const CONTROL = 'a[href],area[href],button,input,select,textarea,summary,label,video,audio,[contenteditable],[role=button],[role=link],[tabindex],[onclick],[onmousedown],[onmouseup],[onpointerdown],[onpointerup],[ontouchstart],[ontouchend]';
 
-      let snapshot = null;
+      let snapshots = {};
       let placed = null;
       let look = null;
       let emphasis = 0;
@@ -54,25 +61,58 @@ enum PassageScript {
         return selection && selection.rangeCount > 0 && !selection.isCollapsed ? selection : null;
       };
 
+      const skipped = (node) => {
+        const parent = parentOf.call(node);
+        const name = parent ? nameOf.call(parent) : '';
+        return name === 'SCRIPT' || name === 'STYLE' || name === 'NOSCRIPT';
+      };
+
+      const excerpt = (range, cap) => {
+        const root = bodyOf.call(document) || rootOf.call(document);
+        const opening = range.startContainer;
+        const closing = range.endContainer;
+        if (!root) return '';
+        const walker = makeWalker.call(document, root, NodeFilter.SHOW_ALL, null);
+        walker.currentNode = opening;
+        const deadline = performance.now() + BUDGET;
+        let text = '';
+        let seen = 0;
+        for (let node = opening; node; node = walker.nextNode()) {
+          seen += 1;
+          if (seen > MAX_NODES || (seen % 64 === 0 && performance.now() > deadline)) return text;
+          if (typeOf.call(node) !== 3) continue;
+          if (node !== opening && node !== closing) {
+            if (range.comparePoint(node, 0) > 0) return text;
+            if (!range.intersectsNode(node)) continue;
+          }
+          if (!skipped(node)) {
+            const from = node === opening ? range.startOffset : 0;
+            const to = node === closing ? range.endOffset : lengthOf.call(node);
+            const take = Math.min(to - from, cap - text.length);
+            if (take > 0) text += substring.call(node, from, take);
+          }
+          if (text.length >= cap) return /[\\uD800-\\uDBFF]$/.test(text) ? text.slice(0, -1) : text;
+          if (node === closing) return text;
+        }
+        return text;
+      };
+
       const flatten = () => {
         const root = bodyOf.call(document) || rootOf.call(document);
         const parts = [];
         const pieces = [];
         let length = 0;
         if (!root) return { parts, text: '', over: false };
-        const walker = makeWalker.call(document, root, NodeFilter.SHOW_TEXT, null);
+        const walker = makeWalker.call(document, root, NodeFilter.SHOW_ALL, null);
         const deadline = performance.now() + BUDGET;
         let seen = 0;
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
           seen += 1;
           if (seen > MAX_NODES || (seen % 64 === 0 && performance.now() > deadline)) return { parts: [], text: '', over: true };
-          const parent = parentOf.call(node);
-          const name = parent ? nameOf.call(parent) : '';
-          if (name === 'SCRIPT' || name === 'STYLE' || name === 'NOSCRIPT') continue;
-          if (parent instanceof Element && closest.call(parent, '[data-agnes-chrome]')) continue;
+          if (typeOf.call(node) !== 3 || skipped(node)) continue;
+          if (length + lengthOf.call(node) > MAX_TEXT) return { parts: [], text: '', over: true };
           const value = valueOf.call(node) || '';
           if (!value) continue;
-          if (length + value.length > MAX_TEXT) return { parts: [], text: '', over: true };
           parts.push({ node, start: length, end: length + value.length });
           pieces.push(value);
           length += value.length;
@@ -117,7 +157,8 @@ enum PassageScript {
         return range;
       };
 
-      const current = (token) => {
+      const current = (token, slot) => {
+        const snapshot = snapshots[slot];
         if (!snapshot || snapshot.token !== token) return null;
         const flat = flatten();
         return !flat.over && flat.text === snapshot.text ? flat : null;
@@ -167,11 +208,53 @@ enum PassageScript {
           const slot = node instanceof Element ? slotOf.call(node) : null;
           node = slot || parentOf.call(node) || (node instanceof ShadowRoot ? hostOf.call(node) : null);
         }
-        return !!node;
+        return !!node || getComputedStyle(element).cursor === 'pointer';
+      };
+
+      const intact = (place) => {
+        try {
+          return !!place.range && excerpt(place.range, place.text.length + 2) === place.text;
+        } catch (error) {
+          return false;
+        }
+      };
+
+      let rechecking = 0;
+      const recheck = () => {
+        rechecking = 0;
+        if (!placed || !look) return;
+        const deadline = performance.now() + BUDGET;
+        let dropped = false;
+        for (const place of placed.places) {
+          if (!place.range || (performance.now() < deadline && intact(place))) continue;
+          place.range = null;
+          dropped = true;
+        }
+        if (dropped) paint(look.name, placed.places.map((place) => place.range), 0);
+      };
+      const changes = new MutationObserver(() => {
+        if (placed && !rechecking) rechecking = setTimeout(recheck, RECHECK);
+      });
+
+      const unmark = () => {
+        placed = null;
+        changes.disconnect();
+        if (look) paint(look.name, [], 0);
+      };
+
+      const on = (node, at, left, top) => {
+        if (at < 0 || at >= lengthOf.call(node)) return false;
+        const letter = makeRange.call(document);
+        letter.setStart(node, at);
+        letter.setEnd(node, at + 1);
+        for (const rect of letter.getClientRects()) {
+          if (left >= rect.left && left <= rect.right && top >= rect.top && top <= rect.bottom) return true;
+        }
+        return false;
       };
 
       const api = {
-        read(token) {
+        read(token, slot) {
           const flat = flatten();
           const selection = selected();
           let start = -1;
@@ -181,39 +264,54 @@ enum PassageScript {
             start = offsetOf(flat, range.startContainer, range.startOffset);
             end = offsetOf(flat, range.endContainer, range.endOffset);
           }
-          snapshot = flat.over ? null : { token, text: flat.text };
+          if (slot > 0) snapshots[slot] = flat.over ? null : { token, text: flat.text };
+          const placeless = selection && (flat.over || start < 0 || end <= start);
           return {
             text: flat.text,
             start,
             end,
-            selected: selection ? selection.toString().slice(0, MAX_SELECTED) : '',
+            selected: placeless ? excerpt(selection.getRangeAt(0), MAX_SELECTED) : '',
             over: flat.over
           };
         },
         mark(token, offsets) {
-          const flat = current(token);
+          const flat = current(token, 1);
           const style = offsets.length ? prepare() : look;
-          placed = null;
-          if (style) paint(style.name, [], 0);
+          unmark();
           if (!flat) return false;
-          const ranges = [];
+          if (!style) return true;
+          const places = [];
           for (let index = 0; index + 1 < offsets.length; index += 2) {
-            ranges.push(rangeFor(flat, offsets[index], offsets[index + 1]));
+            const start = offsets[index];
+            const end = offsets[index + 1];
+            places.push({ range: rangeFor(flat, start, end), text: flat.text.slice(start, end) });
           }
-          if (style) {
-            paint(style.name, ranges, 0);
-            placed = { token, ranges };
-          }
+          paint(style.name, places.map((place) => place.range), 0);
+          placed = { token, places };
+          changes.observe(document, { subtree: true, childList: true, characterData: true });
           return true;
         },
+        clear() {
+          unmark();
+        },
+        selecting() {
+          return !!selected();
+        },
+        deselect() {
+          const selection = selected();
+          if (selection) selection.removeAllRanges();
+        },
         reveal(token, start, end) {
-          const flat = current(token);
+          const flat = current(token, 2);
           const range = flat ? rangeFor(flat, start, end) : null;
-          const box = range ? range.getBoundingClientRect() : null;
+          let at = start;
+          while (flat && at < end - 1 && /\\s/.test(flat.text.charAt(at))) at += 1;
+          const head = range ? rangeFor(flat, at, at + 1) : null;
+          const box = head ? head.getBoundingClientRect() : null;
           if (!box || (!box.width && !box.height)) return false;
-          const holder = parentOf.call(range.startContainer);
+          const holder = parentOf.call(head.startContainer);
           Element.prototype.scrollIntoView.call(holder, { block: 'center', inline: 'nearest', behavior: 'instant' });
-          const now = range.getBoundingClientRect();
+          const now = head.getBoundingClientRect();
           const view = window.visualViewport;
           if (now.top < view.offsetTop || now.bottom > view.offsetTop + view.height) {
             window.scrollBy(0, now.top - view.offsetTop - Math.max(0, (view.height - Math.min(now.height, view.height)) / 2));
@@ -233,18 +331,17 @@ enum PassageScript {
           const top = pageY - (view.pageTop - view.offsetTop);
           const element = deepest(left, top);
           if (!element || actionable(element)) return [];
+          const caret = caretAt.call(document, left, top);
+          const node = caret ? caret.startContainer : null;
+          if (!node || typeOf.call(node) !== 3 || !contains.call(element, node)) return [];
+          const at = [caret.startOffset - 1, caret.startOffset].find((index) => on(node, index, left, top));
+          if (at === undefined) return [];
           const found = [];
-          for (let index = 0; index < placed.ranges.length; index += 1) {
-            const range = placed.ranges[index];
-            if (!range || range.collapsed || !range.intersectsNode(element)) continue;
-            const rects = range.getClientRects();
-            for (let at = 0; at < rects.length && at < MAX_RECTS; at += 1) {
-              const rect = rects[at];
-              if (left >= rect.left && left <= rect.right && top >= rect.top && top <= rect.bottom) {
-                found.push(index);
-                break;
-              }
-            }
+          for (let index = 0; index < placed.places.length; index += 1) {
+            const place = placed.places[index];
+            if (!place.range || !place.range.isPointInRange(node, at) || !place.range.isPointInRange(node, at + 1)) continue;
+            if (intact(place)) found.push(index);
+            else recheck();
           }
           return found;
         }

@@ -372,6 +372,13 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     return listing
   }
 
+  func allComments(artifactID: String) async throws -> CommentListing {
+    let query = [URLQueryItem(name: "origin", value: "comment"), URLQueryItem(name: "all_pages", value: "true")]
+    let value = try await send("GET", Self.commentsPath(artifactID), query: query)
+    guard let listing = CommentListing.decode(value) else { throw APIError.invalidResponse }
+    return listing
+  }
+
   func comment(artifactID: String, threadID: String) async throws -> CommentThread {
     let value = try await send("GET", "\(Self.commentsPath(artifactID))/\(Self.segment(threadID))")
     guard let thread = CommentThread.decode(value) else { throw APIError.invalidResponse }

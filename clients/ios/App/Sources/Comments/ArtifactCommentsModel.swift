@@ -21,6 +21,7 @@ final class ArtifactCommentsModel: Identifiable {
   @ObservationIgnored private let backend: any CommentsBackend
   @ObservationIgnored private let drafts: CommentDraftScope?
   @ObservationIgnored private let onUnauthorized: () -> Void
+  @ObservationIgnored var onPosted: (PassageAnchor?) -> Void = { _ in }
   @ObservationIgnored private var composers: [ComposerKey: CommentComposer] = [:]
   @ObservationIgnored private var generation = 0
 
@@ -59,7 +60,7 @@ final class ArtifactCommentsModel: Identifiable {
 
   func moveToDocument(_ composer: CommentComposer) -> Bool {
     guard composer.passageRefused, let anchor = composer.shown.anchor,
-      self.composer(threadID: nil).receive(quote: anchor.exact, text: composer.text, mentions: composer.mentions)
+      self.composer(threadID: nil).receive(quote: anchor.exact, from: composer)
     else { return false }
     composer.discard()
     return true
@@ -67,9 +68,15 @@ final class ArtifactCommentsModel: Identifiable {
 
   func thread(of link: CommentLink) async -> CommentThread? {
     if let id = listing?.threadID(for: link) { return thread(id) }
-    guard case .thread(let id) = link else { return nil }
     do {
-      return try await backend.comment(artifactID: target.artifactID, threadID: id)
+      switch link {
+      case .list: return nil
+      case .thread(let id): return try await backend.comment(artifactID: target.artifactID, threadID: id)
+      case .reply:
+        let everywhere = try await backend.allComments(artifactID: target.artifactID)
+        let id = everywhere.threadID(for: link)
+        return everywhere.threads.first { $0.id == id }
+      }
     } catch APIError.unauthorized {
       onUnauthorized()
       return nil
@@ -86,7 +93,10 @@ final class ArtifactCommentsModel: Identifiable {
     let composer = CommentComposer(
       shown: target, threadID: threadID, backend: backend, drafts: drafts,
       ready: { [weak self] in self?.listing != nil },
-      onPosted: { [weak self] in await self?.reload() },
+      onPosted: { [weak self] in
+        if threadID == nil { self?.onPosted(anchor) }
+        await self?.reload()
+      },
       onRefused: { [weak self] in await self?.reload() },
       onUnauthorized: onUnauthorized)
     composers[key] = composer

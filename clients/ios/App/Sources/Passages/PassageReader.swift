@@ -20,6 +20,8 @@ final class PassageReader {
   private(set) var places: [String: PassagePlace] = [:]
   @ObservationIgnored private weak var script: (any PassageScripting)?
   @ObservationIgnored private var token = 0
+  @ObservationIgnored private var selectionCheck = 0
+  @ObservationIgnored private var painted = false
   @ObservationIgnored private var marks: [PassageMark] = []
   @ObservationIgnored private var marked: (token: Int, ids: [String], lengths: [Int])?
   @ObservationIgnored private let markDelays: [Duration]
@@ -32,15 +34,33 @@ final class PassageReader {
 
   func documentChanged() {
     generation += 1
+    painted = false
     hasSelection = false
     places = [:]
     marks = []
     marked = nil
   }
 
-  func selectionChanged(_ selected: Bool, from sender: any PassageScripting) {
-    guard sender === script, hasSelection != selected else { return }
-    hasSelection = selected
+  func selectionChanged(_ selected: Bool, from sender: any PassageScripting) async {
+    guard sender === script else { return }
+    selectionCheck += 1
+    let check = selectionCheck
+    let generation = generation
+    let confirmed = selected ? PassageValue.bool(await sender.call(PassageScript.selecting, [:])) == true : false
+    guard check == selectionCheck, generation == self.generation, hasSelection != confirmed else { return }
+    hasSelection = confirmed
+  }
+
+  func deselect(_ anchor: PassageAnchor?) async {
+    let generation = generation
+    if let anchor {
+      guard case .passage(let selection) = await capture(), selection.anchor == anchor else { return }
+    }
+    guard generation == self.generation, let script else { return }
+    _ = await script.call(PassageScript.deselect, [:])
+    guard generation == self.generation else { return }
+    selectionCheck += 1
+    hasSelection = false
   }
 
   func capture() async -> PassageCapture? {
@@ -50,11 +70,9 @@ final class PassageReader {
     let captured = await Task.detached { () -> PassageCapture? in
       if snapshot.over { return PassageText.quote(snapshot.selected).map(PassageCapture.text) }
       let text = PassageText(snapshot.text)
-      guard let anchor = text.anchor(start: snapshot.start, end: snapshot.end, selected: snapshot.selected) else {
-        return nil
+      return text.quoted(start: snapshot.start, end: snapshot.end, selected: snapshot.selected).map {
+        .passage(Self.selection($0.anchor, at: $0.range, marks: marks, in: text))
       }
-      let exact = snapshot.start >= 0 && snapshot.end > snapshot.start ? snapshot.start..<snapshot.end : nil
-      return .passage(Self.selection(anchor, at: exact ?? text.locate(anchor).range, marks: marks, in: text))
     }.value
     return generation == self.generation ? captured : nil
   }
@@ -69,8 +87,8 @@ final class PassageReader {
       case .missing: return .failure(.missing)
       case .ambiguous: return .failure(.ambiguous)
       case .found(let range):
-        guard let anchor = text.anchor(range) else { return .failure(.missing) }
-        return .success(Self.selection(anchor, at: range, marks: marks, in: text))
+        guard let quoted = text.quoted(range) else { return .failure(.missing) }
+        return .success(Self.selection(quoted.anchor, at: quoted.range, marks: marks, in: text))
       }
     }.value
     return generation == self.generation ? outcome : .failure(.unreadable)
@@ -81,6 +99,13 @@ final class PassageReader {
     let bounded = Array(wanted.prefix(PassageLimits.marks))
     marks = bounded
     marked = nil
+    if bounded.isEmpty {
+      places = [:]
+      guard painted, let script else { return }
+      painted = false
+      _ = await script.call(PassageScript.clear, [:])
+      return
+    }
     for delay in markDelays {
       if delay > .zero { try? await Task.sleep(for: delay) }
       guard !Task.isCancelled, generation == self.generation else { return }
@@ -90,7 +115,7 @@ final class PassageReader {
 
   func reveal(_ id: String) async -> Bool {
     let generation = generation
-    guard let anchor = marks.first(where: { $0.id == id })?.anchor, let (snapshot, token) = await read(),
+    guard let anchor = marks.first(where: { $0.id == id })?.anchor, let (snapshot, token) = await read(.reveal),
       !snapshot.over
     else { return false }
     let place = await Task.detached { PassageText(snapshot.text).locate(anchor) }.value
@@ -114,7 +139,7 @@ final class PassageReader {
   }
 
   private func place(_ wanted: [PassageMark], generation: Int) async -> Bool {
-    guard let (snapshot, token) = await read(), !snapshot.over, let script else { return false }
+    guard let (snapshot, token) = await read(.mark), !snapshot.over, let script else { return false }
     let found = await Task.detached { () -> [String: PassagePlace] in
       let text = PassageText(snapshot.text)
       return Dictionary(wanted.map { ($0.id, text.locate($0.anchor)) }, uniquingKeysWith: { first, _ in first })
@@ -127,6 +152,7 @@ final class PassageReader {
       ids.append(mark.id)
       ranges.append(range)
     }
+    if !ranges.isEmpty { painted = true }
     let answer = await script.call(
       PassageScript.mark, ["token": token, "offsets": ranges.flatMap { [$0.lowerBound, $0.upperBound] }])
     guard !Task.isCancelled, generation == self.generation else { return false }
@@ -139,12 +165,18 @@ final class PassageReader {
     return true
   }
 
-  private func read() async -> (PassageSnapshot, Int)? {
+  private enum Purpose: Int {
+    case capture
+    case mark
+    case reveal
+  }
+
+  private func read(_ purpose: Purpose = .capture) async -> (PassageSnapshot, Int)? {
     guard let script else { return nil }
     let generation = generation
     token += 1
     let token = token
-    let answer = await script.call(PassageScript.read, ["token": token])
+    let answer = await script.call(PassageScript.read, ["token": token, "slot": purpose.rawValue])
     guard generation == self.generation, let snapshot = PassageSnapshot.decode(answer) else { return nil }
     return (snapshot, token)
   }

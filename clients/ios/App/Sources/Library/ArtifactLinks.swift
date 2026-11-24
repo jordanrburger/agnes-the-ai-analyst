@@ -32,6 +32,11 @@ struct ArtifactLink: Equatable, Sendable {
   var version: Int?
   var comment: CommentLink?
 
+  func landing(on pages: [String]) -> ArtifactLink {
+    guard comment != nil, let pageID, !pages.contains(pageID) else { return self }
+    return ArtifactLink(ref: ref, comment: comment)
+  }
+
   private static let notIDs: Set<String> = ["handoff", "design-systems", "open"]
 
   static func classify(_ url: URL, origin: URL?) -> ArtifactLink? {
@@ -118,6 +123,10 @@ enum ArtifactLinkResolver {
     case .words(let words): id = try await api.artifactByWords(words).id
     }
     let info = try await api.artifact(id: id)
+    var link = link
+    if link.comment != nil, link.pageID != nil {
+      link = link.landing(on: try await api.artifactPages(id: info.id).map(\.id))
+    }
     if let pageID = link.pageID {
       let pages = try await api.artifactPages(id: info.id)
       guard pages.contains(where: { $0.id == pageID }) else { throw APIError.invalidResponse }

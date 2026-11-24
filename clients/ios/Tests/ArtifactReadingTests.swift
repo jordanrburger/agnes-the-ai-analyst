@@ -135,6 +135,11 @@ final class ArtifactReadingTests: XCTestCase {
     XCTAssertEqual(classify(own + "?comments=1"), ArtifactLink(ref: .id("a1"), comment: .list))
     XCTAssertEqual(classify(own + "#intro"), ArtifactLink(ref: .id("a1"), fragment: "intro"))
     XCTAssertEqual(classify(reader + "#rv-thread-t1"), ArtifactLink(ref: .share("s1"), fragment: "rv-thread-t1"))
+    let moved = ArtifactLink(ref: .share("s1"), pageID: "pg_2", comment: .reply("r1"))
+    XCTAssertEqual(moved.landing(on: ["pg_2"]), moved)
+    XCTAssertEqual(moved.landing(on: ["pg_3"]), ArtifactLink(ref: .share("s1"), comment: .reply("r1")))
+    let plain = ArtifactLink(ref: .share("s1"), pageID: "pg_2")
+    XCTAssertEqual(plain.landing(on: []), plain)
     let policy = ReaderPolicy(readerURL: reader, initial: URL(string: reader + "/v/1/embed"))
     let link = URL(string: reader + "/review#rv-thread-t1")!
     XCTAssertEqual(
