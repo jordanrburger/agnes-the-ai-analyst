@@ -1444,6 +1444,40 @@ def test_a_paused_container_wakes_instead_of_latching(client_granted, fake_runne
     assert data_apps_repo().get_by_slug("s")["state"] != "error"
 
 
+def test_a_gone_container_redeploys_instead_of_latching(client_granted, fake_runner, monkeypatch, running_app):
+    from src.repositories import data_apps_repo
+
+    fake_runner._status = {"container": "absent", "ready": False}
+    _refuse_connections(monkeypatch)
+
+    r = client_granted.get("/apps/s/hello")
+    assert r.status_code == 503, "a gone container gets the waking page"
+    assert fake_runner.up_calls
+    assert data_apps_repo().get_by_slug("s")["state"] != "error"
+
+
+def test_a_pause_wake_with_no_container_redeploys(client_granted, fake_runner, monkeypatch):
+    from app.api.data_apps import release_op_lease, try_acquire_op_lease
+    from src.data_apps.runner_client import RunnerError
+    from src.repositories import data_apps_repo
+
+    _create_app_row(slug="p", state="sleeping", sleep_mode="pause")
+
+    def _absent(slug):
+        fake_runner.resume_calls.append(slug)
+        raise RunnerError(404, "absent")
+
+    monkeypatch.setattr(fake_runner, "resume", _absent)
+    r = client_granted.get("/apps/p/", headers={"accept": "application/json"})
+    assert r.status_code == 503
+    assert fake_runner.resume_calls == ["p"]
+    assert fake_runner.up_calls
+    assert data_apps_repo().get_by_slug("p")["state"] != "error"
+    acquired, holder = try_acquire_op_lease("p")
+    assert acquired
+    release_op_lease("p", holder)
+
+
 def test_the_grace_window_reads_the_deploy_timestamp():
     """Measured from when the boot began, not from now-ish defaults."""
     from datetime import datetime, timedelta

@@ -503,23 +503,54 @@ async def _trigger_wake(app_row: dict) -> None:
         raise
     if app_row.get("sleep_mode") == "pause" and not renew_on_wake:
 
-        def _resume_and_release() -> None:
+        def _resume_and_release() -> bool:
+            gone = False
             try:
                 try:
                     _runner().resume(slug)
                 except (RunnerUnavailable, RunnerError) as exc:
+                    if isinstance(exc, RunnerError) and exc.status_code == 404 and exc.detail == "absent":
+                        gone = True
+                        return True
                     detail = getattr(exc, "detail", None) or str(exc)
                     app_alerts.mark_error(repo, app_row["id"], detail, reason_code="resume_failed")
-                    return
+                    return False
                 repo.set_state(app_row["id"], "running")
+                return False
             finally:
-                release_op_lease(slug, holder)
+                if not gone:
+                    release_op_lease(slug, holder)
 
-        await run_in_threadpool(_resume_and_release)
-        return
+        if not await run_in_threadpool(_resume_and_release):
+            return
 
     repo.set_state(app_row["id"], "deploying", "waking")
     await _spawn_wake(_renew_or_resume if renew_on_wake else redeploy_current, app_row, slug, holder)
+
+
+def _claim_gone(app_id: str) -> dict | None:
+    repo = data_apps_repo()
+    fresh = repo.get(app_id)
+    if fresh is None or fresh["state"] != "running":
+        return None
+    repo.set_state(app_id, "deploying", "waking")
+    return fresh
+
+
+async def _restart_gone(app_row: dict) -> None:
+    slug = app_row["slug"]
+    acquired, holder = try_acquire_op_lease(slug)
+    if not acquired:
+        return
+    try:
+        fresh = await run_in_threadpool(_claim_gone, app_row["id"])
+    except Exception:
+        release_op_lease(slug, holder)
+        raise
+    if fresh is None:
+        release_op_lease(slug, holder)
+        return
+    await _spawn_wake(redeploy_current, fresh, slug, holder)
 
 
 def _renew_or_resume(row: dict) -> None:
@@ -1129,6 +1160,9 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             if container == "running" and _within_start_grace(row):
                 # Already booting when we got here — only the remainder is left.
                 return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
+            if container == "absent":
+                await _restart_gone(row)
+                return _waking_response(request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS)
             if container is not None:
                 detail = _NOT_LISTENING_DETAIL if container == "running" else f"container {container}"
                 await run_in_threadpool(

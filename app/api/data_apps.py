@@ -199,6 +199,8 @@ _DEPLOY_RECOVER_AFTER_S = 60
 # `updated_at` and therefore defers the confirming look by a whole start grace —
 # the spacing that keeps Docker's restart backoff from reading as a dead app.
 _RECONCILE_PENDING = "reconcile-pending"
+CONTAINER_GONE_DETAIL = "container gone; the app starts again on its next visit"
+_GONE_ERROR_DETAILS = frozenset({"container absent while state=running", "container absent"})
 
 # Fallback values for keys instance.yaml's `data_apps:` block may omit —
 # mirrors the documented defaults in config/instance.yaml.example so an
@@ -5196,6 +5198,7 @@ async def reap_idle_data_apps(
     # `exited` after a reboot, is reconciled to `error` here, and needs an
     # explicit redeploy — the ingress proxy wakes only `sleeping` rows.
     reconciled: list[str] = []
+    gone: list[str] = []
     for row in repo.list(state="running", limit=100000):
         updated_at = row.get("updated_at")
         if updated_at is None:
@@ -5310,6 +5313,11 @@ async def reap_idle_data_apps(
                     container,
                 )
                 continue
+            if container == "absent":
+                repo.set_state(row["id"], "sleeping", CONTAINER_GONE_DETAIL)
+                logger.info("reap-idle: %s state=running but its container is gone; put to sleep", row["slug"])
+                gone.append(row["slug"])
+                continue
             await run_in_threadpool(
                 app_alerts.mark_error,
                 repo,
@@ -5322,11 +5330,35 @@ async def reap_idle_data_apps(
         finally:
             release_op_lease(row["slug"], holder)
 
+    for row in repo.list(state="error", limit=100000):
+        if row.get("state_detail") not in _GONE_ERROR_DETAILS:
+            continue
+        if row.get("trashed_at") is not None or not row.get("deployed_sha"):
+            continue
+        try:
+            status = await run_in_threadpool(_runner().status, row["slug"])
+        except (RunnerUnavailable, RunnerError) as exc:
+            logger.warning("reap-idle: status check failed for %s: %s", row["slug"], exc)
+            continue
+        if status.get("container") != "absent":
+            continue
+        acquired, holder = try_acquire_op_lease(row["slug"])
+        if not acquired:
+            continue
+        try:
+            fresh = repo.get(row["id"])
+            if fresh is not None and fresh["state"] == "error" and fresh.get("state_detail") in _GONE_ERROR_DETAILS:
+                repo.set_state(row["id"], "sleeping", CONTAINER_GONE_DETAIL)
+                logger.info("reap-idle: %s was in error because its container was gone; put to sleep", row["slug"])
+                gone.append(row["slug"])
+        finally:
+            release_op_lease(row["slug"], holder)
+
     _audit(
         conn,
         user["id"],
         "data_app.reap_idle",
         "data_app:*",
-        {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled},
+        {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled, "gone": gone},
     )
-    return {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled}
+    return {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled, "gone": gone}

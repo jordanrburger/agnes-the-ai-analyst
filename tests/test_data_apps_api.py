@@ -1818,6 +1818,58 @@ class TestReap:
         assert row["state"] == "error"
         assert "running" in row["state_detail"]
 
+    def test_reap_idle_puts_an_app_whose_container_is_gone_to_sleep(
+        self, admin_client, fake_runner, running_dead_container_app
+    ):
+        from app.api.data_apps import CONTAINER_GONE_DETAIL
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+
+        fake_runner._status = {"container": "absent", "ready": False}
+        assert admin_client.post("/api/data-apps/reap-idle").json()["gone"] == []
+        self._age_out("crash1")
+        body = admin_client.post("/api/data-apps/reap-idle").json()
+        assert body["gone"] == ["crash1"]
+        assert body["reconciled"] == []
+
+        conn = get_system_db()
+        try:
+            row = DataAppsRepository(conn).get_by_slug("crash1")
+        finally:
+            conn.close()
+        assert (row["state"], row["state_detail"]) == ("sleeping", CONTAINER_GONE_DETAIL)
+
+    def test_reap_idle_wakes_an_app_left_in_error_by_a_gone_container(
+        self, admin_client, fake_runner, running_dead_container_app
+    ):
+        from app.api.data_apps import CONTAINER_GONE_DETAIL
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+
+        conn = get_system_db()
+        try:
+            repo = DataAppsRepository(conn)
+            gone = repo.get_by_slug("crash1")["id"]
+            repo.record_deploy(gone, "abc")
+            repo.set_state(gone, "error", "container absent while state=running")
+            other = repo.create(slug="broke1", name="Broke1", owner_user_id="owner1")
+            repo.record_deploy(other, "abc")
+            repo.set_state(other, "error", "deploy failed")
+        finally:
+            conn.close()
+
+        fake_runner._status = {"container": "absent", "ready": False}
+        assert admin_client.post("/api/data-apps/reap-idle").json()["gone"] == ["crash1"]
+
+        conn = get_system_db()
+        try:
+            repo = DataAppsRepository(conn)
+            assert repo.get_by_slug("crash1")["state_detail"] == CONTAINER_GONE_DETAIL
+            assert repo.get_by_slug("crash1")["state"] == "sleeping"
+            assert repo.get_by_slug("broke1")["state"] == "error"
+        finally:
+            conn.close()
+
     def test_reap_idle_reconcile_clears_a_pending_note_when_the_container_recovers(
         self, admin_client, fake_runner, running_dead_container_app
     ):

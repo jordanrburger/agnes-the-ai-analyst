@@ -1385,6 +1385,17 @@ app-repo contract as Keboola's existing Data Apps product. Full design:
   request (holding page while it starts) rather than 404ing; an idle-reaper
   scheduler job puts unused apps back to sleep after
   `data_apps.default_idle_timeout_s`.
+- **Recovery after host loss.** The runner's Docker state lives on the boot
+  disk, so a rebuilt or replaced host has no app containers, while the
+  registry still says `running`. A container the runner reports `absent` is
+  not a fault: the ingress proxy redeploys it on the next request (holding
+  page), the idle-reaper's reconcile scan puts such a row to `sleeping`
+  (`CONTAINER_GONE_DETAIL`, reported as `gone`), and the same scan moves a row
+  left in `error` with detail `container absent…` back to `sleeping`. A
+  pause-mode wake whose `resume` answers 404 `absent` redeploys instead. A
+  container that exists but is `stopped` (a crash, or a reboot with the
+  bounded restart policy) still becomes `error` after two sweeps and needs a
+  redeploy.
 
 Apps reach Agnes data the same way the CLI/MCP surfaces do — as an API
 client, via an owner-scoped token injected as `AGNES_TOKEN` — never through a
