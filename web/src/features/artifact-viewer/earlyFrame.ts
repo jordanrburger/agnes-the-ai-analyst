@@ -49,7 +49,16 @@ export function spareEarlySrc(early: EarlyFrame): string | null {
   const usable =
     early.identity === currentIdentity() && Date.now() - early.at < SPARE_SRC_MAX_AGE_MS
   early.dispose()
+  early.started ||= usable
   return usable ? early.src + early.hash : null
+}
+
+export function takeEarlierRead(id: string): EarlyFrame['last_read'] | undefined {
+  const early = earlyFrame()
+  if (!early?.started || early.artifact !== id || early.identity !== currentIdentity())
+    return undefined
+  early.started = false
+  return early.last_read
 }
 
 export function takeSnapshot(early: EarlyFrame): EarlyFrame['snapshot'] {

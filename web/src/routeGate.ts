@@ -25,7 +25,7 @@ type Params = Record<string, string>
 type Answer = Promise<{ response: Response; data?: unknown }>
 
 interface EntityCheck {
-  get: (api: ApiClient, p: Params, search: URLSearchParams) => Answer
+  get: (api: ApiClient, p: Params, search: URLSearchParams, viewer?: boolean) => Answer
   exists?: (data: unknown, p: Params) => boolean
   allowed?: (data: unknown) => boolean
   forbiddenIsNotFound?: boolean
@@ -66,7 +66,7 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
       api.GET('/api/admin/data-packages/{pkg_id}', path({ pkg_id: p.package_id ?? '' })),
   },
   artifact: {
-    get: (api, p) => readArtifactForGate(api, p.artifact_id ?? ''),
+    get: (api, p, _search, viewer = false) => readArtifactForGate(api, p.artifact_id ?? '', viewer),
     notFound: (p) => ({
       ...NOT_FOUND,
       reason: { kind: 'artifact_unavailable', share: p.artifact_id ?? '' },
@@ -463,12 +463,13 @@ export async function entityGate(
   entry: RouteEntry,
   pathname: string,
   search: URLSearchParams,
+  viewer = false,
 ): Promise<Gate> {
   const check = entry.entity ? ENTITY_CHECKS[entry.entity] : undefined
   const params = check ? templateParams(entry.path, pathname) : null
   if (!check || !params) return OPEN
   try {
-    const { response, data } = await check.get(api, params, search)
+    const { response, data } = await check.get(api, params, search, viewer)
     if (response.ok && check.exists && !check.exists(data, params)) return { state: 'not_found' }
     if (response.ok && check.allowed && !check.allowed(data)) return { state: 'forbidden' }
     return gateForStatus(
@@ -534,7 +535,13 @@ export async function clientGate(
   if (feature.state !== 'open') return feature
   const key = gateKey(entry, pathname, search)
   if (memory.key === key) return memory.gate
-  const checked = await entityGate(api, entry, pathname, search)
+  const checked = await entityGate(
+    api,
+    entry,
+    pathname,
+    search,
+    entry.path === '/artifacts/{artifact_id}' && bootstrap.switches?.artifact_viewer === true,
+  )
   const gate =
     checked.state === 'forbidden' ? await explainRefusal(api, pathname, searchStr) : checked
   memory.key = key

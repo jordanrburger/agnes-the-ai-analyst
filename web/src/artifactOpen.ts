@@ -11,11 +11,18 @@ export interface EarlyFrame {
   ticket: string
   hash: string
   contents: boolean
+  last_read: { version: number; at: string } | null
+  started: boolean
   at: number
   state: 'waiting' | 'claimed' | 'gone'
   iframe: HTMLIFrameElement | null
   loaded: boolean
-  snapshot: { bridge: { ready: boolean } | null; ready: boolean; hint: string | null }
+  snapshot: {
+    bridge: { ready: boolean } | null
+    ready: boolean
+    fallback: boolean
+    hint: string | null
+  }
   place: (slot: HTMLElement) => void
   stop: () => void
   dispose: () => void
@@ -71,9 +78,9 @@ function takeFirstResponse(id: string): ((request: Request) => Promise<Response>
   }
 }
 
-export function readArtifact(api: ApiClient, id: string): Answer {
+export function readArtifact(api: ApiClient, id: string, viewer = true): Answer {
   return api.GET('/api/artifacts/{artifact_id}', {
-    params: { path: { artifact_id: id }, query: { include: 'viewer' } },
+    params: { path: { artifact_id: id }, query: viewer ? { include: 'viewer' } : {} },
     fetch: takeFirstResponse(id),
   })
 }
@@ -82,8 +89,9 @@ export function dropGateAnswer(api: ApiClient): void {
   answered.delete(api)
 }
 
-export function readArtifactForGate(api: ApiClient, id: string): Answer {
-  const answer = readArtifact(api, id)
+export function readArtifactForGate(api: ApiClient, id: string, viewer: boolean): Answer {
+  const answer = readArtifact(api, id, viewer)
+  if (!viewer) return answer
   const held: Held = { id, identity: currentIdentity(), settledAt: null, answer }
   const settled = () => {
     held.settledAt = Date.now()

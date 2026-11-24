@@ -1584,6 +1584,22 @@ def _ai_available() -> bool:
     return bool(model_info()["configured"])
 
 
+def viewer_last_read(svc: Any, user: Any, pub: dict) -> dict | None:
+    person = pub_access.real_person(user)
+    if person is None or not pub.get("readership_enabled"):
+        return None
+    try:
+        mine = next((r for r in svc.reads.readers(pub["id"]) if r.get("user_id") == person), None)
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        log.exception("viewer last-read lookup failed for artifact=%s", pub.get("id"))
+        return None
+    if not mine or not mine.get("last_read_at") or mine.get("version_number") is None:
+        return None
+    return {"version": int(mine["version_number"]), "at": mine["last_read_at"]}
+
+
 def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: str, svc: Any) -> dict:
     from app.api.chat import user_may_start_chat
     from app.artifacts import pages as artifact_pages
@@ -1603,17 +1619,7 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
     ask_url = None
     if artifact_chat_enabled() and pub.get("chat_enabled") and may_chat and pub.get("share_id"):
         ask_url = artifact_pages.ask_page_path(str(pub["share_id"]))
-    last_read = None
-    if person is not None and pub.get("readership_enabled"):
-        try:
-            mine = next((r for r in svc.reads.readers(pub["id"]) if r.get("user_id") == person), None)
-            if mine and mine.get("last_read_at") and mine.get("version_number") is not None:
-                last_read = {"version": int(mine["version_number"]), "at": mine["last_read_at"]}
-        except RequiresPostgresBackend:
-            last_read = None
-        except Exception:
-            log.exception("viewer last-read lookup failed for artifact=%s", pub.get("id"))
-            last_read = None
+    last_read = viewer_last_read(svc, user, pub)
     head = next((v for v in svc.repo.list_versions(pub["id"]) if v["number"] == seen.get("head_version")), None)
     my_tags = None
     if person is not None and pub.get("status") != "trashed":

@@ -32,7 +32,13 @@ import { IconButton } from '../../patterns/IconButton'
 import { toast } from '../../patterns/toast'
 import { settleFrame, useAfterFrame } from '../../afterFrame'
 import { earlyFrame } from '../../artifactOpen'
-import { adoptEarlyFrame, matchEarlyFrame, spareEarlySrc, takeSnapshot } from './earlyFrame'
+import {
+  adoptEarlyFrame,
+  matchEarlyFrame,
+  spareEarlySrc,
+  takeEarlierRead,
+  takeSnapshot,
+} from './earlyFrame'
 import { accessRequestHref, embedSrc, pageFrameKey, readingFrameKey } from './embed'
 import { GuestsDialog } from './GuestsDialog'
 import { READING_FRAME_SANDBOX, readerOrigin } from './frames'
@@ -574,9 +580,17 @@ export function useArtifactViewer(
     document.title = `${data.title || 'Untitled artifact'} — ${bootstrap.instance.name}`
   }, [data, bootstrap.instance.name])
 
+  const earlierRead = useRef<{ value: Seen | null | undefined } | null>(null)
   useEffect(() => {
     if (!data || seen !== undefined) return
-    const boot = { id, title: '', versions: [], last_read: viewer?.last_read ?? null }
+    earlierRead.current ??= { value: takeEarlierRead(id) }
+    const earlier = earlierRead.current.value
+    const boot = {
+      id,
+      title: '',
+      versions: [],
+      last_read: earlier === undefined ? (viewer?.last_read ?? null) : earlier,
+    }
     setSeen(
       baseline(
         {
@@ -1749,6 +1763,7 @@ export function useArtifactViewer(
     if (early.loaded && !adoptedLoaded.current) onFrameLoad.current(adopted)
     if (held.bridge) bridgeRef.current({ type: 'pub-bridge', ready: held.bridge.ready })
     if (held.ready) onFrameReady.current()
+    if (held.fallback) bridgeRef.current({ type: 'pub-design-fallback' })
     if (held.hint) liveRef.current?.hint(held.hint)
   }, [early, adopted])
   useLayoutEffect(() => {

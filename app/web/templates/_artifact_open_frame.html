@@ -17,7 +17,8 @@
       state: 'waiting',
       iframe: null,
       loaded: false,
-      snapshot: { bridge: null, ready: false, hint: null },
+      started: false,
+      snapshot: { bridge: null, ready: false, fallback: false, hint: null },
     };
     const shell = () => {
       const wide = window.innerWidth >= 1025;
@@ -50,6 +51,7 @@
       else if (event.origin !== 'null') return;
       else if (data.type === 'pub-bridge') early.snapshot.bridge = { ready: data.ready === true };
       else if (data.type === 'pub-ready') early.snapshot.ready = true;
+      else if (data.type === 'pub-design-fallback') early.snapshot.fallback = true;
       else if (hints.includes(data.type)) early.snapshot.hint = data.type;
     };
     const recheck = () => { if (identityNow() !== early.identity) early.dispose(); };
@@ -109,5 +111,6 @@
     start.append(iframe);
     document.documentElement.append(start);
     early.iframe = iframe;
+    early.started = true;
   })();
 </script>

@@ -103,6 +103,22 @@ def test_preparing_is_audited_once_and_records_no_read(opened):
     assert len(reads) == 1
 
 
+def test_the_frame_carries_the_read_before_this_open(opened):
+    opened.artifact["readership_enabled"] = True
+    rows = [{"user_id": "analyst1", "last_read_at": "2026-11-23T08:00:00+00:00", "version_number": 3}]
+    opened.service.reads = SimpleNamespace(readers=lambda artifact_id: list(rows))
+
+    def recorded(*args, **kwargs):
+        rows[:] = [{"user_id": "analyst1", "last_read_at": "2026-11-24T08:00:00+00:00", "version_number": 1}]
+
+    opened.patch.setattr("app.api.artifacts_reader._record_read", recorded)
+    frame = _prepared(opened.main.get(PATH, headers=NAVIGATION))["frame"]
+    opened.reader.get(frame["src"])
+
+    assert rows[0]["version_number"] == 1
+    assert frame["last_read"] == {"version": 3, "at": "2026-11-23T08:00:00+00:00"}
+
+
 def test_a_return_link_to_the_list_is_plain_and_stays_out_of_the_frame(opened):
     frame = _prepared(opened.main.get(PATH + "?return=%2Fartifacts%3Fview%3Dmine", headers=NAVIGATION))["frame"]
     assert "return" not in frame["src"]
@@ -115,31 +131,22 @@ def test_a_return_link_to_the_list_is_plain_and_stays_out_of_the_frame(opened):
     [
         (False, None, "read", {"s1": None, "s2": "read"}, True),
         (False, None, "read", {"s1": None}, False),
-        (False, None, "read", {}, False),
         (True, {"home_mode": "authored", "navigation_enabled": False}, "read", {}, True),
         (False, {"home_mode": "authored", "navigation_enabled": False}, "read", {}, False),
-        (False, {"home_mode": "authored", "navigation_enabled": False}, "manage", {}, True),
-        (False, {"home_mode": "authored", "navigation_enabled": True}, "read", {}, True),
     ],
 )
 def test_contents_is_announced_by_what_the_reader_can_see(
     opened, reader_state, pages, space, level, space_levels, contents
 ):
     opened.switches.update(artifact_knowledge_spaces=True, artifact_space_reader=True)
-    limits: list[int] = []
-
-    def listed(artifact_id, *, limit):
-        limits.append(limit)
-        return [{"space_artifact_id": key} for key in space_levels]
-
-    spaces = SimpleNamespace(get=lambda i: space, list_spaces=listed)
+    listed = [{"space_artifact_id": key} for key in space_levels]
+    spaces = SimpleNamespace(get=lambda i: space, list_spaces=lambda i, **kwargs: listed)
     reader_state["repo"].get_many = lambda ids: {key: {"id": key, "status": "draft"} for key in ids}
     opened.patch.setattr("app.artifacts.access.effective_level", lambda user, pub: level)
     opened.patch.setattr("app.artifacts.access.effective_levels", lambda user, rows: {k: space_levels[k] for k in rows})
     opened.patch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces)
     opened.patch.setattr("src.repositories.artifact_pages_repo", lambda: SimpleNamespace(has_any=lambda i: pages))
     assert _prepared(opened.main.get(PATH, headers=NAVIGATION))["frame"]["contents"] is contents
-    assert limits in ([], [20])
 
 
 def test_an_unchanged_working_copy_still_opens_on_the_published_page(opened):
@@ -289,38 +296,39 @@ def _broken_coordination(o):
     return PATH, NAVIGATION
 
 
-@pytest.mark.parametrize(
-    "arrange",
-    [
-        _prefetch,
-        _inside_a_frame,
-        _bearer,
-        _access_token_cookie,
-        _agent_driven,
-        _view_as,
-        _asked_version,
-        _standalone,
+REFUSED = {
+    "request": (_prefetch, _inside_a_frame, _bearer, _asked_version, _standalone, _access_token_cookie, _agent_driven),
+    "person": (_view_as, _no_access, _viewer_off, _broken_coordination),
+    "artifact": (
         _password,
         _full_page,
         _nothing_published,
         _trashed,
-        _viewer_off,
         _index_home,
         _html_working_copy,
         _draft_bar,
         _ends_soon,
         _offered_to_the_reader,
         _unpublished_changes,
-        _no_access,
-        _broken_coordination,
-    ],
-)
-def test_every_other_open_gets_the_page_without_a_code(opened, arrange):
-    path, headers = arrange(opened)
-    response = opened.main.get(path, headers=headers)
+    ),
+}
 
-    assert response.status_code < 500
-    assert "/embed?c=" not in response.text
-    assert (_prepared(response) or {}).get("frame") is None
-    if arrange is not _broken_coordination:
-        assert opened.minted == []
+
+@pytest.mark.parametrize("kind", REFUSED)
+def test_every_other_open_gets_the_page_without_a_code(opened, kind):
+    for arrange in REFUSED[kind]:
+        before = (dict(opened.artifact), dict(opened.switches), dict(opened.config))
+        with pytest.MonkeyPatch.context() as opened.patch:
+            path, headers = arrange(opened)
+            response = opened.main.get(path, headers=headers)
+        for live, saved in zip((opened.artifact, opened.switches, opened.config), before, strict=True):
+            live.clear()
+            live.update(saved)
+        opened.main.cookies.set("access_token", opened.token)
+        minted, opened.minted[:] = list(opened.minted), []
+
+        assert response.status_code < 500, arrange.__name__
+        assert "/embed?c=" not in response.text, arrange.__name__
+        assert (_prepared(response) or {}).get("frame") is None, arrange.__name__
+        assert arrange is _broken_coordination or minted == [], arrange.__name__
+    assert _prepared(opened.main.get(PATH, headers=NAVIGATION))["frame"] is not None

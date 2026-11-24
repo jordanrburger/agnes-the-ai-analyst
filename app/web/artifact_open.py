@@ -35,6 +35,7 @@ def prepare_artifact_open(request: Request, user: Any, framed: bool) -> dict[str
 def _prepare(request: Request, user: Any, framed: bool) -> dict[str, Any] | None:
     from app.artifacts.reader_auth import interactive_self
     from app.auth.identity_fingerprint import fingerprint
+    from app.switches import switch_value
 
     artifact_id = str((request.scope.get("path_params") or {}).get("artifact_id") or "")
     if (
@@ -50,8 +51,9 @@ def _prepare(request: Request, user: Any, framed: bool) -> dict[str, Any] | None
     if identity is None:
         return None
     plain = _plain_query(request)
+    include = "?include=viewer" if switch_value("artifact_viewer") else ""
     return {
-        "path": f"/api/artifacts/{quote(artifact_id, safe='')}?include=viewer",
+        "path": f"/api/artifacts/{quote(artifact_id, safe='')}{include}",
         "identity": identity,
         "artifact": artifact_id,
         "plain": plain,
@@ -87,13 +89,14 @@ def _early_frame(request: Request, user: Any, artifact_id: str) -> dict[str, Any
 
 
 def _mint_early_frame(request: Request, user: Any, artifact_id: str) -> dict[str, Any]:
-    from app.api.artifacts import authorize_and_mint_embed_codes
+    from app.api.artifacts import authorize_and_mint_embed_codes, viewer_last_read
     from app.artifacts.access import human_id
     from app.instance_config import artifacts_config
     from src.artifacts.code_review import as_seen_at
-    from src.artifacts.service import reader_urls_for
+    from src.artifacts.service import reader_urls_for, service
 
     levels: list[str] = []
+    earlier_reads: list[dict | None] = []
 
     def head_for_reader(pub: dict, level: str) -> list[int]:
         levels.append(level)
@@ -104,6 +107,7 @@ def _mint_early_frame(request: Request, user: Any, artifact_id: str) -> dict[str
             or _opens_under_a_banner(user, seen, level)
         ):
             raise _NotPrepared
+        earlier_reads.append(viewer_last_read(service(), user, pub))
         return [int(seen["head_version"])]
 
     minted = authorize_and_mint_embed_codes(request, user, artifact_id, head_for_reader, purpose="view")
@@ -128,9 +132,14 @@ def _mint_early_frame(request: Request, user: Any, artifact_id: str) -> dict[str
         "origin": "{0.scheme}://{0.netloc}".format(urlsplit(base)),
         "src": f"{base}/v/{version}/embed?{'&'.join(part for part in query if part)}",
         "ticket": minted.frames[version],
+        "last_read": _as_json(earlier_reads[-1]),
         "contents": _opens_with_contents(user, pub, levels[-1]),
         "title": f"{pub.get('title') or 'Untitled artifact'}, version {version}",
     }
+
+
+def _as_json(last_read: dict | None) -> dict | None:
+    return None if last_read is None else {"version": last_read["version"], "at": str(last_read["at"])}
 
 
 def _opens_on_head(pub: dict, artifact_id: str) -> bool:

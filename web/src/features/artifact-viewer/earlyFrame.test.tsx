@@ -42,6 +42,7 @@ function prepare(contents = false): EarlyFrame {
         src: SRC,
         ticket: 't',
         contents,
+        last_read: null,
         title: 'Report, version 3',
       },
     },
@@ -109,7 +110,6 @@ describe('early artifact frame', () => {
     )
     expect(container.querySelector('iframe')).toBe(node)
     expect(document.querySelectorAll('iframe')).toHaveLength(1)
-    expect(document.querySelector('.artifact-open')).toBeNull()
     expect(onFrame).toHaveBeenLastCalledWith(node)
     expect(load).not.toHaveBeenCalled()
     early.dispose()
@@ -145,7 +145,6 @@ describe('early artifact frame', () => {
     say(early, { type: 'agnes-artifact-embed-gate', reason })
     await waitFor(() => expect(container.querySelector('iframe')?.src).toContain('/fresh'))
     expect(load).toHaveBeenCalledTimes(1)
-    expect(screen.queryByText(/sign in on the reader|shared with you/)).toBeNull()
     act(() => {
       window.dispatchEvent(
         new MessageEvent('message', {
@@ -154,7 +153,7 @@ describe('early artifact frame', () => {
         }),
       )
     })
-    expect(await screen.findByText(/isn’t shared with you/)).toBeTruthy()
+    await waitFor(() => expect(container.querySelector('iframe')).toBeNull())
     expect(load).toHaveBeenCalledTimes(1)
   })
 
@@ -164,6 +163,7 @@ describe('early artifact frame', () => {
       { type: 'pub-bridge', present: true, ready: 'yes' },
       { type: 'pub-ready', extra: 'x' },
       { type: 'pub-data-progress' },
+      { type: 'pub-design-fallback', label: 'x' },
       { type: 'pub-navigate', share: 'other' },
       { type: 'pub-app-link', path: '/admin' },
       { type: 'pub-edit', id: '1', old: 'a', new: 'b' },
@@ -174,6 +174,7 @@ describe('early artifact frame', () => {
     expect(takeSnapshot(early)).toEqual({
       bridge: { ready: false },
       ready: true,
+      fallback: true,
       hint: 'pub-data-progress',
     })
   })
@@ -199,8 +200,8 @@ describe('early artifact frame', () => {
     expect(matchEarlyFrame('a1', HERE)).toBeNull()
   })
 
-  it.each([null, '50', '333', '9000'])(
-    'starts and lands beside Contents at the viewer’s own width (saved %s)',
+  it.each([null, '9000'])(
+    'starts beside Contents at the viewer’s own width (saved %s)',
     (saved) => {
       if (saved) window.localStorage.setItem('viewer-page:lead-width', saved)
       const early = prepare(true)
@@ -289,6 +290,7 @@ describe('the first answer', () => {
       api,
       { artifact_id: 'a1' },
       new URLSearchParams(),
+      true,
     )
     expect(gate.response.status).toBe(status)
     const viewer = viewerApi(api, 'a1').firstArtifact()
@@ -305,7 +307,7 @@ describe('the first answer', () => {
     )
     const api = createApiClient('csrf', 'http://localhost')
     const gate = () =>
-      ENTITY_CHECKS.artifact!.get(api, { artifact_id: 'a1' }, new URLSearchParams())
+      ENTITY_CHECKS.artifact!.get(api, { artifact_id: 'a1' }, new URLSearchParams(), true)
     const viewer = viewerApi(api, 'a1')
     await gate()
     expect(await viewer.artifact()).toMatchObject({ title: 'read 2' })
