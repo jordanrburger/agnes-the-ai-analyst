@@ -71,6 +71,10 @@ converted by the same code as a `model.bim`, so the output is identical. A
 table's source expression comes from its partition or, for an incremental
 refresh table, from the refresh policy.
 
+A Power BI source can be registered while the switch is off. A manual sync
+then returns HTTP 409 (`feature_disabled`) with a hint naming
+`semantic_layer.ossie_0_3_enabled`.
+
 | Power BI | Ossie document |
 |---|---|
 | table | dataset, `source: powerbi:<table>` (never guessed from Power Query) |

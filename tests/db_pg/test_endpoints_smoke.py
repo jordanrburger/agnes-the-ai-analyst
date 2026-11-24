@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pyarrow as pa
 import pytest
@@ -6488,6 +6489,59 @@ class TestSemanticLayerSmoke:
 
         assert c.post(f"/api/admin/semantic-sources/{source_id}/sync", headers=h).status_code == 200
         assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
+
+    @pytest.mark.parametrize("adapter", ["powerbi_tmsl", "powerbi_tmdl"])
+    def test_powerbi_source_sync_respects_ossie_switch(self, seeded_app_both, monkeypatch, adapter):
+        c = seeded_app_both["client"]
+        h = _admin_headers(seeded_app_both)
+        fixtures = Path(__file__).resolve().parents[1] / "fixtures" / "powerbi"
+        if adapter == "powerbi_tmsl":
+            config = {"documents": [(fixtures / "retail_model.bim").read_text(encoding="utf-8")]}
+        else:
+            root = fixtures / "retail_tmdl"
+            config = {
+                "files": {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8") for p in root.rglob("*.tmdl")}
+            }
+
+        monkeypatch.setattr("src.semantic.document_validation.ossie_0_3_enabled", lambda: False)
+        created = c.post(
+            "/api/admin/semantic-sources",
+            json={"kind": "upload", "name": adapter, "adapter": adapter, "enabled": True, "config": config},
+            headers=h,
+        )
+        assert created.status_code == 201, created.text
+        source_url = f"/api/admin/semantic-sources/{created.json()['id']}"
+        refused = c.post(f"{source_url}/sync", headers=h)
+        assert refused.status_code == 409, refused.text
+        detail = refused.json()["detail"]
+        assert detail["error"] == "feature_disabled"
+        assert "semantic_layer.ossie_0_3_enabled" in detail["hint"]
+
+        monkeypatch.setattr("src.semantic.document_validation.ossie_0_3_enabled", lambda: True)
+        synced = c.post(f"{source_url}/sync", headers=h)
+        assert synced.status_code == 200, synced.text
+        assert synced.json()["models_written"] == 1, synced.text
+        assert c.delete(source_url, headers=h).status_code == 204
+
+    def test_powerbi_source_sync_import_failure_still_returns_502(self, seeded_app_both, monkeypatch):
+        monkeypatch.setattr("src.semantic.document_validation.ossie_0_3_enabled", lambda: True)
+        c = seeded_app_both["client"]
+        h = _admin_headers(seeded_app_both)
+        created = c.post(
+            "/api/admin/semantic-sources",
+            json={
+                "kind": "upload",
+                "name": "invalid Power BI source",
+                "adapter": "powerbi_tmsl",
+                "config": {"documents": ["not JSON"]},
+            },
+            headers=h,
+        )
+        assert created.status_code == 201, created.text
+        source_url = f"/api/admin/semantic-sources/{created.json()['id']}"
+        failed = c.post(f"{source_url}/sync", headers=h)
+        assert failed.status_code == 502, failed.text
+        assert c.delete(source_url, headers=h).status_code == 204
 
     def test_source_secret_set_and_clear(self, seeded_app_both, monkeypatch):
         from cryptography.fernet import Fernet
