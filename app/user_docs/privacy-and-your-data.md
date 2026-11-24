@@ -42,7 +42,7 @@ Your admin decides who gets access to what. To ask for more data, see
 | Actions that change things (grants, uploads, settings) | The audit log | Admins, or only people with Audit log access (see below) |
 | A shadow run of an agent run: its answer and how it compared with the real answer | Only when an admin turns on shadow runs, which repeat some read-only runs of agents on tools only on other models; see [Running an agent without a sandbox](/documentation/agents#running-an-agent-without-a-sandbox) | Not shown to people; admins |
 | What you did, as metadata only (a chat answered, an artifact published, a tool called), never the content | Only when your operator turns usage reporting on; see [Usage reporting](/documentation/usage-reporting) | Admins, in the server settings |
-| How the instance as a whole runs, as totals per day plus a few lists of recent calls and sessions with opaque ids, written once a day to a Storage bucket the operator chose, never account ids, email addresses or message text | Only when the ops export is turned on for this instance; see [Ops export](/documentation/ops-export) | Not shown to people; admins see the setting and its status in [Instance settings](/admin/server-config) |
+| How the instance as a whole runs, as totals per day plus a few lists of recent calls and sessions with opaque ids, written once a day to a Storage bucket the operator chose, an account id only beside a person's spend and daily spend cap refusals, never email addresses or message text | Only when the ops export is turned on for this instance; see [Ops export](/documentation/ops-export) | Not shown to people; admins see the setting and its status in [Instance settings](/admin/server-config) |
 
 ### Claude Code sessions and `agnes push`
 
@@ -445,11 +445,12 @@ should turn it on only if your organization has agreed to it. When it is on:
   people, the outcomes of analysed conversations and the health of the
   company-memory loop. Most are totals per day. A few list the most recent
   calls, failures and sessions, one row each, with opaque ids only (trace,
-  session, correlation and job ids). No table has an account id, an email
-  address or a column holding a prompt, answer, message, file, query or title,
+  session, correlation and job ids). Only the spend per person and the
+  daily spend cap refusals carry an account id (the instance's internal id, never an email
+  address); no table has an email address or a column holding a prompt, answer, message, file, query or title,
   and the memory tables cover company-wide memory only, never a person's own.
 - Opaque ids can be matched against logs the operator holds, so you should not
-  read "no account id" as "cannot be linked". Short labels, such as a tool,
+  read "no email address" as "cannot be linked". Short labels, such as a tool,
   origin or model name, pass through a filter that accepts any short
   identifier-like text, and some are reported by clients. On an instance with
   one active person, a day's totals are that person's numbers, so a small team

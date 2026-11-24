@@ -170,6 +170,7 @@ from src.product_events.schema import client_kind_for_surface
 from src.repositories import (
     RequiresPostgresBackend,
     agents_repo,
+    chat_cap_refusals_repo,
     chat_turns_repo,
     llm_usage_repo,
     ticket_repo,
@@ -181,6 +182,7 @@ from src.repositories import (
 from src.repositories.agent_job_protocol_pg import TURN_ERROR, TURN_FINAL, TURN_INTERRUPTED
 from src.repositories.agent_runs_pg import BIND_CANCELLED, RunDispatchRefused
 from src.repositories.chat_turns_pg import FINALIZE_ALREADY, FINALIZE_APPLIED, FINALIZE_FAILED, FINALIZE_FENCED
+from src.service_accounts import HUMAN_KIND
 from src.sharepoint_access.turn_marks import TurnMarksUnavailable
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
@@ -4145,9 +4147,7 @@ class ChatManager:
         async with self._get_session_lock(session_id):
             if session_id in self._live or self.starting_on_computer(session_id):
                 return False
-            if not await asyncio.to_thread(
-                routing.claim_session, session_id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC
-            ):
+            if not await asyncio.to_thread(routing.claim_session, session_id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC):
                 return False
             try:
                 await provider.stop_session(name, session_id)
@@ -12999,6 +12999,7 @@ class ChatManager:
         except Exception:
             logger.warning("cannot import SlackSinkBridge — Slack reply sink not re-established for %s", live.chat_id)
             return None
+
         def covered() -> bool:
             return any(isinstance(e.sink, SlackSinkBridge) and e.sink._channel == channel for e in live.sinks)
 
@@ -16100,6 +16101,21 @@ def session_token_budget_message(used: int, cap: int) -> str:
     )
 
 
+def record_cap_refusal(
+    repo: ChatRepository, config: ChatConfig, sender: str, chat_id: str, cap: float, spent: float
+) -> None:
+    try:
+        user = users_repo().get_by_email(sender)
+        if user is None or user.get("kind") != HUMAN_KIND:
+            return
+        session = repo.get_session(chat_id)
+        chat_cap_refusals_repo().record(user["id"], cap, spent, getattr(session, "surface", None), config.harness)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.warning("daily-cap refusal for chat %s was not recorded", chat_id, exc_info=True)
+
+
 async def enforce_sender_limits(
     repo: ChatRepository,
     config: ChatConfig,
@@ -16128,6 +16144,7 @@ async def enforce_sender_limits(
     if spend_cap > 0:
         spent_usd = daily_spend_usd(repo, sender)
         if spent_usd >= spend_cap:
+            await asyncio.to_thread(record_cap_refusal, repo, config, sender, chat_id, spend_cap, spent_usd)
             if on_limit is not None:
                 await on_limit(
                     {

@@ -44,6 +44,7 @@ class PurgeReport:
     agent_runs: int = 0
     llm_usage: int = 0
     llm_calls: int = 0
+    cap_refusals: int = 0
     agent_scope_snapshots: int = 0
     agent_run_shadows: int = 0
     client_sessions: int = 0
@@ -164,6 +165,7 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
         agents_repo,
         client_sessions_repo,
         company_decision_usage_repo,
+        chat_cap_refusals_repo,
         llm_calls_repo,
         llm_usage_repo,
         memory_notes_repo,
@@ -194,6 +196,7 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().purge_user(user_id))
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_user_identity(user_id))
     report.llm_calls += _attempt(report, "llm_calls", lambda: llm_calls_repo().scrub_user_identity(user_id))
+    report.cap_refusals += _attempt(report, "cap_refusals", lambda: chat_cap_refusals_repo().delete_for_user(user_id))
     report.agent_scope_snapshots += _attempt(
         report, "agent_scope_snapshots", lambda: agents_repo().scrub_scope_snapshot_caller(user_id)
     )
