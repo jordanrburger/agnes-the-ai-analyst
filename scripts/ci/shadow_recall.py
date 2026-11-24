@@ -8,6 +8,8 @@ import sys
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from functools import cache
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -239,17 +241,31 @@ def replay_one(job: tuple[str, str, list[str]]) -> dict[str, Any]:
     return {"run_id": run_id, "scope": scope, "selected": sorted(set(selected)), "share": share, "reason": reason}
 
 
+def cached_grep(grep: Callable[[Path, str], set[str]]) -> Callable[[Path, str], set[str]]:
+    found = cache(lambda repo, token: frozenset(grep(repo, token)))
+    return lambda repo, token: set(found(repo, token))
+
+
 def memoize_grep() -> None:
-    if not hasattr(impacted_tests.grep_one_token, "cache_info"):
-        impacted_tests.grep_one_token = cache(impacted_tests.grep_one_token)
+    setattr(impacted_tests, "grep_one_token", cached_grep(impacted_tests.grep_one_token))
+
+
+@contextmanager
+def grep_cached_for_replay() -> Iterator[None]:
+    original = impacted_tests.grep_one_token
+    setattr(impacted_tests, "grep_one_token", cached_grep(original))
+    try:
+        yield
+    finally:
+        setattr(impacted_tests, "grep_one_token", original)
 
 
 def replay(jobs: list[tuple[str, str, list[str]]], workers: int) -> list[dict[str, Any]]:
-    memoize_grep()
-    if workers <= 1:
-        return [replay_one(job) for job in jobs]
-    with ProcessPoolExecutor(max_workers=workers, initializer=memoize_grep) as pool:
-        return list(pool.map(replay_one, jobs, chunksize=4))
+    with grep_cached_for_replay():
+        if workers <= 1:
+            return [replay_one(job) for job in jobs]
+        with ProcessPoolExecutor(max_workers=workers, initializer=memoize_grep) as pool:
+            return list(pool.map(replay_one, jobs, chunksize=4))
 
 
 COVERAGE_ERRORS = (RuntimeError, OSError, ValueError)
@@ -325,11 +341,11 @@ def fetch_missing_commits(shas: set[str]) -> int:
 
 
 def replay_coverage(jobs: list[tuple[str, str, str, str]], workers: int) -> list[dict[str, Any]]:
-    memoize_grep()
-    if workers <= 1:
-        return [coverage_one(job) for job in jobs]
-    with ProcessPoolExecutor(max_workers=workers, initializer=memoize_grep) as pool:
-        return list(pool.map(coverage_one, jobs, chunksize=4))
+    with grep_cached_for_replay():
+        if workers <= 1:
+            return [coverage_one(job) for job in jobs]
+        with ProcessPoolExecutor(max_workers=workers, initializer=memoize_grep) as pool:
+            return list(pool.map(coverage_one, jobs, chunksize=4))
 
 
 def percentile(values: list[float], fraction: float) -> float:

@@ -63,13 +63,16 @@ class Attempt:
     base_sha: str
     recorded_at: str
     jobs: set[tuple[str, str]] = field(default_factory=set)
-    has_empty_job: bool = False
     pr_number: str = ""
     empty_jobs: set[tuple[str, str]] = field(default_factory=set)
 
     @property
     def key(self) -> tuple[str, str]:
         return (self.run_id, self.run_attempt)
+
+    @property
+    def has_empty_job(self) -> bool:
+        return bool(self.empty_jobs)
 
 
 def expected_rosters(attempts: list[Attempt]) -> dict[str, set[tuple[str, str]]]:
@@ -195,7 +198,6 @@ def load_runs(source: Source, since: datetime) -> RunIndex:
         attempt.jobs.add(job)
         ran = row.get("tests_run", "")
         if not ran.isdigit() or int(ran) == 0:
-            attempt.has_empty_job = True
             attempt.empty_jobs.add(job)
     files_run: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
     for row in source.rows("test_files_run", since):
