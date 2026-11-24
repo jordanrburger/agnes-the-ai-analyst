@@ -31,7 +31,6 @@ from urllib.parse import urlsplit
 
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
-from src.push.statuses import INBOX_QUIET_KIND
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +171,6 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "chat_question",
     }
 )
-PUSH_NEEDS_YOU_KINDS: frozenset[str] = NEEDS_YOU_KINDS - {INBOX_QUIET_KIND}
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")
 _EMPTY_BELL = {"unread": 0, "needs_you": 0, "needs_you_new": 0, "needs_you_badge": 0, "updates_unread": 0}
 _WALLET_KIND_PREFIXES = ("access.", "purchase.", "wallet.", "allowance.", "merchant.")

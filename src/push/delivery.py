@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.worker.registry import Deferred
+from src.inbox_roll_up import asks_person
 from src.push import apns, presence
 from src.push import statuses as ledger
 from src.push.config import ApnsConfig, apns_config, inbox_burst_limit, signing_key
@@ -146,7 +147,7 @@ def _preflight(
 def _inbox_preflight(
     row: dict[str, Any], device: dict[str, Any], now: datetime, item: dict[str, Any] | None
 ) -> Verdict | None:
-    from app.notifications import PUSH_NEEDS_YOU_KINDS
+    from app.notifications import NEEDS_YOU_KINDS
 
     expires_at = _aware(row.get("expires_at"))
     if expires_at is not None and now >= expires_at:
@@ -164,7 +165,7 @@ def _inbox_preflight(
         return Verdict(ledger.SUPPRESSED_RESOLVED, "superseded")
     if item["kind"] in ledger.INBOX_EXCLUDED_KINDS:
         return Verdict(ledger.SUPPRESSED_RESOLVED, "excluded_kind")
-    if device["alert_level"] == ledger.ALERT_NEEDS_YOU and item["kind"] not in PUSH_NEEDS_YOU_KINDS:
+    if device["alert_level"] == ledger.ALERT_NEEDS_YOU and not asks_person(item, NEEDS_YOU_KINDS):
         return Verdict(ledger.SUPPRESSED_PREFERENCE, "needs_you_only")
     return None
 
@@ -474,9 +475,9 @@ def _send_checked(scope: Any, prepared: Prepared) -> Deferred | dict:
 
 
 def _scoped_summary(scope: Any) -> tuple[Alert | Verdict, list[str]]:
-    from app.notifications import PUSH_NEEDS_YOU_KINDS
+    from app.notifications import NEEDS_YOU_KINDS
 
-    counted, asks = scope.open_burst(sorted(PUSH_NEEDS_YOU_KINDS))
+    counted, asks = scope.open_burst(sorted(NEEDS_YOU_KINDS))
     return _summary_alert(asks, len(counted)), counted
 
 

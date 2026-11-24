@@ -788,7 +788,52 @@ def _queue_row(queue: str = "source_gaps") -> None:
     )
 
 
-def test_an_admin_queue_is_a_silent_update_at_most_once_a_day(pg_only, store_key, apns_calls):
+@pytest.mark.parametrize(
+    "event_key, target_type, target_id, rolled",
+    [
+        ("admin_queue:source_gaps", "source_gaps", "source_gaps", True),
+        ("admin_queue:issue_reports", "admin_queue", "issue_reports", True),
+        ("admin_queue:issue_reports:r1", "issue_reports", "r1", False),
+        ("admin_queue:x", None, None, False),
+    ],
+)
+def test_the_roll_up_rule_is_the_same_in_python_and_in_sql(pg_only, event_key, target_type, target_id, rolled):
+    from src.db_pg import get_engine
+    from src.inbox_roll_up import is_roll_up, roll_up_sql
+
+    _inbox_item(event_key, kind="admin_queue", target_type=target_type, target_id=target_id)
+    with get_engine().connect() as conn:
+        in_sql = conn.execute(sa.text(f"SELECT {roll_up_sql()} FROM notifications")).scalar()
+    assert in_sql is rolled and is_roll_up(_notification(event_key)) is rolled
+
+
+def test_a_single_request_in_an_admin_queue_still_alerts_every_phone(pg_only, store_key, apns_calls):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(client, pat, "11" * 32)
+    _register_structured(client, pat, "22" * 32, alert_level="needs_you")
+    _inbox_item(
+        "admin_queue:data_requests:r1", kind="admin_queue", target_type="data_requests", target_id="r1", reopen=True
+    )
+    _drain()
+    deliveries = _inbox_deliveries()
+    assert len(deliveries) == 2
+    for delivery in deliveries:
+        assert _run(delivery)["status"] == "sent"
+    body = json.loads(apns_calls.calls[0].content)
+    assert body["aps"]["category"] == "AGNES_NEEDS_YOU" and body["aps"]["interruption-level"] == "active"
+    assert body["aps"]["sound"] == "default" and body["aps"]["badge"] == 1
+
+    from app.notifications import resolve_notifications
+
+    resolve_notifications("admin_queue:data_requests:r1", "Done")
+    _inbox_item(
+        "admin_queue:data_requests:r1", kind="admin_queue", target_type="data_requests", target_id="r1", reopen=True
+    )
+    assert _drain()["queued"] == 2
+
+
+def test_an_admin_queue_roll_up_is_a_silent_update_at_most_once_a_day(pg_only, store_key, apns_calls):
     from src.repositories import notifications_inbox_repo
 
     client = pg_only["client"]
@@ -834,7 +879,9 @@ def test_an_opened_inbox_push_is_counted_and_a_retract_never_is(pg_only, store_k
     _drain()
     [retract] = _inbox_deliveries("retract")
     assert _run(retract)["status"] == "sent"
-    refused = client.post("/api/v1/me/push-deliveries/opened", json={"delivery_id": retract["id"]}, headers=_bearer(pat))
+    refused = client.post(
+        "/api/v1/me/push-deliveries/opened", json={"delivery_id": retract["id"]}, headers=_bearer(pat)
+    )
     assert refused.status_code == 404
     report = client.get("/api/admin/cards/report", headers=_bearer(pg_only["admin_token"])).json()
     assert report["pushes"] == [

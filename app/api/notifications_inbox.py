@@ -256,9 +256,9 @@ def unread_count(request: Request, user: dict = Depends(_caller), repo: Any = De
     """What the bell shows.
 
     ``count`` is every unread, unhandled notification. ``needs_you`` is how
-    many things still wait on you, read or not, an admin queue's row counting as its whole backlog, and
-    ``needs_you_new`` how many items arrived or came back since you last called ``POST /seen``, such a row
-    counting as one. ``needs_you_badge`` is ``needs_you_new`` without the admin queues, for an app icon.
+    many things still wait on you, read or not, an admin queue's roll-up row counting as its whole backlog,
+    and ``needs_you_new`` how many items arrived or came back since you last called ``POST /seen``, such a row
+    counting as one. ``needs_you_badge`` is ``needs_you_new`` without the roll-up rows, for an app icon.
     ``updates_unread`` counts unread items that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,
     ``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to
     ``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,
