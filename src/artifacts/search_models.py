@@ -519,6 +519,10 @@ def _api_key() -> str | None:
     return text or None
 
 
+def has_api_key() -> bool:
+    return _api_key() is not None
+
+
 def _require_allowed(url: str) -> None:
     from src.orchestrator_security import is_llm_base_url_host_allowed
 

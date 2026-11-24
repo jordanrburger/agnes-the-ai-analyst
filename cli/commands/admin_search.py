@@ -95,6 +95,8 @@ def check_models(as_json: bool = typer.Option(False, "--json", help="Machine-rea
             model = f" {row['model']}" if row.get("model") else ""
             typer.echo(f"{part}: {row['state']}{model}{took}")
             typer.echo(f"  {row['detail']}")
+            if row.get("hint"):
+                typer.echo(f"  {row['hint']}")
             breaker = row.get("breaker") or {}
             if breaker.get("paused"):
                 effect = "searches use words only" if part == "embeddings" else "results are not re-ranked"

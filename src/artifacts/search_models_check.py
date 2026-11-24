@@ -15,6 +15,34 @@ def _verdict(state: str, detail: str, **extra: Any) -> dict[str, Any]:
     return {"state": state, "detail": detail, **extra}
 
 
+def _hint(error: str) -> str | None:
+    if "not allowlisted" in error:
+        return (
+            "Ask whoever runs this instance to put the model server's host:port on AGNES_LLM_BASE_URL_HOST_ALLOWLIST "
+            "(fleet instances: llm_base_url_host_allowlist)."
+        )
+    if "answered 401" in error or "answered 403" in error:
+        if not models.has_api_key():
+            return "The model server wants an API key and none is stored: agnes admin search-key set --value-stdin."
+        return "The model server refused the stored API key: store the right one with agnes admin search-key set --value-stdin."
+    if "answered 404" in error:
+        return "The model server has no such route: check the path of the address in search.embeddings.url or search.reranker.url."
+    if "answered 5" in error:
+        return "The model server failed on the call: read its log."
+    if "call failed" in error or "deadline exhausted" in error:
+        return "The model server did not answer in time or could not be reached: check the address, the network and that the server runs."
+    if "embeddings answer" in error:
+        return "The answer is not in the OpenAI embeddings shape: {data: [{index, embedding}]}."
+    if "rerank answer" in error:
+        return "The answer is not in the vLLM or Jina rerank shape: {results: [{index, relevance_score}]}."
+    return None
+
+
+def _failure(error: str, common: dict[str, Any]) -> dict[str, Any]:
+    hint = _hint(error)
+    return _verdict("failed", error, **common, **({"hint": hint} if hint else {}))
+
+
 def _with_breaker(common: dict[str, Any], url: str, state: str) -> dict[str, Any]:
     if not url:
         return common
@@ -46,7 +74,7 @@ def check_embeddings() -> dict[str, Any]:
     common = {"source": models.BUILTIN if config.builtin else "endpoint", "model": config.model, "ms": ms}
     url = "" if config.builtin else config.url
     if isinstance(vector, models.SearchModelError):
-        return _verdict("failed", str(vector), **_with_breaker(common, url, "failed"))
+        return _failure(str(vector), _with_breaker(common, url, "failed"))
     common["returned_dimensions"] = len(vector)
     if len(vector) != config.dimensions:
         return _verdict(
@@ -78,7 +106,7 @@ def check_reranker() -> dict[str, Any]:
     )
     common = {"model": config.model, "ms": ms}
     if isinstance(scores, models.SearchModelError):
-        return _verdict("failed", str(scores), **_with_breaker(common, config.url, "failed"))
+        return _failure(str(scores), _with_breaker(common, config.url, "failed"))
     if scores[0] <= scores[1]:
         return _verdict(
             "failed",

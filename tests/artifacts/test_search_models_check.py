@@ -70,3 +70,29 @@ def test_a_slow_embedding_model_is_not_ready(monkeypatch):
     result = search_models_check.check()
 
     assert (result["embeddings"]["state"], result["ready"]) == ("slow", False)
+
+
+@pytest.mark.parametrize(
+    ("error", "needle"),
+    [
+        ("search model host is not allowlisted", "AGNES_LLM_BASE_URL_HOST_ALLOWLIST"),
+        ("search model answered 404", "no such route"),
+        ("search model answered 503", "read its log"),
+        ("search model call failed: ConnectError", "could not be reached"),
+        ("embeddings answer is malformed", "OpenAI embeddings shape"),
+        ("rerank answer is malformed", "rerank shape"),
+    ],
+)
+def test_a_failed_call_names_the_cause_and_the_step_that_fixes_it(error, needle):
+    assert needle in search_models_check._hint(error)
+
+
+@pytest.mark.parametrize(("stored", "needle"), [(True, "refused the stored API key"), (False, "none is stored")])
+def test_a_refused_key_says_whether_one_is_stored(monkeypatch, stored, needle):
+    monkeypatch.setattr(search_models, "has_api_key", lambda: stored)
+
+    assert needle in search_models_check._hint("search model answered 401")
+
+
+def test_an_error_without_a_known_cause_has_no_hint():
+    assert search_models_check._hint("something else") is None
