@@ -75,6 +75,12 @@ If your instance runs hosted apps and an app saves what people submit into its o
 
 Only the app's owner, its collaborators and admins can see these rows and query these tables. Sharing the app itself does not share its tables, and a person without access sees nothing about them. To give more people the data, ask a package manager to add the table to a data package. You cannot add or remove an App table from your agents' stack, so the row has no **Add to my agents** button.
 
+### Restricted tables
+
+An access policy can hide a table's rows or some of its columns from you. When a package lists a table the policy gives you no rows of, the table is marked **No access** with the reason, and its notes stay readable. A table whose column values are masked for you is marked **Partly restricted** with the reason. {{ brand }} marks a restriction only when it can tell without running your query, so a table whose policy depends on its data, or one read with your own permissions in the source, shows no mark.
+
+When your agent reads a restricted table, the answer says the table is restricted for you instead of "no data", and points you to the package page to ask for access. A refusal by the data source itself is reported the same way.
+
 ## Table detail pages
 
 To open a table, open its data package in the Library and select the table's name. On a phone the package lists each table as a card; **Details** on a card shows the table's notes and example questions. A table page shows:

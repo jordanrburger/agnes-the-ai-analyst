@@ -53,6 +53,7 @@ from connectors.internal.access import (
     is_internal_table,
     is_switch_gated,
 )
+from app.services.restricted_tables import policy_restricted_tables
 from src.access_policy import (
     PolicyError,
     PolicyIdentityUnresolvable,
@@ -3087,7 +3088,9 @@ def run_catalog_query(
             truncated=truncated,
             bytes_scanned=_bytes_scanned,
             bytes_scanned_basis=_bytes_scanned_basis,
-            row_scope=row_scope_payload(policied_table_ids),
+            row_scope=row_scope_payload(
+                policied_table_ids, restricted=policy_restricted_tables(policied_table_ids, user, conn)
+            ),
         )
         # Soft-enforce semantic check (consumption loop): the statement ran
         # and the rows are already in `response`, so nothing below can change
@@ -3150,6 +3153,10 @@ def run_catalog_query(
             logger.exception("audit_log write failed for %s; continuing", _action)
         return QueryResult.of(response, _t0)
     except SourceAccessRefusal as refusal:
+        if refusal.reason == "protected_in_source":
+            from app.services.restricted_tables import annotate_source_refusal
+
+            annotate_source_refusal(refusal, user, _dry_run_set, conn)
         _first_table = _first_table_from_sql(request.sql)
         _resource = (f"table:{_first_table}" if _first_table else "adhoc")[:256]
         try:

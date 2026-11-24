@@ -58,6 +58,41 @@ class TestRowScopePayload:
         payload = row_scope_payload(["orders", "invoices", "orders"])
         assert payload["policied_tables"] == ["orders", "invoices"]
 
+    def test_restricted_tables_are_carried_and_named_in_the_note(self):
+        restricted = [
+            {
+                "table": "orders",
+                "restricted_by": "policy",
+                "state": "no_access",
+                "request_access_packages": [{"slug": "sales", "name": "Sales", "url": "/catalog/p/sales"}],
+            }
+        ]
+        payload = row_scope_payload(["orders"], restricted=restricted)
+        assert payload["restricted_tables"] == restricted
+        assert "restricts 'orders' for you" in payload["note"]
+        assert "/catalog/p/sales" in payload["note"]
+
+
+class TestIdentityOnlyRowVerdict:
+    GROUP_POLICY = "SELECT * FROM orders WHERE list_contains($user_groups, 'finance')"
+
+    def test_group_policy_gives_no_rows_to_a_non_member(self):
+        from src.access_policy import identity_only_row_verdict
+
+        assert identity_only_row_verdict(self.GROUP_POLICY, {"user_groups": ["sales"]}) is False
+        assert identity_only_row_verdict(self.GROUP_POLICY, {"user_groups": []}) is False
+
+    def test_group_policy_gives_rows_to_a_member(self):
+        from src.access_policy import identity_only_row_verdict
+
+        assert identity_only_row_verdict(self.GROUP_POLICY, {"user_groups": ["finance"]}) is True
+
+    def test_policy_that_filters_by_data_is_undecidable(self):
+        from src.access_policy import identity_only_row_verdict
+
+        policy = "SELECT * FROM orders WHERE region = 'EU' AND list_contains($user_groups, 'finance')"
+        assert identity_only_row_verdict(policy, {"user_groups": []}) is None
+
 
 # ── cli.query_hints.row_scope_note / row_scope_note_from_header: the ONE
 # wording source `agnes query`, `agnes describe` and `agnes snapshot

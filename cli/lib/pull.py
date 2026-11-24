@@ -3332,7 +3332,10 @@ def _write_access_policy_rules(manifest: dict, workspace: Path) -> int:
         "slice, not the whole table (the server also flags this per-response "
         "as `row_scope`). Before summarizing a result from one of these "
         "tables, state that qualification -- never present a count or "
-        "aggregate over one as an organization-wide figure.",
+        "aggregate over one as an organization-wide figure. When a "
+        "response lists a table under `row_scope.restricted_tables`, it is "
+        "restricted for this person: say so instead of \"no data\" and point "
+        "them to the package page it names to ask for access.",
         "",
     ]
     lines += [f"- `{name}`" for name in names]

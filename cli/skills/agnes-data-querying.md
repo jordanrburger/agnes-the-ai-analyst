@@ -28,6 +28,13 @@ ran. `--remote` and `--local` are shorthands for `--scope server` and
 `--scope local`. Auto fallback runs the query server-side as written, so for a
 large remote table still prefer a filtered snapshot or an explicit aggregate.
 
+A table an access policy restricts for you shows up in the query response under
+`row_scope.restricted_tables` (a 403 with `restricted_by: source` means the data
+source refused your own permission). An empty or masked result there is a
+restriction, not missing data: tell the person it is restricted for them and
+give them the package page link from `request_access_packages` to ask for
+access. Never answer "no data".
+
 Tables in `agnes catalog` have a `query_mode`:
 
 | Mode | Means | How to query |

@@ -56684,6 +56684,16 @@
       },
       "DataPackageDetailTable": {
         "properties": {
+          "access": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataPackageTableAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "anyOf": [
               {
@@ -56820,6 +56830,36 @@
           "name"
         ],
         "title": "DataPackageDetailTable",
+        "type": "object"
+      },
+      "DataPackageTableAccess": {
+        "properties": {
+          "hidden_columns": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Hidden Columns",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "no_access",
+              "partial"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "reason"
+        ],
+        "title": "DataPackageTableAccess",
         "type": "object"
       },
       "DataPackagesOverview": {

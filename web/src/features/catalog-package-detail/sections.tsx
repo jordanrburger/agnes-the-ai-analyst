@@ -7,6 +7,7 @@ import {
   FitGuide,
   ResourceChip,
   ResourceGroup,
+  StatusMark,
   IndexBody,
   KindTile,
   ListSearch,
@@ -69,6 +70,16 @@ function gotchaBadge(t: DataPackageDetailTable) {
   )
 }
 
+function restrictionMark(t: DataPackageDetailTable) {
+  if (!t.access) return null
+  return (
+    <StatusMark
+      tone="unavailable"
+      label={t.access.state === 'no_access' ? 'No access' : 'Partly restricted'}
+    />
+  )
+}
+
 function TableName({ table }: { table: DataPackageDetailTable }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
@@ -81,7 +92,11 @@ function TableName({ table }: { table: DataPackageDetailTable }) {
         </AppLink>
         {modeBadge(table)}
         {gotchaBadge(table)}
+        {restrictionMark(table)}
       </span>
+      {table.access && (
+        <span className="tw:text-sm tw:text-muted-foreground">{table.access.reason}</span>
+      )}
       {table.description && (
         <span
           className="tw:line-clamp-2 tw:text-sm tw:text-muted-foreground"
