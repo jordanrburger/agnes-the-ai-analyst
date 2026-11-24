@@ -312,6 +312,7 @@ export interface components {
             at: string;
             chat_id: string;
             outcome?: ("completed" | "error" | "budget" | "cancelled") | null;
+            parked?: boolean | null;
             state: "idle" | "running" | "awaiting_approval" | "awaiting_answer";
             turn_id?: string | null;
             type: "session_status";

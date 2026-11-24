@@ -9192,7 +9192,10 @@ class ChatManager:
                 if ftype != "confirmation_required" and not frame.get("attended"):
                     resolved = await self._resolve_if_unattended(live, frame)
                 if ftype == "approval_request" and frame.get("durable") and not resolved:
-                    self._park_approval(live, frame)
+                    if self._streams_turns(live):
+                        self._spawn_background(self._expire_unparked(live, str(frame.get("request_id") or "")))
+                    else:
+                        self._park_approval(live, frame)
             if ftype in ("approval_request", "question_request"):
                 card_recipient = self._turn_actor_email(live, live.turn_sender_email)
                 self._push.card_pending(live, frame, card_recipient)
@@ -11655,6 +11658,18 @@ class ChatManager:
             # and a clean resume, and neither of those changes the status.
             self._publish_status(live)
 
+    def _streams_turns(self, live: LiveSession) -> bool:
+        from app.chat.headless import HeadlessSink
+        from app.chat.streaming_sink import StreamingSink
+
+        return any(isinstance(entry.sink, StreamingSink | HeadlessSink) for entry in live.sinks)
+
+    async def _expire_unparked(self, live: LiveSession, request_id: str) -> None:
+        await asyncio.sleep(self._config.approval_timeout_seconds)
+        card = live.pending_approvals.get(request_id)
+        if card is not None and not card.get("parked") and live.handle is not None:
+            await self._deliver_local_approval(live, request_id, "timeout")
+
     def _park_approval(self, live: LiveSession, frame: dict) -> None:
         request_id = str(frame.get("request_id") or "")
         if not request_id or request_id not in live.pending_approvals:
@@ -12244,13 +12259,24 @@ class ChatManager:
             live, str(entry.get("sender") or "") or None
         ):
             return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
-        ok = await self._deliver_person_decision(
-            live,
-            str(entry.get("request_id", "")),
-            decision,
-            by_person=entry.get("by_person") is True,
-            change=str(entry.get("change") or ""),
-        )
+        request_id = str(entry.get("request_id", ""))
+        if (live.pending_approvals.get(request_id) or {}).get("parked"):
+            ok = await self._resume_parked_approval(
+                live,
+                request_id,
+                decision,
+                by_person=entry.get("by_person") is True,
+                change=str(entry.get("change") or ""),
+                sender_email=str(entry.get("sender") or "") or None,
+            )
+        else:
+            ok = await self._deliver_person_decision(
+                live,
+                request_id,
+                decision,
+                by_person=entry.get("by_person") is True,
+                change=str(entry.get("change") or ""),
+            )
         return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
 
     async def _consume_forwarded_question(self, live: LiveSession, entry: dict, dismissed: bool) -> Delivery:

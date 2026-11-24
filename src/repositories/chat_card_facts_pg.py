@@ -121,6 +121,19 @@ class ChatCardFactsPgRepository:
                 for name, query, start in queries
             }
 
+    def scrub_sessions(self, session_ids: list[str]) -> int:
+        if not session_ids:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE chat_card_facts SET parked_frame = NULL "
+                    "WHERE session_id = ANY(:ids) AND parked_frame IS NOT NULL"
+                ),
+                {"ids": list(session_ids)},
+            )
+        return int(result.rowcount or 0)
+
     def prune_older_than(self, days: int) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(

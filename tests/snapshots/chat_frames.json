@@ -2608,6 +2608,18 @@
             "default": null,
             "title": "Outcome"
           },
+          "parked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Parked"
+          },
           "state": {
             "enum": [
               "idle",

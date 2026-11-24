@@ -2294,13 +2294,21 @@ class ApprovalGate:
             "disabled_reason": self._disabled_reason or _APPROVALS_OFF_REASON,
         }
 
-    def settle(self, req: _ApprovalRequest, request_id: str, decision: str, change: str = "") -> dict:
-        outcome = decision if decision in APPROVAL_DECISIONS + (UNATTENDED,) else "deny"
+    def settle(
+        self,
+        req: _ApprovalRequest,
+        request_id: str,
+        decision: str,
+        change: str = "",
+        *,
+        resolved: list[dict] | None = None,
+    ) -> dict:
+        outcome = decision if decision in APPROVAL_DECISIONS + (UNATTENDED, "timeout") else "deny"
         if outcome == "deny" and change.strip():
             self._changes[request_id] = change.strip()[:PLAN_CHANGE_MAX_CHARS]
-        return self._settle(req, request_id, outcome)
+        return self._settle(req, request_id, outcome, resolved)
 
-    def _settle(self, req: _ApprovalRequest, request_id: str, outcome: str) -> dict:
+    def _settle(self, req: _ApprovalRequest, request_id: str, outcome: str, resolved: list[dict] | None = None) -> dict:
         fields = self._fields(req)
         if outcome == "allow_session" and not req.session_key:
             # This class remembers nothing (a plan sets no key), so
@@ -2310,7 +2318,11 @@ class ApprovalGate:
             # happened, before the frame clients render and the transcript's
             # tool row is stamped from (Devin review on #2724).
             outcome = "allow"
-        self._emit(_resolved_frame(request_id, outcome, req.tool_use_id))
+        resolution = _resolved_frame(request_id, outcome, req.tool_use_id)
+        if resolved is None:
+            self._emit(resolution)
+        else:
+            resolved.append(resolution)
         if outcome in ("allow", "allow_session"):
             if self.stop_signal is not None:
                 self.stop_signal.record_human_response()

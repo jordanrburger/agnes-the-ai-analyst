@@ -509,7 +509,8 @@ tools named like Claude's, `EnterPlanMode` and `ExitPlanMode`, with
 descriptions that tell the agent when to plan, and both pass through the
 same `ApprovalGate`: entering is free while approvals work and refused when
 they do not, and `ExitPlanMode` carries the plan on the same plan card with
-the same frames, timeout and copy. A change typed on the card comes back to
+the same frames and copy. On Copilot the plan card waits like any other card,
+without a timeout (see durable approvals below). A change typed on the card comes back to
 the agent as `plan_change_message`, and the agent stays in plan mode to
 revise the plan. A plain deny (**Cancel the plan**, or Esc) is a rejection: on
 Copilot it ends plan mode and the agent is told the plan was cancelled and
@@ -552,7 +553,16 @@ supersedes the parked cards: the manager resolves them as `superseded`, and
 the runner aborts the pending work and prefixes the message with a note that
 names the action and asks the agent to request it again at the end of its
 answer if it is still needed. The agent API, channel seats and action mode
-keep the immediate unattended deny and the timeout. The Claude harness keeps
+keep the immediate unattended deny and the timeout. A session with a streaming
+client attached (interactive `agnes chat`, an agent-API stream) is not
+parked: its card stays in the turn and the manager answers it `timeout` after
+`chat.approval_timeout_seconds`, because that client stops reading at the end
+of the turn. The runner removes a pending card from its file and announces the
+resolution only after the SDK has accepted the answer, so a runner that dies
+in between leaves the card answerable, and a pending SDK request missing from
+the file is rebuilt from the request itself. A parked conversation with no turn
+running does not hold a concurrency-cap slot (`waits_only_on_parked_cards`),
+and permanently deleting a conversation clears its stored card payloads. The Claude harness keeps
 `chat.approval_timeout_seconds`.
 
 Copilot has no Read tool, so its sessions get a custom `view_image` tool
@@ -1453,7 +1463,7 @@ plan. A deny leaves the session IN plan mode (the CLI switches back inside
 the tool's own `call()`, which a PreToolUse deny never reaches), so the
 agent is told to ask what to change and present a revised plan. A plan card
 waits on the same `chat.approval_timeout_seconds` window as any other card
-(300 s by default). A plan longer than 32 000 characters is refused rather
+(300 s by default) on the Claude harness; on Copilot it waits without one. A plan longer than 32 000 characters is refused rather
 than shown truncated — approving the half of a plan that fit on the card
 would authorise steps nobody saw — and the agent is told to shorten it or
 split the work. When the gate is not armed at all,
