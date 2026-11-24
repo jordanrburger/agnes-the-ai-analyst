@@ -34,7 +34,7 @@ import base64
 import logging
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from src.orchestrator_security import get_allowed_config_secret_envs, is_config_secret_env_allowed
@@ -194,9 +194,16 @@ def _maybe_decode_base64_pem(value: str) -> str:
 
 
 def _usable_certificate(value: str) -> bool:
+    from cryptography import x509
+
     from connectors.sharepoint.graph_client import validate_certificate_material
 
-    return bool(value) and validate_certificate_material(_maybe_decode_base64_pem(value)) is None
+    pem = _maybe_decode_base64_pem(value) if value else ""
+    if not pem or validate_certificate_material(pem) is not None:
+        return False
+    cert = x509.load_pem_x509_certificate(pem.encode())
+    now = datetime.now(timezone.utc)
+    return cert.not_valid_before_utc <= now <= cert.not_valid_after_utc
 
 
 def server_certificate_envs() -> list[str]:

@@ -186,7 +186,7 @@ function ConnectBody({
                   ...form,
                   credential: value as SpCredential,
                   envName:
-                    value === 'env' && !form.envName.trim()
+                    value === 'env' && !serverCertificateEnvs.includes(form.envName.trim())
                       ? (serverCertificateEnvs[0] ?? '')
                       : form.envName,
                 })
@@ -375,7 +375,8 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     ? NO_SERVER_CERTIFICATE
     : (serverCredentials.data?.certificateEnvs ?? NO_SERVER_CERTIFICATE)
   const serverCredentialsSettled =
-    (serverCredentials.isSuccess || serverCredentials.isError) && !serverCredentials.isFetching
+    (serverCredentials.isSuccess || serverCredentials.isError) &&
+    serverCredentials.fetchStatus === 'idle'
   const envUnavailable =
     form.credential === 'env' && !serverCertificateEnvs.includes(form.envName.trim())
   useEffect(() => {

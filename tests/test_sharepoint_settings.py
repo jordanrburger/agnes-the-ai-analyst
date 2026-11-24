@@ -348,7 +348,7 @@ class TestClientSecretAuth:
         assert "auth_method" in str(excinfo.value)
 
 
-def _bundle(encrypted: bool = False, ec: bool = False) -> tuple[str, str]:
+def _bundle(encrypted: bool = False, ec: bool = False, days: int = 1) -> tuple[str, str]:
     key = ec_keys.generate_private_key(ec_keys.SECP256R1()) if ec else rsa.generate_private_key(65537, 2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "sp-test")])
     now = datetime.now(timezone.utc)
@@ -358,8 +358,8 @@ def _bundle(encrypted: bool = False, ec: bool = False) -> tuple[str, str]:
         .issuer_name(name)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(now)
-        .not_valid_after(now + timedelta(days=1))
+        .not_valid_before(min(now, now + timedelta(days=days - 2)))
+        .not_valid_after(now + timedelta(days=days))
         .sign(key, hashes.SHA256())
     )
     encryption = serialization.BestAvailableEncryption(b"pw") if encrypted else serialization.NoEncryption()
@@ -372,6 +372,7 @@ def bundles():
     combined, key_only = _bundle()
     encrypted, _ = _bundle(encrypted=True)
     ec_bundle, _ = _bundle(ec=True)
+    expired, _ = _bundle(days=-1)
     _, other_key = _bundle()
     mismatched = combined.split("-----BEGIN PRIVATE KEY-----")[0] + other_key
     return {
@@ -380,6 +381,7 @@ def bundles():
         "encrypted": encrypted,
         "ec": ec_bundle,
         "mismatched": mismatched,
+        "expired": expired,
     }
 
 
@@ -401,6 +403,7 @@ def clean_secret_envs(monkeypatch):
         (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "encrypted", []),
         (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "ec", []),
         (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "mismatched", []),
+        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "expired", []),
         ("SNOWFLAKE_PRIVATE_KEY", "key_only", []),
         ("UNLISTED_SHAREPOINT_CERT", "combined", []),
     ],
