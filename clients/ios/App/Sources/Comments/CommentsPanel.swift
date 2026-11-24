@@ -21,6 +21,8 @@ final class CommentsPanel {
     case up
   }
 
+  nonisolated static let settle: Duration = .milliseconds(500)
+
   private(set) var isOpen = false
   private(set) var path: [CommentRoute] = []
   private(set) var notice: String?
@@ -30,6 +32,11 @@ final class CommentsPanel {
   var model: ArtifactCommentsModel?
   var passages: PassageReader?
   var request: CommentsRequest?
+  var link: URL?
+  var refusal: String?
+  var askingPhrase = false
+  var phrase = ""
+  var phraseMessage: String?
   private var sheet: Sheet = .gone
   @ObservationIgnored private var settling: Task<Void, Never>?
   @ObservationIgnored private let sheetGrace: Duration
@@ -55,7 +62,8 @@ final class CommentsPanel {
   func close() {
     guard isOpen else { return }
     model?.flushDrafts()
-    model?.asking = nil
+    dropQuestions()
+    dropPhrase()
     isOpen = false
     turn += 1
     sheetChanged()
@@ -72,6 +80,8 @@ final class CommentsPanel {
     model?.flushDrafts()
     if container == .sheet { close() }
     go(to: [])
+    dropQuestions()
+    dropPhrase()
     notice = nil
     status = .open
     model = nil
@@ -84,7 +94,14 @@ final class CommentsPanel {
 
   func found(_ selection: PassageSelection, turn: Int) {
     guard isOpen, self.turn == turn else { return }
+    dropPhrase()
     go(to: [.passage(selection)])
+  }
+
+  func notFound(_ message: String, turn: Int) -> Bool {
+    guard isOpen, self.turn == turn else { return false }
+    phraseMessage = message
+    return true
   }
 
   func sent(_ anchor: PassageAnchor?) {
@@ -108,9 +125,21 @@ final class CommentsPanel {
   }
 
   private func go(to path: [CommentRoute]) {
-    if path.last != self.path.last { model?.asking = nil }
+    if path.last != self.path.last { dropQuestions() }
     self.path = path
     turn += 1
+  }
+
+  private func dropQuestions() {
+    model?.asking = nil
+    link = nil
+    refusal = nil
+    askingPhrase = false
+  }
+
+  private func dropPhrase() {
+    phrase = ""
+    phraseMessage = nil
   }
 
   private func sheetChanged() {

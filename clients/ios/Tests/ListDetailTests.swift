@@ -102,6 +102,40 @@ final class ListDetailTests: XCTestCase {
   }
 
   @MainActor
+  func testAnUnfinishedPhraseAndAnOpenLinkQuestionSurviveAFoldAndEndWithTheirScreen() throws {
+    let panel = openPanel([])
+    panel.askingPhrase = true
+    panel.phrase = "monthly revenue"
+    panel.link = try XCTUnwrap(URL(string: "https://example.com"))
+    panel.refusal = "busy"
+    panel.move(to: .sheet)
+    panel.move(to: .column)
+    XCTAssertTrue(panel.askingPhrase)
+    XCTAssertEqual(panel.phrase, "monthly revenue")
+    XCTAssertNotNil(panel.link)
+    XCTAssertNotNil(panel.refusal)
+    XCTAssertTrue(panel.notFound("missing", turn: panel.turn))
+    panel.move(to: .sheet)
+    XCTAssertEqual(panel.phraseMessage, "missing")
+    let old = panel.turn
+    panel.setPath([.thread("t1")], from: .sheet)
+    XCTAssertFalse(panel.askingPhrase)
+    XCTAssertNil(panel.link)
+    XCTAssertNil(panel.refusal)
+    XCTAssertEqual(panel.phrase, "monthly revenue")
+    XCTAssertFalse(panel.notFound("late", turn: old))
+    panel.close()
+    XCTAssertEqual(panel.phrase, "")
+    XCTAssertNil(panel.phraseMessage)
+    let replaced = openPanel([])
+    replaced.askingPhrase = true
+    replaced.phrase = "monthly"
+    replaced.documentReplaced()
+    XCTAssertFalse(replaced.askingPhrase)
+    XCTAssertEqual(replaced.phrase, "")
+  }
+
+  @MainActor
   func testAnUnfinishedStatusNoteSurvivesAFoldAndIsDroppedWithItsThread() {
     let model = ArtifactCommentsModel(
       target: Make.target(), backend: FakeComments(Make.listing()), drafts: nil, onUnauthorized: {})

@@ -26,7 +26,7 @@ struct CommentsContent: View {
   var edges: Edge.Set = []
 
   @Environment(\.scenePhase) private var scenePhase
-  @State private var link: URL?
+  @State private var settled = false
   @AccessibilityFocusState private var titleFocused: Bool
 
   var body: some View {
@@ -37,7 +37,7 @@ struct CommentsContent: View {
         Group {
           if let model = panel.model {
             CommentListView(
-              model: model, panel: panel, status: $panel.status
+              model: model, panel: panel, container: container, status: $panel.status
             )
             .id(model.id)
           } else {
@@ -62,14 +62,16 @@ struct CommentsContent: View {
     .environment(
       \.openURL,
       OpenURLAction { url in
-        if CommentMarkdown.mayOpen(url) { link = url }
+        if CommentMarkdown.mayOpen(url) { panel.link = url }
         return .handled
       }
     )
     .alert(
-      link.map { PhoneText.openDestination(ArtifactReading.destination($0)) } ?? "",
-      isPresented: Binding(get: { link != nil }, set: { if !$0 { link = nil } }),
-      presenting: link
+      panel.link.map { PhoneText.openDestination(ArtifactReading.destination($0)) } ?? "",
+      isPresented: Binding(
+        get: { settled && panel.container == container && panel.link != nil },
+        set: { if !$0, panel.container == container { panel.link = nil } }),
+      presenting: panel.link
     ) { url in
       Button(PhoneText.cancel, role: .cancel) {}
       Button(PhoneText.open) { panel.request = .link(url) }
@@ -82,6 +84,10 @@ struct CommentsContent: View {
       guard container == .column else { return }
       try? await Task.sleep(for: .milliseconds(300))
       titleFocused = true
+    }
+    .task {
+      try? await Task.sleep(for: CommentsPanel.settle)
+      settled = true
     }
   }
 
@@ -134,7 +140,7 @@ struct CommentsContent: View {
     case .thread(let id):
       CommentThreadView(model: model, panel: panel, container: container, threadID: id)
     case .passage(let selection):
-      PassageComposeView(model: model, selection: selection) { panel.setPath([.compose], from: container) }
+      PassageComposeView(model: model, panel: panel, selection: selection) { panel.setPath([.compose], from: container) }
     case .compose:
       CommentComposeView(model: model)
     }
@@ -160,6 +166,7 @@ private struct CommentsBar: ViewModifier {
 private struct CommentListView: View {
   let model: ArtifactCommentsModel
   let panel: CommentsPanel
+  let container: CommentsContainer
   @Binding var status: CommentStatus
   @State private var unsent: [PassageAnchor] = []
 
@@ -189,7 +196,7 @@ private struct CommentListView: View {
               Label(CommentText.commentOnDocument, systemImage: "square.and.pencil")
                 .foregroundStyle(Paper.action)
             }
-            if let passages = panel.passages { PhraseButton(passages: passages, panel: panel) }
+            if let passages = panel.passages { PhraseButton(passages: passages, panel: panel, container: container) }
           } else {
             Text(CommentText.notAllowed).font(.footnote).foregroundStyle(Paper.textSecondary)
           }
@@ -347,7 +354,7 @@ private struct CommentThreadView: View {
     }
     .task { await model.refresh(threadID: threadID) }
     .task {
-      try? await Task.sleep(for: .milliseconds(500))
+      try? await Task.sleep(for: CommentsPanel.settle)
       settled = true
     }
     .refreshable { await model.refresh(threadID: threadID) }
