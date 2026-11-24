@@ -1,0 +1,61 @@
+---
+title: Listening to an artifact
+summary: Have an artifact read aloud in its own language, or another one, with a natural voice that runs on your Agnes.
+section: Building with Agnes
+order: 37
+requires: artifact_read_aloud
+---
+
+Open an artifact and choose **Read aloud**, the speaker icon in the bar above
+the document. Agnes reads it from the beginning and goes on through the whole
+document. On a phone, **Read aloud** is in the menu next to the artifact's
+title.
+
+Agnes prepares the audio of each version when it is published, so a document
+usually starts playing at once. When it is not ready yet, for example right
+after an edit, the button says **Preparing audio** and playback starts by
+itself as soon as the first part is ready. A long document is read while the
+rest is still being prepared.
+
+While it reads, the same place shows:
+
+- **Pause reading** and **Resume reading**.
+- **Reading settings**, marked with the reading language, such as **CS**:
+  - **Language**: Agnes picks the language the document is written in and
+    marks it **Detected from the text**; choose another one to hear the
+    document in that voice.
+  - **Voice**: the voices offered for the language. Agnes remembers your
+    choice for each language in this browser.
+  - **Speed**: from 0.75× to 2×, remembered in this browser.
+- **Stop reading**, which goes back to the start.
+
+Agnes reads the version you are looking at, the way the page shows it: its
+headings, paragraphs, lists and the description of each picture. A table is
+read row by row, each value with its column name, for example "Region:
+Germany. Revenue: 6.8 million". Brackets, symbols, dates and common
+abbreviations are spoken as words, so "+21 %" becomes "plus 21 percent",
+"(1 200)" in a statement becomes "minus 1200" and "e.g." becomes "for
+example". It skips menus, code blocks and anything hidden on the page. A very
+long document (about 120,000 characters, some 60 pages) is read up to that
+point, and Agnes says so when it stops there. Numbers that a page draws only
+once it is open, such as live data, are not read.
+
+The voice runs on your Agnes, so the document's text is not sent to any
+outside service. An administrator can turn the feature off with the switch
+`artifact_read_aloud`.
+
+## Voices
+
+| Language | Voices |
+|---|---|
+| Czech | Vypravěč |
+| Slovak | Rozprávač (the Czech voice reading Slovak) |
+| Polish | Lektor |
+| English | Savannah, Wyatt, Imogen, Rupert |
+| German | Liesel, Wolfgang |
+
+The voice model is [ZONOS3-Mini](https://huggingface.co/Zyphra/ZONOS3-Mini)
+by Zyphra (Apache License 2.0). The English and German voices are the model's
+own. The Czech, Slovak and Polish voices are modelled on public-domain
+audiobook recordings from [LibriVox](https://librivox.org/): *Krysař* by
+Viktor Dyk and *Na srebrnym globie* by Jerzy Żuławski.

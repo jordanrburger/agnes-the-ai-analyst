@@ -41,6 +41,7 @@ import {
 } from './earlyFrame'
 import { accessRequestHref, embedSrc, pageFrameKey, readingFrameKey } from './embed'
 import { GuestsDialog } from './GuestsDialog'
+import { ReadAloudTools, readAloudMenuItems, useReadAloud } from './readAloud'
 import { READING_FRAME_SANDBOX, readerOrigin } from './frames'
 import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
 import { EmbedPlayerDialog } from '../artifact-embeds/EmbedPlayerDialog'
@@ -529,6 +530,8 @@ export function useArtifactViewer(
   )
   const askedPage = search.page
   const onPage = !!askedPage && askedPage !== 'home'
+  const readAloudOn = bootstrap.artifacts?.read_aloud === true && !onPage
+  const readAloud = useReadAloud(api, id, showing, readAloudOn)
   useEffect(() => {
     anchored.current = new Set()
     setTranslated({})
@@ -2197,6 +2200,7 @@ export function useArtifactViewer(
               onReopen={reopenToEdit}
             />
           )}
+          {readAloudOn && a.url && <ReadAloudTools reader={readAloud} />}
           {a.url && !standalone() && (
             <IconButton
               label="Open full page in a new tab"
@@ -2255,6 +2259,7 @@ export function useArtifactViewer(
         ...viewerMenu(a, a.viewer, {
           brand,
           narrow,
+          readAloud: readAloudOn ? readAloudMenuItems(readAloud) : undefined,
           xlsxVersion: showing,
           present:
             !comparing && head !== null && a.presentation !== 'off' && !hides.has('present')

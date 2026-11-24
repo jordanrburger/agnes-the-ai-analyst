@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+import io
+import logging
+import os
+import tempfile
+import time
+from typing import Any
+
+from src.artifacts import read_aloud
+from src.artifacts.read_aloud_engine import MODEL_REVISION, EngineUnavailable, running_engine
+
+logger = logging.getLogger(__name__)
+
+JOB_KIND = "artifact-read-aloud-render"
+JOB_BUDGET_S = 1500
+ENQUEUE_WINDOW_S = 600
+
+
+def enqueue_render(artifact_id: str, number: int, voice_id: str | None = None, *, continuation: int = 0) -> None:
+    from src.repositories import jobs_repo
+
+    bucket = int(time.time() // ENQUEUE_WINDOW_S)
+    key = f"read-aloud:{artifact_id}:{number}:{voice_id or 'default'}:{bucket}:{continuation}"
+    try:
+        jobs_repo().enqueue(
+            JOB_KIND,
+            {"artifact_id": artifact_id, "number": int(number), "voice": voice_id, "continuation": continuation},
+            max_attempts=3,
+            idempotency_key=key,
+        )
+    except Exception:
+        logger.warning("read-aloud: could not enqueue %s/v%s", artifact_id, number, exc_info=True)
+
+
+def _live(artifact_id: str, number: int) -> bool:
+    from src.repositories import artifacts_repo
+
+    version = artifacts_repo().get_version(artifact_id, number)
+    return bool(version) and version.get("state") == "live"
+
+
+def _mp3(wav: bytes) -> bytes:
+    import soundfile
+
+    samples, rate = soundfile.read(io.BytesIO(wav), dtype="float32")
+    out = io.BytesIO()
+    soundfile.write(out, samples, rate, format="MP3")
+    return out.getvalue()
+
+
+def _write_part(path: Any, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".mp3")
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+    os.replace(tmp, path)
+
+
+def _texts(artifact_id: str, number: int, language: str | None) -> tuple[list[str], str, bool, str]:
+    from src.artifacts.read_aloud_visible import visible_text
+    from src.artifacts.service import service
+
+    html = service().read_html_text(artifact_id, number)
+    blocks, truncated, source = visible_text(html)
+    available = sorted({v.language for v in read_aloud.voices()})
+    language = language or read_aloud.detect_language(" ".join(blocks), available)
+    texts = [read_aloud.speakable(chunk, language) for chunk in read_aloud.chunk_text(blocks)]
+    return [t for t in texts if t], language, truncated, source
+
+
+def run_render_job(payload: dict) -> dict:
+    artifact_id = str(payload["artifact_id"])
+    number = int(payload["number"])
+    continuation = int(payload.get("continuation") or 0)
+    if not _live(artifact_id, number):
+        return {"skipped": "version is not live"}
+    chosen = read_aloud.voice(payload.get("voice"))
+    manifest = read_aloud.read_manifest(artifact_id, number, chosen.id) if chosen else None
+    if not manifest or manifest.get("revision") != MODEL_REVISION:
+        texts, language, truncated, source = _texts(artifact_id, number, chosen.language if chosen else None)
+        if chosen is None:
+            chosen = read_aloud.default_voice(language) or read_aloud.default_voice("en")
+            if chosen is None:
+                return {"skipped": "no voice"}
+            read_aloud.write_default(artifact_id, number, language, chosen.id)
+            manifest = read_aloud.read_manifest(artifact_id, number, chosen.id)
+        if not manifest or manifest.get("revision") != MODEL_REVISION or manifest.get("texts") != texts:
+            manifest = {
+                "voice": chosen.id,
+                "language": chosen.language,
+                "texts": texts,
+                "ready": [False] * len(texts),
+                "truncated": truncated,
+                "source": source,
+                "revision": MODEL_REVISION,
+                "status": "preparing",
+                "updated_at": time.time(),
+            }
+            read_aloud.write_manifest(artifact_id, number, chosen.id, manifest)
+    if chosen is None or manifest is None:
+        return {"skipped": "no voice"}
+    pending = [i for i, done in enumerate(manifest["ready"]) if not done]
+    if not pending:
+        manifest["status"] = "ready"
+        read_aloud.write_manifest(artifact_id, number, chosen.id, manifest)
+        return {"parts": len(manifest["texts"]), "made": 0}
+    started = time.monotonic()
+    made = 0
+    try:
+        codes = read_aloud.voice_codes(chosen)
+        with running_engine() as engine:
+            for index in pending:
+                if time.monotonic() - started > JOB_BUDGET_S:
+                    enqueue_render(artifact_id, number, chosen.id, continuation=continuation + 1)
+                    return {"parts": len(manifest["texts"]), "made": made, "continued": True}
+                if not _live(artifact_id, number):
+                    read_aloud.forget_version(artifact_id, number)
+                    return {"skipped": "version removed while reading", "made": made}
+                wav = engine.synthesize(manifest["texts"][index], chosen.language, codes)
+                _write_part(read_aloud.part_path(artifact_id, number, chosen.id, index), _mp3(wav))
+                manifest["ready"][index] = True
+                manifest["updated_at"] = time.time()
+                read_aloud.write_manifest(artifact_id, number, chosen.id, manifest)
+                made += 1
+    except EngineUnavailable as exc:
+        manifest["status"] = "failed"
+        manifest["error"] = {"code": exc.code, "message": exc.message}
+        read_aloud.write_manifest(artifact_id, number, chosen.id, manifest)
+        raise
+    if not _live(artifact_id, number):
+        read_aloud.forget_version(artifact_id, number)
+        return {"skipped": "version removed while reading", "made": made}
+    manifest["status"] = "ready"
+    manifest.pop("error", None)
+    read_aloud.write_manifest(artifact_id, number, chosen.id, manifest)
+    read_aloud.evict(keep=read_aloud.version_dir(artifact_id, number))
+    return {"parts": len(manifest["texts"]), "made": made}

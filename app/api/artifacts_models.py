@@ -809,6 +809,39 @@ class ArtifactSummarySuggestion(_Out):
     suggestion_token: str
 
 
+class ArtifactReadAloudVoice(_Out):
+    id: str
+    name: str
+    gender: str
+    default: bool
+
+
+class ArtifactReadAloudLanguage(_Out):
+    code: str
+    label: str
+    voices: list[ArtifactReadAloudVoice] = Field(default_factory=list)
+
+
+class ArtifactReadAloudPlan(_Out):
+    version: int
+    language: str = Field(description="The language the document is read in: the voice's language.")
+    detected_language: str
+    voice: str | None = Field(default=None, description="The voice reading it; null until its language is detected.")
+    languages: list[ArtifactReadAloudLanguage]
+    status: Literal["preparing", "ready", "failed"] = Field(
+        description="`preparing` while the background job is still making parts; `ready` when every part is made."
+    )
+    chunks: int = Field(description="How many audio parts the document is read in; fetch them in order from 0.")
+    texts: list[str] = Field(
+        default_factory=list,
+        description="The words each part says, after brackets, symbols and abbreviations are turned into speech.",
+    )
+    ready: list[bool] = Field(default_factory=list, description="For each part, whether its audio is made.")
+    truncated: bool = Field(
+        default=False, description="The document is longer than read aloud reads; the parts stop before its end."
+    )
+
+
 class ArtifactEmbedCodesResponse(_Out):
     codes: dict[str, str] = Field(description="version number -> one-time code")
     expires_in: int

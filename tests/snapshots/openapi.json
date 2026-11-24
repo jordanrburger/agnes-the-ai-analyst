@@ -24629,6 +24629,142 @@
         "title": "ArtifactRead",
         "type": "object"
       },
+      "ArtifactReadAloudLanguage": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "voices": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReadAloudVoice"
+            },
+            "title": "Voices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "label"
+        ],
+        "title": "ArtifactReadAloudLanguage",
+        "type": "object"
+      },
+      "ArtifactReadAloudPlan": {
+        "properties": {
+          "chunks": {
+            "description": "How many audio parts the document is read in; fetch them in order from 0.",
+            "title": "Chunks",
+            "type": "integer"
+          },
+          "detected_language": {
+            "title": "Detected Language",
+            "type": "string"
+          },
+          "language": {
+            "description": "The language the document is read in: the voice's language.",
+            "title": "Language",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReadAloudLanguage"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "ready": {
+            "description": "For each part, whether its audio is made.",
+            "items": {
+              "type": "boolean"
+            },
+            "title": "Ready",
+            "type": "array"
+          },
+          "status": {
+            "description": "`preparing` while the background job is still making parts; `ready` when every part is made.",
+            "enum": [
+              "preparing",
+              "ready",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "texts": {
+            "description": "The words each part says, after brackets, symbols and abbreviations are turned into speech.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Texts",
+            "type": "array"
+          },
+          "truncated": {
+            "default": false,
+            "description": "The document is longer than read aloud reads; the parts stop before its end.",
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The voice reading it; null until its language is detected.",
+            "title": "Voice"
+          }
+        },
+        "required": [
+          "version",
+          "language",
+          "detected_language",
+          "languages",
+          "status",
+          "chunks"
+        ],
+        "title": "ArtifactReadAloudPlan",
+        "type": "object"
+      },
+      "ArtifactReadAloudVoice": {
+        "properties": {
+          "default": {
+            "title": "Default",
+            "type": "boolean"
+          },
+          "gender": {
+            "title": "Gender",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "gender",
+          "default"
+        ],
+        "title": "ArtifactReadAloudVoice",
+        "type": "object"
+      },
       "ArtifactReader": {
         "properties": {
           "anonymous": {
@@ -28979,6 +29115,11 @@
           },
           "public_links": {
             "title": "Public Links",
+            "type": "boolean"
+          },
+          "read_aloud": {
+            "default": false,
+            "title": "Read Aloud",
             "type": "boolean"
           },
           "sheet_engine_version": {
@@ -245067,6 +245208,223 @@
           }
         },
         "summary": "Purge Artifact",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/read-aloud": {
+      "get": {
+        "description": "How a version is read aloud: its language, voice and which audio parts are ready.\n\nAudio is made ahead of time by a background job when a version is\npublished, and on first request otherwise; while it is being made the\nstatus is ``preparing`` and ``ready`` lists the parts already playable.\n``lang`` or ``voice`` pick another reading; the head version when\n``version`` is omitted. ``404 artifact_read_aloud_disabled`` when the\nswitch is off, ``409 read_aloud_engine_missing`` without a voice engine.",
+        "operationId": "read_aloud_plan_api_artifacts__artifact_id__read_aloud_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z]{2,3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lang"
+            }
+          },
+          {
+            "in": "query",
+            "name": "voice",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z]{2}-[a-z0-9-]{1,40}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Voice"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactReadAloudPlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Aloud Plan",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/read-aloud/{index}": {
+      "get": {
+        "description": "One part of a version read aloud, as MP3, once the background job has made it.\n\n``404 part_not_ready`` while the part is still being made (the plan says\nwhich are ready), ``404 no_such_part`` past the last part. The response is\nnever cached by the browser, so a reader who loses access cannot replay it.",
+        "operationId": "read_aloud_audio_api_artifacts__artifact_id__read_aloud__index__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "maximum": 10000,
+              "minimum": 0,
+              "title": "Index",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "voice",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]{2}-[a-z0-9-]{1,40}$",
+              "title": "Voice",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "audio/mpeg": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Aloud Audio",
         "tags": [
           "artifacts"
         ]

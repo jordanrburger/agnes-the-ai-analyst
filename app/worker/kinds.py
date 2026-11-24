@@ -2656,6 +2656,12 @@ def dispatch_job(job: dict) -> Any:
     return result
 
 
+def _run_artifact_read_aloud_render(payload: dict) -> dict:
+    from src.artifacts.read_aloud_render import run_render_job
+
+    return run_render_job(payload)
+
+
 def _run_artifact_mention_deliver(payload: dict) -> None:
     from app.worker.kinds_artifact_mentions import run_mention_delivery
 
@@ -3533,6 +3539,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-read-aloud-render",
+            handler=_run_artifact_read_aloud_render,
+            lane=HEAVY_LANE,
+            lease_seconds=1800,
+            retry_in_seconds=600,
         )
     )
     register_kind(

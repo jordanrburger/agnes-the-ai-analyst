@@ -2483,6 +2483,13 @@ def _sheet_engine_version() -> str:
     return ENGINE_VERSION
 
 
+def _read_aloud_enabled() -> bool:
+    from app.switches import switch_value
+    from src.artifacts.read_aloud_engine import available
+
+    return bool(switch_value("artifact_read_aloud")) and available()
+
+
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
@@ -2495,6 +2502,7 @@ def _artifact_settings() -> dict[str, Any]:
         "web_editor": bool(switch_value("artifact_web_editor")),
         "editor_assistant": _editor_assistant_settings(),
         "sheets": bool(switch_value("artifact_sheets")),
+        "read_aloud": _read_aloud_enabled(),
         "sheet_engine_version": _sheet_engine_version(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": bool(switch_value("artifact_static_previews")),

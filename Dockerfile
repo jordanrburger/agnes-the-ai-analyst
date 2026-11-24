@@ -7,6 +7,30 @@
 # `extraction-worker` service in docker-compose.yml). Never built by
 # default, so it costs nothing to every existing deployment.
 FROM ghcr.io/astral-sh/uv:latest@sha256:3af4716e991d6956a41e573eab705d0ee08500cd829ed30293eb8472f372c65a AS uv
+FROM rust:1.91-slim-trixie@sha256:f75071363e7f4771769d4cf81b1b7b290e607f4d4459e8731f6abdcee9982dc8 AS zonos3-build
+
+ARG ZONOS3_COMMIT=a50e14117d99181ba7f28047b451ba03ba1a09a9
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential cmake git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN git init -q /src \
+    && git -C /src remote add origin https://github.com/Zyphra/ZONOS3-Mini.git \
+    && git -C /src fetch -q --depth 1 origin "$ZONOS3_COMMIT" \
+    && git -C /src checkout -q FETCH_HEAD \
+    && git -C /src submodule update -q --init --depth 1 servers/ggml/ggml third_party/zyphra-textnorm
+RUN cmake -S /src/servers/ggml -B /build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+        -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_OPENMP=OFF \
+    && cmake --build /build -j"$(nproc)" --target zonos3-server \
+    && strip /build/zonos3-server \
+    && mkdir -p /out/licenses \
+    && cp /build/zonos3-server /out/ \
+    && cp /src/LICENSE /out/licenses/ZONOS3-LICENSE \
+    && cp /src/NOTICE /out/licenses/ZONOS3-NOTICE \
+    && cp /src/servers/ggml/ggml/LICENSE /out/licenses/ggml-LICENSE \
+    && cp /src/third_party/zyphra-textnorm/LICENSE /out/licenses/zyphra-textnorm-LICENSE \
+    && cp /src/third_party/zyphra-textnorm/NOTICE /out/licenses/zyphra-textnorm-NOTICE \
+    && cp -r /src/third_party/zyphra-textnorm/licenses /out/licenses/zyphra-textnorm-licenses
+
 FROM python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c AS base
 
 ARG BUILD_CACHE_DATE=""
@@ -27,6 +51,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=uv /uv /usr/local/bin/uv
+COPY --from=zonos3-build /out/zonos3-server /usr/local/bin/zonos3-server
+COPY --from=zonos3-build /out/licenses /usr/share/doc/zonos3
 
 
 # Memory-allocator tuning. BigQuery/DuckDB query churn produces large transient

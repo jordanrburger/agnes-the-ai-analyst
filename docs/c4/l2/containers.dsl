@@ -106,6 +106,10 @@ fetchSqlRunner = container "Artifact fetch SQL runner" "Short-lived Python child
     tags "Ephemeral"
 }
 
+readAloudEngine = container "Read-aloud voice engine" "zonos3-server, a C++ binary built into the image from Zyphra's ZONOS3 (MIT code, Apache-2.0 model weights): one child process per artifact-read-aloud-render job, started by the worker at low CPU priority with artifacts.read_aloud.cpu_threads threads, listening on 127.0.0.1 only. It loads the ZONOS3-Mini model from DATA_DIR/read_aloud/models, takes each part's text with the voice's reference codes over HTTP, returns WAV, and is stopped when the job ends." "C++, ggml" {
+    tags "Ephemeral"
+}
+
 sheetEngineWorker = container "Sheet engine worker" "Short-lived Python child process, one per Sheet operation (create, import, apply, read, render): started by the api with a minimal environment in its own session and a private working directory, held to the Sheet limits (address space sheet_calc_memory_mb, CPU sheet_calc_seconds, file size and open files), runs the IronCalc engine on the workbook and inputs it is handed as files, writes its result there and exits; its process group is killed at the deadline." "Python, IronCalc" {
     tags "Ephemeral"
 }
