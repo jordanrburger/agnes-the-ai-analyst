@@ -18812,6 +18812,19 @@ def _read_registry():
                 s["last_sync"] = ls.isoformat() if hasattr(ls, "isoformat") else ls
             t["policy_mapping_status"] = statuses
 
+        try:
+            from src.repositories import user_groups_repo
+
+            known_group_names = {str(g.get("name")) for g in user_groups_repo().list_all()}
+            for t in tables:
+                if not t.get("access_policy_sql"):
+                    continue
+                unknown_groups = _policy_unknown_group_literals(t["access_policy_sql"], known_group_names)
+                if unknown_groups:
+                    t["policy_unknown_groups"] = unknown_groups
+        except Exception:
+            logger.exception("Failed to compute policy_unknown_groups for registry")
+
     return {"tables": tables, "count": len(tables), "packaged_read_ok": packaged_read_ok}
 
 
@@ -21662,6 +21675,13 @@ def apply_table_update(
     }
     if _policy_body_written and _final_access_policy_sql and _final_access_policy_sql.strip():
         response.update(_data_app_share_warning_fields(table_id, user.get("id")))
+        try:
+            unknown_groups = _policy_unknown_group_literals(_final_access_policy_sql)
+        except Exception:
+            logger.warning("policy unknown-group check failed for table %s", table_id, exc_info=True)
+            unknown_groups = []
+        if unknown_groups:
+            response["policy_unknown_groups"] = unknown_groups
     return response, _policy_body_written
 
 
@@ -23016,6 +23036,19 @@ def _policy_preview_group_set_personas(table_id: str, *, max_group_sets: int) ->
     return list(seen.values()), truncated
 
 
+def _policy_unknown_group_literals(policy_sql: str | None, known_group_names: set[str] | None = None) -> list[str]:
+    if not policy_sql or not policy_sql.strip():
+        return []
+    literals = _policy_preview_referenced_group_literals(policy_sql)
+    if not literals:
+        return []
+    if known_group_names is None:
+        from src.repositories import user_groups_repo
+
+        known_group_names = {str(g.get("name")) for g in user_groups_repo().list_all()}
+    return sorted(name for name in literals if name not in known_group_names)
+
+
 def _policy_preview_referenced_group_literals(policy_sql: str) -> list[str]:
     """Group-name literals the policy body itself compares ``$user_groups``
     against -- an sqlglot AST walk, never regex (a policy body is untrusted-
@@ -23041,11 +23074,40 @@ def _policy_preview_referenced_group_literals(policy_sql: str) -> list[str]:
     if statement is None:
         return []
 
+    def _is_text_cast(node: exp.Expression) -> bool:
+        if not isinstance(node, exp.Cast):
+            return False
+        target = node.to
+        while target.is_type(exp.DataType.Type.ARRAY, exp.DataType.Type.LIST) and target.expressions:
+            target = target.expressions[0]
+        return target.is_type(*exp.DataType.TEXT_TYPES)
+
+    def _unparen(node: exp.Expression | None) -> exp.Expression | None:
+        while isinstance(node, exp.Paren) or (node is not None and _is_text_cast(node)):
+            node = node.this
+        return node
+
     def _is_user_groups_placeholder(node: exp.Expression | None) -> bool:
+        node = _unparen(node)
         return isinstance(node, exp.Placeholder) and node.name == "user_groups"
 
     def _string_literal(node: exp.Expression | None) -> str | None:
+        node = _unparen(node)
         return node.this if isinstance(node, exp.Literal) and node.is_string else None
+
+    def _projects_user_groups(query: exp.Expression | None) -> bool:
+        while isinstance(query, (exp.Paren, exp.Subquery)):
+            query = query.this
+        if not isinstance(query, exp.Select):
+            return False
+        for projection in query.expressions:
+            value = _unparen(projection.this if isinstance(projection, exp.Alias) else projection)
+            if isinstance(value, (exp.Explode, exp.Unnest)) and (
+                _is_user_groups_placeholder(value.this)
+                or any(_is_user_groups_placeholder(e) for e in value.expressions)
+            ):
+                return True
+        return False
 
     names: set = set()
 
@@ -23076,8 +23138,10 @@ def _policy_preview_referenced_group_literals(policy_sql: str) -> list[str]:
         # appears somewhere on the right-hand side, either as a sibling
         # literal-list member or (the "unnest" idiom the docs name) nested
         # inside the `query`/`expressions` subtree via UNNEST/EXPLODE.
-        if any(_is_user_groups_placeholder(c) for c in candidates) or any(
-            _is_user_groups_placeholder(p) for p in in_expr.find_all(exp.Placeholder)
+        if (
+            any(_is_user_groups_placeholder(c) for c in candidates)
+            or _is_user_groups_placeholder(in_expr.args.get("field"))
+            or _projects_user_groups(in_expr.args.get("query"))
         ):
             names.add(lit)
 

@@ -7,8 +7,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0643_cq_recertified_notices"
-down_revision = "0642_inbox_push"
+revision = "0644_cq_recertified_notices"
+down_revision = "0643_pkg_quality_reports"
 branch_labels = None
 depends_on = None
 
