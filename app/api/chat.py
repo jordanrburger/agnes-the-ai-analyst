@@ -2398,7 +2398,7 @@ def get_follow_up_suggestion(
     user: dict = Depends(require_chat_access),
 ):
     """One short follow-up question for the last answer of the caller's own conversation, or ``null``."""
-    from app.chat.ask_follow_up import suggest_follow_up
+    from app.chat.ask_follow_up import suggest_follow_up_cached
 
     _reject_restricted_principal(user, "ask for a follow-up suggestion")
     repo = _get_repo(request)
@@ -2410,8 +2410,10 @@ def get_follow_up_suggestion(
     if getattr(s, "profile", None) != DATA_APP_ASK_SLUG or not get_agent_data_app_access_enabled():
         return {"suggestion": None}
     tail = repo.list_recent_messages(chat_id, limit=_TURN_STATUS_TAIL)
-    answer = next((m.content for m in tail if m.role == "assistant" and (m.content or "").strip()), "")
-    return {"suggestion": suggest_follow_up(answer, user.get("id"))}
+    last = next((m for m in tail if m.role == "assistant" and (m.content or "").strip()), None)
+    if last is None:
+        return {"suggestion": None}
+    return {"suggestion": suggest_follow_up_cached(chat_id, str(last.id), last.content, user.get("id"))}
 
 
 @router.put("/sessions/{chat_id}/title", response_model=SessionRenamedResponse)

@@ -271,7 +271,11 @@ class TestAgentHandoffApproval:
         from src import repositories
 
         monkeypatch.setattr(views_service, "_repo", lambda: _FakeAccessRepo(store))
-        monkeypatch.setattr(repositories, "data_apps_repo", lambda: SimpleNamespace(get=lambda i: dict(self.ROW)))
+        monkeypatch.setattr(
+            repositories,
+            "data_apps_repo",
+            lambda: SimpleNamespace(get_by_slug=lambda slug: dict(self.ROW) if slug == self.ROW["slug"] else None),
+        )
         monkeypatch.setattr(views_service, "caller_can_reach_app", lambda user, row: reach)
         monkeypatch.setattr(views_service, "_read_manifest", lambda row: None)
 
@@ -498,13 +502,6 @@ class _FakeAccessRepo:
 
     def set_allowed_agents(self, app_id, agent_ids, updated_by):
         self.store.setdefault(app_id, {"enabled": False})["allowed_agent_ids"] = agent_ids
-
-    def list_with_agent_list(self):
-        return [
-            {"app_id": k, "allowed_agent_ids": v.get("allowed_agent_ids")}
-            for k, v in self.store.items()
-            if v.get("enabled") and v.get("allowed_agent_ids") is not None
-        ]
 
     def mark_synced(self, app_id, manifest_sha, synced_by):
         entry = self.store.setdefault(app_id, {"enabled": False})

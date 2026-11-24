@@ -168,6 +168,8 @@ function DataAppViewRoute() {
       }
       const question = askFromFrame(event.data)
       if (question === null || !canAsk) return
+      if (event.source !== frameWindow()) return
+      if (navigator.userActivation && !navigator.userActivation.isActive) return
       sendAsk.current(question)
     }
     const watcher = new MutationObserver(() => sendTheme(frameWindow()))

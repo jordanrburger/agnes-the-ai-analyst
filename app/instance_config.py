@@ -1338,8 +1338,9 @@ def get_data_app_alert_tests_per_hour() -> int:
 
 def get_agent_data_app_access_enabled() -> bool:
     from app.switches import switch_value
+    from src.repositories import use_pg
 
-    return bool(switch_value("agent_data_app_access"))
+    return bool(switch_value("agent_data_app_access")) and bool(use_pg())
 
 
 def get_unsaved_changes_guard_enabled() -> bool:

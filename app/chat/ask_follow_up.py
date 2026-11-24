@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+from collections import OrderedDict
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -20,6 +22,10 @@ FOLLOW_UP_SYSTEM = (
 
 MAX_ANSWER_CHARS = 3000
 MAX_SUGGESTION_CHARS = 60
+CACHE_SIZE = 512
+
+_cache: OrderedDict[tuple[str, str], str | None] = OrderedDict()
+_cache_lock = threading.Lock()
 
 
 def clean_suggestion(raw: Any) -> str | None:
@@ -57,3 +63,17 @@ def suggest_follow_up(answer: str, user_id: str | None) -> str | None:
         logger.info("ask follow-up suggestion failed", exc_info=True)
         return None
     return clean_suggestion((result or {}).get("question"))
+
+
+def suggest_follow_up_cached(chat_id: str, message_id: str, answer: str, user_id: str | None) -> str | None:
+    key = (chat_id, message_id)
+    with _cache_lock:
+        if key in _cache:
+            _cache.move_to_end(key)
+            return _cache[key]
+    suggestion = suggest_follow_up(answer, user_id)
+    with _cache_lock:
+        _cache[key] = suggestion
+        while len(_cache) > CACHE_SIZE:
+            _cache.popitem(last=False)
+    return suggestion

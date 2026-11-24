@@ -60,7 +60,7 @@ def _pick_by_model(question: str, candidates: list[dict[str, Any]], user_id: str
             json_schema=ROUTE_SCHEMA,
             schema_name="ask_agent_route",
             system=ROUTE_SYSTEM,
-            timeout_s=8.0,
+            timeout_s=3.0,
             disable_thinking=True,
         )
     chosen = str((result or {}).get("agent") or "").strip()

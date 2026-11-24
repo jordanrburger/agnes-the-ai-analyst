@@ -67,17 +67,3 @@ class DataAppAgentAccessPgRepository:
                 ),
                 {"id": app_id, "ids": payload, "by": updated_by},
             )
-
-    def list_with_agent_list(self) -> list[dict[str, Any]]:
-        with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        "SELECT app_id, allowed_agent_ids FROM data_app_agent_access "
-                        "WHERE enabled AND allowed_agent_ids IS NOT NULL"
-                    )
-                )
-                .mappings()
-                .all()
-            )
-        return [dict(r) for r in rows]
