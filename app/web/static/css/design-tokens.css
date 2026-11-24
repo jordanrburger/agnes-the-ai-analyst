@@ -41,6 +41,7 @@
        so a default-styled field with no explicit background doesn't stay
        white on a dark surface. */
     color-scheme: light;
+    --record-bar-height: 48px;
 
     /* Brand surface — green/navy palette. Opted into via the
        `.home-mock` / `.advanced-mock` scopes. */

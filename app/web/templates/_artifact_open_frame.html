@@ -1,0 +1,76 @@
+<script>
+  (() => {
+    const open = window.__agnesArtifactOpen;
+    if (!open || !open.frame) return;
+    const identityNow = () => {
+      const found = /(?:^|;\s*)agnes_ident=([^;]*)/.exec(document.cookie);
+      return found ? decodeURIComponent(found[1]) : '';
+    };
+    if (identityNow() !== open.identity) return;
+    const hints = ['pub-data', 'pub-data-progress', 'pub-data-disconnected'];
+    const early = {
+      ...open.frame,
+      artifact: open.artifact,
+      identity: open.identity,
+      hash: open.hash,
+      at: Date.now(),
+      state: 'waiting',
+      iframe: null,
+      loaded: false,
+      snapshot: { bridge: null, ready: false, hint: null },
+    };
+    const onMessage = (event) => {
+      const data = event.data;
+      if (!early.iframe || event.source !== early.iframe.contentWindow) return;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'agnes-artifact-embed-gate') early.dispose();
+      else if (event.origin !== 'null') return;
+      else if (data.type === 'pub-bridge') early.snapshot.bridge = { ready: data.ready === true };
+      else if (data.type === 'pub-ready') early.snapshot.ready = true;
+      else if (hints.includes(data.type)) early.snapshot.hint = data.type;
+    };
+    const recheck = () => { if (identityNow() !== early.identity) early.dispose(); };
+    const leave = () => early.dispose();
+    let channel = null;
+    let giveUp = 0;
+    early.stop = () => {
+      window.removeEventListener('message', onMessage);
+      window.removeEventListener('focus', recheck);
+      document.removeEventListener('visibilitychange', recheck);
+      window.removeEventListener('pagehide', leave);
+      clearTimeout(giveUp);
+      if (channel) channel.close();
+    };
+    early.dispose = () => {
+      if (early.state !== 'waiting') return;
+      early.state = 'gone';
+      early.stop();
+      const slot = early.iframe && early.iframe.parentNode;
+      if (slot) slot.remove();
+    };
+    window.addEventListener('message', onMessage);
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', recheck);
+    window.addEventListener('pagehide', leave);
+    try {
+      channel = new BroadcastChannel('agnes-identity');
+      channel.onmessage = (event) => { if (event.data && event.data.type === 'changed') early.dispose(); };
+    } catch (_) {}
+    window.__agnesArtifactFrame = early;
+    if (!('moveBefore' in Element.prototype)) return;
+    giveUp = setTimeout(leave, 20000);
+    const iframe = document.createElement('iframe');
+    iframe.title = early.title;
+    iframe.className = 'artifact-frame__doc';
+    iframe.setAttribute('data-shown', '');
+    iframe.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads');
+    iframe.referrerPolicy = 'no-referrer';
+    iframe.addEventListener('load', () => { early.loaded = true; });
+    iframe.src = early.src + early.hash;
+    early.iframe = iframe;
+    const slot = document.createElement('div');
+    slot.className = 'artifact-open';
+    slot.append(iframe);
+    document.currentScript.before(slot);
+  })();
+</script>

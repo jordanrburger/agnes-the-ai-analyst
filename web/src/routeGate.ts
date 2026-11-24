@@ -1,4 +1,5 @@
 import type { ApiClient } from './api/client'
+import { readArtifactForGate } from './artifactOpen'
 import {
   type Bootstrap,
   type FeatureOffInfo,
@@ -65,8 +66,7 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
       api.GET('/api/admin/data-packages/{pkg_id}', path({ pkg_id: p.package_id ?? '' })),
   },
   artifact: {
-    get: (api, p) =>
-      api.GET('/api/artifacts/{artifact_id}', path({ artifact_id: p.artifact_id ?? '' })),
+    get: (api, p) => readArtifactForGate(api, p.artifact_id ?? ''),
     notFound: (p) => ({
       ...NOT_FOUND,
       reason: { kind: 'artifact_unavailable', share: p.artifact_id ?? '' },

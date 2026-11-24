@@ -2,7 +2,17 @@ import { Button, ButtonInline } from '@keboola/design'
 import { ChevronLeftIcon, MessageSquare, SquareArrowOutUpRight } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import {
@@ -20,6 +30,9 @@ import {
 } from '../../patterns'
 import { IconButton } from '../../patterns/IconButton'
 import { toast } from '../../patterns/toast'
+import { settleFrame, useAfterFrame } from '../../afterFrame'
+import { earlyFrame } from '../../artifactOpen'
+import { adoptEarlyFrame, matchEarlyFrame, spareEarlySrc, takeSnapshot } from './earlyFrame'
 import { embedSrc, pageFrameKey, readingFrameKey } from './embed'
 import { GuestsDialog } from './GuestsDialog'
 import { READING_FRAME_SANDBOX, readerOrigin } from './frames'
@@ -63,7 +76,6 @@ import {
   type ViewerDialog,
 } from './dialogs'
 import { editorApi, KEYS as EDITOR_KEYS } from '../artifact-editor/api'
-import { EmbeddedEditor } from '../artifact-editor/EmbeddedEditor'
 import {
   embedsInViewer,
   type EditorCaret,
@@ -145,6 +157,10 @@ import {
   type Publisher,
 } from '../agnes-panel/workingCopy'
 import { backTarget, stepBackOut, visitAt } from './backTarget'
+
+const EmbeddedEditor = lazy(() =>
+  import('../artifact-editor/EmbeddedEditor').then((m) => ({ default: m.EmbeddedEditor })),
+)
 
 const RAIL_HOLD_QUERY = '(max-width: 1599px)'
 
@@ -257,6 +273,22 @@ export function useArtifactViewer(
   const client = useMemo(() => viewerApi(api, id), [api, id])
   const narrow = useNarrow('(max-width: 767px)')
   const queryClient = useQueryClient()
+  const [early] = useState(() => (enabled ? matchEarlyFrame(id, window.location) : null))
+  const [adopted, setAdopted] = useState<HTMLIFrameElement | null>(null)
+  const prepared = useMemo(
+    () =>
+      early && {
+        adopt: (slot: HTMLElement) => {
+          const node = adoptEarlyFrame(early, slot)
+          if (node) setAdopted(node)
+          return node
+        },
+        src: () => spareEarlySrc(early),
+      },
+    [early],
+  )
+  const afterFirst = useAfterFrame(1)
+  const afterSecond = useAfterFrame(2)
   const artifact = useQuery({
     queryKey: VIEWER_KEYS.artifact(id),
     queryFn: client.artifact,
@@ -293,7 +325,12 @@ export function useArtifactViewer(
   const appearsIn = useQuery({
     queryKey: ['artifact-detail', id, 'spaces'],
     queryFn: () => artifactDetailApi(api).spaces(id),
-    enabled: spacesOn && !navigationOff && trail.steps.length === 0 && !spaceContext.data?.is_space,
+    enabled:
+      afterSecond &&
+      spacesOn &&
+      !navigationOff &&
+      trail.steps.length === 0 &&
+      !spaceContext.data?.is_space,
     staleTime: 60_000,
   })
   const hasContents =
@@ -339,19 +376,19 @@ export function useArtifactViewer(
   const versions = useQuery({
     queryKey: VIEWER_KEYS.versions(id),
     queryFn: client.versions,
-    enabled: data !== undefined,
+    enabled: data !== undefined && afterFirst,
   })
   const versionRows = versions.data?.rows
   const threads = useQuery({
     queryKey: VIEWER_KEYS.threads(id),
     queryFn: client.threads,
-    enabled: data !== undefined && !trashed,
+    enabled: data !== undefined && !trashed && afterFirst,
   })
   const owner = at(viewer?.level, 'owner')
   const requests = useQuery({
     queryKey: VIEWER_KEYS.requests(id),
     queryFn: client.requests,
-    enabled: owner && !trashed,
+    enabled: owner && !trashed && afterSecond,
   })
 
   const head = data?.head_version ?? null
@@ -364,7 +401,7 @@ export function useArtifactViewer(
   const pendingPick = useRef<number | null>(null)
   const [arriving, setArriving] = useState(() => arrival.current.version !== null)
   const [picked, setPicked] = useState<number | null>(null)
-  const [shownHead, setShownHead] = useState<number | null>(null)
+  const [shownHead, setShownHead] = useState<number | null>(early?.version ?? null)
   useEffect(() => {
     if (head === null) return
     setShownHead((prev) => (prev === null || head < prev ? head : prev))
@@ -424,7 +461,9 @@ export function useArtifactViewer(
   }, [playerFrame])
   const [reloadTick, setReloadTick] = useState(0)
   const reloadFrame = () => setReloadTick((n) => n + 1)
-  const [ticket, setTicket] = useState<{ key: string; value: string | null } | null>(null)
+  const [ticket, setTicket] = useState<{ key: string; value: string | null } | null>(
+    early && { key: `${early.version}`, value: early.ticket },
+  )
   const pendingReveal = useRef<string | null>(null)
   const revealOnAnchor = useRef<string | null>(null)
   const anchored = useRef<Set<string>>(new Set())
@@ -515,7 +554,13 @@ export function useArtifactViewer(
   }, [viewer, shareAsked, trashed])
   const recentOn = bootstrap.switches?.artifact_recently_opened === true
   const recentlyOpenedOn = useCallback(() => recentOn, [recentOn])
-  useRecordOpen(id, id, artifact.isSuccess && !trashed, detailClient.opened, recentlyOpenedOn)
+  useRecordOpen(
+    id,
+    id,
+    artifact.isSuccess && !trashed && afterSecond,
+    detailClient.opened,
+    recentlyOpenedOn,
+  )
 
   useEffect(() => {
     if (!data) return
@@ -1078,7 +1123,7 @@ export function useArtifactViewer(
   const changedList = useQuery({
     queryKey: EDITOR_KEYS.changed(id),
     queryFn: () => changedPages(editorApi(api), id),
-    enabled: enabled && !!viewer?.edit && !trashed && hasContents,
+    enabled: enabled && afterSecond && !!viewer?.edit && !trashed && hasContents,
     refetchOnMount: 'always',
   })
   const isChanged = (page: string | null) => changedList.data?.has(draftKey(page)) === true
@@ -1112,7 +1157,7 @@ export function useArtifactViewer(
   const commentsCtx = {
     translatedFrom: (t: { id: string }) => translated[t.id] ?? null,
     api,
-    id: enabled ? id : '',
+    id: enabled && afterFirst ? id : '',
     imagesEnabled: !!spaceContext.data?.knowledge_spaces_enabled,
     pages: pageTitles,
     onOpenPage: data?.url
@@ -1256,6 +1301,26 @@ export function useArtifactViewer(
     setOffer(null)
     setAgnesPassage(null)
   }, [showing, setPassage, setOffer])
+  const onFrameReady = useRef(() => {})
+  onFrameReady.current = () => {
+    postToFrame({ type: 'pub-anchors', anchors: anchorsRef.current })
+    postToFrame({
+      type: 'pub-config',
+      comment: mayComment.current === true && !copyShownRef.current,
+      link: passageRef.current !== null && !copyShownRef.current,
+      ask: askLabelRef.current,
+      ...frameExtraRef.current,
+    })
+    if (scrollTo.current !== null) {
+      postToFrame({ type: 'pub-scroll-to', y: scrollTo.current })
+      scrollTo.current = null
+    }
+    if (pendingReveal.current) {
+      const tid = pendingReveal.current
+      pendingReveal.current = null
+      window.setTimeout(() => postToFrame({ type: 'pub-reveal', tid }), 200)
+    }
+  }
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (typedRef.current.handle(event)) return
@@ -1270,25 +1335,8 @@ export function useArtifactViewer(
         (msg.page ?? null) !== shownPageRef.current
       )
         return
-      if (msg.type === 'pub-ready') {
-        postToFrame({ type: 'pub-anchors', anchors: anchorsRef.current })
-        postToFrame({
-          type: 'pub-config',
-          comment: mayComment.current === true && !copyShownRef.current,
-          link: passageRef.current !== null && !copyShownRef.current,
-          ask: askLabelRef.current,
-          ...frameExtraRef.current,
-        })
-        if (scrollTo.current !== null) {
-          postToFrame({ type: 'pub-scroll-to', y: scrollTo.current })
-          scrollTo.current = null
-        }
-        if (pendingReveal.current) {
-          const tid = pendingReveal.current
-          pendingReveal.current = null
-          window.setTimeout(() => postToFrame({ type: 'pub-reveal', tid }), 200)
-        }
-      } else if (msg.type === 'pub-comment') {
+      if (msg.type === 'pub-ready') onFrameReady.current()
+      else if (msg.type === 'pub-comment') {
         const quote = framePassage(msg)
         if (!quote || mayComment.current !== true || copyShownRef.current) return
         setPassage(quote)
@@ -1393,7 +1441,13 @@ export function useArtifactViewer(
     securityContext,
     presenceVersion,
     onPage && viewedPage ? viewedPage.id : null,
-    enabled && !!data && !trashed && !comparing && !!data.url && presenceVersion !== null,
+    enabled &&
+      afterSecond &&
+      !!data &&
+      !trashed &&
+      !comparing &&
+      !!data.url &&
+      presenceVersion !== null,
   )
   const watchedHead = useRef<number | null>(null)
   useEffect(() => {
@@ -1630,6 +1684,7 @@ export function useArtifactViewer(
     sendToFrame(node, { type: 'pub-nav-ready' })
     if (screen) sendToFrame(node, { type: 'pub-data-screen' })
     liveRef.current?.frameLoaded()
+    settleFrame()
   }
   const askAuto = useRef(() => {})
   askAuto.current = () => {
@@ -1674,6 +1729,20 @@ export function useArtifactViewer(
         return false
     }
   }
+  const handedOver = useRef(false)
+  useEffect(() => {
+    if (!early || !adopted || handedOver.current) return
+    handedOver.current = true
+    const held = takeSnapshot(early)
+    if (early.loaded && frameGen.current === 0) onFrameLoad.current(adopted)
+    if (held.bridge) bridgeRef.current({ type: 'pub-bridge', ready: held.bridge.ready })
+    if (held.ready) onFrameReady.current()
+    if (held.hint) liveRef.current?.hint(held.hint)
+  }, [early, adopted])
+  useLayoutEffect(() => {
+    if (!early) earlyFrame()?.dispose()
+    else if (early.iframe && (data || artifact.isError)) early.dispose()
+  })
   const pageUrl = (a: ArtifactView, pageId: string) =>
     `${String(a.url ?? '').replace(/\/+$/, '')}/pages/${encodeURIComponent(pageId)}`
   const shownUrl = (a: ArtifactView) => {
@@ -1870,49 +1939,74 @@ export function useArtifactViewer(
       : []),
   ]
 
+  const readingKey =
+    showing === null
+      ? ''
+      : readingFrameKey(
+          showing,
+          highlight ? (changes?.compare?.from ?? null) : null,
+          reloadTick,
+          lang,
+        )
+  const preparedKey = early ? readingFrameKey(early.version, null, 0, early.lang) : null
+  const frameless =
+    artifact.isError ||
+    (!!data &&
+      (trashed ||
+        showing === null ||
+        !data.url ||
+        opensFullPage ||
+        spaceHome.data?.home_mode === 'index'))
+  useEffect(() => {
+    if (frameless) settleFrame()
+  }, [frameless])
+  useEffect(() => settleFrame, [])
+
   const embedCanvas = (regular: () => ReactNode): ReactNode =>
     embedTarget ? (
       <>
         <div className={embedVisible ? 'viewer-embed tw:contents' : 'tw:hidden'}>
-          <EmbeddedEditor
-            key={embedTarget.id}
-            client={api}
-            workingCopyId={embedTarget.id}
-            userId={String(bootstrap.user.id ?? '')}
-            caret={embedTarget.caret}
-            host={{
-              agnesHeld: editorHeld,
-              agnesBusy: agnes.busy,
-              commentsOpen: panel === 'comments',
-              changes: wc.kept
-                ? changeWords(changesOf(wc.kept).text, changesOf(wc.kept).formatting)
-                : null,
-              onHandle: setHandle,
-              onAgnes: askAgnes,
-              onComments: () => setPanel('comments'),
-              onPublished: () => {
-                setPicked(null)
-                void refresh().then(() => setShownHead(null))
-              },
-              onExit: (scrollTop) => {
-                scrollTo.current = scrollTop
-                setEmbed(null)
-                setHandle(null)
-                setClassicOpen(false)
-                void wc.query.refetch()
-              },
-              onLeave: (reason) => {
-                const left = embedTarget.id
-                setEmbed(null)
-                setHandle(null)
-                if (reason === 'fallback') goEditor(left, true)
-                else {
+          <Suspense fallback={<StateView state="loading" message="Opening the editor" />}>
+            <EmbeddedEditor
+              key={embedTarget.id}
+              client={api}
+              workingCopyId={embedTarget.id}
+              userId={String(bootstrap.user.id ?? '')}
+              caret={embedTarget.caret}
+              host={{
+                agnesHeld: editorHeld,
+                agnesBusy: agnes.busy,
+                commentsOpen: panel === 'comments',
+                changes: wc.kept
+                  ? changeWords(changesOf(wc.kept).text, changesOf(wc.kept).formatting)
+                  : null,
+                onHandle: setHandle,
+                onAgnes: askAgnes,
+                onComments: () => setPanel('comments'),
+                onPublished: () => {
+                  setPicked(null)
+                  void refresh().then(() => setShownHead(null))
+                },
+                onExit: (scrollTop) => {
+                  scrollTo.current = scrollTop
+                  setEmbed(null)
+                  setHandle(null)
+                  setClassicOpen(false)
                   void wc.query.refetch()
-                  void refresh()
-                }
-              },
-            }}
-          />
+                },
+                onLeave: (reason) => {
+                  const left = embedTarget.id
+                  setEmbed(null)
+                  setHandle(null)
+                  if (reason === 'fallback') goEditor(left, true)
+                  else {
+                    void wc.query.refetch()
+                    void refresh()
+                  }
+                },
+              }}
+            />
+          </Suspense>
         </div>
         {!embedVisible && regular()}
       </>
@@ -2429,12 +2523,11 @@ export function useArtifactViewer(
             title={`${a.title || 'Untitled artifact'}, version ${showing}`}
             seed={a.id}
             openHref={a.url ? withLanguage(a.url, lang) : a.url}
-            loadKey={readingFrameKey(
-              showing,
-              highlight ? (changes?.compare?.from ?? null) : null,
-              reloadTick,
-              lang,
-            )}
+            loadKey={readingKey}
+            prepared={readingKey === preparedKey ? prepared : null}
+            onState={(next) => {
+              if (next === 'blocked' || next === 'failed') settleFrame()
+            }}
             load={() =>
               embedSrc(
                 api,

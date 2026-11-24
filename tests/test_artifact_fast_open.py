@@ -1,0 +1,197 @@
+from __future__ import annotations
+
+import json
+import re
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.artifacts import reader_fixtures as _fx
+
+artifact = _fx.artifact
+artifacts_on = _fx.artifacts_on
+reader_state = _fx.reader_state
+
+PATH = "/artifacts/pub_1"
+NAVIGATION = {"Accept": "text/html", "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate"}
+
+
+@pytest.fixture
+def opened(shared_app, seeded_app, artifacts_on, reader_state, artifact, monkeypatch):
+    import app.switches
+    import src.artifacts.secrets as secrets
+
+    artifact.update(visibility="instance", owner_user_id="analyst1", open_as="viewer")
+    switches = {
+        "artifact_viewer": True,
+        "artifact_knowledge_spaces": False,
+        "artifact_space_reader": False,
+        "artifact_agnes_panel": False,
+    }
+    real_switch = app.switches.switch_value
+    monkeypatch.setattr(
+        "app.switches.switch_value", lambda name: switches[name] if name in switches else real_switch(name)
+    )
+    minted: list[str] = []
+    real_code = secrets.new_handoff_code
+
+    def counted() -> str:
+        minted.append(real_code())
+        return minted[-1]
+
+    monkeypatch.setattr(secrets, "new_handoff_code", counted)
+    main = TestClient(shared_app, base_url=_fx.MAIN_URL, cookies={"access_token": seeded_app["analyst_token"]})
+    reader = TestClient(shared_app, base_url=_fx.BASE_URL)
+    return SimpleNamespace(
+        main=main,
+        reader=reader,
+        artifact=artifact,
+        switches=switches,
+        minted=minted,
+        token=seeded_app["analyst_token"],
+        other_token=seeded_app["viewer_token"],
+        patch=monkeypatch,
+    )
+
+
+def _prepared(response) -> dict | None:
+    found = re.search(r"csrf_token \} = (\{.*\});", response.text)
+    return json.loads(found.group(1)) if found else None
+
+
+def test_a_signed_in_open_carries_one_spendable_frame(opened):
+    response = opened.main.get(PATH + "?utm_source=chat&lang=cs", headers=NAVIGATION)
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    prepared = _prepared(response)
+    frame = prepared["frame"]
+    assert prepared["path"] == "/api/artifacts/pub_1?include=viewer"
+    assert prepared["identity"] == response.headers["X-Agnes-Ident"]
+    assert (frame["version"], frame["lang"]) == (1, "cs")
+    assert frame["src"] == (f"{_fx.BASE_URL}/p/sharE1/v/1/embed?c={opened.minted[0]}&view=1&utm_source=chat&lang=cs")
+    assert frame["ticket"]
+    assert len(opened.minted) == 1
+    assert "embed-gate.js" not in opened.reader.get(frame["src"]).text
+    assert "embed-gate.js" in opened.reader.get(frame["src"]).text
+
+
+def _prefetch(o):
+    return PATH, {**NAVIGATION, "Sec-Purpose": "prefetch;prerender"}
+
+
+def _inside_a_frame(o):
+    return PATH, {**NAVIGATION, "Sec-Fetch-Dest": "iframe"}
+
+
+def _bearer(o):
+    return PATH, {**NAVIGATION, "Authorization": f"Bearer {o.token}"}
+
+
+def _access_token_cookie(o):
+    o.patch.setattr("app.artifacts.reader_auth.origin_credential", lambda request: {"k": "pat", "jti": "j"})
+    return PATH, NAVIGATION
+
+
+def _agent_driven(o):
+    o.patch.setattr("app.auth.dependencies.non_interactive_credential_kind", lambda request: "agent_session")
+    return PATH, NAVIGATION
+
+
+def _view_as(o):
+    o.patch.setattr("src.source_access.principal.is_view_as", lambda user: True)
+    return PATH, NAVIGATION
+
+
+def _asked_version(o):
+    return PATH + "?version=1", NAVIGATION
+
+
+def _standalone(o):
+    return PATH + "?standalone=1", NAVIGATION
+
+
+def _password(o):
+    o.artifact.update(visibility="public", password_hash="x")
+    return PATH, NAVIGATION
+
+
+def _full_page(o):
+    o.artifact["open_as"] = "full_page"
+    return PATH, NAVIGATION
+
+
+def _nothing_published(o):
+    o.artifact["head_version"] = None
+    return PATH, NAVIGATION
+
+
+def _trashed(o):
+    o.artifact["status"] = "trashed"
+    return PATH, NAVIGATION
+
+
+def _viewer_off(o):
+    o.switches["artifact_viewer"] = False
+    return PATH, NAVIGATION
+
+
+def _index_home(o):
+    o.switches.update(artifact_knowledge_spaces=True, artifact_space_reader=True)
+    spaces = SimpleNamespace(get=lambda artifact_id: {"home_mode": "index"})
+    o.patch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces)
+    return PATH, NAVIGATION
+
+
+def _html_working_copy(o):
+    o.patch.setattr("src.artifacts.html_working_copies.enabled", lambda: True)
+    copies = SimpleNamespace(get=lambda artifact_id, owner: {"id": "wc1"})
+    o.patch.setattr("src.repositories.artifact_html_working_copies_repo", lambda: copies)
+    return PATH, NAVIGATION
+
+
+def _no_access(o):
+    o.main.cookies.set("access_token", o.other_token)
+    return PATH, NAVIGATION
+
+
+def _broken_coordination(o):
+    def fail():
+        raise RuntimeError("down")
+
+    o.patch.setattr("app.coordination.factory.coordination", fail)
+    return PATH, NAVIGATION
+
+
+@pytest.mark.parametrize(
+    "arrange",
+    [
+        _prefetch,
+        _inside_a_frame,
+        _bearer,
+        _access_token_cookie,
+        _agent_driven,
+        _view_as,
+        _asked_version,
+        _standalone,
+        _password,
+        _full_page,
+        _nothing_published,
+        _trashed,
+        _viewer_off,
+        _index_home,
+        _html_working_copy,
+        _no_access,
+        _broken_coordination,
+    ],
+)
+def test_every_other_open_gets_the_page_without_a_code(opened, arrange):
+    path, headers = arrange(opened)
+    response = opened.main.get(path, headers=headers)
+
+    assert response.status_code < 500
+    assert "/embed?c=" not in response.text
+    assert (_prepared(response) or {}).get("frame") is None
+    if arrange is not _broken_coordination:
+        assert opened.minted == []

@@ -6,6 +6,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     {% if spa_artifacts_first_page %}{% include "_artifacts_first_page.html" %}{% endif %}
+    {% if spa_artifact_open %}{% include "_artifact_open.html" %}{% endif %}
     {% include "_theme_resolve.html" %}
     {% for s in custom_scripts | default([]) if s.placement == 'head_start' %}
     {{ s.html | safe }}
@@ -67,6 +68,7 @@
         <main id="main-content" tabindex="-1">
             <script id="agnes-bootstrap" type="application/json">{{ spa_bootstrap_json }}</script>
             {{ spa_asset_tags }}
+            {% if spa_artifact_frame %}{% include "_artifact_open_frame.html" %}{% endif %}
             <div id="agnes-spa">{{ spa_skeleton }}</div>
             <div data-agnes-spa-portal class="tailwindcss-preflight"></div>
         </main>

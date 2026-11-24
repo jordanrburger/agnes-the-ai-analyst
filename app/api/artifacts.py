@@ -39,6 +39,8 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
@@ -2725,9 +2727,35 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
     as the code, it lets ``GET /api/artifacts/{id}/data-status`` tell whether
     the frame opened with that code still has live data.
     """
-    import json as _json
-
     from fastapi.responses import JSONResponse
+
+    minted = authorize_and_mint_embed_codes(
+        request, user, artifact_id, lambda _pub, _level: body.versions, purpose=body.purpose, page_id=body.page_id
+    )
+    out: dict[str, Any] = {"codes": minted.codes, "expires_in": minted.expires_in}
+    if minted.frames:
+        out["frames"] = minted.frames
+    return JSONResponse(out, headers={"cache-control": "no-store"})
+
+
+@dataclass(frozen=True)
+class MintedEmbedCodes:
+    artifact: dict
+    codes: dict[str, str]
+    frames: dict[str, str]
+    expires_in: int
+
+
+def authorize_and_mint_embed_codes(
+    request: Request,
+    user: Any,
+    artifact_id: str,
+    versions: Callable[[dict, str], Iterable[int]],
+    *,
+    purpose: Literal["embed", "ask", "view"],
+    page_id: str | None = None,
+) -> MintedEmbedCodes:
+    import json as _json
 
     from app import instance_config
     from app.artifacts.reader_auth import EMBED_CODE_TTL_SECONDS, origin_binding
@@ -2737,7 +2765,7 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
     from src.artifacts.secrets import embed_code_key, mint_frame_ticket, new_handoff_code
     from src.repositories import artifacts_repo
 
-    user, pub, _level = _embed_read_ctx(request, user, artifact_id, body.purpose)
+    user, pub, level = _embed_read_ctx(request, user, artifact_id, purpose)
     config = instance_config.artifacts_config()
     host = (config.get("host") or "").strip().lower().rstrip(".")
     if not config.get("enabled") or not host:
@@ -2754,21 +2782,21 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
     if binding is None:
         raise HTTPException(status_code=403, detail={"error": "embed_codes_interactive_only"})
     repo = artifacts_repo()
-    numbers = list(dict.fromkeys(int(n) for n in body.versions))
-    if body.page_id is not None and body.purpose == "ask":
+    numbers = list(dict.fromkeys(int(n) for n in versions(pub, level)))
+    if page_id is not None and purpose == "ask":
         raise HTTPException(status_code=422, detail={"error": "page_embed_plain_only"})
-    if body.purpose == "ask":
+    if purpose == "ask":
         if len(numbers) != 1:
             raise HTTPException(status_code=422, detail={"error": "ask_embed_one_version"})
         if not _ask_embed_allowed(pub, user):
             raise HTTPException(status_code=409, detail={"error": "artifact_chat_disabled"})
-    if body.purpose == "view":
+    if purpose == "view":
         from app.switches import switch_value
 
         if not switch_value("artifact_viewer"):
             raise HTTPException(status_code=409, detail={"error": "artifact_viewer_disabled"})
-    if body.page_id is not None:
-        _require_live_page_versions(pub, body.page_id, numbers)
+    if page_id is not None:
+        _require_live_page_versions(pub, page_id, numbers)
     else:
         for number in numbers:
             version = repo.get_version(pub["id"], number)
@@ -2788,20 +2816,17 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
             "host": host,
             "read_only": True,
             "binding": binding,
-            "purpose": body.purpose,
+            "purpose": purpose,
         }
-        if body.page_id is not None:
-            payload["page_id"] = body.page_id
+        if page_id is not None:
+            payload["page_id"] = page_id
         backend.kv_set(embed_code_key(code), _json.dumps(payload), ttl_s=EMBED_CODE_TTL_SECONDS)
         codes[str(number)] = code
-        if body.purpose == "view":
+        if purpose == "view":
             frames[str(number)] = mint_frame_ticket(
-                frame_ticket_claims(pub, user_id=uid, number=number, page_id=body.page_id, binding=binding)
+                frame_ticket_claims(pub, user_id=uid, number=number, page_id=page_id, binding=binding)
             )
-    out: dict[str, Any] = {"codes": codes, "expires_in": EMBED_CODE_TTL_SECONDS}
-    if frames:
-        out["frames"] = frames
-    return JSONResponse(out, headers={"cache-control": "no-store"})
+    return MintedEmbedCodes(artifact=pub, codes=codes, frames=frames, expires_in=EMBED_CODE_TTL_SECONDS)
 
 
 # ---------------------------------------------------------------------------
