@@ -3566,6 +3566,15 @@ FIELDS: dict[str, _Field] = {
         "help": "The daily Topic check also lists named agents whose conversations keep failing across Topics, and whether each could get an Instruction Proposal. A finding changes nothing by itself. Needs Topic findings on. Off by default.",
         "control": "toggle",
     },
+    "features.package_quality_report": {
+        "label": "Quality reports on data packages",
+        "area": "data",
+        "group": "Stack & packages",
+        "tier": "advanced",
+        "help": "Package pages show the score your own quality tool sent, with the full report on click. "
+        "Packages without a report say Not scored yet. Off, reports are kept but not shown.",
+        "control": "toggle",
+    },
     "features.stack_auto_membership": {
         "label": "Add granted items automatically",
         "area": "data",

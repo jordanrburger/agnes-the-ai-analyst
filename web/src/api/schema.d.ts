@@ -36187,6 +36187,7 @@ export interface components {
             owner_team?: string | null;
             publisher_kind?: string | null;
             quality_report?: components["schemas"]["QualityReport"] | null;
+            quality_reports_shown: boolean;
             slug: string;
             tables: components["schemas"]["DataPackageDetailTable"][];
             tags: string[];
