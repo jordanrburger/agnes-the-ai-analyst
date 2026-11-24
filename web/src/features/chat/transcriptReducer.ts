@@ -961,6 +961,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       resumable,
       retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
+      askAgainId: frame.client_msg_id && frame.persisted && retry ? frame.client_msg_id : undefined,
     },
   )
   return {

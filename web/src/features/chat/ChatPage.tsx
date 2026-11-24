@@ -1243,7 +1243,8 @@ export const ChatPage = ({
   } | null>(null)
   const nudge = useNotifyNudge({
     chatId,
-    turnInFlight: answerStarted(session.state),
+    turnInFlight: session.state.turnInFlight,
+    answerStarted: answerStarted(session.state),
     client: lifecycle,
   })
   const questionOffer = useQuestionOffer({
@@ -2070,6 +2071,7 @@ export const ChatPage = ({
             onContinue={readOnly ? null : () => session.send('continue')}
             onFeedback={feedback}
             onAskAgain={askAgain}
+            onAskAgainMessage={readOnly ? null : session.askAgain}
             notes={{ client, chatId, agentId: agentId ?? null }}
             suggest={suggest}
             citations={{ onOpen: citationPane.open }}

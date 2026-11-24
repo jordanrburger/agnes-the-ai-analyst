@@ -800,17 +800,19 @@ def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(
         assert [row.id for row in repo.list_messages(chat_id)] == [rows[0].id]
 
 
-@pytest.mark.parametrize(
-    ("cause", "kind", "copy"),
-    [(None, "delivery_failed", "saved"), ("cap", "concurrency_cap", "conversations running")],
-)
+@pytest.mark.parametrize(("cause", "kind"), [(None, "delivery_failed"), ("cap", "concurrency_cap")])
 def test_ws_stream_reports_a_persisted_but_undelivered_submit_without_inviting_a_retry(
-    fake_provider_client: TestClient, monkeypatch, cause, kind, copy
+    fake_provider_client: TestClient, monkeypatch, cause, kind
 ):
     """Devin Review on #2701: the row exists, only the runner hand-off failed.
     Answering plain `delivery_failed` made the client refill the composer and
     the retry landed a second row. `persisted: true` names the row instead."""
-    from app.chat.manager import ConcurrencyCapHit, UserMessagePersistedButUndelivered
+    from app.api.chat import _CONVERSATION_LIMIT_UNDELIVERED_MESSAGE
+    from app.chat.manager import (
+        DELIVERY_FAILED_AFTER_PERSIST_MESSAGE,
+        ConcurrencyCapHit,
+        UserMessagePersistedButUndelivered,
+    )
 
     app = fake_provider_client.app
     mgr = app.state.chat_manager
@@ -836,8 +838,9 @@ def test_ws_stream_reports_a_persisted_but_undelivered_submit_without_inviting_a
         assert frame["persisted"] is True
         assert frame["client_msg_id"] == "submit-abc"
         assert frame["message_id"] == "msg-row-1"
-        assert copy in frame["message"].lower()
-        assert "limit was reached" not in frame["message"]
+        assert frame["message"] == (
+            _CONVERSATION_LIMIT_UNDELIVERED_MESSAGE if cause else DELIVERY_FAILED_AFTER_PERSIST_MESSAGE
+        )
         # The socket is still the reader's: a second submit is answered too.
         ws.send_json({"type": "user_msg", "text": "again", "client_msg_id": "submit-def"})
         frame = ws.receive_json()

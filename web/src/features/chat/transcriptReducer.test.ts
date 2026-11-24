@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
-import { readOnlyCopy } from './errorCopy'
+import { chatErrorCopy, readOnlyCopy } from './errorCopy'
 import {
   emptyTranscript,
   type ChatMessage,
@@ -79,7 +79,8 @@ describe('transcript reducer', () => {
         tone: 'warn',
         retry: true,
         resendId: undefined,
-        text: expect.stringContaining("Agnes didn't get this message"),
+        askAgainId: 'c1',
+        text: chatErrorCopy('Agnes', 'server copy', 'concurrency_cap', { persisted: true }),
       }),
     ])
     const answering = run(
