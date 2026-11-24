@@ -4759,9 +4759,9 @@ _EXEMPT: dict[str, str] = {
         "`agnes graph …`, already triple-surface in _COHORT above"
     ),
     "/api/admin/sharepoint/server-credentials": (
-        "yes/no whether the deployment provides a SharePoint certificate, so the "
-        "connect wizard offers the server-certificate option only where it works — "
-        "admin-only wizard primitive, no analyst CLI/MCP analogue"
+        "names (never values) of the allowlisted server variables that hold a usable "
+        "SharePoint certificate, so the connect wizard offers the server-certificate "
+        "option only where it works — admin-only wizard primitive, no analyst CLI/MCP analogue"
     ),
     "/api/admin/sharepoint/connections/{connection_id}/certificate": (
         "read-only certificate metadata (thumbprint/subject/issuer/expiry) for the "

@@ -37,6 +37,7 @@ import httpx
 import jwt as pyjwt
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 from connectors.sharepoint.drive_paths import (
@@ -184,13 +185,17 @@ def validate_certificate_material(pem_text: str) -> Optional[str]:
             "and the certificate belong together, concatenated in one PEM"
         )
     try:
-        x509.load_pem_x509_certificate(cert_pem.encode())
+        cert = x509.load_pem_x509_certificate(cert_pem.encode())
     except Exception as exc:  # noqa: BLE001 — malformed PEM; message names no secret material
         return f"CERTIFICATE block could not be parsed: {exc}"
     try:
-        load_pem_private_key(key_pem.encode(), password=None)
+        private_key = load_pem_private_key(key_pem.encode(), password=None)
     except Exception:  # noqa: BLE001 — never echo parser detail about key material
         return "PRIVATE KEY block could not be parsed — an unencrypted PKCS#8 or PKCS#1 key is expected"
+    if not isinstance(private_key, rsa.RSAPrivateKey):
+        return "the private key is not an RSA key — Entra's certificate credential is signed with RS256"
+    if cert.public_key().public_numbers() != private_key.public_key().public_numbers():
+        return "the private key does not belong to the certificate — pair the certificate with its own key"
     return None
 
 

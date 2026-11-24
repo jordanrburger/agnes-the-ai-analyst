@@ -47,6 +47,7 @@ import {
   scopeBody,
   searchMatches,
   searchNotice,
+  applySpCredentialChoice,
   storeSpCredential,
   treeErrorText,
   type SpCredential,
@@ -227,17 +228,15 @@ function ConnectBody({
           {form.credential === 'env' && (
             <FormGroup>
               <Label htmlFor="sp-env">Environment variable</Label>
-              <TextInput
+              <Select
                 id="sp-env"
+                items={serverCertificateEnvs.map((name) => ({ value: name, label: name }))}
                 value={form.envName}
-                onValueChange={set('envName')}
-                placeholder="SHAREPOINT_CERT_PRIVATE_KEY (default)"
-                autoComplete="off"
-                spellCheck={false}
+                onValueChange={(value) => value && onForm({ ...form, envName: String(value) })}
               />
               <FormGroup.Help>
-                The server reads the certificate from this variable. Variables with a usable
-                certificate: {serverCertificateEnvs.join(', ')}.
+                The server variables that hold a usable certificate. The server reads the
+                certificate from the one you pick.
               </FormGroup.Help>
             </FormGroup>
           )}
@@ -372,14 +371,17 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     enabled: open,
     refetchOnWindowFocus: false,
   })
-  const serverCertificateEnvs =
-    serverCredentials.isSuccess && !serverCredentials.isFetching
-      ? serverCredentials.data.certificateEnvs
-      : NO_SERVER_CERTIFICATE
+  const serverCertificateEnvs = serverCredentials.isError
+    ? NO_SERVER_CERTIFICATE
+    : (serverCredentials.data?.certificateEnvs ?? NO_SERVER_CERTIFICATE)
+  const serverCredentialsSettled =
+    (serverCredentials.isSuccess || serverCredentials.isError) && !serverCredentials.isFetching
+  const envUnavailable =
+    form.credential === 'env' && !serverCertificateEnvs.includes(form.envName.trim())
   useEffect(() => {
-    if (serverCertificateEnvs.length === 0 && form.credential === 'env')
+    if (serverCredentialsSettled && envUnavailable)
       setForm((f) => ({ ...f, credential: 'upload', envName: '' }))
-  }, [serverCertificateEnvs, form.credential])
+  }, [serverCredentialsSettled, envUnavailable])
   const existing = (connections.data ?? []).map((c) => ({ id: c.id, name: c.name }))
   const picked = connections.data?.find((c) => c.id === chosen)
   const needsIdentity = picked !== undefined && !hasSpIdentity(picked)
@@ -420,10 +422,15 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
       setConnectionId(createdId)
       return null
     }
+    if (form.credential === 'env' && (!serverCredentialsSettled || envUnavailable))
+      return 'The server certificate is not available right now. Pick it again or use another credential.'
     const invalid = checkSpForm(form)
     if (invalid) return invalid
     try {
-      if (createdId) await storeSpCredential(client, createdId, form)
+      if (createdId) {
+        await applySpCredentialChoice(client, createdId, form)
+        await storeSpCredential(client, createdId, form)
+      }
       const id = createdId ?? (await connectSharePoint(client, form))
       setCreatedId(id)
       setConnectionId(id)

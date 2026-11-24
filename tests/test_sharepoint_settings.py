@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec as ec_keys
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
@@ -347,8 +348,8 @@ class TestClientSecretAuth:
         assert "auth_method" in str(excinfo.value)
 
 
-def _bundle(encrypted: bool = False) -> tuple[str, str]:
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+def _bundle(encrypted: bool = False, ec: bool = False) -> tuple[str, str]:
+    key = ec_keys.generate_private_key(ec_keys.SECP256R1()) if ec else rsa.generate_private_key(65537, 2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "sp-test")])
     now = datetime.now(timezone.utc)
     cert = (
@@ -370,7 +371,16 @@ def _bundle(encrypted: bool = False) -> tuple[str, str]:
 def bundles():
     combined, key_only = _bundle()
     encrypted, _ = _bundle(encrypted=True)
-    return {"combined": combined, "key_only": key_only, "encrypted": encrypted}
+    ec_bundle, _ = _bundle(ec=True)
+    _, other_key = _bundle()
+    mismatched = combined.split("-----BEGIN PRIVATE KEY-----")[0] + other_key
+    return {
+        "combined": combined,
+        "key_only": key_only,
+        "encrypted": encrypted,
+        "ec": ec_bundle,
+        "mismatched": mismatched,
+    }
 
 
 @pytest.fixture
@@ -389,6 +399,8 @@ def clean_secret_envs(monkeypatch):
         (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "combined_b64", [SHAREPOINT_CERT_PRIVATE_KEY_ENV]),
         (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "key_only", []),
         (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "encrypted", []),
+        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "ec", []),
+        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "mismatched", []),
         ("SNOWFLAKE_PRIVATE_KEY", "key_only", []),
         ("UNLISTED_SHAREPOINT_CERT", "combined", []),
     ],
