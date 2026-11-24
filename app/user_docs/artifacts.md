@@ -1666,7 +1666,17 @@ version has run, or while the changed query is not certified yet, its numbers
 are hidden, and so are they when the parameters stored in the report no longer
 fit (the error names the parameter). You get one Inbox notification when a
 query your reports use is certified again: who certified it, what changed and
-which of your reports use it. You do not have to do anything. Its number is marked
+which of your reports use it. You do not have to do anything.
+
+To keep a report on the version that is certified today, use **Lock version** next
+to the query in the report's **Data** settings (owners and Editors). The report then keeps that
+SQL, parameters and inputs when the query changes; its numbers stay visible but
+are no longer marked *verified* once a newer version exists, and they are hidden
+if the locked certification is revoked. **Unlock version** makes the report follow the
+newest version again. You cannot lock back to an earlier version. This is not the same as
+locking the look of an artifact.
+
+A number from a certified query is marked
 *verified* only while that certification stands and its daily check passes.
 When your admin has turned on MCP inputs for certified queries, a query that
 reads inputs from MCP tools works in a report that uses each reader's own

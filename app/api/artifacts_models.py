@@ -1079,6 +1079,18 @@ class DeliveryTestResult(_Out):
 # ---------------------------------------------------------------------------
 # live data, code review
 # ---------------------------------------------------------------------------
+class ArtifactCertifiedLock(_Out):
+    query_name: str
+    certified_query_slug: str
+    certification_id: str
+    certified_at: str
+    locked_at: str
+    locked_by_email: str | None = None
+    behind: bool = Field(description="A newer certification or a changed definition exists.")
+    revoked: bool = Field(description="The locked certification was revoked, so the entry shows no rows.")
+    in_use: bool = Field(description="The current version has an entry of that name over this certified query.")
+
+
 class ArtifactDataSettings(_Out):
     data_mode: str
     data_identity_user_id: str | None = None
@@ -1086,6 +1098,10 @@ class ArtifactDataSettings(_Out):
     remote_allowed: bool
     public_snapshot_allowed: bool
     share_generation: int
+    certified_locks: list[ArtifactCertifiedLock] = Field(
+        default_factory=list,
+        description="Version locks of certified query entries, unused ones included.",
+    )
 
 
 class ArtifactDataQuery(_Out):
@@ -1099,6 +1115,15 @@ class ArtifactDataQuery(_Out):
     last_error: str | None = None
     last_attempt_at: str | None = None
     sql: str | None = Field(default=None, description="Editors only.")
+    certified_query: str | None = Field(
+        default=None, description="Editors only: the certified query this entry runs, by slug."
+    )
+    locked: bool | None = Field(
+        default=None, description="Editors only: the certified entry is kept on one version of its query."
+    )
+    behind: bool | None = Field(
+        default=None, description="Editors only: a newer version of the query is certified or its definition changed."
+    )
     parameters: list[dict[str, Any]] | None = Field(
         default=None,
         description=(
@@ -1147,6 +1172,12 @@ class ArtifactVerification(_Out):
     certified_by_email: str | None = None
     check_health: str | None = None
     last_check_at: str | None = None
+    locked: bool | None = Field(
+        default=None, description="A certified entry its author keeps on one version of the query."
+    )
+    behind: bool | None = Field(
+        default=None, description="The locked version is older than the newest certification or definition."
+    )
     data_as_of: str | None = None
     expires_at: str | None = None
     checked_at: str

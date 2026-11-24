@@ -257,6 +257,15 @@ bundle, `queries=[]` removes the live data. Keep your query file anyway; an
 Editor can also read each query's `name`, `sql`, `description` and
 `max_rows` back from `artifact_data(id)`.
 
+**Certified query entries** (`{"name", "certified_query", "params"}`) follow the
+newest certified version of their query. Only when the person asks to keep the
+version certified now, lock it: `artifact_data_settings(id,
+certified_locks={"name": true})` (CLI `--lock name`), or `"lock": true` on the
+entry when publishing. Once a newer version exists the numbers stay but are
+`unverified` (`locked_to_earlier_definition`). `false` unlocks; there is no way
+back to the earlier version, so ask first. This is not `artifact_lock`, which
+locks the look.
+
 ## Read and refresh from the document
 
 The reader host appends a helper script and a short-lived, artifact-bound

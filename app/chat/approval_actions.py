@@ -716,11 +716,24 @@ _DATA_SETTING_NAMES = (
 
 def _data_settings(ctx: _Ctx) -> None:
     _resolve(ctx)
-    changing = any(ctx.has(n) for n in _DATA_SETTING_NAMES)
+    changing = any(ctx.has(n) for n in (*_DATA_SETTING_NAMES, "certified_locks"))
     ctx.strong("change the live-data settings" if changing else "read the live-data settings")
     ctx.text(" of ")
     ctx.target()
     _data_settings_facts(ctx, ctx.get, "Live data")
+    _version_locks(ctx, ctx.get("certified_locks"))
+
+
+def _version_locks(ctx: _Ctx, choices: Any) -> None:
+    if not isinstance(choices, dict):
+        return
+    locked = [str(name) for name, value in choices.items() if value is True]
+    unlocked = [str(name) for name, value in choices.items() if value is False]
+    if locked:
+        ctx.fact("Keeps at its current certified version", _names(locked))
+    if unlocked:
+        ctx.fact("Follows the newest certified version", _names(unlocked))
+        ctx.warn("After an unlock the earlier version of the query cannot be locked again.")
 
 
 def _data_settings_facts(ctx: _Ctx, get: Callable[[str], Any], mode_label: str) -> None:
@@ -1432,6 +1445,7 @@ def _live_queries(ctx: _Ctx, queries: list) -> None:
                 "max_rows": rows,
             }
         )
+    _version_locks(ctx, {str(q.get("name") or "unnamed query"): q["lock"] for q in shaped if "lock" in q})
     ctx.queries_omitted = max(0, len(shaped) - LIVE_DATA_MAX_QUERIES)
 
 

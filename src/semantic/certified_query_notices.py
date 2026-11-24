@@ -40,7 +40,10 @@ def _clip(value: Any, limit: int) -> str:
 
 
 def _used_in(artifacts: list[dict[str, Any]], count: int) -> str:
-    names = [f'"{_clip(thing_name(a["title"], "Untitled"), MAX_TITLE_CHARS)}"' for a in artifacts[:count]]
+    names = [
+        f'"{_clip(thing_name(a["title"], "Untitled"), MAX_TITLE_CHARS)}"' + (" (locked)" if a.get("locked") else "")
+        for a in artifacts[:count]
+    ]
     rest = len(artifacts) - count
     if rest:
         names.append(f"{rest} more")

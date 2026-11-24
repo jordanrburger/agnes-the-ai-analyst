@@ -478,7 +478,23 @@ def _bundle_queries(doc: Any, *, trusted: bool = False) -> tuple[list[dict] | No
     except InvalidQueries:
         return None, []
     invalid = [{"name": f.get("name"), "error": str(f.get("error"))} for f in findings]
-    return [q.as_dict() for q in manifest.queries], invalid
+    return _submitted_queries(manifest), invalid
+
+
+def _submitted_queries(manifest: Any) -> list[dict]:
+    return [{**q.as_dict(), **({"lock": q.lock} if q.lock is not None else {})} for q in manifest.queries]
+
+
+def _described(query: dict) -> str | None:
+    lock = query.get("lock")
+    if lock is None:
+        return query["description"]
+    note = (
+        "Version lock: stays on the version certified now"
+        if lock
+        else "Version unlock: follows the newest certified version; the earlier one cannot be locked again"
+    )
+    return f"{note}. {query['description']}" if query["description"] else note
 
 
 def _query_change(before: dict, after: dict) -> dict | None:
@@ -576,7 +592,7 @@ def _live_data(
                 "sql": sql or "",
                 "sql_truncated": cut,
                 "max_rows": q.get("max_rows"),
-                "description": q["description"],
+                "description": _described(q),
                 **({"metric": q["metric"]} if q.get("metric") else {}),
             }
         )
@@ -791,6 +807,7 @@ def _version_dry_run(
         content_system_viewer=viewer,
         writing_style_ref=payload.get("writing_style"),
         media=asset_refs.media_lookup(artifact_id),
+        artifact_id=artifact_id,
     )
     return (checked if isinstance(checked, dict) else None), list(dict.fromkeys(out))
 
@@ -1163,7 +1180,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             preview["summary"], preview["summary_truncated"] = _text(checked["summary"], limits["summary"])
             preview["keywords"], preview["keywords_omitted"] = _keywords(checked["keywords"], limits["keywords"])
             manifest = checked["queries"]
-            submitted = [q.as_dict() for q in manifest.queries] if manifest is not None else None
+            submitted = _submitted_queries(manifest) if manifest is not None else None
             invalid: list[dict] = []
         else:
             preview["summary"], preview["summary_truncated"] = _text(args.get("summary"), limits["summary"])

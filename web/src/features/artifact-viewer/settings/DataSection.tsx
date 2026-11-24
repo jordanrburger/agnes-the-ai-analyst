@@ -17,6 +17,12 @@ import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
 import { toast } from '../../../patterns/toast'
 import { SelectRow, SwitchRow, errorText } from './autosave'
 import {
+  UnusedVersionLocks,
+  VersionLock,
+  type CertifiedLock,
+  type SaveVersionLock,
+} from '../../artifact-detail/VersionLock'
+import {
   dataDraft,
   dataPut,
   dataSummary,
@@ -92,6 +98,15 @@ export function DataSection({
     } finally {
       setSaving(false)
     }
+  }
+  const saveLock: SaveVersionLock = async (name, lock) => {
+    const { error, response } = await api.PUT('/api/artifacts/{artifact_id}/data-settings', {
+      params: { path },
+      body: { certified_locks: { [name]: lock } },
+    } as never)
+    if (error || !response.ok)
+      throw new Error(errorText(error, 'The version lock couldn’t be saved.'))
+    await queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
   }
   const data = useQuery({
     queryKey: ['artifact-viewer', id, 'data'],
@@ -304,6 +319,8 @@ export function DataSection({
         savedMode={savedMode}
         refreshing={refresh.isPending}
         onRefresh={() => refresh.mutate()}
+        locks={settings?.certified_locks ?? []}
+        saveLock={saveLock}
       />
       {savedMode === 'viewer' && review.data?.applies && (
         <SecurityCheck api={api} id={id} review={review.data} isAdmin={isAdmin} />
@@ -320,6 +337,8 @@ function DataStatus({
   savedMode,
   refreshing,
   onRefresh,
+  locks,
+  saveLock,
 }: {
   data: DataResponse | undefined
   loading: boolean
@@ -328,6 +347,8 @@ function DataStatus({
   savedMode: DataMode
   refreshing: boolean
   onRefresh: () => void
+  locks: CertifiedLock[]
+  saveLock: SaveVersionLock
 }) {
   if (loading) return <StateView state="loading" message="Loading data…" />
   if (failed || !data)
@@ -376,14 +397,22 @@ function DataStatus({
           }
         />
       ) : (
-        data.queries.map((q) => <QueryRow key={q.name} q={q} />)
+        data.queries.map((q) => <QueryRow key={q.name} q={q} saveLock={saveLock} />)
       )}
+      <UnusedVersionLocks locks={locks} save={saveLock} />
     </>
   )
 }
 
-function QueryRow({ q }: { q: components['schemas']['ArtifactDataQuery'] }) {
+function QueryRow({
+  q,
+  saveLock,
+}: {
+  q: components['schemas']['ArtifactDataQuery']
+  saveLock: SaveVersionLock
+}) {
   const [open, setOpen] = useState(false)
+  const expandable = !!q.sql || !!q.certified_query
   return (
     <div className="tw:flex tw:flex-col">
       <ListRow
@@ -391,6 +420,7 @@ function QueryRow({ q }: { q: components['schemas']['ArtifactDataQuery'] }) {
         sub={[
           q.description,
           q.row_count != null ? `${q.row_count} rows${q.truncated ? ' (capped)' : ''}` : null,
+          q.locked ? (q.behind ? 'locked to an earlier version' : 'version locked') : null,
           q.refreshed_at ? `refreshed ${relativeAgo(q.refreshed_at)}` : 'never refreshed',
         ]
           .filter(Boolean)
@@ -401,11 +431,12 @@ function QueryRow({ q }: { q: components['schemas']['ArtifactDataQuery'] }) {
             : undefined
         }
         noteTone={q.last_error ? 'danger' : undefined}
-        expanded={q.sql ? open : undefined}
-        interactive={!!q.sql}
-        onClick={q.sql ? () => setOpen((v) => !v) : undefined}
+        expanded={expandable ? open : undefined}
+        interactive={expandable}
+        onClick={expandable ? () => setOpen((v) => !v) : undefined}
       />
       {open && q.sql && <CodeBlock label={`${q.name} SQL`} code={q.sql} />}
+      {open && q.certified_query && <VersionLock query={q} save={saveLock} />}
     </div>
   )
 }

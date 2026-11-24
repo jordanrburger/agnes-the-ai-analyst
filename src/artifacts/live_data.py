@@ -300,7 +300,7 @@ class LiveDataService:
             return EMPTY
         return validate_manifest(
             raw, remote_allowed=bool(artifact.get("remote_allowed")), catalog=self.catalog, trusted=True
-        )
+        ).bound_to(artifact["id"])
 
     def _reader_capability(self, query: Any) -> dict[str, Any]:
         from app.instance_config import get_metric_governance_enabled
@@ -570,7 +570,8 @@ class LiveDataService:
         )
         held = self._certified_hold(artifact, query, row, "shared")
         if held is not None and held.reason not in (verification["reason"], certified_entries.FEATURE_DISABLED):
-            verification = {**verified_metrics.unavailable(query, now), "data_mode": "shared"}
+            lock: dict[str, Any] = {key: verification[key] for key in ("locked", "behind") if key in verification}
+            verification = {**verified_metrics.unavailable(query, now), "data_mode": "shared", **lock}
         withheld = held is not None or verified_metrics.withholds_rows(verification)
         reason = held.message if held is not None else verification["reason"]
         return {
@@ -1768,7 +1769,9 @@ class LiveDataService:
         if not manifest.queries:
             return None
         current = self._current_rows(artifact, manifest)
-        if all(query.name in current for query in manifest.queries):
+        if all(
+            query.name in current and not self._superseded(query, current[query.name]) for query in manifest.queries
+        ):
             return None
         try:
             self._require_audience(artifact)
@@ -1779,6 +1782,15 @@ class LiveDataService:
     # ------------------------------------------------------------------
     # internals
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _superseded(query: Any, row: dict[str, Any]) -> bool:
+        if query.certified is None:
+            return False
+        state = certified_entries.current(query)
+        return (
+            state.lapse is None and not state.has_inputs and not certified_entries.servable(row.get("evidence"), state)
+        )
 
     @staticmethod
     def _resolve_entry(query: Any, clock: datetime) -> Any:
@@ -2365,6 +2377,8 @@ class LiveDataService:
             "certification": (state.certification or {}).get("id"),
             "definition": (state.definition or {}).get("definition_hash"),
         }
+        if state.behind:
+            out["behind"] = True
         if state.sql is None:
             return out
         if principal is not None:
