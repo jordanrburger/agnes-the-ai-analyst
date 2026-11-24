@@ -320,7 +320,7 @@ def version_tables(artifact_id: str, version: dict[str, Any] | None) -> Any:
         raw = live.store.get_bytes(key)
         if not raw:
             raise OSError("the queries object is missing")
-        return parse_manifest(json.loads(raw))
+        return parse_manifest(json.loads(raw)).bound_to(artifact_id)
 
     return _tables_or_unknown(artifact_id, stored)
 

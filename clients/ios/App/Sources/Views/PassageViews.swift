@@ -6,12 +6,6 @@ enum PassageTap {
   static let settle: Duration = .milliseconds(350)
 }
 
-struct CommentsEntry: Identifiable {
-  let id = UUID()
-  var path: [CommentRoute] = []
-  var notice: String?
-}
-
 struct PassageMarkKey: Equatable {
   let loaded: Bool
   let generation: Int
@@ -92,34 +86,42 @@ struct PassagePlaceView: View {
 
 struct PhraseButton: View {
   let passages: PassageReader
-  let onFound: (PassageSelection) -> Void
-  @State private var asking = false
-  @State private var phrase = ""
-  @State private var message: String?
+  let panel: CommentsPanel
+  let container: CommentsContainer
+  @State private var settled = false
 
   var body: some View {
     Button {
-      asking = true
+      panel.askingPhrase = true
     } label: {
       Label(CommentText.commentOnPhrase, systemImage: "text.quote").foregroundStyle(Paper.action)
     }
-    .alert(CommentText.commentOnPhrase, isPresented: $asking) {
-      TextField(CommentText.phrase, text: $phrase)
+    .task {
+      try? await Task.sleep(for: CommentsPanel.settle)
+      settled = true
+    }
+    .alert(
+      CommentText.commentOnPhrase,
+      isPresented: Binding(
+        get: { settled && panel.container == container && panel.askingPhrase },
+        set: { if !$0, panel.container == container { panel.askingPhrase = false } })
+    ) {
+      TextField(CommentText.phrase, text: Binding(get: { panel.phrase }, set: { panel.phrase = $0 }))
         .textInputAutocapitalization(.never)
       Button(PhoneText.cancel, role: .cancel) {}
       Button(CommentText.comment) { Task { await find() } }
     }
-    if let message {
+    if let message = panel.phraseMessage {
       Text(message).font(.footnote).foregroundStyle(Paper.dangerInk)
     }
   }
 
   private func find() async {
-    message = nil
-    switch await passages.find(phrase) {
+    panel.phraseMessage = nil
+    let turn = panel.turn
+    switch await passages.find(panel.phrase) {
     case .success(let selection):
-      phrase = ""
-      onFound(selection)
+      panel.found(selection, turn: turn)
     case .failure(let failure):
       let text =
         switch failure {
@@ -127,18 +129,18 @@ struct PhraseButton: View {
         case .ambiguous: CommentText.phraseAmbiguous
         case .unreadable: CommentText.textUnreadable
         }
-      message = text
-      UIAccessibility.post(notification: .announcement, argument: text)
+      if panel.notFound(text, turn: turn) {
+        UIAccessibility.post(notification: .announcement, argument: text)
+      }
     }
   }
 }
 
 struct PassageComposeView: View {
   let model: ArtifactCommentsModel
+  let panel: CommentsPanel
   let selection: PassageSelection
-  let onPosted: () -> Void
   let onDocument: () -> Void
-  @State private var refusal: String?
 
   var body: some View {
     let composer = model.composer(threadID: nil, anchor: selection.anchor)
@@ -171,13 +173,13 @@ struct PassageComposeView: View {
             Button(CommentText.useDocument) {
               switch model.moveToDocument(composer) {
               case .merged: onDocument()
-              case .busy: refusal = CommentText.documentBusy
-              case .tooManyMentions: refusal = CommentText.tooManyToJoin
-              case .mentionsConflict: refusal = CommentText.mentionsConflict
+              case .busy: panel.refusal = CommentText.documentBusy
+              case .tooManyMentions: panel.refusal = CommentText.tooManyToJoin
+              case .mentionsConflict: panel.refusal = CommentText.mentionsConflict
               }
             }
             .buttonStyle(.bordered)
-            if let refusal { Text(refusal).font(.footnote).foregroundStyle(Paper.warnInk) }
+            if let refusal = panel.refusal { Text(refusal).font(.footnote).foregroundStyle(Paper.warnInk) }
           }
         } else {
           ClosedComposerView(composer: composer, explain: model.listing?.mayComment == false)
@@ -186,7 +188,6 @@ struct PassageComposeView: View {
       .padding(12)
       .background(Paper.surface)
     }
-    .onChange(of: composer.postedCount) { _, _ in onPosted() }
   }
 
   @ViewBuilder

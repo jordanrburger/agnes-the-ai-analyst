@@ -1323,8 +1323,9 @@ only by the instance's `data_source.bigquery.query_timeout_ms` (default
 
 Routes: `GET`/`PUT /api/artifacts/{id}/data-settings` (manage) reads/writes
 `data_mode`, `data_identity_user_id`, `refresh_min_interval_s`,
-`remote_allowed`, `public_snapshot_allowed`; `POST /api/artifacts` accepts the
-same five fields as `data_settings` (also `artifact_create` and
+`remote_allowed`, `public_snapshot_allowed`, and `certified_locks` (version
+locks of certified query entries, see *Version lock* below); `POST
+/api/artifacts` accepts the first five fields as `data_settings` (also `artifact_create` and
 `agnes artifact create --mode/--identity/--cadence/--remote/--public-snapshot`),
 so a first publish whose queries read remote tables works in one call. The gate
 is the one `PUT` applies (`ArtifactsService._write_data_settings`); it runs
@@ -1511,6 +1512,68 @@ An entry may also carry `"reader_filters": ["country"]` and
     runs and the error names the parameter;
   - `input_needs_viewer_mode`: the query gained MCP inputs and the artifact is
     `shared`; nothing runs.
+- **Version lock.** An Editor can keep a certified entry on the version of its
+  query that is certified at that moment: `PUT …/data-settings`
+  `{"certified_locks": {"<query name>": true}}`, or `"lock": true` on the
+  entry in `queries.json`. `false` unlocks, an absent key keeps what is
+  stored. The lock (`artifact_certified_locks`) copies the SQL, the parameters
+  and the MCP inputs; no answer, export, approval card, audit row (names and
+  booleans only) or log carries them, and the person who locks need not be able to read the query's
+  tables. It is separate from `artifact_lock` (*Lock the look*).
+  - **What runs.** The locked definition, for as long as its certification is
+    not revoked, also after the query is changed or certified again, and also
+    with `metric_governance` off (the label is then `feature_disabled`; a lock
+    follows nothing, so nothing is frozen). Tables, grants, row policies,
+    `remote_allowed`, the MCP switch, tools and sign-in are checked as they are
+    now; when one refuses there are no rows and no fall back to another
+    version. Revoking the locked certification, or deleting the query,
+    withholds the rows until the entry is unlocked, also when the query is
+    certified again.
+  - **Label.** The verification object carries `locked` and `behind`. `behind`
+    means that a newer certification exists or the definition or owner moved;
+    such an entry shows its rows but is never verified: `unverified`
+    `locked_to_earlier_definition`, or the reason of the result itself
+    (missing column, truncated, too old, unknown scope), which takes
+    precedence. The daily check does not run for a certification that is not
+    the newest, so its health is not read. A lock that is not behind is
+    verified like any entry. A behind entry is not refreshed on open except
+    after a failed run.
+  - **No way back.** A lock always takes what is certified at that moment
+    (`409 certified_query_not_certified` when nothing is); an earlier version
+    cannot be locked. Locking a locked entry changes nothing: unlock and lock
+    to move. Unlocking is an idempotent delete of the lock under the name; it
+    needs neither a valid certification nor an entry in the current version,
+    and works with `metric_governance` off. After it the stored rows of an
+    earlier version are `certification_superseded` and hidden until the newest
+    certified version has run; they stay hidden while the query is not
+    certified or `metric_governance` is off. With the switch off, rows of the
+    same definition and owner whose certification is still active stay
+    visible, as for any entry that follows. For `shared` data a run is
+    queued whatever the cadence (the daily cap still applies); when a refresh is already running, the new version is computed at
+    the next open or scheduled refresh instead.
+  - **Scope.** A lock belongs to the artifact and the query name, and holds for
+    one certified query, across versions: publishing with or without queries,
+    pinning or following the head, restoring, transferring and trash keep it.
+    A name that now points at another query follows, and locking it replaces
+    the earlier lock, so restoring an older version whose name pointed at the
+    first query then follows. Every lock is listed, with `in_use: false` when
+    the current version does not use it, and can be unlocked whatever the data
+    mode; an artifact keeps at most 200 (`409 too_many_certified_locks`).
+    Purging removes them. An export carries no lock, and an imported copy
+    follows.
+  - **At publish.** `lock` is accepted only from the author and is not stored
+    in the version. The change is applied in the transaction that makes the
+    version the head, after re-checking that the actor still manages the
+    artifact; a version that does not become the head changes no lock, and a
+    failed publish none. A locked entry is bound against its locked
+    definition, so a report can be published again while behind. When the
+    query changed between the check and the write, a new lock answers
+    `409 certification_moved` and nothing is published. A locks-only settings
+    change moves neither `share_generation` nor the review state.
+  - **Limits.** An image without version locks ignores them: during a rollback
+    or a mixed-version rollout such entries follow the newest certification. A
+    stored cover or preview picture may show older numbers after an unlock, as
+    it may for an entry that follows.
 - **Verification.** The entry is `verified` only when, on top of the
   provenance, freshness, `result_id` and truncation checks above, its daily
   check is healthy (no check yet → `unverified` `check_missing`; mismatch,
@@ -1532,7 +1595,8 @@ An entry may also carry `"reader_filters": ["country"]` and
   head uses the query gets one Inbox notification per recertification
   (`certified_query_recertified`): who certified it, which parts changed (SQL,
   parameters, MCP inputs, linked metric, query owner; never their content) and
-  which of the owner's artifacts use it. Nothing has to be done. Only parts are
+  which of the owner's artifacts use it, with *(locked)* after an artifact whose
+  every entry over the query is locked. Nothing has to be done. Only parts are
   named when both certifications stored their part hashes, otherwise it says
   *Definition changed*. `certify` stores the artifacts in
   `certified_query_recertification_notices` in its own transaction, so the list
@@ -9019,7 +9083,7 @@ agnes artifact purge <id> --yes
 
 agnes artifact data <id> [--refresh] [--json]           # --json: every snapshot's rows too
 agnes artifact data-settings <id> [--mode none|shared|viewer] [--identity <user-id>] \
-    [--cadence N] [--remote/--no-remote]
+    [--cadence N] [--remote/--no-remote] [--lock NAME] [--unlock NAME]   # version locks, repeatable
 agnes artifact create ... --queries q.json [--mode none|shared|viewer] [--identity <user-id>] \
     [--cadence N] [--remote/--no-remote] [--public-snapshot/--no-public-snapshot]
 agnes artifact code-review <id> [--version N] [--rerun]   # viewer data: the per-version security check
@@ -9138,7 +9202,9 @@ in `src/artifacts/viewer_authors.py`.
   identity and the other live-data settings are written only by
   `ArtifactsService.set_data_settings` (and the create path, through the shared `_write_data_settings`), which is where switching to `viewer`
   requires an approved author (the `Artifact live-data authors` group or an
-  Admin) and `shared` requires an audience-covering account. A new surface — an
+  Admin) and `shared` requires an audience-covering account. Version locks of
+  certified entries are written only by `ArtifactsService._apply_certified_locks`,
+  from there and from the publish path. A new surface — an
   MCP tool, a CLI command, a bulk or clone endpoint — calls that method, never
   the repository. *Check:* `tests/test_artifacts_invariants.py`.
 - **ART-2 — A version's author is the account that publishes it.** Versions

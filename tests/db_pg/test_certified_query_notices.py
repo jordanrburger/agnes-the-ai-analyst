@@ -356,6 +356,24 @@ def test_a_purged_artifact_is_settled_and_an_inactive_owner_gets_no_toast(env):
     assert env.rows("SELECT 1 FROM certified_query_recertification_notices WHERE notified_at IS NULL") == []
 
 
+def test_only_a_fully_locked_artifact_is_marked_locked(env):
+    first = env.certify()
+    env.artifact("p1", "admin1", "Both", first, entries=("a", "b"))
+    env.artifact("p2", "admin1", "One of two", first, entries=("a", "b"))
+    for artifact_id, name in (("p1", "a"), ("p1", "b"), ("p2", "a")):
+        env.execute(
+            "INSERT INTO artifact_certified_locks (artifact_id, query_name, certified_query_id, certification_id, "
+            "definition_hash, sql, parameters, inputs) VALUES (:a, :n, :q, :c, 'h', 'x', '[]', '[]')",
+            a=artifact_id,
+            n=name,
+            q=env.query["id"],
+            c=first["id"],
+        )
+    env.run(env.certify())
+    (notice,) = env.inbox("admin1")
+    assert notice["body"].endswith('Used in "Both" (locked) and "One of two"')
+
+
 def test_a_long_artifact_list_fits_the_inbox():
     artifacts = [{"title": f"{i} " + "t" * 100} for i in range(30)]
     body = notices.notice_body({"name": "N" * 300}, "Same definition, checked again", artifacts)
