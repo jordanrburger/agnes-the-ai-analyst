@@ -275,14 +275,39 @@ class GraphAggregateOut(BaseModel):
     units: Optional[List[GraphAggregateUnit]] = None
 
 
-DEFAULT_FACET_TYPES = ("client", "industry", "service_offering", "doc_type")
+DEFAULT_FACET_COUNT = 4
+MAX_FACET_TYPES = 12
+
+
+def configured_facet_types() -> list[str]:
+    from app.instance_config import get_value
+
+    configured = get_value("graph", "facet_types", default=None)
+    if isinstance(configured, (list, tuple)):
+        return [str(t) for t in configured][:MAX_FACET_TYPES]
+    return []
+
+
+def ontology_facet_types() -> list[str]:
+    from src.repositories.graph_resolution_pg import ontology_vocabulary
+
+    try:
+        vocabulary = ontology_vocabulary()
+    except Exception:
+        logger.warning("graph facets: ontology types unavailable, no default facets", exc_info=True)
+        return []
+    return [t for t in vocabulary.node_types if t not in vocabulary.person_types]
+
+
+def default_facet_types() -> list[str]:
+    return configured_facet_types() or ontology_facet_types()[:DEFAULT_FACET_COUNT]
 
 
 @router.get("/facets")
 def facts_facets(
     types: Optional[str] = Query(
         default=None,
-        description="Comma-separated fact types to facet on. Defaults to the Library's four.",
+        description="Comma-separated fact types to facet on. Defaults to the first types of the instance's own ontology.",
         max_length=200,
     ),
     limit_per_type: int = Query(default=50, ge=1, le=200),
@@ -291,9 +316,9 @@ def facts_facets(
     """Filterable entity values per type, with a document count each — what
     the Library's filter menu offers instead of hand-entered tags.
 
-    The vocabulary comes from the extraction pass (client, industry, service
-    offering, document type), so it is maintained by ingestion rather than by
-    somebody remembering to tag a file.
+    The vocabulary comes from the extraction pass and the instance's own
+    ontology, so it is maintained by ingestion rather than by somebody
+    remembering to tag a file.
 
     Gated exactly as :func:`facts_search` is: a facet lists only subjects
     this caller could reach, and each `document_count` counts only documents
@@ -302,17 +327,23 @@ def facts_facets(
     collection they cannot open. Response: ``{"facets": {type: [{"subject_id",
     "label", "document_count"}]}}``.
     """
-    wanted = [t.strip() for t in types.split(",") if t.strip()] if types else list(DEFAULT_FACET_TYPES)
-    if not wanted:
+    requested = [t.strip() for t in types.split(",") if t.strip()] if types else []
+    if types and not requested:
         raise HTTPException(status_code=422, detail="no facet types requested")
-    if len(wanted) > 12:
-        raise HTTPException(status_code=422, detail="too many facet types (max 12)")
+    if len(requested) > MAX_FACET_TYPES:
+        raise HTTPException(status_code=422, detail=f"too many facet types (max {MAX_FACET_TYPES})")
+    repo = graph_repo()
+    wanted = requested or default_facet_types()
+    if not wanted:
+        return {"facets": {}}
     try:
-        facets = graph_repo().facet_values(scope, types=wanted, limit_per_type=limit_per_type)
+        facets = repo.facet_values(scope, types=wanted, limit_per_type=limit_per_type)
     except GraphQueryTimeout as exc:
         raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
     except LibraryReadTimeoutMisconfigured as exc:
         raise HTTPException(status_code=503, detail={"reason": exc.reason, "hint": str(exc)}) from None
+    if not requested:
+        facets = {t: values for t, values in facets.items() if values}
     turn_marks.note_graph_result(scope, facets)
     return {"facets": facets}
 
