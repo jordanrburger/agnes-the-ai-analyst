@@ -11,7 +11,7 @@ rule.
 
 | Registry | Holds | Filled by |
 |---|---|---|
-| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream` | Agnes app builds: channel tags (`stable`, `rapid`, `daily`, `standard`), `stable-YYYY.MM.N`, `vX.Y.Z`, branch builds (`dev`, `dev-YYYY.MM.N`, `dev-<slug>`, `dev-<prefix>-latest`), `sha-*`, and the `image-rich.yml` variants. Tags published before their workflow started mirroring them are not backfilled. Also the pgvector Postgres builds (`postgres:<version>-alpine-pgvector<version>`) a fleet platform names | `release.yml`, `image-rich.yml`, `promote-daily.yml` and `rollback.yml`, through Workload Identity Federation, while the five `AR_*` repository variables are set ([`RELEASING.md` → *Artifact Registry mirror*](RELEASING.md#artifact-registry-mirror)); the pgvector Postgres builds are pushed by hand ([register of manual copies](#register-of-manual-copies)) |
+| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream` | Agnes app builds: channel tags (`stable`, `rapid`, `daily`, `standard`), `stable-YYYY.MM.N`, `vX.Y.Z`, branch builds (`dev`, `dev-YYYY.MM.N`, `dev-<slug>`, `dev-<prefix>-latest`), `sha-*`, and the `image-rich.yml` variants. Tags published before their workflow started mirroring them are not backfilled. Also the pgvector Postgres builds (`postgres:<version>-alpine-pgvector<version>`) a fleet platform names | `release.yml`, `image-rich.yml`, `promote-daily.yml` and `rollback.yml`, through Workload Identity Federation, while the five `AR_*` repository variables are set ([`RELEASING.md` → *Artifact Registry mirror*](RELEASING.md#artifact-registry-mirror)); the pgvector Postgres builds are pushed by hand by the keboola/agnes-fleet operator ([register of manual copies](#register-of-manual-copies)) |
 | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases/python` | The immutable multi-platform Python base used by the native chat sandbox | The fleet release owner publishes the distributed base; application `release.yml` verifies the exact index and Linux AMD64/ARM64 children read-only before publishing an app image that references it |
 | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases` | Everything a fleet release or platform runs (`agnes`, `kai-agent`, `kai-sandbox`, `data-app-python-js`, `caddy`, `postgres`) under immutable `<release id>` / `<platform id>` tags | The keboola/agnes-fleet release and platform manifests: the merge that adds a manifest copies, by digest, each image not yet published under its `<name>:<manifest id>` tag |
 | Keboola's own private Artifact Registry repositories (for example `keboola-prod-artifacts`) | Images other Keboola teams build (`kai-agent`, `kai-sandbox`, the data-app runtime `data-apps/data-app-python-js`) | Those teams' pipelines; the fleet cut reads them as sources and copies into `agnes-releases` |
@@ -112,14 +112,16 @@ description records the approval, and the copy follows this procedure:
 4. Reference the copy by tag and digest in code.
 
 An image built rather than copied, such as the pgvector Postgres a fleet platform
-names, replaces steps 1-3: pin the base by digest and every other build input
-(a commit, not a tag), build, push under an explicit tag, and verify that
-`crane digest <registry>/<name>:<tag>` returns the built image's digest. The
-register's Source column names the base and the inputs.
+names, replaces steps 1-3: pin the base by digest and the source it adds by
+commit, build for the platform the image runs on (`linux/amd64` for the fleet's
+VMs), push under an explicit tag, and verify that
+`crane digest <registry>/<name>:<tag>` returns the manifest digest the push
+reported. The register's Source column names the base and the pinned source;
+the build toolchain the recipe installs is not pinned.
 
 5. Add a row to the register below. Every later bump of that reference repeats
    steps 1-4 before its pull request merges and updates the row; the pull
-   request states the copied digest.
+   request states the digest of the published copy or build.
 
 ### Register of manual copies
 
