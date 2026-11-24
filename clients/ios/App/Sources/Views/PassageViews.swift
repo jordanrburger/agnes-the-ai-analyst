@@ -6,12 +6,6 @@ enum PassageTap {
   static let settle: Duration = .milliseconds(350)
 }
 
-struct CommentsEntry: Identifiable {
-  let id = UUID()
-  var path: [CommentRoute] = []
-  var notice: String?
-}
-
 struct PassageMarkKey: Equatable {
   let loaded: Bool
   let generation: Int

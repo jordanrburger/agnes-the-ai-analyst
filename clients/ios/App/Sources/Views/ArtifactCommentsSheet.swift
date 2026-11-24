@@ -9,56 +9,51 @@ enum CommentRoute: Hashable {
 }
 
 struct ArtifactCommentsSheet: View {
-  let model: ArtifactCommentsModel
-  var passages: PassageReader?
-  let notice: String?
-  let onShow: (String) -> Void
-  let onLink: (URL) -> Void
-
-  @Environment(\.dismiss) private var dismiss
-  @Environment(\.scenePhase) private var scenePhase
-  @State private var path: [CommentRoute]
-  @State private var status: CommentStatus = .open
-  @State private var link: URL?
-
-  init(
-    model: ArtifactCommentsModel, passages: PassageReader?, start: [CommentRoute], notice: String?,
-    onShow: @escaping (String) -> Void, onLink: @escaping (URL) -> Void
-  ) {
-    self.model = model
-    self.passages = passages
-    self.notice = notice
-    self.onShow = onShow
-    self.onLink = onLink
-    _path = State(initialValue: start)
-  }
+  let panel: CommentsPanel
 
   var body: some View {
-    NavigationStack(path: $path) {
-      CommentListView(model: model, passages: passages, notice: notice, path: $path, status: $status)
-        .navigationDestination(for: CommentRoute.self) { route in
-          switch route {
-          case .thread(let id):
-            CommentThreadView(model: model, passages: passages, threadID: id, onShow: onShow)
-          case .passage(let selection):
-            PassageComposeView(model: model, selection: selection) {
-              path.removeAll()
-              status = .open
-            } onDocument: {
-              path = [.compose]
-            }
-          case .compose:
-            CommentComposeView(model: model) {
-              path.removeAll()
-              status = .open
-            }
-          }
+    CommentsContent(panel: panel, container: .sheet)
+      .presentationDetents([.medium, .large])
+      .presentationDragIndicator(.visible)
+      .onAppear { panel.sheetAppeared() }
+  }
+}
+
+struct CommentsContent: View {
+  let panel: CommentsPanel
+  let container: CommentsContainer
+  var edges: Edge.Set = []
+
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var link: URL?
+  @AccessibilityFocusState private var doneFocused: Bool
+
+  var body: some View {
+    @Bindable var panel = panel
+    NavigationStack(path: Binding(get: { panel.path }, set: { panel.setPath($0, from: container) })) {
+      Group {
+        if let model = panel.model {
+          CommentListView(
+            model: model, passages: panel.passages, notice: panel.notice, onFound: { show([.passage($0)]) },
+            status: $panel.status
+          )
+          .id(model.id)
+        } else {
+          ProgressView()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Paper.canvas)
         }
-        .toolbar {
-          ToolbarItem(placement: .topBarTrailing) {
-            Button(CommentText.done) { dismiss() }
-          }
+      }
+      .ignoresSafeArea(.container, edges: edges)
+      .toolbar { done }
+      .navigationDestination(for: CommentRoute.self) { route in
+        if let model = panel.model {
+          destination(route, model)
+            .id(route)
+            .ignoresSafeArea(.container, edges: edges)
+            .toolbar { done }
         }
+      }
     }
     .tint(Paper.action)
     .environment(
@@ -74,22 +69,55 @@ struct ArtifactCommentsSheet: View {
       presenting: link
     ) { url in
       Button(PhoneText.cancel, role: .cancel) {}
-      Button(PhoneText.open) { onLink(url) }
+      Button(PhoneText.open) { panel.request = .link(url) }
     }
-    .presentationDetents([.medium, .large])
-    .presentationDragIndicator(.visible)
     .onChange(of: scenePhase) { _, phase in
-      if phase != .active { model.flushDrafts() }
+      if phase != .active { panel.model?.flushDrafts() }
     }
-    .onDisappear { model.flushDrafts() }
+    .onDisappear { panel.model?.flushDrafts() }
+    .task {
+      guard container == .column else { return }
+      try? await Task.sleep(for: .milliseconds(300))
+      doneFocused = true
+    }
   }
+
+  private var done: some ToolbarContent {
+    ToolbarItem(placement: .topBarTrailing) {
+      Button(CommentText.done) { panel.request = .done }
+        .accessibilityFocused($doneFocused)
+    }
+  }
+
+  @ViewBuilder
+  private func destination(_ route: CommentRoute, _ model: ArtifactCommentsModel) -> some View {
+    switch route {
+    case .thread(let id):
+      CommentThreadView(model: model, passages: panel.passages, threadID: id) { panel.request = .show($0) }
+    case .passage(let selection):
+      PassageComposeView(model: model, selection: selection) {
+        posted()
+      } onDocument: {
+        show([.compose])
+      }
+    case .compose:
+      CommentComposeView(model: model) { posted() }
+    }
+  }
+
+  private func posted() {
+    panel.status = .open
+    show([])
+  }
+
+  private func show(_ path: [CommentRoute]) { panel.setPath(path, from: container) }
 }
 
 private struct CommentListView: View {
   let model: ArtifactCommentsModel
   let passages: PassageReader?
   let notice: String?
-  @Binding var path: [CommentRoute]
+  let onFound: (PassageSelection) -> Void
   @Binding var status: CommentStatus
   @State private var unsent: [PassageAnchor] = []
 
@@ -119,7 +147,7 @@ private struct CommentListView: View {
               Label(CommentText.commentOnDocument, systemImage: "square.and.pencil")
                 .foregroundStyle(Paper.action)
             }
-            if let passages { PhraseButton(passages: passages) { path.append(.passage($0)) } }
+            if let passages { PhraseButton(passages: passages, onFound: onFound) }
           } else {
             Text(CommentText.notAllowed).font(.footnote).foregroundStyle(Paper.textSecondary)
           }

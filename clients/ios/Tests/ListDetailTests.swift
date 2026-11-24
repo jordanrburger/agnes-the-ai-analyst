@@ -6,6 +6,94 @@ import XCTest
 @testable import AgnesPhone
 
 final class ListDetailTests: XCTestCase {
+  @MainActor
+  private func openPanel(_ path: [CommentRoute], in container: CommentsContainer = .column) -> CommentsPanel {
+    let panel = CommentsPanel()
+    panel.move(to: container)
+    panel.open(path)
+    return panel
+  }
+
+  @MainActor
+  func testFoldingKeepsTheOpenCommentAndFilterAndNeverShowsTwoContainers() {
+    let panel = openPanel([.thread("t1")])
+    panel.status = .addressed
+    XCTAssertTrue(panel.showsColumn)
+    XCTAssertFalse(panel.showsSheet)
+    panel.move(to: .sheet)
+    XCTAssertTrue(panel.showsSheet)
+    XCTAssertFalse(panel.showsColumn)
+    panel.sheetAppeared()
+    panel.setPath([], from: .column)
+    XCTAssertEqual(panel.path, [.thread("t1")])
+    panel.move(to: .column)
+    XCTAssertFalse(panel.showsSheet)
+    XCTAssertFalse(panel.showsColumn)
+    panel.setPath([], from: .sheet)
+    panel.sheetDismissed()
+    XCTAssertTrue(panel.showsColumn)
+    XCTAssertEqual(panel.path, [.thread("t1")])
+    XCTAssertEqual(panel.status, .addressed)
+  }
+
+  @MainActor
+  func testBesideTheDocumentAnotherPassageOrMarkTakesThePanelButNotTheSheet() {
+    let column = openPanel([.passage(PassageSelection(anchor: PassageAnchor(exact: "one")))])
+    let next = CommentRoute.passage(PassageSelection(anchor: PassageAnchor(exact: "two")))
+    column.open([next])
+    XCTAssertEqual(column.path, [next])
+    column.open([.thread("t1")])
+    XCTAssertEqual(column.path, [.thread("t1")])
+    let sheet = openPanel([.compose], in: .sheet)
+    sheet.open([.thread("t1")])
+    XCTAssertEqual(sheet.path, [.compose])
+    sheet.close()
+    sheet.status = .dismissed
+    sheet.open()
+    XCTAssertEqual(sheet.status, .open)
+  }
+
+  @MainActor
+  func testAPageSwitchMovesThePanelToTheListAndClosesTheSheet() {
+    let column = openPanel([.thread("t1")])
+    column.status = .addressed
+    column.documentReplaced()
+    XCTAssertTrue(column.showsColumn)
+    XCTAssertEqual(column.path, [])
+    XCTAssertEqual(column.status, .addressed)
+    let sheet = openPanel([.thread("t1")], in: .sheet)
+    sheet.documentReplaced()
+    XCTAssertFalse(sheet.isOpen)
+  }
+
+  @MainActor
+  func testTheColumnShowsOnlyThePanelOfTheArtifactOnTopAndClosesItWhenThatChanges() {
+    let artifact = ArtifactRoute(id: "a1", title: "Plan")
+    let other = ArtifactRoute(id: "a2", title: "Other")
+    for next in [[ScreenRoute](), [.artifact(other)], [.artifact(artifact), .artifact(other)]] {
+      let column = CommentsColumn()
+      column.pathChanged([.artifact(artifact)])
+      let panel = openPanel([])
+      column.claim(panel, route: artifact)
+      XCTAssertTrue(column.shown === panel)
+      column.pathChanged([.artifact(artifact)])
+      XCTAssertTrue(column.shown === panel)
+      column.pathChanged(next)
+      XCTAssertNil(column.shown)
+      XCTAssertFalse(panel.isOpen)
+    }
+    let column = CommentsColumn()
+    column.pathChanged([.artifact(other)])
+    let late = openPanel([])
+    column.claim(late, route: artifact)
+    XCTAssertNil(column.shown)
+    XCTAssertFalse(late.isOpen)
+    let done = openPanel([])
+    column.claim(done, route: other)
+    done.close()
+    XCTAssertNil(column.shown)
+  }
+
   func testColumnsDivideAtTheHinge() {
     let open = CGSize(width: 951, height: 669)
     let plain = ColumnSplit(listLength: 320, gap: 1)
