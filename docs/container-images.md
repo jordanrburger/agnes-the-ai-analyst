@@ -119,7 +119,7 @@ An image built rather than copied, such as the pgvector Postgres a fleet
 platform names, replaces steps 1-3 above:
 
 - Pin by digest a base from a private registry that carries the target version
-  (for Postgres, the patch release the tag names); a public base is first
+  (for Postgres, the Alpine variant of the patch release the tag names); a public base is first
   copied privately by steps 1-5, with its own approval and register row.
 - Pin the source the build adds to the commit its upstream release tag resolves
   to (`git ls-remote <repo> refs/tags/<tag> 'refs/tags/<tag>^{}'`; the `^{}`
@@ -131,8 +131,8 @@ platform names, replaces steps 1-3 above:
 - Verify that `crane digest <registry>/<name>:<tag>` returns the top-level
   digest the push reported (an index's digest when the push publishes an
   index), then run that digest once with a fresh data directory and check that
-  the versions it reports (`postgres --version`, the extension's
-  `default_version`) are the ones the tag names.
+  `postgres --version` and, after `CREATE EXTENSION vector`, the extension's
+  `extversion` are the versions the tag names.
 
 The register's Source column names the base and the pinned source; the build
 toolchain the recipe installs is not pinned.
