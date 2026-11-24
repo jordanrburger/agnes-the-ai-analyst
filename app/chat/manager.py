@@ -8964,6 +8964,8 @@ class ChatManager:
                 live.prompt_free_approvals.discard(frame.get("request_id"))
                 if frame.get("decision") in ("allow", "allow_session"):
                     continue
+            if frame.get("type") == "approval_request" and frame.get("durable") and self._streams_turns(live):
+                frame["timeout_seconds"] = int(self._config.approval_timeout_seconds)
             if frame.get("type") == "approval_request":
                 engine = self._is_kai_session(live) is True
                 plain_arguments = approval_plain.arguments_for_sentence(frame)
@@ -9098,6 +9100,8 @@ class ChatManager:
             elif ftype == "question_resolved":
                 live.pending_questions.pop(frame.get("request_id"), None)
             elif ftype == "error":
+                if frame.get("kind") == "approval_not_delivered" and frame.get("request_id"):
+                    self._card_answers.reopen(live.chat_id, str(frame["request_id"]))
                 # The turn span's status (spec 3.2). The KIND only — an error
                 # message can quote a model, a file or a user.
                 live.turn_error_kind = str(frame.get("kind") or "error")
@@ -11238,11 +11242,10 @@ class ChatManager:
                 # gated like the turn itself; a deny always lands.
                 return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
             if (live.pending_approvals.get(request_id) or {}).get("parked"):
-                ok = await self._resume_parked_approval(
+                return await self._resume_parked_approval(
                     live, request_id, decision, by_person=by_person, change=change, sender_email=sender_email
                 )
-            else:
-                ok = await self._deliver_person_decision(live, request_id, decision, by_person=by_person, change=change)
+            ok = await self._deliver_person_decision(live, request_id, decision, by_person=by_person, change=change)
             return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner. Forward over the inbound control stream ONLY if
         # another gateway positively owns the session (mirror the kill/cancel
@@ -12261,7 +12264,7 @@ class ChatManager:
             return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
         request_id = str(entry.get("request_id", ""))
         if (live.pending_approvals.get(request_id) or {}).get("parked"):
-            ok = await self._resume_parked_approval(
+            return await self._resume_parked_approval(
                 live,
                 request_id,
                 decision,
@@ -12269,14 +12272,13 @@ class ChatManager:
                 change=str(entry.get("change") or ""),
                 sender_email=str(entry.get("sender") or "") or None,
             )
-        else:
-            ok = await self._deliver_person_decision(
-                live,
-                request_id,
-                decision,
-                by_person=entry.get("by_person") is True,
-                change=str(entry.get("change") or ""),
-            )
+        ok = await self._deliver_person_decision(
+            live,
+            request_id,
+            decision,
+            by_person=entry.get("by_person") is True,
+            change=str(entry.get("change") or ""),
+        )
         return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
 
     async def _consume_forwarded_question(self, live: LiveSession, entry: dict, dismissed: bool) -> Delivery:
@@ -12304,7 +12306,7 @@ class ChatManager:
         by_person: bool,
         change: str = "",
         sender_email: str | None = None,
-    ) -> bool:
+    ) -> Delivery:
         card = live.pending_approvals.get(request_id) or {}
         if decision == "allow_session" and (
             approval_level.enabled()
@@ -12322,14 +12324,23 @@ class ChatManager:
         ):
             await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id, turn_id)
         resume = {"request_id": request_id, "decision": decision, **({"change": change} if change else {})}
+        sender = sender_email or live.user_email
+        reserved = False
         try:
+            try:
+                reserved = await self._enforce_concurrency_cap_on_resume(sender, live.chat_id, live)
+            except ConcurrencyCapHit:
+                return Delivery(DeliveryOutcome.FAILED, "concurrency_cap")
             await self._deliver_local_user_message(
-                live, "", turn_id=turn_id, sender_email=sender_email or live.user_email, approval_resume=resume
+                live, "", turn_id=turn_id, sender_email=sender, approval_resume=resume
             )
         except Exception:
             logger.warning("resuming parked approval %s in %s failed", request_id, live.chat_id, exc_info=True)
-            return False
-        return True
+            return Delivery(DeliveryOutcome.FAILED)
+        finally:
+            if reserved:
+                self._release_resume_reservation(live.chat_id)
+        return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
 
     async def _deliver_person_decision(
         self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""

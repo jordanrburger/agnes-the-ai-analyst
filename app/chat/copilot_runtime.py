@@ -1148,14 +1148,16 @@ class CopilotBridge:
         args = getattr(request, "tool_args", None)
         args = args if isinstance(args, dict) else {}
         tool_id = str(getattr(request, "tool_call_id", None) or "")
+        plan = name.lower() == "exitplanmode"
         command = str(args.get("command") or "") if name.lower() == "bash" else f"{name}({json.dumps(args)[:200]})"
         return {
             "request": {
-                "tool_name": name,
+                "tool_name": "ExitPlanMode" if plan else name,
                 "command": command,
                 "reason": str(getattr(request, "hook_message", None) or ""),
                 "session_key": "",
-                "copy": "unknown",
+                "copy": "plan" if plan else "unknown",
+                "plan": str(args.get("plan") or "") if plan else "",
                 "tool_use_id": tool_id,
             },
             "key": self.permission_key(name, args),
@@ -1217,14 +1219,20 @@ class CopilotBridge:
             self.plan_mode = not rejected
             if rejected:
                 reason = _PLAN_REJECTED
+        result: Any = PermissionDecisionApproveOnce() if allowed else PermissionDecisionReject(feedback=reason)
         if allowed:
             if tool_id:
                 self.approved_calls.add(tool_id)
             self.approved_keys.add(entry["key"])
-        result: Any = PermissionDecisionApproveOnce() if allowed else PermissionDecisionReject(feedback=reason)
-        await session.rpc.permissions.handle_pending_permission_request(
-            PermissionDecisionRequest(request_id=request_id, result=result)
-        )
+        try:
+            await session.rpc.permissions.handle_pending_permission_request(
+                PermissionDecisionRequest(request_id=request_id, result=result)
+            )
+        except BaseException:
+            self.approved_keys.discard(entry["key"])
+            if tool_id:
+                self.approved_calls.discard(tool_id)
+            raise
         self.parked.pop(request_id, None)
         self.save_parked()
         if not allowed:
@@ -1255,7 +1263,14 @@ class CopilotBridge:
             )
         except Exception:
             logging.getLogger(__name__).warning("Copilot approval answer was not accepted", exc_info=True)
-            self.emit({"type": "error", "kind": "approval_not_delivered", "message": _APPROVAL_NOT_DELIVERED})
+            self.emit(
+                {
+                    "type": "error",
+                    "kind": "approval_not_delivered",
+                    "message": _APPROVAL_NOT_DELIVERED,
+                    "request_id": request_id,
+                }
+            )
             self.terminal = True
             self.settle()
 
@@ -1264,8 +1279,7 @@ class CopilotBridge:
 
         for request_id, entry in self.parked.items():
             self.emit(runner._resolved_frame(request_id, "cancelled", entry.get("tool_call_id") or ""))
-        self.parked.clear()
-        self.save_parked()
+        self.forget_parked()
 
     def superseded_note(self) -> str:
         from app.chat import runner
@@ -1291,9 +1305,15 @@ class CopilotBridge:
                 await session.abort()
                 async with asyncio.timeout(_MAINTENANCE_CLEANUP_SECONDS):
                     await self.idle_seen.wait()
+        self.forget_parked()
+        return note
+
+    def forget_parked(self) -> None:
+        for entry in self.parked.values():
+            self.approved_keys.discard(entry.get("key", ""))
+            self.approved_calls.discard(entry.get("tool_call_id") or "")
         self.parked.clear()
         self.save_parked()
-        return note
 
     async def reconcile_parked(self, session: Any) -> None:
         from copilot.generated.rpc import HandlePendingToolCallRequest
@@ -3044,6 +3064,7 @@ async def copilot_agent_loop(
                         waiting = bool(
                             (gate is not None and gate.awaiting_approval())
                             or (question_gate is not None and question_gate.awaiting_answer())
+                            or bridge.parked
                         )
                         idle = float(os.environ.get("AGNES_TURN_IDLE_SECONDS", "300"))
                         if waiting:

@@ -137,6 +137,12 @@ class CardAnswers:
         while len(self._settled) > self._limit:
             self._settled.popitem(last=False)
 
+    def reopen(self, chat_id: str, request_id: str) -> None:
+        for kind in ("approval", "question"):
+            card = (chat_id, kind, request_id)
+            self._settled.pop(card, None)
+            self._held.pop(card, None)
+
     def card_closed(self, chat_id: str, request_id: str) -> None:
         for kind in ("approval", "question"):
             self._retire((chat_id, kind, request_id))
