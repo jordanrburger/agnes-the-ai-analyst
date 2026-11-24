@@ -386,3 +386,22 @@ def test_a_computer_put_to_sleep_parks_its_conversation_so_the_next_message_star
         await _stop(mgr, s, task, computer)
 
     asyncio.run(run())
+
+
+def test_a_session_no_gateway_holds_is_paused_so_the_computer_is_not_busy(wired):
+    mgr, _docker, computer, _ = wired
+
+    async def go():
+        s, task = await _start(mgr)
+        mgr._computer_provider.running_session_ids = AsyncMock(return_value=[s.id, "chat_left_behind"])
+        mgr._computer_provider.stop_session = AsyncMock()
+        first = await mgr.pause_unowned_on_computer(COMPUTER, sightings=2)
+        second = await mgr.pause_unowned_on_computer(COMPUTER, sightings=2)
+        stopped = [call.args for call in mgr._computer_provider.stop_session.await_args_list]
+        await _stop(mgr, s, task, computer)
+        return first, second, stopped
+
+    first, second, stopped = asyncio.run(go())
+    assert first == []
+    assert second == ["chat_left_behind"]
+    assert stopped == [("agnes-c-1", "chat_left_behind")]
