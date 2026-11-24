@@ -336,6 +336,13 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     ArtifactPageInfo.decodeList(try await send("GET", "/api/artifacts/\(Self.segment(id))/pages"))
   }
 
+  func linkedPage(artifactID: String, ref: String) async throws -> LinkedPage {
+    let value = try await send("GET", "/api/artifacts/\(Self.segment(artifactID))/pages/\(Self.segment(ref))")
+    if value["kind"]?.stringValue == "home" { return .home }
+    guard let id = value["id"]?.stringValue, !id.isEmpty else { throw APIError.invalidResponse }
+    return .page(id)
+  }
+
   func embedCode(artifactID: String, version: Int, pageID: String?) async throws -> EmbedCode {
     do {
       return try await mintEmbedCode(artifactID: artifactID, version: version, pageID: pageID, purpose: .view)
@@ -372,6 +379,13 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     return listing
   }
 
+  func allComments(artifactID: String) async throws -> CommentListing {
+    let query = [URLQueryItem(name: "origin", value: "comment"), URLQueryItem(name: "all_pages", value: "true")]
+    let value = try await send("GET", Self.commentsPath(artifactID), query: query)
+    guard let listing = CommentListing.decode(value) else { throw APIError.invalidResponse }
+    return listing
+  }
+
   func comment(artifactID: String, threadID: String) async throws -> CommentThread {
     let value = try await send("GET", "\(Self.commentsPath(artifactID))/\(Self.segment(threadID))")
     guard let thread = CommentThread.decode(value) else { throw APIError.invalidResponse }
@@ -383,6 +397,11 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
       "body": .string(body), "version": .number(Double(target.version)),
     ]
     if let pageID = target.pageID { fields["page_id"] = .string(pageID) }
+    if let anchor = target.anchor {
+      fields["selector"] = .object([
+        "exact": .string(anchor.exact), "prefix": .string(anchor.prefix), "suffix": .string(anchor.suffix),
+      ])
+    }
     if !mentions.isEmpty { fields["mentions"] = .array(mentions.map(JSONValue.string)) }
     _ = try await send("POST", Self.commentsPath(target.artifactID), body: .object(fields))
   }

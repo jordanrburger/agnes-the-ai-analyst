@@ -1,7 +1,7 @@
 """Re-apply the personal-purpose filter of ops_llm_user_daily on databases that ran the first 0646
 
-Revision ID: 0648_ops_llm_user_daily_filter
-Revises: 0647_ops_llm_account_id
+Revision ID: 0649_ops_llm_user_daily_filter
+Revises: 0648_ops_llm_account_id
 Create Date: 2026-11-24
 """
 
@@ -13,8 +13,8 @@ from types import ModuleType
 from alembic import op
 from alembic.script import ScriptDirectory
 
-revision: str = "0648_ops_llm_user_daily_filter"
-down_revision: str | Sequence[str] | None = "0647_ops_llm_account_id"
+revision: str = "0649_ops_llm_user_daily_filter"
+down_revision: str | Sequence[str] | None = "0648_ops_llm_account_id"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -24,7 +24,7 @@ def _module(revision_id: str) -> ModuleType:
 
 
 def upgrade() -> None:
-    definition = _module("0647_ops_llm_account_id")._user_daily()
+    definition = _module("0648_ops_llm_account_id")._user_daily()
     op.execute(f"CREATE OR REPLACE VIEW ops_llm_user_daily AS {definition}")
 
 

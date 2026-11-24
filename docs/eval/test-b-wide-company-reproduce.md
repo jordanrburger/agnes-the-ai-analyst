@@ -261,6 +261,19 @@ runs with the name-order keys it ships with. `initials_unguarded` joins every pa
 `word_order_rotation` is the shipped word-order key alone, and the last row runs the shipped resolver itself, with the
 fixture's Identifying Attributes and every guard, over the same written forms.
 
+`registry-namesakes` asks the same question for registry-first resolution:
+
+- what happens when a list of rows holds one entity and a written form of its namesake is resolved against it;
+- what happens when the list holds both entities.
+
+It reports each case kind before and after the list lookup, and how the list's `core_of` compares with the name rules. It calls no
+model. Results and method:
+[map ticket 05](../superpowers/maps/company-graph/issues/05-entity-resolution-across-sources.md).
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company registry-namesakes --lock tests/fixtures/eval/outfitters_wide_adversarial/protocol.lock
+```
+
 ## When things go wrong
 
 - **Docker Desktop stops.** Both stacks fail with 500s. Relaunch Docker, start the `-pg`, `-gateway` and `-engine`

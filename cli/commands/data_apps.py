@@ -185,12 +185,9 @@ _ERROR_MESSAGES = {
     "data_apps_disabled": "Data apps are not enabled on this server. Ask an admin to enable them in instance.yaml.",
     "forbidden": "You don't have access to this data app.",
     "data_app_not_found": "Data app not found.",
-    "data_app_labels_disabled": "My labels on apps are not enabled on this instance.",
-    "data_app_trash_disabled": "Move to trash is not enabled on this instance. Use `agnes app delete` to delete the app permanently.",
     "data_app_trashed": "The app is in trash. Restore it first with `agnes app restore <slug>`.",
     "data_app_not_trashed": "The app is not in trash.",
     "slug_in_trash": "That slug is held by an app in trash. Restore or delete that app first.",
-    "data_app_owner_alerts_disabled": "Alerts for apps are not enabled on this instance.",
     "alerts_not_supported": "Alerts are not available for drafts or linked apps.",
     "slack_channel_not_found": "That Slack channel is not set as an alert destination of this app.",
     "webhook_not_found": "That webhook is not set up for this app.",
@@ -1268,17 +1265,9 @@ def query_cost_app(
     """Show what an app's queries cost.
 
     Lists the queries an app ran, how long they ran, the data they scanned and billed, and who was
-    using the app. For the owner, collaborators and admins, once an admin has turned on query
-    cost tracking.
+    using the app. For the owner, collaborators and admins.
     """
     resp = api_get(f"/api/data-apps/{slug}/query-cost", params={"period": period.value})
-    if resp.status_code == 404 and _detail(resp) == "query_cost_disabled":
-        typer.echo(
-            "Query cost tracking is off on this instance. An admin turns it on in Server settings "
-            "(Track query cost per data app).",
-            err=True,
-        )
-        raise typer.Exit(1)
     if resp.status_code == 404:
         _not_found(slug)
     if resp.status_code != 200:

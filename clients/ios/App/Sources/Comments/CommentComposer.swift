@@ -4,6 +4,7 @@ import Observation
 
 protocol CommentsBackend: Sendable {
   func comments(artifactID: String, pageID: String?) async throws -> CommentListing
+  func allComments(artifactID: String) async throws -> CommentListing
   func comment(artifactID: String, threadID: String) async throws -> CommentThread
   func postComment(_ target: CommentTarget, body: String, mentions: [String]) async throws
   func postReply(artifactID: String, threadID: String, body: String, mentions: [String]) async throws
@@ -29,9 +30,17 @@ enum CommentOutcome: Equatable {
     case .server(let status, _, _) where status >= 500 || status == 408 || status < 400: return .unknown
     case .server(403, _, _): return .refused(CommentText.closed)
     case .server(404, _, _): return .refused(CommentText.targetGone)
+    case .server(422, "anchor_not_found", _): return .refused(CommentText.passageRefused)
     default: return .refused("\(CommentText.notPostedPrefix) \(error.userMessage)")
     }
   }
+}
+
+enum CommentMerge: Equatable {
+  case merged
+  case busy
+  case tooManyMentions
+  case mentionsConflict
 }
 
 @MainActor
@@ -88,7 +97,7 @@ final class CommentComposer {
   }
 
   private var key: CommentDraftKey {
-    CommentDraftKey(artifactID: shown.artifactID, pageID: shown.pageID, threadID: threadID)
+    CommentDraftKey(artifactID: shown.artifactID, pageID: shown.pageID, threadID: threadID, anchor: shown.anchor)
   }
 
   private var body: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -96,7 +105,7 @@ final class CommentComposer {
   var hasText: Bool { !body.isEmpty }
 
   var tooLong: Bool {
-    threadID == nil
+    threadID == nil && shown.anchor == nil
       ? body.utf8.count > CommentLimits.documentBytes
       : body.unicodeScalars.count > CommentLimits.replyCharacters
   }
@@ -279,6 +288,43 @@ final class CommentComposer {
     mentions = MentionToken.named(chosen, in: text).filter { !removed.contains($0.id) }
   }
 
+  var passageRefused: Bool { phase == .editing && message == CommentText.passageRefused }
+
+  func receive(quote: String, from other: CommentComposer? = nil) -> CommentMerge {
+    restore()
+    guard phase == .editing else { return .busy }
+    let added = other?.text ?? ""
+    let lines = quote.split(whereSeparator: \.isNewline).map { "> " + $0.trimmingCharacters(in: .whitespaces) }
+    let block = ([lines.joined(separator: "\n"), added].filter { !$0.isEmpty }).joined(separator: "\n\n")
+    let separate = text.contains(block) ? "" : hasText ? "\n\n" + block : block + (added.isEmpty ? "\n\n" : "")
+    let merged = (hasText ? text : separate.isEmpty ? text : "") + separate
+    let kept = MentionToken.named(chosen, in: text)
+    let incoming = other.map { MentionToken.named($0.chosen, in: $0.text) } ?? []
+    let joined = kept + incoming.filter { !kept.contains($0) }
+    let recipients = Set((mentions + (other?.mentions ?? [])).map(\.id))
+    guard recipients.count <= CommentLimits.mentions else { return .tooManyMentions }
+    let silent = removed.union(other?.removed ?? []).subtracting(recipients)
+    guard Set(joined.map(\.id)).count == joined.count, Set(joined.map(\.name)).count == joined.count,
+      Set(MentionToken.named(joined, in: merged).map(\.id)).subtracting(silent) == recipients
+    else { return .mentionsConflict }
+    text = merged
+    chosen = joined
+    removed = silent
+    readMentions()
+    return persist() ? .merged : .busy
+  }
+
+  func discard() {
+    guard phase == .editing else { return }
+    text = ""
+    mentions = []
+    chosen = []
+    removed = []
+    message = nil
+    attempt = nil
+    persist()
+  }
+
   func startMention() {
     edit(text.isEmpty || text.last?.isWhitespace == true ? text + "@" : text + " @")
   }
@@ -402,7 +448,11 @@ final class CommentComposer {
       return true
     }
     let draft = CommentDraft(
-      text: text, mentions: chosen, removedMentions: removed.sorted(), version: threadID == nil ? target.version : nil, attempt: attempt)
+      text: text, mentions: chosen, removedMentions: removed.sorted(),
+      version: threadID == nil ? target.version : nil, attempt: attempt,
+      passage: shown.anchor.map {
+        PassageDraft(artifactID: shown.artifactID, pageID: shown.pageID, anchor: $0)
+      })
     draftFailed = !drafts.save(draft, for: key)
     return !draftFailed
   }
