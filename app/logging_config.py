@@ -28,9 +28,7 @@ _ISSUE_LINK_SIGNATURE = re.compile(r"(/api/issue-(?:file|screenshot)-links/[^?#\
 _TOKEN = re.compile(r"\S+")
 _QUERY_START = re.compile(r"\?|%(?:25)*3f", re.IGNORECASE)
 _GUEST_LINK_SEGMENT = re.compile(r"guest/+link")
-_EMBED_PATH = re.compile(
-    r"(?:/p/[^/?#\s]+(?:/pages/[^/?#\s]+)?/v/[^/?#\s]+/embed|/w/[^/?#\s]+/preview|/_handoff)/*\?"
-)
+_EMBED_PATH = re.compile(r"(?:/p/[^/?#\s]+(?:/pages/[^/?#\s]+)?/v/[^/?#\s]+/embed|/w/[^/?#\s]+/preview|/_handoff)/*\?")
 _EMBED_TICKET = re.compile(r"(\?|&|%(?:25)*(?:3f|26))(g|c|%(?:25)*6[37])(=|%(?:25)*3d)[^&#\s]*", re.IGNORECASE)
 
 
