@@ -127,11 +127,13 @@ replaces steps 1-3 above:
   the `^{}` line, when present, is the commit of an annotated tag).
 - Pass both as `POSTGRES_IMAGE` and `PGVECTOR_COMMIT` rather than relying on
   the recipe's defaults, build for `linux/amd64`, the fleet VMs' only platform,
-  and push under an explicit tag.
+  and push under an explicit tag that does not exist yet: a rebuild of the
+  same versions gets a suffix (`-2`) rather than moving a registered tag.
 - Verify that `crane digest <registry>/<name>:<tag>` returns the top-level
   digest the push reported (an index's digest when the push publishes an
-  index), then run that digest with `--platform linux/amd64` and a fresh data
-  directory and check `postgres --version` and the extension's `extversion`
+  index), then run that digest in a throwaway container with `--platform linux/amd64`,
+  a fresh data directory and `POSTGRES_HOST_AUTH_METHOD=trust`, wait for
+  `pg_isready`, and check `postgres --version` and the extension's `extversion`
   after `CREATE EXTENSION vector` against the tag.
 
 The register's Source column names the base, the pgvector commit and the
