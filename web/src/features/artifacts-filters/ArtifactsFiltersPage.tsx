@@ -96,7 +96,12 @@ import {
 import { AppPreview } from './AppPreview'
 import { dataAppsApi } from '../data-apps-index/api'
 import { dataAppDetailApi } from '../data-app-detail/api'
-import { NewAppDialog, type NewAppKind } from '../data-apps-index/NewAppDialog'
+import {
+  LINK_APP_HINT,
+  NEW_APP_HINT,
+  NewAppDialog,
+  type NewAppKind,
+} from '../data-apps-index/NewAppDialog'
 import {
   APP,
   KIND_HINTS,
@@ -2393,12 +2398,12 @@ export function ArtifactsFiltersPage({
                   {
                     label: 'New app',
                     onClick: () => setCreatingApp('hosted' as const),
-                    hint: KIND_HINTS[APP],
+                    hint: NEW_APP_HINT,
                   },
                   {
                     label: 'Link an app',
                     onClick: () => setCreatingApp('linked' as const),
-                    hint: 'Adds an app hosted somewhere else, so people find it here.',
+                    hint: LINK_APP_HINT,
                   },
                 ]
               : []),

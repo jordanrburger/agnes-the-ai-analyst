@@ -19,6 +19,14 @@ need to come back to something, click through it, filter it or enter data
 into it. For a document people read and comment on, an
 [artifact](/documentation/artifacts) is usually the simpler choice.
 
+A dashboard can be either kind of app. In **New** you choose between two
+things: **New app** is an app {{ brand }} hosts, which can be anything from a
+dashboard to a full application, built by asking {{ brand }} in chat or by
+pushing your own code; **Link an app** only lists something that already runs
+elsewhere, such as a BI report, so people find it here and you control who
+sees it. {{ brand }} hosts nothing for a linked app
+([details](#linking-an-app-that-runs-elsewhere)).
+
 An app's name can be up to 100 characters and cannot be empty; its description can be up to 500 characters. The slugs `detail` and `git` are reserved.
 
 The description can use Markdown (bold, italics, links, lists); headings show as bold text, images are not shown, and cards in the list show the text without formatting.
