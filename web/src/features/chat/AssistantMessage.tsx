@@ -41,6 +41,9 @@ import { SetupChoices } from './SetupChoices'
 import { setupChoicesOf } from './setupAnswers'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
+import type { PackageAccessClient } from '../package-access/api'
+import { PackageAccessOfferCard } from '../package-access/PackageAccessOfferCard'
+import { packageAccessCardOf } from '../package-access/packageAccessCardResult'
 import { NotConnectedCards } from '../chat-connections/NotConnectedCards'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import type { WorkflowRunCardClient } from '../workflow-run-card/api'
@@ -118,6 +121,7 @@ export const AssistantMessage = ({
   conversationalAgents,
   chatConnections,
   workflowRunCards,
+  packageAccess,
   chatId,
   fileChips,
   citations,
@@ -147,6 +151,7 @@ export const AssistantMessage = ({
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
   workflowRunCards?: WorkflowRunCardClient
+  packageAccess?: PackageAccessClient
   chatId?: string
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
@@ -547,6 +552,19 @@ export const AssistantMessage = ({
                         key={part.tool_use_id}
                         card={card}
                         client={chatConnections}
+                      />,
+                    ]
+                  : []
+              })}
+            {packageAccess &&
+              steps.flatMap((part) => {
+                const card = packageAccessCardOf(part)
+                return card
+                  ? [
+                      <PackageAccessOfferCard
+                        key={part.tool_use_id}
+                        card={card}
+                        client={packageAccess}
                       />,
                     ]
                   : []

@@ -2058,6 +2058,7 @@ Components of `api` in the group Marketplace, store and library.
 ```mermaid
 flowchart LR
   e_gitHosts["Git hosts<br/>[Software System]"]
+  e_webhookReceivers["Webhook receivers<br/>[Software System]"]
   e_spaAdminData["Admin pages for data, sources, agents and tokens<br/>[Component in Web SPA: React]"]
   e_spaAdminStore["Admin pages for the store and marketplaces<br/>[Component in Web SPA: React]"]
   e_spaCatalog["Catalog, connections and docs pages<br/>[Component in Web SPA: React]"]
@@ -2142,6 +2143,7 @@ flowchart LR
   e_apiWorkspaceTemplates -->|"Readable semantic models listed in CLAUDE.md [in-process]"| e_apiSemanticApi
   e_apiInstanceAdmin -->|"Store moderation re-runs, blocked-bundle purge and stuck-review reaping…"| e_apiStore
   e_apiOnboarding -->|"Initial workspace template and CLAUDE.md rendering [in-process]"| e_apiWorkspaceTemplates
+  e_apiStackApi -->|"HMAC-signed access request POST to the operator's webhook, IP pinned after a…"| e_webhookReceivers
   e_apiWeb -->|"Library, stack, sharing, package and agent read models [in-process]"| e_apiLibraryModels
   e_apiWeb -->|"Store page visibility gate, covers and owner display [in-process]"| e_apiMarketplaceApi
   e_apiChatClient -->|"Saves a chat-built skill to the Store [HTTPS]"| e_apiMarketplaceApi
@@ -2170,7 +2172,7 @@ flowchart LR
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_spaAdminData,e_spaAdminStore,e_spaCatalog,e_spaArtifacts,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiCatalog,e_apiManifest,e_apiSemanticApi,e_apiSharepointAccess,e_apiBuilders,e_apiAgentAuthority,e_apiArtifactsSharing,e_apiContentSystems,e_apiStackApi,e_apiLibraryModels,e_apiMarketplaceApi,e_apiMarketplaceServer,e_apiBuiltinMarketplace,e_apiStore,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiOnboarding,e_apiProductEvents,e_apiNotify,e_apiWeb,e_apiChatClient,e_gwWorkspace,e_wkLlmClient,e_wkMonitoring,e_wkMarketplaceSync,e_cliConverge,e_cliStack,e_cliPublish,e_cliAdminData,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
-  class e_gitHosts external
+  class e_gitHosts,e_webhookReceivers external
   class e_coordination infra
 ```
 

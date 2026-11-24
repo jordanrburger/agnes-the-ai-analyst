@@ -79,9 +79,17 @@ Only the app's owner, its collaborators and admins can see these rows and query 
 
 An access policy can hide a table's rows or some of its columns from you. When a package lists a table the policy gives you no rows of, the table shows a lock and **No access**. The note under it says you can read its documentation but can't query it, and who decides access: a line your admin writes, or "Access is decided by the people who manage this package." The table's notes stay readable. When the policy masks some column values for you, the table names the hidden columns; a person the masks do not apply to sees no mark. The **Tables in this package** heading counts them, for example "2 tables · 1 restricted for you".
 
-A table read with your own permissions in the source shows "This table runs on your own source access." That is a neutral notice, not a lock: {{ brand }} cannot tell in advance whether the source lets you read it. {{ brand }} marks a restriction only when it can tell without running your query, so a table whose policy depends on its data shows no mark.
+A table read with your own permissions in the source shows "Your own access in the source decides whether you can query it." That is a neutral notice, not a lock: {{ brand }} cannot tell in advance whether the source lets you read it. {{ brand }} marks a restriction only when it can tell without running your query, so a table whose policy depends on its data shows no mark.
 
 When your agent reads a restricted table, the answer starts with that the table is restricted for you, instead of an empty result or "no data", and points you to the package page. A refusal by the data source itself is reported the same way.
+
+### Requesting access
+
+When your admin has set up a place for requests, a data package page shows **Request access** above its tables and on each restricted table, and a table whose access depends on your own permissions in the source offers it too. The dialog lists the restricted tables you don't have yet; pick the ones you need and add a reason if you like (up to 500 characters, plain text). {{ brand }} sends the request to your organization's own approval process. It never grants access itself.
+
+After you ask, the table shows **Requested** with the date and, if your organization's system gave one, a request number and a link to follow it. When your admin's setup opens a request form instead, the table shows **Request opened** and you finish the request in that form, and **Open request form** brings it back with your details filled in if you closed the tab. Asking for more tables while one request is open files a request for the new tables only. A request that was turned down shows **Declined** with the note your organization left, and you can ask again. Once you can read the table, the note goes away. On the **Not shared with you yet** page, the same button asks for the whole package; without a place for requests it keeps **Copy request for your admin**.
+
+In a chat, when your agent meets a restricted table, it shows a card with the restricted tables and the same **Request access** button.
 
 ## Table detail pages
 

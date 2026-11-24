@@ -650,6 +650,7 @@ guardrail bullets, example questions, icon, color, and a cover image.
 | `POST` | `/api/admin/data-packages/{pkg_id}/restore` | — | Undo a soft-delete |
 | `PUT` | `/api/admin/data-packages/{pkg_id}/quality-report` | a `quality-report/v1` document | Store an externally computed quality report (Postgres only). The newest `measured_at` wins: an older document answers 409 and the stored one stays. Invalid fields answer 422 naming the field; table entries outside the package and links that are not `https` are dropped; over 256 KB answers 413. The admin package detail (`GET /api/admin/data-packages/{pkg_id}`) always returns it as `quality_report`. While the `package_quality_report` switch is on, `GET /api/data-packages/{slug}/detail` returns it as `quality_report` (with `quality_reports_shown: true`) and the Library detail as a `quality` summary; while it is off, both return none |
 | `DELETE` | `/api/admin/data-packages/{pkg_id}/quality-report` | — | Remove the stored quality report (idempotent) |
+| `POST` | `/api/admin/data-packages/access-requests/decision` | `{request_id, decision: approved\|declined, note?}` | Report the decision of the operator's approval process on an access request, by the `request_id` the receiver answered. Needs an admin token or a token holding the **Data package access decisions** right. It only closes the request (`approved`) or shows it to the reader as declined with the plain-text `note` (at most 500 characters); it never grants access. `404 access_request_not_found`, `409 access_request_closed` |
 | `POST` | `/api/admin/data-packages/{pkg_id}/tables` | `{"table_id": "..."}` | Attach table to package |
 | `DELETE` | `/api/admin/data-packages/{pkg_id}/tables/{table_id}` | — | Detach table |
 | `POST` | `/api/admin/data-packages/{pkg_id}/tools` | `{"tool_id": "..."}` | Attach MCP tool to package |
@@ -4467,6 +4468,25 @@ Admin-only, write-only vault for datasource secrets (`KEBOOLA_STORAGE_TOKEN`, `B
 `POST /api/admin/validate-gws-credentials` format-checks a Google Workspace OAuth `client_id` (no network call, no persistence) for the UI "Test" button; returns `{"valid": bool}`.
 
 - /api/admin/validate-gws-credentials
+
+### `/api/data-packages/{slug}/access-requests` — request access to restricted tables
+
+Needs the `package_access_requests` switch and `access_requests.destination` set to `url` or `webhook`; otherwise `404 access_requests_off`.
+
+`POST /api/data-packages/{slug}/access-requests` with `{tables: [table id], reason?}` → `{request, requests: [{id, status, destination, tables, requested_at, decided_at, receiver_request_id, status_url, decision_note, form_url}], created, url}`; `request` is the first of `requests`, which lists every pending or opened request that covers the submission, the newly filed one first, so each selected table has its id and status link. `tables` are tables of the package that are restricted for the caller (`422 tables_required`, `tables_not_in_package`, `tables_not_restricted`); an empty list asks for a package that is not shared with the caller (`422 tables_not_visible` when a table is named). `reason` is plain text of at most 500 characters (`422 reason_too_long`). With destination `url`, `url` is the filled `url_template` (`{package}`, `{package_id}`, `{table}`, `{user_email}`, `{reason}` URL-encoded) for the client to open, and the request is stored as `opened`. With destination `webhook`, the server POSTs `{package_id, tables, user, reason, requested_at}` as JSON to `access_requests.webhook_url`, signed in the `x-agnes-signature` header (`sha256=` and the hex HMAC-SHA256 of the raw body with the secret), over https only and under the egress rules of agent webhooks, up to three attempts, each one audited (`package_access_request.deliver`). The receiver answers 2xx with `{request_id, status_url?}`; both are validated, `status_url` is kept only when it is https. A failed delivery answers `502 access_request_delivery_failed` and the reader can try again; an invalid `url_template` answers `409 access_request_destination_invalid` and files nothing. One open request per reader, package and table: tables that already have a pending or opened request are not filed again (`created` is false when nothing new was filed), and a declined request does not block a new one. `form_url` is set only on an `opened` request while the destination is `url` and rebuilds the address from the stored tables and reason. Only a browser session can file a request: a person's CLI login token or personal token is accepted only while the `agent_surface_parity` switch is on (off by default), and a chat sandbox's credential is refused. The request clears when the reader can read the table.
+
+`GET /api/data-packages/{slug}/detail` adds `request_access: {destination}` and, per table, `access_request: {id, status: pending|opened|declined, destination, requested_at, decided_at, receiver_request_id, status_url, decision_note}`.
+
+`GET /api/v1/package-access/card?package=<slug>&tables=<id,id>` → `{kind: request_access|requested|link_only|nothing_restricted, destination, package: {slug, name, url}, tables: [{id, name, state, request}]}`. The card the chat shows for restricted tables; `link_only` when no destination is set up. `422 package_or_tables_required`, `404 data_package_not_found`. Called by the `package_access_offer` tool and by the card itself.
+
+`POST /api/admin/data-packages/access-requests/decision` is in the admin data package table above.
+
+`GET|PUT|DELETE /api/admin/access-requests/webhook-secret` is the write-only vault secret `access_requests/webhook_secret` that signs deliveries (`GET` → `{set}`, `PUT {value}` of at least 16 characters → `204`, `DELETE` → `204`; `access_requests.webhook_secret.update`, `.read`). CLI: `agnes admin access-requests webhook-secret-status|set|clear`; no MCP tool.
+
+- /api/data-packages/{slug}/access-requests
+- /api/v1/package-access/card
+- /api/admin/data-packages/access-requests/decision
+- /api/admin/access-requests/webhook-secret
 
 ### `/api/admin/ai/key` — AI key
 

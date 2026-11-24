@@ -312,6 +312,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
         "agent_attention",
         "connection_offer",
+        "package_access_offer",
         "connections_list",
         "workflow_run_offer",
         "agent_settings_get",
