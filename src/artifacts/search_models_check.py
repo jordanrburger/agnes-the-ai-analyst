@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import dataclasses
+import logging
 import time
 from typing import Any
 
+import sqlalchemy as sa
+
 from src.artifacts import search_models as models
 
+log = logging.getLogger(__name__)
+
 PROBE_TIMEOUT_S = 15.0
+PENDING_CAP = 1000
 QUERY = "How do I reset my password?"
 DOCUMENTS = ["Steps to reset a forgotten password from the sign-in page.", "Quarterly revenue by region."]
 THROUGHPUT_CHUNKS = 8
@@ -147,6 +153,23 @@ def _throughput() -> float | None:
     return len(texts) / elapsed if elapsed > 0 else None
 
 
+def artifact_progress(pending: int) -> dict[str, Any]:
+    return {"artifacts_to_index": min(pending, PENDING_CAP), "artifacts_more": pending > PENDING_CAP}
+
+
+def _artifact_backlog() -> dict[str, Any]:
+    from src.artifacts import links
+
+    config = links.semantic_indexing()
+    if config is None:
+        return {}
+    try:
+        return artifact_progress(len(links.pending_index_ids(config, PENDING_CAP + 1)))
+    except sa.exc.SQLAlchemyError:
+        log.exception("artifacts: counting the artifacts waiting for the search index failed")
+        return {}
+
+
 def check_index(*, throughput: bool) -> dict[str, Any]:
     from src.repositories import ops_export_repo, use_pg
 
@@ -160,6 +183,7 @@ def check_index(*, throughput: bool) -> dict[str, Any]:
             chunks_total=total,
             chunks_current_model=current,
             chunks_to_embed=max(total - current, 0),
+            **_artifact_backlog(),
         )
     if not throughput:
         return out

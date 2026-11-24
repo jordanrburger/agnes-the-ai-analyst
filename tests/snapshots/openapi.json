@@ -82463,6 +82463,28 @@
       },
       "IndexVerdict": {
         "properties": {
+          "artifacts_more": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifacts More"
+          },
+          "artifacts_to_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifacts To Index"
+          },
           "chunks_current_model": {
             "anyOf": [
               {

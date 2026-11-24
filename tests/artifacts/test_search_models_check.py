@@ -158,3 +158,11 @@ def test_the_index_check_is_off_without_postgres(monkeypatch):
     row = search_models_check.check_index(throughput=False)
 
     assert row["state"] == "off" and "chunks_total" not in row
+
+
+@pytest.mark.parametrize(
+    ("pending", "shown", "more"),
+    [(0, 0, False), (1000, 1000, False), (1001, 1000, True)],
+)
+def test_the_artifact_progress_counts_up_to_the_cap_and_then_says_there_is_more(pending, shown, more):
+    assert search_models_check.artifact_progress(pending) == {"artifacts_to_index": shown, "artifacts_more": more}

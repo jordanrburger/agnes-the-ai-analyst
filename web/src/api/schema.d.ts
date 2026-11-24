@@ -39912,6 +39912,8 @@ export interface components {
             pending_rows: number;
         };
         IndexVerdict: {
+            artifacts_more?: boolean | null;
+            artifacts_to_index?: number | null;
             chunks_current_model?: number | null;
             chunks_per_second?: number | null;
             chunks_to_embed?: number | null;
