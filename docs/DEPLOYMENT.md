@@ -1549,7 +1549,8 @@ to spare. Separate replicas let Caddy choose a process per request.
   one that also survives a reboot; a change carried only by the startup
   script of `infra/modules/customer-instance` reaches a running VM only
   through a recreate, see [host monitoring](#host-monitoring-with-datadog);
-  with `deletion_protection = true` that is off, recreate, on, as in
+  with `deletion_protection = true` that is three applies, one setting it to
+  `false`, the recreate, and one setting it back to `true`, as in
   [migrating to a new domain](#migrating-to-a-new-domain)).
   The same holds for clearing it in a rollback. Recreate `caddy` if the delivery
   did not, then run both checks of the rollout above, the `/config/` command
