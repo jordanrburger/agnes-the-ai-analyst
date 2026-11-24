@@ -9,20 +9,30 @@ import type { AppPreview } from './useAppPreview'
 vi.mock('@keboola/design/editors', () => ({
   CodeEditor: ({
     value,
+    onChange,
     readOnly,
     ariaLabel,
   }: {
     value: string
+    onChange?: (next: string) => void
     readOnly?: boolean
     ariaLabel?: string
   }) => (
-    <div role="textbox" aria-label={ariaLabel} aria-readonly={readOnly ? 'true' : 'false'}>
-      {value.split('\n').map((line, index) => (
-        <div key={index} className="cm-line">
-          {line}
-        </div>
-      ))}
-    </div>
+    <>
+      <div role="textbox" aria-label={ariaLabel} aria-readonly={readOnly ? 'true' : 'false'}>
+        {value.split('\n').map((line, index) => (
+          <div key={index} className="cm-line">
+            {line}
+          </div>
+        ))}
+      </div>
+      <textarea
+        aria-label={`Type into ${ariaLabel}`}
+        value={value}
+        readOnly={readOnly}
+        onChange={(event) => onChange?.(event.target.value)}
+      />
+    </>
   ),
 }))
 
@@ -57,7 +67,10 @@ interface Extra {
 
 function stubServer(extra: Extra = {}) {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const request = new Request(input, init)
+    const request = new Request(
+      typeof input === 'string' ? new URL(input, 'http://localhost') : input,
+      init,
+    )
     const { pathname, searchParams } = new URL(request.url)
     const handled = await extra.handle?.(pathname, request.clone())
     if (handled) return handled
@@ -221,6 +234,46 @@ describe('AppPreviewPane tabs', () => {
     head = 'h2'
     view.rerender(pane(false))
     expect(await screen.findByText('Restarting the draft')).toBeTruthy()
+  })
+
+  it('previews the new draft on this origin after the first save, also when the app has its own address', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const open = vi.fn()
+    const live = {
+      ...DRAFT,
+      slug: 'demo',
+      is_draft: false,
+      parent_slug: null,
+      url: 'https://demo.apps.example.com/',
+      last_deploy_at: new Date().toISOString(),
+      drafts: [],
+    }
+    const preview: AppPreview = {
+      ...previewOf(),
+      state: { slug: 'demo', url: '/apps/demo/', href: '/apps/demo/', error: null, reload: 0 },
+      open,
+    }
+    mount(false, undefined, undefined, preview, {
+      handle: async (pathname, request) => {
+        if (pathname === '/api/data-apps/demo') return json(live)
+        if (pathname === '/api/data-apps/demo/drafts' && request.method === 'POST')
+          return json({ slug: 'demo--zs', branch: 'zs' }, 201)
+        if (pathname === '/api/data-apps/demo--zs')
+          return json({ ...DRAFT, url: 'https://demo--zs.apps.example.com/' })
+        if (pathname.endsWith('/deploy')) return json({})
+        if (pathname.endsWith('/code/commit')) return json({ sha: 'c'.repeat(40), reload: 'none' })
+        return undefined
+      },
+    })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    await user.click(await screen.findByRole('radio', { name: 'Code' }))
+    await user.type(await screen.findByLabelText('Type into Code of public/app.js'), 'y')
+    await user.keyboard('{Meta>}s{/Meta}')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3500)
+    })
+    await waitFor(() => expect(open).toHaveBeenCalledWith('demo--zs', '/apps/demo--zs/'))
+    vi.useRealTimers()
   })
 
   it('attaches selected lines as a code ask', async () => {
