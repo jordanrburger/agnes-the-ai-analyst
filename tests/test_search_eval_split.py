@@ -35,6 +35,8 @@ def test_verify_fails_when_the_held_out_file_is_touched_or_a_document_crosses_ov
     out = tmp_path / "out"
     split_tool.main(["split", str(path), "--out", str(out)])
     assert split_tool.main(["verify", "--out", str(out)]) == 0
+    assert split_tool.main(["split", str(out / "tuned.json"), "--out", str(out)]) == 2
+    assert split_tool.main(["verify", "--out", str(out)]) == 0
 
     held = out / "held-out.json"
     held.write_text(held.read_text().replace("question", "tuned question", 1))

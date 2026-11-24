@@ -87,7 +87,7 @@ CSV_FIELDS = ("date", "time", "label", "set", "kind", "mode", "n", "hit1", "hit1
 
 def append_rows(path: Path, label: str, title: str, stats: dict) -> None:
     now = datetime.datetime.now(datetime.timezone.utc)
-    fresh = not path.exists()
+    fresh = not path.exists() or path.stat().st_size == 0
     with path.open("a", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         if fresh:
@@ -111,11 +111,20 @@ def report(title: str, stats: dict, rows: tuple[Path, str] | None = None) -> Non
         )
 
 
+def _queries_path(name: str) -> Path:
+    given = Path(name)
+    return given if given.is_file() else Path(__file__).parent / name
+
+
 def halvorsen(corpus_repo: Path, queries_file: str, rows: tuple[Path, str] | None = None) -> None:
     prose = sorted((corpus_repo / "source" / "prose").glob("*.md"))
     chunks = build_chunks([(p.stem, p.read_text(encoding="utf-8")) for p in prose])
-    queries = json.loads((Path(__file__).parent / queries_file).read_text(encoding="utf-8"))
-    report(f"Halvorsen prose: {len(prose)} docs, {len(queries)} queries", score(chunks, queries), rows)
+    queries = json.loads(_queries_path(queries_file).read_text(encoding="utf-8"))
+    report(
+        f"Halvorsen prose: {len(prose)} docs, {len(queries)} queries ({Path(queries_file).name})",
+        score(chunks, queries),
+        rows,
+    )
 
 
 def bulk(rows: tuple[Path, str] | None = None) -> None:
@@ -142,8 +151,8 @@ def main() -> None:
     parser.add_argument(
         "--queries",
         default=None,
-        choices=["halvorsen-queries.json", "halvorsen-queries-cs.json", "halvorsen-queries-sk.json"],
-        help="the query set: English, or the same 153 queries with the 60 paraphrases in Czech or Slovak",
+        help="a query set: halvorsen-queries.json (default), halvorsen-queries-cs.json, halvorsen-queries-sk.json "
+        "or the path of a file of the same shape, such as the held-out file of a split",
     )
     parser.add_argument("--csv", type=Path, help="append one row per kind and variant to this run table")
     parser.add_argument(

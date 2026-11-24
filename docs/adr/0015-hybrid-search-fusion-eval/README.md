@@ -9,7 +9,7 @@ python docs/adr/0015-hybrid-search-fusion-eval/eval_fusion.py \
     --halvorsen ~/dev/keboola/agnes-sharepoint-corpus --skip-bulk --queries halvorsen-queries-cs.json
 ```
 
-Drop `--skip-bulk` to run the bulk corpus as well. `--queries` selects the Halvorsen query set and needs `--halvorsen`.
+Drop `--skip-bulk` to run the bulk corpus as well. `--queries` selects the Halvorsen query set, a bundled file name or the path of a file of the same shape (for example the `held-out.json` of a split of these queries), and needs `--halvorsen`.
 
 ## Query sets
 
@@ -46,8 +46,11 @@ writes the header on the first run), so the morning and the evening run of the s
 
 ## Held-out split
 
-`scripts/search_eval_split.py split <questions.json> --out <dir>` writes `tuned.json`, `held-out.json` and
+`python scripts/search_eval_split.py split <questions.json> --out <dir>` writes `tuned.json`, `held-out.json` and
 `manifest.json`. A document is held out by a hash of its name, so a question stays on its side whatever the
-order of the file and whether questions are added later; no document is on both sides. `verify --out <dir>`
+order of the file and whether questions are added later; no document is on both sides. `python scripts/search_eval_split.py verify --out <dir>`
 fails when a file differs from its manifest hash or a document sits on both sides. Run it before every report
 that quotes the held-out numbers.
+
+The questions of the artifact sets (generated and real) are scored by the rtx kit (`rndmeasure/run.py`), not by this
+harness; give it the `tuned.json` and `held-out.json` of the split and report both side by side.

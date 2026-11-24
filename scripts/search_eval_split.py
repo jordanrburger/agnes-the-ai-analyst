@@ -37,19 +37,23 @@ def write_json(path: Path, data: object) -> None:
 
 
 def run_split(args: argparse.Namespace) -> int:
-    questions = json.loads(args.questions.read_text(encoding="utf-8"))
-    tuned, kept_out = split(questions, args.document_key, args.percent)
-    args.out.mkdir(parents=True, exist_ok=True)
     tuned_path, held_path, manifest_path = (
         args.out / name for name in ("tuned.json", "held-out.json", "manifest.json")
     )
+    if args.questions.resolve() in {path.resolve() for path in (tuned_path, held_path, manifest_path)}:
+        print("the questions file is one of the files this command writes; use another --out", file=sys.stderr)
+        return 2
+    source_sha256 = file_sha256(args.questions)
+    questions = json.loads(args.questions.read_text(encoding="utf-8"))
+    tuned, kept_out = split(questions, args.document_key, args.percent)
+    args.out.mkdir(parents=True, exist_ok=True)
     write_json(tuned_path, tuned)
     write_json(held_path, kept_out)
     write_json(
         manifest_path,
         {
             "source": args.questions.name,
-            "source_sha256": file_sha256(args.questions),
+            "source_sha256": source_sha256,
             "salt": SALT,
             "held_out_percent": args.percent,
             "document_key": args.document_key,
