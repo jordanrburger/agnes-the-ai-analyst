@@ -29,6 +29,13 @@ already holds several names as one group, so names merged before the upgrade sta
 when their documents are extracted again. A key lasts only while one of those documents does.
 It merges nothing.
 
+`--rebuild-keys` does the same after dropping each name's stored automatic keys, in one transaction
+per name. Use it after a change to how keys are built (names with accents or in other scripts were
+stored as fragments before): `--write-keys` only adds, so the stale keys would keep matching.
+Reviewed merges and their collection scopes are kept. It is needed only where keys were stored,
+that is where a resolution switch was on or `--write-keys` ran: check with
+`SELECT count(*) FROM node_match_keys WHERE key_kind <> 'merge'`.
+
 `--word-order` adds the word-order key, which joins names of three or more words that differ only in
 which word they start from. Pass it only where `graph_word_order_key` is on, so the plan and the
 stored keys match what the resolver does.
@@ -122,15 +129,22 @@ def merge_overrides(found: dict[str, TypeIdentity], overrides: list[str]) -> dic
     }
 
 
-def _write_keys(dsn: str, keys: dict) -> tuple[int, int]:
-    from src.repositories.graph_resolution_pg import backfill_merge_groups, copy_alias_sources, write_keys
+def _write_keys(dsn: str, keys: dict, rebuild: bool = False) -> tuple[int, int]:
+    from src.repositories.graph_resolution_pg import (
+        backfill_merge_groups,
+        copy_alias_sources,
+        rebuild_keys,
+        write_keys,
+    )
 
+    store = rebuild_keys if rebuild else write_keys
     written = 0
     engine = sa.create_engine(dsn)
-    with engine.begin() as conn:
-        for (type_, natural_key), alias_keys in keys.items():
+    for (type_, natural_key), alias_keys in keys.items():
+        with engine.begin() as conn:
             copy_alias_sources(conn, type_, [natural_key])
-            written += len(write_keys(conn, type_, natural_key, alias_keys))
+            written += len(store(conn, type_, natural_key, alias_keys))
+    with engine.begin() as conn:
         groups = backfill_merge_groups(conn)
     return written, groups
 
@@ -143,6 +157,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--csv", dest="csv_out", help="also write a CSV for review to this path")
     ap.add_argument("--redact", action="store_true", help="hash entity names in the output")
     ap.add_argument("--write-keys", action="store_true", help="store every name's keys; merges nothing")
+    ap.add_argument(
+        "--rebuild-keys",
+        action="store_true",
+        help="like --write-keys, but first drops each name's stored automatic keys; reviewed merges stay",
+    )
     ap.add_argument(
         "--word-order",
         action="store_true",
@@ -163,8 +182,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     keys = plan.pop("keys")
-    if args.write_keys and not ontology_read:
-        print("error: --write-keys needs the ontology's identity flags; no plan or key was written", file=sys.stderr)
+    store_keys = args.write_keys or args.rebuild_keys
+    if store_keys and not ontology_read:
+        print(
+            "error: --write-keys and --rebuild-keys need the ontology's identity flags; no plan or key was written",
+            file=sys.stderr,
+        )
         return 2
     if args.redact:
         plan = redact_plan(plan, _redactor(True, secrets.token_bytes(16)))
@@ -193,9 +216,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {suggestion['initial_only_joins']} of its joins rest on an initial alone")
         for left, right in suggestion["examples"]:
             print(f"  e.g. {left} + {right}")
-    if args.write_keys:
+    if store_keys:
         try:
-            written, groups = _write_keys(args.dsn, keys)
+            written, groups = _write_keys(args.dsn, keys, rebuild=args.rebuild_keys)
             print(f"{written} key(s) written, {groups} existing merged Node(s) kept together")
         except Exception as exc:  # noqa: BLE001
             print(f"error: could not write keys: {exc}", file=sys.stderr)

@@ -167,6 +167,14 @@ def write_keys(
     return added
 
 
+def rebuild_keys(conn: Connection, type_: str, natural_key: str, keys: Sequence[MatchKey]) -> list[MatchKey]:
+    conn.execute(
+        sa.text("DELETE FROM node_match_keys WHERE type = :type AND natural_key = :nk AND key_kind <> :merge"),
+        {"type": type_, "nk": natural_key, "merge": MERGE},
+    )
+    return write_keys(conn, type_, natural_key, keys)
+
+
 def _has_source(conn: Connection, type_: str, natural_key: str) -> bool:
     return bool(
         conn.execute(
