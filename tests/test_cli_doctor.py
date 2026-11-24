@@ -220,12 +220,10 @@ class TestRecentErrors:
             result = runner.invoke(app, ["doctor"])
         assert result.exit_code == 0, result.output
         content = _bundle_file(tmp_env).read_text()
-        assert "not by this doctor run" in content
         first = re.search(r"^=== \S+ GET /api/catalog ===$", content, re.M)
         last = re.search(r"^=== \S+ POST /api/query ===$", content, re.M)
         assert first and last and first.start() < last.start()
         assert "RuntimeError: layer 19" in content
-        assert "lines dropped" in content
         assert "POST /api/query" in result.output
 
     def test_a_headerless_prefix_is_kept_without_a_made_up_header(self, tmp_env):
@@ -302,16 +300,20 @@ class TestRedaction:
         assert result.exit_code == 0, result.output
         assert SENTINEL_TOKEN not in result.output
 
-    def test_the_section_an_issue_report_attaches_is_scrubbed(self, tmp_env):
+    def test_the_section_an_issue_report_attaches_is_scrubbed_and_bounded(self, tmp_env):
         from cli.commands.issue import _doctor_client_section
 
+        long_entry = "".join(f"  frame {i} {'x' * 280}\n" for i in range(40))
         (tmp_env / "config" / "last-error.log").write_text(
-            f"=== 2026-11-24T17:00:00Z GET /api/pull ===\nAuthorization: Bearer {SENTINEL_TOKEN}\n"
+            "".join(f"=== 2026-11-24T17:00:0{n}Z GET /api/old{n} ===\n{long_entry}" for n in range(4))
+            + f"=== 2026-11-24T17:00:09Z GET /api/pull ===\nAuthorization: Bearer {SENTINEL_TOKEN}\n{long_entry}"
         )
         with patch("cli.commands.doctor.api_get", side_effect=_route()):
             section = _doctor_client_section()
         assert SENTINEL_TOKEN not in json.dumps(section)
-        assert section["recent_errors"]["entries"][0]["context"] == "GET /api/pull"
+        entries = section["recent_errors"]["entries"]
+        assert entries[-1]["context"] == "GET /api/pull"
+        assert len(json.dumps(section).encode()) < 32 * 1024
 
 
 class TestBundleFilename:

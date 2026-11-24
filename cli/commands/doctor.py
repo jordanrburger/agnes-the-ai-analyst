@@ -40,6 +40,7 @@ doctor_app = typer.Typer(help="Collect a redacted support bundle (one attachable
 
 _ERROR_LOG_ENTRIES = 5
 _ERROR_LOG_ENTRY_LINES = 30
+_ATTACHED_ERRORS_BYTES = 12_000
 _ERROR_LOG_HEADER = re.compile(r"=== (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) (.*) ===")
 _CLIENT_STATUS_DEADLINE_S = 90.0
 
@@ -93,8 +94,17 @@ def scrub_literals() -> tuple[str, ...]:
     return tuple(t for t in (get_token(), stored_telemetry["token"] if stored_telemetry else None) if t)
 
 
-def scrubbed_client_section() -> dict:
-    return _scrub_value(_build_bundle()["client"], scrub_literals())
+def attachable_client_section() -> dict:
+    section = _scrub_value(_build_bundle()["client"], scrub_literals())
+    errors = section.get("recent_errors")
+    if errors:
+        kept: list[dict] = []
+        for entry in reversed(errors["entries"]):
+            if kept and len(json.dumps([entry, *kept])) > _ATTACHED_ERRORS_BYTES:
+                break
+            kept.insert(0, entry)
+        section["recent_errors"] = {**errors, "entries": kept}
+    return section
 
 
 def _human_bytes(n) -> str:
