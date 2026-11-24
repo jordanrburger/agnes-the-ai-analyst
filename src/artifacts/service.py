@@ -188,7 +188,7 @@ READ_WINDOW_SECONDS = 900
 #: (``app.worker.kinds_artifact_expiry``) sends ``kinds:
 #: ["expiry.expiring"|"expiry.expired"]``; it never goes through
 #: :meth:`ArtifactsService.notify_changed`.
-WEBHOOK_EVENTS = ("read", "version", "comment", "expiry", "final", "engagement")
+WEBHOOK_EVENTS = ("read", "version", "comment", "expiry", "final", "engagement", "certification")
 
 #: What a webhook created without an explicit ``events`` list subscribes to:
 #: The CLI (``agnes artifact webhook add``) and the MCP tool
@@ -4489,7 +4489,8 @@ class ArtifactsService:
     ) -> dict:
         """Register one change webhook. Returns ``secret`` — shown here and
         never again. ``events`` omitted (``None``) subscribes to
-        :data:`DEFAULT_WEBHOOK_EVENTS`: never ``expiry`` or ``engagement``, which are opt-in.
+        :data:`DEFAULT_WEBHOOK_EVENTS`: never ``expiry``, ``engagement`` or
+        ``certification``, which are opt-in.
 
         ``secret`` IS the signing key: every delivery carries
         ``x-agnes-signature: sha256=<hex HMAC-SHA256(secret, raw body)>``, so a
@@ -4695,7 +4696,7 @@ class ArtifactsService:
         # ``expiry`` is sent by the reminder job alone
         # (``app.worker.kinds_artifact_expiry``) with its own body, and never
         # reaches watchers.
-        if kind not in WEBHOOK_EVENTS or kind in ("expiry", "engagement"):
+        if kind not in WEBHOOK_EVENTS or kind in ("expiry", "engagement", "certification"):
             return
         if kind == "final":
             from app.switches import switch_value

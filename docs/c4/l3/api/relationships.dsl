@@ -152,6 +152,7 @@ apiCatalog -> appState "Registry, metric definitions, glossary terms, column met
 apiCatalog -> apiPolicies "Policy-substituted sample, scan, profile and effective schema" "in-process"
 apiCatalog -> apiSourceAccess "BigQuery enforcement mode, passthrough refusals and statement admission" "in-process"
 apiCatalog -> wkProfiler "Re-profiles a table on demand" "in-process"
+apiCatalog -> wkDeliveries "Certifying a query again queues the owner notices in the certify transaction" "job queue"
 apiCatalog -> apiMcpSources "Certify and the daily certified query check fetch a query's MCP inputs as its owner through the reader-only passthrough service and the fetch engine" "in-process"
 
 apiManifest -> wkRuntime "Queues data-refresh" "job queue"

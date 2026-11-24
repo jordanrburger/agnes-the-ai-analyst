@@ -42,6 +42,7 @@ describe('kindStyle labels', () => {
     ['decision_request_draft', 'Your agent drafted a request'],
     ['decision_request_resolved', 'Decision request answered'],
     ['metric_owner', 'Metric needs your attention'],
+    ['certified_query_recertified', 'Certified query certified again'],
     ['certification_request_resolved', 'Your certification request'],
     ['memory_sensitive_archive', 'What Agnes remembers'],
     ['semantic_sync_prune_skipped', 'Semantic layer sync'],

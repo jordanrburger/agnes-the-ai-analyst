@@ -2761,6 +2761,12 @@ def _run_certified_queries_check(payload: dict) -> dict:
     return run_certified_queries_check(payload)
 
 
+def _run_certified_query_recertified(payload: dict) -> dict:
+    from app.worker.kinds_certified_query_notices import run_certified_query_recertified
+
+    return run_certified_query_recertified(payload)
+
+
 def _run_wallet_reconcile(payload: dict) -> dict:
     from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
 
@@ -3595,6 +3601,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="certified-query-recertified",
+            handler=_run_certified_query_recertified,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
         )
     )
     register_kind(

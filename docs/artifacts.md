@@ -1507,6 +1507,23 @@ An entry may also carry `"reader_filters": ["country"]` and
   rewritten in the same transaction as `artifact_metric_usage`, and the first
   publish, as well as certifying a query that artifacts use or that has inputs,
   enqueues the certification's first check.
+- **Notice when a query is certified again.** The owner of each artifact whose
+  head uses the query gets one Inbox notification per recertification
+  (`certified_query_recertified`): who certified it, which parts changed (SQL,
+  parameters, MCP inputs, linked metric, query owner; never their content) and
+  which of the owner's artifacts use it. Nothing has to be done. Only parts are
+  named when both certifications stored their part hashes, otherwise it says
+  *Definition changed*. `certify` stores the artifacts in
+  `certified_query_recertification_notices` in its own transaction, so the list
+  is the one at that moment; `notified_at` is the receipt. The job sends to the
+  artifact's current owner, so a retry or a transfer neither repeats nor loses a
+  webhook delivery, and deleting the notification does not bring it back. A
+  trashed or purged artifact is skipped and not notified later. Revoking the
+  certification or deleting the query does not cancel the notice. While
+  `metric_governance` is off nothing is sent; the next recertification of the
+  query sends what waited. `artifact_id` has no foreign key there on purpose:
+  it would lock the artifact while certify holds the query, the reverse of the
+  order every publish and data refresh takes.
 - **Certified entries with MCP inputs.** With `certified_query_mcp_inputs` on,
   a certified query that declares inputs can be an entry of a `viewer`
   artifact. Each reader's run calls the inputs with that reader's own tool
@@ -3587,13 +3604,14 @@ Each event checkbox says what it means: *New version* (a new version was
 published), *Comment* (someone commented — on a passage or on the whole
 document — or a comment's status changed), *Read* (someone opened it),
 *Expiry* (the scheduled [expiry reminder](#expiry-reminders); URL webhooks
-only).
+only), *Certified query* (a certified query the artifact uses was certified
+again; URL webhooks only).
 
 URL webhooks are wave 2 (spec §3), manage-only, up to
 `artifacts.limits.max_webhooks_per_artifact` (default 5) per
 artifact. `POST /api/artifacts/{id}/webhooks` (`{url, events}`, `events` a
-non-empty subset of `read`/`version`/`comment`/`expiry`/`engagement`; omitted, it is
-`read`/`version`/`comment` — `expiry` and `engagement` are opt-in only, in the API, the CLI
+non-empty subset of `read`/`version`/`comment`/`expiry`/`engagement`/`certification`; omitted, it is
+`read`/`version`/`comment` — `expiry`, `engagement` and `certification` are opt-in only, in the API, the CLI
 and the MCP tool alike) validates the
 URL through the same resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
@@ -3607,6 +3625,15 @@ publish, a head change (pin or follow latest) and a version deletion;
 `comment` on a new comment of either kind, a reply, every status change
 (addressed, dismissed, withdrawn, reopened) and a deletion; `read` on a
 recorded read. A refused change fires nothing.
+
+`certification` fires when a certified query the head uses is certified again,
+the same definition included; the first certification, an edit and a revocation
+fire nothing. It does not go through the fan-out below: the certify transaction
+stores the artifacts that use the query (`certified_query_recertification_notices`)
+and queues the `certified-query-recertified` job, which per owner queues the
+deliveries and the owner's Inbox notice in one transaction. Its `event_id` is
+the same for one webhook and one certification, and the body is the one below
+with `kinds: ["certification"]`. Watches and followers get nothing.
 
 A subscribed event enqueues one `artifact-webhook-deliver` worker job per
 active webhook (best-effort — a fan-out hiccup never undoes the write that

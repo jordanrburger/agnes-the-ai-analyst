@@ -108,6 +108,7 @@ _REASONS: dict[str, str] = {
     "decision_request_draft": "Your agent drafted this decision request",
     "decision_request_resolved": "You asked for or voted on this decision",
     "metric_owner": "You own this metric",
+    "certified_query_recertified": "You own artifacts that use this certified query",
     "knowledge_report": "You own or decide for this Knowledge item",
     "knowledge_report_resolved": "You reported a problem with a Knowledge item",
     "semantic_sync_prune_skipped": "You are an admin on this instance",

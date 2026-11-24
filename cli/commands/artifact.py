@@ -4003,7 +4003,7 @@ def webhook_add(
     events: str = typer.Option(
         "read,version,comment",
         "--events",
-        help="Comma-separated subset of read,version,comment,expiry,final,engagement (final: opt-in creation-phase completion, when enabled; engagement: opt-in, a measured visit closed)",
+        help="Comma-separated subset of read,version,comment,expiry,final,engagement,certification (final: opt-in creation-phase completion, when enabled; engagement: opt-in, a measured visit closed; certification: opt-in, a certified query it uses was certified again)",
     ),
     header: str | None = typer.Option(None, "--header", help=auth_header_lib.HEADER_HELP),
     header_stdin: bool = typer.Option(False, "--header-stdin", help=auth_header_lib.HEADER_STDIN_HELP),
