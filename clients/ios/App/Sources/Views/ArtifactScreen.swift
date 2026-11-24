@@ -25,6 +25,9 @@ struct ArtifactScreen: View {
   @State private var pageCheck: Task<Void, Never>?
   @State private var checking = false
   @State private var tapToken = 0
+  @State private var comments: ArtifactCommentsModel?
+  @State private var showingComments = false
+  @State private var commentLink: URL?
 
   init(route: ArtifactRoute, api: AgnesAPI) {
     self.route = route
@@ -76,6 +79,7 @@ struct ArtifactScreen: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
+        if let comments, comments.phase != .unavailable { commentsButton(comments) }
         if !pages.isEmpty { contentsMenu }
         if let link = currentReaderLink {
           ShareLink(item: link) {
@@ -96,6 +100,16 @@ struct ArtifactScreen: View {
       guard shown != key else { return }
       if await load() { shown = key }
     }
+    .task(id: comments?.id) { await comments?.reload() }
+    .sheet(isPresented: $showingComments, onDismiss: openCommentLink) {
+      if let comments {
+        ArtifactCommentsSheet(model: comments) { url in
+          commentLink = url
+          showingComments = false
+        }
+      }
+    }
+    .onChange(of: app.loginRevision) { _, _ in showingComments = false }
   }
 
   private var loadKey: LoadKey {
@@ -190,6 +204,39 @@ struct ArtifactScreen: View {
     }
   }
 
+  private func commentsButton(_ comments: ArtifactCommentsModel) -> some View {
+    Button {
+      showingComments = true
+    } label: {
+      HStack(spacing: 3) {
+        Image(systemName: "text.bubble")
+        if let open = comments.listing?.openCount, open > 0 {
+          Text(open, format: .number).font(.footnote.weight(.semibold))
+        }
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(CommentText.buttonLabel(comments.listing?.openCount))
+    }
+  }
+
+  private func openCommentLink() {
+    guard let url = commentLink else { return }
+    commentLink = nil
+    if let push {
+      opener.open(url, app: app, push: push)
+    } else {
+      UIApplication.shared.open(url)
+    }
+  }
+
+  private func offerComments(_ info: ArtifactInfo, page: ArtifactPageInfo?, version: Int) {
+    comments = ArtifactCommentsModel(
+      target: CommentTarget(
+        artifactID: info.id, artifactTitle: info.title, pageID: page?.id, pageTitle: page?.title ?? PhoneText.homePage,
+        version: version),
+      backend: api, drafts: app.commentDrafts(for: api), onUnauthorized: { [app, api] in app.expire(rejecting: api) })
+  }
+
   private var contentsMenu: some View {
     Menu {
       Picker(
@@ -225,6 +272,9 @@ struct ArtifactScreen: View {
     webLoaded = false
     embedURL = nil
     shown = nil
+    comments?.flushDrafts()
+    comments = nil
+    showingComments = false
     let fragment = self.fragment
     self.fragment = nil
     do {
@@ -257,6 +307,7 @@ struct ArtifactScreen: View {
         failure = PhoneText.artifactNoVersion
         return false
       }
+      offerComments(info, page: page, version: version)
       let code = try await api.embedCode(artifactID: info.id, version: version, pageID: page?.id)
       guard !Task.isCancelled else { return false }
       guard

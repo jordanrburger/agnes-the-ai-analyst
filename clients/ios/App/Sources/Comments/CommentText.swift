@@ -1,0 +1,83 @@
+import Foundation
+
+enum CommentText {
+  static let title = "Comments"
+  static let open = "Open"
+  static let addressed = "Addressed"
+  static let dismissed = "Dismissed"
+  static let filter = "Status"
+  static let onPassages = "On passages"
+  static let onDocument = "On the whole document"
+  static let ownOnly = "You see only your comments."
+  static let stale = "This passage has changed"
+  static let unknownAuthor = "a reader"
+  static let loadFailed = "Could not load the comments."
+  static let unavailable = "Comments on this artifact are not available to you."
+  static let commentOnDocument = "Comment on the whole document"
+  static let notAllowed =
+    "You cannot comment on this artifact. Its owner decides who may comment, and an artifact in the trash takes no new comments."
+  static let post = "Post"
+  static let replyPlaceholder = "Reply…"
+  static let commentPlaceholder = "Write a comment…"
+  static let mention = "Mention someone"
+  static let posted = "Posted"
+  static let sending = "Posting…"
+  static let checking = "Checking whether it was posted…"
+  static let notPosted = "It does not appear to have been posted. Your text is kept."
+  static let couldNotCheck = "Could not check whether it was posted. Your text is kept."
+  static let edit = "Edit"
+  static let draftNotSaved = "This draft could not be saved on this iPhone."
+  static let dismiss = "Dismiss"
+  static let reopen = "Reopen"
+  static let withdraw = "Withdraw"
+  static let markAddressed = "Mark addressed"
+  static let note = "Note (optional)"
+  static let threadGone = "This comment is no longer available."
+  static let refused = "You are not allowed to do that any more."
+  static let closed = "Commenting here is no longer open to you. Your text is kept."
+  static let targetGone = "What this comment is about is no longer available. Your text is kept."
+  static let tooMany = "Too many comments for now. Your text is kept; try again later."
+  static let notPostedPrefix = "Not posted."
+  static let noVersion = "The current version could not be read. Try again."
+  static let savedText = "Your unsent text"
+  static let done = "Done"
+  static let tooLong = "This comment is too long."
+
+  static func action(_ action: CommentAction) -> String {
+    switch action {
+    case .markAddressed: markAddressed
+    case .dismiss: dismiss
+    case .reopen: reopen
+    case .withdraw: withdraw
+    }
+  }
+
+  static func empty(_ status: CommentStatus) -> String { "No \(status.title.lowercased()) comments." }
+
+  static func buttonLabel(_ open: Int?) -> String {
+    guard let open else { return title }
+    return "Comments, \(open) open"
+  }
+
+  static func replies(_ count: Int) -> String { count == 1 ? "1 reply" : "\(count) replies" }
+
+  static func version(_ number: Int) -> String { "version \(number)" }
+
+  static func addressedIn(_ number: Int) -> String { "Addressed in version \(number)" }
+
+  static func markAddressedIn(_ number: Int) -> String { "Mark addressed in version \(number)" }
+
+  static func notePrefix(_ note: String) -> String { "Note: \(note)" }
+
+  static func scope(_ target: CommentTarget) -> String {
+    "\(target.artifactTitle) · \(target.pageTitle) · \(version(target.version))"
+  }
+
+  static func startedOn(_ started: Int, shown: Int) -> String {
+    "You started this on version \(started). Version \(shown) is on screen."
+  }
+
+  static func useVersion(_ number: Int) -> String { "Comment on version \(number) instead" }
+
+  static func removeMention(_ name: String) -> String { "Remove the mention of \(name)" }
+}

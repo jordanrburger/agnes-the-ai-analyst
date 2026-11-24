@@ -1,0 +1,140 @@
+import CryptoKit
+import Foundation
+
+struct CommentAttempt: Codable, Equatable, Sendable {
+  let body: String
+  let known: [String]
+}
+
+struct CommentDraft: Codable, Equatable, Sendable {
+  var text: String
+  var mentions: [CommentPerson] = []
+  var version: Int?
+  var attempt: CommentAttempt?
+}
+
+struct CommentDraftKey: Hashable, Sendable {
+  let artifactID: String
+  let pageID: String?
+  let threadID: String?
+
+  var name: String {
+    let parts = [artifactID, pageID ?? "", threadID ?? ""].map { "\($0.utf8.count):\($0)" }
+    return CommentDraftStore.digest(parts.joined())
+  }
+}
+
+@MainActor
+final class CommentDraftStore {
+  static let maxAge: TimeInterval = 30 * 24 * 60 * 60
+
+  private let root: URL
+  private var closings: [String: Int] = [:]
+  private var accounts: [String: Set<String>] = [:]
+  private var sends: [String: Task<Void, Never>] = [:]
+
+  init(root: URL? = nil) {
+    self.root =
+      root
+      ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("comment-drafts", isDirectory: true)
+  }
+
+  nonisolated static func digest(_ value: String) -> String {
+    SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+  }
+
+  private static func owner(of session: AuthSession) -> String {
+    session.email.isEmpty ? "token:\(session.tokenID)" : session.email.lowercased()
+  }
+
+  private static func path(_ origin: String, _ owner: String) -> String {
+    "\(digest(origin))/\(digest(owner))"
+  }
+
+  func scope(for session: AuthSession) -> CommentDraftScope {
+    let owner = Self.owner(of: session)
+    accounts[session.origin, default: []].insert(owner)
+    let path = Self.path(session.origin, owner)
+    return CommentDraftScope(store: self, path: path, closing: closings[path, default: 0])
+  }
+
+  func purge(origin: String, keeping session: AuthSession? = nil) {
+    let kept = session.map(Self.owner)
+    for owner in accounts[origin] ?? [] where owner != kept {
+      closings[Self.path(origin, owner), default: 0] += 1
+    }
+    let folder = root.appendingPathComponent(Self.digest(origin), isDirectory: true)
+    let entries = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+    for entry in entries where entry.lastPathComponent != kept.map(Self.digest) {
+      try? FileManager.default.removeItem(at: entry)
+    }
+  }
+
+  func prune(now: Date = Date()) {
+    let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
+    guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys)) else { return }
+    for case let file as URL in files {
+      guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true,
+        let changed = values.contentModificationDate, now.timeIntervalSince(changed) > Self.maxAge
+      else { continue }
+      try? FileManager.default.removeItem(at: file)
+    }
+  }
+
+  fileprivate func isOpen(_ path: String, _ closing: Int) -> Bool {
+    closings[path, default: 0] == closing
+  }
+
+  fileprivate func file(_ path: String, _ key: CommentDraftKey) -> URL {
+    root.appendingPathComponent(path, isDirectory: true).appendingPathComponent(key.name + ".json")
+  }
+
+  fileprivate func write(_ data: Data, to file: URL) -> Bool {
+    do {
+      try FileManager.default.createDirectory(
+        at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+        attributes: [.protectionKey: FileProtectionType.complete])
+      var folder = root
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try folder.setResourceValues(values)
+      try data.write(to: file, options: [.atomic, .completeFileProtection])
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  fileprivate func send(_ id: String) -> Task<Void, Never>? { sends[id] }
+
+  fileprivate func setSend(_ task: Task<Void, Never>?, _ id: String) { sends[id] = task }
+}
+
+@MainActor
+struct CommentDraftScope {
+  fileprivate let store: CommentDraftStore
+  fileprivate let path: String
+  fileprivate let closing: Int
+
+  var isOpen: Bool { store.isOpen(path, closing) }
+
+  func load(_ key: CommentDraftKey) -> CommentDraft? {
+    guard isOpen, let data = try? Data(contentsOf: store.file(path, key)) else { return nil }
+    return try? JSONDecoder().decode(CommentDraft.self, from: data)
+  }
+
+  func save(_ draft: CommentDraft, for key: CommentDraftKey) -> Bool {
+    guard isOpen, let data = try? JSONEncoder().encode(draft) else { return false }
+    return store.write(data, to: store.file(path, key))
+  }
+
+  func remove(_ key: CommentDraftKey) {
+    guard isOpen else { return }
+    try? FileManager.default.removeItem(at: store.file(path, key))
+  }
+
+  func sending(_ key: CommentDraftKey) -> Task<Void, Never>? { store.send(path + "/" + key.name) }
+
+  func track(_ task: Task<Void, Never>?, for key: CommentDraftKey) { store.setSend(task, path + "/" + key.name) }
+}

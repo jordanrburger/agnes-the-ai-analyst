@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   override init() {
     super.init()
     AgnesAPI.removeStaleShareFiles()
+    model.commentDrafts.prune()
     UNUserNotificationCenter.current().delegate = self
     UNUserNotificationCenter.current().setNotificationCategories(PushCategory.all)
   }
