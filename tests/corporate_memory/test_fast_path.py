@@ -5,7 +5,7 @@ from unittest import mock
 
 from src.corporate_memory import fast_path
 from src.corporate_memory.fast_path import Head, score, windows
-from src.corporate_memory.fast_path_report import build, compare
+from src.corporate_memory.fast_path_report import build, compare, daily_rows
 from src.session_analysis.record import ConversationRecord, Message
 
 
@@ -116,3 +116,34 @@ def test_report_counts_caught_conversations_and_the_comparison():
     assert report["comparison"] == {"both": 1, "fast_only": 0, "normal_only": 0, "no_later_analysis": 0}
     assert report["median_minutes_to_analysis"] == 2.0 and report["precision"] == 1.0
     assert report["what_if"] == [{"catch_target": 0.9, "conversations_analysed_early": 0.5, "catch_rate": 0.5}]
+
+
+def test_daily_rows_split_by_day_source_and_language_with_cost_of_early_analyses():
+    now = datetime(2026, 11, 24, 10, tzinfo=UTC)
+    decisions = [
+        {
+            "source": "chat",
+            "thread_id": "a",
+            "decided_at": now,
+            "score": 0.9,
+            "flagged": True,
+            "language": "cs",
+            "analysed_at": now + timedelta(seconds=90),
+            "fast_signals": [],
+            "job_id": "j1",
+        },
+        {
+            "source": "analyst",
+            "thread_id": "b",
+            "decided_at": now,
+            "score": 0.1,
+            "flagged": False,
+            "language": "en",
+            "job_id": "j2",
+        },
+    ]
+    rows = daily_rows(decisions, [], {"j1": 0.03, "j2": 0.5})
+    cs = next(r for r in rows if r["language"] == "cs")
+    en = next(r for r in rows if r["language"] == "en")
+    assert cs["cost_micro_usd"] == 30000 and cs["median_seconds_to_analysis"] == 90 and cs["early_analyses"] == 1
+    assert en["cost_micro_usd"] == 0 and en["median_seconds_to_analysis"] is None and en["turns_scored"] == 1

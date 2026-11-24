@@ -193,7 +193,54 @@ def fast_path_report(*, days: int, now: datetime) -> dict[str, Any] | None:
         decisions,
         learning,
         cutoffs=head.cutoffs if head is not None else {},
-        cost_usd=llm_calls_repo().cost_usd_for_jobs(job_ids, since=since),
+        cost_usd=sum(llm_calls_repo().cost_usd_by_job(job_ids, since=since).values()),
         proposal_statuses=_proposal_outcomes(proposal_ids),
     )
     return {"enabled": on, "head_version": head.version if head is not None else None, **report}
+
+
+def daily_rows(decisions: list[dict], learning: list[dict], cost_by_job: dict[str, float]) -> list[dict[str, Any]]:
+    groups: dict[tuple[Any, str, str], list[dict]] = defaultdict(list)
+    for row in decisions:
+        day = row["decided_at"].date()
+        groups[(day, row["source"], row.get("language") or "unknown")].append(row)
+    rows = []
+    for (day, source, language), group in sorted(groups.items()):
+        summary = build(group, learning, cutoffs={}, cost_usd=0.0, proposal_statuses={})
+        cost = sum(cost_by_job.get(str(r.get("job_id")), 0.0) for r in group if r.get("analysed_at") is not None)
+        rows.append(
+            {
+                "day": day.isoformat(),
+                "source": source,
+                "language": language,
+                "turns_scored": summary["turns_scored"],
+                "turns_flagged": summary["turns_flagged"],
+                "conversations_scored": summary["conversations_scored"],
+                "conversations_flagged": summary["conversations_flagged"],
+                "conversations_with_learning": summary["conversations_with_learning"],
+                "caught": summary["caught"],
+                "early_analyses": summary["early_analyses"],
+                "early_analyses_with_learning": summary["early_analyses_with_learning"],
+                "cost_micro_usd": round(cost * 1_000_000),
+                "median_seconds_to_analysis": (
+                    None
+                    if summary["median_minutes_to_analysis"] is None
+                    else round(summary["median_minutes_to_analysis"] * 60)
+                ),
+            }
+        )
+    return rows
+
+
+def fast_path_daily(*, since: datetime) -> list[dict[str, Any]]:
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import fast_path_decisions_repo, llm_calls_repo, memory_signals_repo
+
+    decisions = fast_path_decisions_repo().since(since)
+    if not decisions:
+        return []
+    learning = memory_signals_repo().analysis_signals_since(
+        since=since, kinds=LEARNING_KINDS, reader=MemoryReader.organisation()
+    )
+    job_ids = sorted({str(r["job_id"]) for r in decisions if r.get("job_id")})
+    return daily_rows(decisions, learning, llm_calls_repo().cost_usd_by_job(job_ids, since=since))
