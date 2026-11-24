@@ -75,7 +75,7 @@ class _Breaker:
         self._lock = threading.Lock()
         self._host = host
         self._failures = 0
-        self._failed_at = 0.0
+        self._failure_times: list[float] = []
         self._retry_at: float | None = None
         self._last_error = ""
 
@@ -94,20 +94,22 @@ class _Breaker:
             if self._retry_at is not None:
                 self._retry_at = claimed
 
-    def ok(self, completed_at: float | None = None) -> None:
+    def ok(self, completed_at: float | None = None, threshold: int = 1) -> None:
         with self._lock:
-            if completed_at is not None and completed_at < self._failed_at:
+            later = [t for t in self._failure_times if completed_at is not None and t > completed_at]
+            if len(later) >= threshold:
                 return
             reopened = self._retry_at is not None
-            self._failures = 0
+            self._failure_times = later
+            self._failures = len(later)
             self._retry_at = None
         if reopened:
             log.info("artifacts: the search model answers again (%s)", self._host)
 
     def failed(self, error: str, threshold: int, pause: float) -> None:
         with self._lock:
-            self._failures += 1
-            self._failed_at = time.monotonic()
+            self._failure_times = [*self._failure_times[-99:], time.monotonic()]
+            self._failures = len(self._failure_times)
             self._last_error = error
             opening = self._retry_at is None
             if opening and self._failures < threshold:
@@ -297,7 +299,7 @@ class _Call:
 
     def succeeded(self) -> None:
         if self._guard is not None and self._guard.closes:
-            self._guard.breaker.ok(self.finished_at)
+            self._guard.breaker.ok(self.finished_at, self._guard.threshold)
 
     def release_claim(self) -> None:
         guard = self._guard

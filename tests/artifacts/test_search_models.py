@@ -331,3 +331,24 @@ def test_an_answer_that_finished_before_a_later_failure_does_not_end_the_pause(f
 
     assert len(early.result()) == 4
     assert search_models.breaker_state(config.url)["paused"] is True
+
+
+def test_a_completed_answer_ends_only_the_failures_before_it(flaky_model):
+    config, state = flaky_model
+    for _ in range(3):
+        with pytest.raises(search_models.SearchModelError):
+            _query(config)
+    state["status"] = 200
+    early = search_models.start_query_embedding(config, "q", time.monotonic() + 5)
+    _wait_until(lambda: early.elapsed_ms is not None, 3)
+    state["status"] = 500
+    with pytest.raises(search_models.SearchModelError):
+        _query(config)
+
+    assert len(early.result()) == 4
+    assert search_models.breaker_state(config.url) | {"last_error": "", "retry_in_seconds": 0} == {
+        "paused": False,
+        "failures": 1,
+        "last_error": "",
+        "retry_in_seconds": 0,
+    }
