@@ -62,7 +62,8 @@ final class CommentComposer {
   @ObservationIgnored private let onRefused: () async -> Void
   @ObservationIgnored private let onUnauthorized: () -> Void
   @ObservationIgnored private let checkDelays: [Duration]
-  @ObservationIgnored private var chosenLabels: [String] = []
+  @ObservationIgnored private var chosen: [CommentPerson] = []
+  @ObservationIgnored private var removed: Set<String> = []
   @ObservationIgnored private var attempt: CommentAttempt?
   @ObservationIgnored private var saving: Task<Void, Never>?
   @ObservationIgnored private var searching: Task<Void, Never>?
@@ -100,15 +101,17 @@ final class CommentComposer {
       : body.unicodeScalars.count > CommentLimits.replyCharacters
   }
 
+  var tooManyMentions: Bool { mentions.count > CommentLimits.mentions }
+
   var canSend: Bool {
-    phase == .editing && hasText && !tooLong && mentions.count <= CommentLimits.mentions && work == nil && drafts?.isOpen == true
+    phase == .editing && hasText && !tooLong && !tooManyMentions && work == nil && drafts?.isOpen == true
       && drafts?.sending(key) == nil && ready()
   }
 
   func edit(_ value: String) {
     guard phase == .editing, value != text else { return }
     text = value
-    keepNamedMentions()
+    readMentions()
     message = nil
     scheduleSave()
     suggest()
@@ -139,9 +142,9 @@ final class CommentComposer {
 
   private func adopt(_ draft: CommentDraft?) {
     text = draft?.text ?? ""
-    mentions = draft?.mentions ?? []
-    chosenLabels = draft?.chosenLabels ?? mentions.map(\.name)
-    keepNamedMentions()
+    chosen = draft?.mentions ?? []
+    removed = Set(draft?.removedMentions ?? [])
+    readMentions()
     target.version = draft?.version ?? shown.version
     attempt = draft?.attempt
     suggestions = []
@@ -238,29 +241,42 @@ final class CommentComposer {
 
   func addMention(_ person: CommentPerson) {
     guard phase == .editing, MentionToken.query(text) != nil else { return }
-    if let chosen = mentions.first(where: { $0.id == person.id }) {
-      text = MentionToken.completing(text, with: chosen.name)
-    } else {
-      guard mentions.count < CommentLimits.mentions else { return }
-      let taken = mentions.contains { $0.name == person.name }
-      let label = taken ? person.email.map { "\(person.name) (\($0))" } ?? person.name : person.name
-      text = MentionToken.completing(text, with: label)
-      mentions.append(CommentPerson(id: person.id, name: label, email: person.email))
-      chosenLabels.append(label)
+    if mentions.count >= CommentLimits.mentions, !mentions.contains(where: { $0.id == person.id }) {
+      message = CommentText.tooManyMentions
+      return
     }
-    keepNamedMentions()
+    let known = chosen.first { $0.id == person.id }
+    let label = known?.name ?? unusedLabel(for: person)
+    if known == nil { chosen.append(CommentPerson(id: person.id, name: label, email: person.email)) }
+    removed.remove(person.id)
+    text = MentionToken.completing(text, with: label)
+    readMentions()
     cancelSuggestions()
     persist()
   }
 
   func removeMention(_ person: CommentPerson) {
     guard phase == .editing else { return }
-    mentions.removeAll { $0.id == person.id }
+    removed.insert(person.id)
+    readMentions()
     persist()
   }
 
-  private func keepNamedMentions() {
-    mentions = MentionToken.named(mentions, in: text, chosen: chosenLabels)
+  private func unusedLabel(for person: CommentPerson) -> String {
+    let taken = Set(chosen.map(\.name))
+    guard taken.contains(person.name) else { return person.name }
+    let base = person.email.map { "\(person.name) (\($0))" } ?? person.name
+    var label = base
+    var number = 2
+    while taken.contains(label) {
+      label = "\(base) (\(number))"
+      number += 1
+    }
+    return label
+  }
+
+  private func readMentions() {
+    mentions = MentionToken.named(chosen, in: text).filter { !removed.contains($0.id) }
   }
 
   func startMention() {
@@ -355,7 +371,8 @@ final class CommentComposer {
     attempt = nil
     text = ""
     mentions = []
-    chosenLabels = []
+    chosen = []
+    removed = []
     message = nil
     target.version = shown.version
     drafts?.remove(key)
@@ -385,7 +402,7 @@ final class CommentComposer {
       return true
     }
     let draft = CommentDraft(
-      text: text, mentions: mentions, chosenLabels: chosenLabels, version: threadID == nil ? target.version : nil, attempt: attempt)
+      text: text, mentions: chosen, removedMentions: removed.sorted(), version: threadID == nil ? target.version : nil, attempt: attempt)
     draftFailed = !drafts.save(draft, for: key)
     return !draftFailed
   }

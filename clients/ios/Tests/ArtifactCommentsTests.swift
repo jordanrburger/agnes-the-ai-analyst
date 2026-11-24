@@ -478,7 +478,7 @@ final class ArtifactCommentsTests: XCTestCase {
     XCTAssertEqual(composer.postedCount, 0)
     XCTAssertNotNil(composer.message)
     XCTAssertEqual(draft?.text, "Hi @Ann ")
-    XCTAssertEqual(draft?.mentions, [])
+    XCTAssertEqual(draft?.removedMentions, ["u1"])
     XCTAssertNil(draft?.attempt)
   }
 
@@ -525,7 +525,7 @@ final class ArtifactCommentsTests: XCTestCase {
     deleted.removeMention(novak)
     XCTAssertEqual(deleted.mentions, [])
     deleted.edit("@Jan and @Jan Novak")
-    XCTAssertEqual(deleted.mentions, [])
+    XCTAssertEqual(deleted.mentions.map(\.id), ["jan"])
 
     let removed = chosen()
     removed.removeMention(novak)
@@ -535,6 +535,41 @@ final class ArtifactCommentsTests: XCTestCase {
     restored.restore()
     restored.edit("@Jan Novak")
     XCTAssertEqual(restored.mentions, [])
+  }
+
+  func testTypingOnNeverLosesAChosenPersonAndTheFinishedTextDecides() async {
+    let backend = FakeComments(Make.listing())
+    let composer = composer(backend)
+    composer.edit("@An")
+    composer.addMention(CommentPerson(id: "may", name: "Ann May", email: nil))
+    composer.edit(composer.text + "and @An")
+    composer.addMention(CommentPerson(id: "ann", name: "Ann", email: nil))
+    for character in "Maybe this is ready" { composer.edit(composer.text + String(character)) }
+    XCTAssertEqual(composer.text, "@Ann May and @Ann Maybe this is ready")
+    XCTAssertEqual(composer.mentions.map(\.id), ["may", "ann"])
+    composer.edit("Looks good")
+    XCTAssertEqual(composer.mentions, [])
+    composer.edit("@Ann Maybe")
+    XCTAssertEqual(composer.mentions.map(\.id), ["ann"])
+    composer.send()
+    await composer.work?.value
+    XCTAssertEqual(backend.posted.map(\.mentions), [["ann"]])
+  }
+
+  func testTwoPeopleWithOneNameStayApartAndARemovedOneCanBeChosenAgain() {
+    let composer = composer(FakeComments(Make.listing()))
+    for id in ["a", "b"] {
+      composer.edit(composer.text + "@Ja")
+      composer.addMention(CommentPerson(id: id, name: "Jan", email: nil))
+    }
+    XCTAssertEqual(composer.mentions.map(\.id), ["a", "b"])
+    composer.removeMention(composer.mentions[0])
+    XCTAssertEqual(composer.mentions.map(\.id), ["b"])
+    composer.removeMention(composer.mentions[0])
+    XCTAssertEqual(composer.mentions, [])
+    composer.edit("@Ja")
+    composer.addMention(CommentPerson(id: "a", name: "Jan", email: nil))
+    XCTAssertEqual(composer.mentions.map(\.id), ["a"])
   }
 
   func testNoMoreThanTheMentionLimitIsEverActive() {
@@ -548,9 +583,14 @@ final class ArtifactCommentsTests: XCTestCase {
     composer.edit(composer.text.replacingOccurrences(of: "@P1x ", with: ""))
     choose(21)
     composer.edit(composer.text + "@P1x ")
-    choose(1)
+    XCTAssertTrue(composer.tooManyMentions)
+    XCTAssertFalse(composer.canSend)
+    choose(22)
+    XCTAssertFalse(composer.mentions.contains { $0.id == "u22" })
+    XCTAssertNotNil(composer.message)
+    composer.removeMention(CommentPerson(id: "u1", name: "P1x", email: nil))
     XCTAssertEqual(composer.mentions.count, 20)
-    XCTAssertFalse(composer.mentions.contains { $0.id == "u1" })
+    XCTAssertTrue(composer.canSend)
 
     let people = (1...21).map { CommentPerson(id: "u\($0)", name: "P\($0)x", email: nil) }
     let text = people.map { "@\($0.name)" }.joined(separator: " ")

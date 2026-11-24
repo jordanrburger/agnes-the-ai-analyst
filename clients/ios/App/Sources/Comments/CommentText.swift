@@ -43,6 +43,7 @@ enum CommentText {
   static let notSavedNotPosted = "Not posted: this iPhone could not save what it needs to post it safely. Try again."
   static let unreachableNotPosted = "Not posted: could not reach the server. Your text is kept; try again."
   static let earlierPosted = "Your earlier text was already posted. Post to add what is in the box as another comment."
+  static let tooManyMentions = "You can mention at most \(CommentLimits.mentions) people in one comment."
   static let savedText = "Your unsent text"
   static let done = "Done"
   static let tooLong = "This comment is too long."
