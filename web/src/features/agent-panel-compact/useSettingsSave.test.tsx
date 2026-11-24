@@ -95,6 +95,30 @@ describe('useSettingsSave', () => {
     expect(pending[3]?.value.name).toBe('A')
   })
 
+  it.each([
+    ['the limit the save answered with still allows it', 'everything', 1],
+    ['the limit the save answered with is lower', 'except_critical', 0],
+  ] as const)('offers Undo of an override only when %s', async (_case, savedLimit, undoOffered) => {
+    const { api, pending } = deferredApi()
+    const start = settings({
+      asksBefore: { level: 'everything', effective: 'everything', limit: 'everything' },
+    })
+    const { save } = mount(api, start)
+
+    let saving: Promise<unknown> = Promise.resolve()
+    act(() => {
+      saving = save.current(
+        'asksBefore',
+        settings({ asksBefore: { level: 'ask', effective: 'ask', limit: savedLimit } }),
+      )
+    })
+    await waitFor(() => expect(pending).toHaveLength(1))
+    act(() => pending[0]?.resolve())
+    await act(() => saving)
+
+    expect(undoActions).toHaveLength(undoOffered)
+  })
+
   it('saves a field on its own and Undo writes the earlier value back', async () => {
     const field = 'role'
     const changed = settings({ role: 'Writes reports' })

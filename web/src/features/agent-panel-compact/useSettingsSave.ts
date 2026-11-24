@@ -25,9 +25,9 @@ const withField = (
   from: AgentSettings,
 ): AgentSettings => ({ ...current, [field]: from[field] })
 
-const restorable = (field: SettingField, before: AgentSettings | undefined) =>
-  !!before &&
-  (field !== 'asksBefore' || isWithinLimit(before.asksBefore?.level, before.asksBefore?.limit))
+const restorable = (field: SettingField, before: AgentSettings, saved: AgentSettings) =>
+  field !== 'asksBefore' ||
+  isWithinLimit(before.asksBefore?.level, saved.asksBefore?.limit ?? before.asksBefore?.limit)
 
 interface Write {
   field: SettingField
@@ -68,7 +68,7 @@ export function useSettingsSave(api: CompactPanelApi, agentId: string, onRestore
       settled(field, saved)
       toast(SAVED[field], 'success', {
         action:
-          before && restorable(field, before)
+          before && restorable(field, before, saved)
             ? { label: 'Undo', onClick: () => restore.mutate({ field, value: before }) }
             : undefined,
       })
