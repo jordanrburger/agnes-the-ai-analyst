@@ -210,7 +210,7 @@ class ArtifactErrorResponse(BaseModel):
     detail: ArtifactErrorDetail
 
 
-class DataSettingsUpdate(BaseModel):
+class _DataSettingsFields(BaseModel):
     data_mode: Literal["none", "shared", "viewer"] | None = None
     data_identity_user_id: str | None = None
     refresh_min_interval_s: int | None = Field(
@@ -228,7 +228,19 @@ class DataSettingsUpdate(BaseModel):
         return {k: v for k, v in self.model_dump().items() if v is not None}
 
 
-class CreateDataSettings(DataSettingsUpdate):
+class DataSettingsUpdate(_DataSettingsFields):
+    certified_locks: dict[str, bool] | None = Field(
+        default=None,
+        description=(
+            "Version locks of certified query entries, by query name: true keeps the entry on the version of its query "
+            "that is certified now (already locked: no change), false removes the lock kept under that name, so the "
+            "entry follows the newest certified version again. Names you leave out keep their state. A name the "
+            "current version has no certified query entry for cannot be locked (422 `not_a_certified_entry`)."
+        ),
+    )
+
+
+class CreateDataSettings(_DataSettingsFields):
     model_config = ConfigDict(extra="forbid")
 
 
@@ -1438,9 +1450,21 @@ def create_artifact(
         user_id=human_id(user),
         action="artifact.create",
         resource=pub["id"],
-        params={"visibility": pub["visibility"], "source_type": pub.get("source_type"), **data_settings},
+        params={
+            "visibility": pub["visibility"],
+            "source_type": pub.get("source_type"),
+            **data_settings,
+            **_lock_params(body.queries),
+        },
     )
     return {**pub, "notices": publish_notices(pub, pub)}
+
+
+def _lock_params(queries: Any) -> dict[str, Any]:
+    from src.artifacts.queries import lock_choices_of
+
+    choices = lock_choices_of(queries)
+    return {"certified_locks": choices} if choices else {}
 
 
 def _refuse_mixed_parts(body: Any) -> None:
@@ -1496,6 +1520,7 @@ def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, da
             "composed": True,
             "datasets": len((pub.get("composed") or {}).get("data") or {}),
             **data_settings,
+            **_lock_params(body.queries),
         },
     )
     return {**pub, "notices": publish_notices(pub, pub)}
@@ -1987,7 +2012,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         user_id=human_id(user),
         action="artifact.version.submit",
         resource=pub["id"],
-        params={"number": v["number"], "state": v["state"]},
+        params={"number": v["number"], "state": v["state"], **_lock_params(body.queries)},
     )
     fresh = svc.repo.get(pub["id"]) or pub
     return {
@@ -2024,7 +2049,7 @@ def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc:
         user_id=human_id(user),
         action="artifact.version.submit",
         resource=pub["id"],
-        params={"number": v["number"], "state": v["state"], "composed": True},
+        params={"number": v["number"], "state": v["state"], "composed": True, **_lock_params(body.queries)},
     )
     fresh = svc.repo.get(pub["id"]) or pub
     return {
@@ -3009,7 +3034,16 @@ def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_s
                 "`invalid_content`: a setting is out of range, for example `refresh_min_interval_s` below the "
                 "instance floor `artifacts.limits.min_refresh_interval_s`."
             ),
-        }
+        },
+        409: {
+            "model": ArtifactErrorResponse,
+            "description": (
+                "The data mode is refused (`audience_exceeded`, `identity_cannot_read`, `input_needs_viewer_mode`), or "
+                "`certified_locks` is: `certified_query_not_certified` (the query has no current certification), "
+                "`parameters_incompatible` or `inputs_invalid` (its current version does not fit the entry), "
+                "`too_many_certified_locks`."
+            ),
+        },
     },
 )
 def set_data_settings(
@@ -3050,6 +3084,7 @@ def get_data(
     from app.artifacts.reader_auth import browser_reader
     from app.artifacts.access import at_least
     from src.artifacts.audience import require_audience
+    from src.artifacts.certified_entries import version_locks
     from src.artifacts.code_review import as_seen_at
     from src.artifacts.live_data import live_data_service
 
@@ -3082,6 +3117,9 @@ def get_data(
         sql_by_name = {q.name: q.sql or None for q in live.manifest(pub).queries}
         for entry in manifest["queries"]:
             entry["sql"] = sql_by_name.get(entry["name"])
+        locks = version_locks(live.manifest(pub))
+        for entry in manifest["queries"]:
+            entry.update(locks.get(entry["name"], {}))
     snapshots = {
         entry["name"]: live.snapshot(pub, entry["name"], include_rows=rows)
         for entry in manifest["queries"]

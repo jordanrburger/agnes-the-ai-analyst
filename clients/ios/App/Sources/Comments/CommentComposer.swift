@@ -139,7 +139,11 @@ final class CommentComposer {
 
   func restore() {
     guard phase == .editing, saving == nil, !draftFailed, work == nil, let drafts else { return }
-    guard let other = drafts.sending(key) else { return adopt(drafts.load(key)) }
+    guard let other = drafts.sending(key) else {
+      let draft = drafts.load(key)
+      if draft == current { return }
+      return adopt(draft)
+    }
     phase = .checking
     work = Task {
       await other.value
@@ -307,6 +311,7 @@ final class CommentComposer {
     guard Set(joined.map(\.id)).count == joined.count, Set(joined.map(\.name)).count == joined.count,
       Set(MentionToken.named(joined, in: merged).map(\.id)).subtracting(silent) == recipients
     else { return .mentionsConflict }
+    cancelSuggestions()
     text = merged
     chosen = joined
     removed = silent
@@ -316,6 +321,7 @@ final class CommentComposer {
 
   func discard() {
     guard phase == .editing else { return }
+    cancelSuggestions()
     text = ""
     mentions = []
     chosen = []
@@ -447,14 +453,17 @@ final class CommentComposer {
       draftFailed = false
       return true
     }
-    let draft = CommentDraft(
+    draftFailed = !drafts.save(current, for: key)
+    return !draftFailed
+  }
+
+  private var current: CommentDraft {
+    CommentDraft(
       text: text, mentions: chosen, removedMentions: removed.sorted(),
       version: threadID == nil ? target.version : nil, attempt: attempt,
       passage: shown.anchor.map {
         PassageDraft(artifactID: shown.artifactID, pageID: shown.pageID, anchor: $0)
       })
-    draftFailed = !drafts.save(draft, for: key)
-    return !draftFailed
   }
 
   private func cancelSuggestions() {

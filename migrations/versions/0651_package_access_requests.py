@@ -1,7 +1,7 @@
 """package_access_requests
 
-Revision ID: 0650_package_access_requests
-Revises: 0649_ops_llm_user_daily_filter
+Revision ID: 0651_package_access_requests
+Revises: 0650_artifact_certified_locks
 Create Date: 2026-11-24
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0650_package_access_requests"
-down_revision: str | Sequence[str] | None = "0649_ops_llm_user_daily_filter"
+revision: str = "0651_package_access_requests"
+down_revision: str | Sequence[str] | None = "0650_artifact_certified_locks"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

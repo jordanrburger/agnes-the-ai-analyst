@@ -20,7 +20,7 @@ from app.chat.audit import write_audit
 from app.chat.workdir import user_root_dir
 from app.instance_config import get_instance_brand, get_instance_id
 from app.version import APP_VERSION
-from src.computers.config import enabled, settings
+from src.computers.config import browser_enabled, enabled, settings
 from src.computers.errors import ComputerError
 from src.computers.runner_client import (
     ComputersRunnerClient,
@@ -201,6 +201,7 @@ def _spec(computer: dict, image: str) -> dict:
         "shares": [{"source": str(root), "path": str(root), "readonly": False}],
         "labels": {"computer": computer["id"], "owner": computer["owner_user_id"], "instance": get_instance_id()},
         "brand": get_instance_brand(),
+        "launcher": browser_enabled(),
     }
 
 
