@@ -12,6 +12,7 @@ import {
   Trash2,
   BarChart3,
   Bell,
+  Bot,
   Code,
   Coins,
   Database,
@@ -224,6 +225,7 @@ interface SectionsContext {
   canBindServiceAccount: boolean
   form: FormSections
   canChat: boolean
+  agentAccess: boolean
   openShare?: () => void
   codeOpen?: boolean | null
   onCodeOpenChange?: (open: boolean) => void
@@ -332,16 +334,7 @@ function IdentitySection({
           : identityNoteOwner(app.owner_email)}
     </p>
   )
-  const agentAccess = canEdit && app.my_role !== 'collaborator' && !app.is_draft && (
-    <AgentAccessBlock api={api} slug={app.slug} />
-  )
-  if (!canEdit || (app.service_account && !isAdmin))
-    return (
-      <>
-        {note}
-        {agentAccess}
-      </>
-    )
+  if (!canEdit || (app.service_account && !isAdmin)) return <>{note}</>
   return (
     <>
       {note}
@@ -360,7 +353,6 @@ function IdentitySection({
           </p>
         }
       />
-      {agentAccess}
     </>
   )
 }
@@ -1422,6 +1414,22 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
           form={ctx.form}
         />
       ),
+    })
+  }
+  if (
+    app.kind === 'hosted' &&
+    ctx.agentAccess &&
+    ctx.canManage &&
+    app.my_role !== 'collaborator' &&
+    !app.is_draft
+  ) {
+    sections.push({
+      id: 'agents',
+      icon: <Bot aria-hidden size={16} />,
+      title: 'Agents',
+      meta: 'Which agents can read this app',
+      collapsible: 'closed',
+      body: <AgentAccessBlock api={ctx.api} slug={app.slug} />,
     })
   }
   if (app.kind === 'hosted') {
