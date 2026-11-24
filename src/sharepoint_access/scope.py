@@ -1204,7 +1204,7 @@ class ReadScope:
                 f"{in_readable} AND sc.corpus_file_id = ANY(ARRAY(SELECT sf.id FROM corpus_files sf"
                 " WHERE NOT (sf.corpus_id = ANY(:rs_superset_readable)) AND sf.sp_origin <> 'sharepoint'"
                 " AND EXISTS (SELECT 1 FROM claims mc WHERE mc.corpus_file_id = sf.id"
-                " AND mc.corpus_id = ANY(:rs_superset_readable))))"
+                " AND mc.corpus_id = ANY(:rs_superset_readable) OFFSET 0)))"
             )
             if self.readable_sets.set_ids:
                 bound, bound_params = bound_file_ids_sql(self.readable_sets)
