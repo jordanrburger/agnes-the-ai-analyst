@@ -172,6 +172,10 @@ export function ScoreBadge({
         collisionPadding={16}
         aria-label={name}
         className="score-badge__report"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          ;(event.currentTarget as HTMLElement | null)?.focus()
+        }}
       >
         {children}
       </Popover.Content>

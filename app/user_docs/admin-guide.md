@@ -236,8 +236,9 @@ packages** is on in [Instance settings](/admin/server-config) (off by
 default): you can send reports first, check what was stored with
 `GET /api/admin/data-packages/{id}` (its `quality_report`), and turn the
 setting on when you are ready. The document's fields are listed in the
-[API reference](/documentation/api). Reports are stored in Postgres, so an
-instance on the DuckDB app-state backend answers these calls with 501.
+[API reference](/documentation/api). Reports are stored in Postgres, so on an
+instance on the DuckDB app-state backend sending or removing a report answers
+501 and package details carry no report.
 
 ### Recipes
 

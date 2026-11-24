@@ -109,13 +109,9 @@ function Components({ report }: { report: QualityReport }) {
   const parts = report.components ?? []
   if (parts.length === 0) return null
   return (
-    <CollapsibleList
-      label={`${report.source.name} parts`}
-      initialCount={parts.length}
-      wrap
-      items={parts.map((c, i) => ({
-        id: `component-${i}`,
-        summary: (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      {parts.map((c, i) => (
+        <div key={i} className="tw:flex tw:flex-col tw:gap-2">
           <ScoreBar
             label={componentLabel(c)}
             score={partScore(c.value, c.max)}
@@ -123,9 +119,7 @@ function Components({ report }: { report: QualityReport }) {
             note={c.note}
             tone={report.grade.tone as ScoreTone}
           />
-        ),
-        detail:
-          (c.items ?? []).length > 0 ? (
+          {(c.items ?? []).length > 0 ? (
             <dl className="tw:m-0 tw:grid tw:grid-cols-[1fr_auto] tw:gap-x-4 tw:gap-y-1 tw:text-sm">
               {(c.items ?? []).map((item, j) => (
                 <div key={j} className="tw:contents">
@@ -134,9 +128,10 @@ function Components({ report }: { report: QualityReport }) {
                 </div>
               ))}
             </dl>
-          ) : undefined,
-      }))}
-    />
+          ) : null}
+        </div>
+      ))}
+    </div>
   )
 }
 
