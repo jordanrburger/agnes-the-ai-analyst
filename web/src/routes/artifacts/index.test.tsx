@@ -175,7 +175,7 @@ function mount(
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return { history, router }
+  return { history, router, queryClient, api }
 }
 
 function listRequests() {
@@ -272,6 +272,26 @@ describe('ArtifactsFiltersPage', () => {
       }
     },
   )
+
+  it('the All link from Home uses the first page Home prepared', async () => {
+    document.cookie = 'agnes_ident=original; path=/'
+    try {
+      const { router, queryClient, api } = mount({}, '/artifacts?watching=true')
+      await waitFor(() => expect(activeView()).toHaveTextContent('Watching'))
+      handlers.set('GET /api/artifacts', (request) => {
+        const response = json({ data: [artifact('early', 'Early artifact', 'final')], total: 1 })
+        response.headers.set('X-Agnes-Ident', 'original')
+        return new URL(request.url).searchParams.get('watching') ? listHandler()(request) : response
+      })
+      await prepareArtifactsFirstPage(queryClient, api, 'original', false)
+      const before = listRequests().length
+      await router.navigate({ to: '/artifacts', search: { view: 'all' } as never })
+      expect(await screen.findByText('Early artifact')).toBeInTheDocument()
+      expect(listRequests()).toHaveLength(before)
+    } finally {
+      document.cookie = 'agnes_ident=; Max-Age=0; path=/'
+    }
+  })
 
   it('draws a long list in batches and the rest on Load more', async () => {
     const many = Array.from({ length: 60 }, (_, i) =>
