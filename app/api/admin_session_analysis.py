@@ -1600,6 +1600,7 @@ def reextract(
         note_delivered_result_rendering()
     if personal_signals:
         note_ending_kept_rendering()
+    definitions = _brain_definitions_for(record)
     facets = extract_facets(
         record,
         extractor,
@@ -1607,7 +1608,7 @@ def reextract(
         timeout_s=120.0,
         knowledge_signals=knowledge_signals,
         personal_signals=personal_signals,
-        brain_definitions=_brain_definitions_for(record),
+        **({} if definitions is None else {"brain_definitions": definitions}),
     )
     if source == "analyst" and not _feeds_memory(thread_id):
         facets = replace(facets, knowledge_signals=())

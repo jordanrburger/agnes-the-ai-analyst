@@ -769,7 +769,7 @@ def run_session_facets(payload: dict) -> dict:
                 timeout_s=remaining,
                 knowledge_signals=knowledge_signals,
                 personal_signals=personal_signals,
-                brain_definitions=None if brain is None else brain.get(record.thread_id, ()),
+                **({} if brain is None else {"brain_definitions": brain.get(record.thread_id, ())}),
             )
         except FacetExtractionError as exc:
             refusal = provider_refusal(exc, model)

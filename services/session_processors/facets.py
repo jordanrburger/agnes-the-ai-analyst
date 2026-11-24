@@ -499,6 +499,7 @@ class FacetsProcessor:
 
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
+        definitions = definitions_for_record(record) if brain_definitions == "resolve" else brain_definitions
         try:
             facets = extract_facets(
                 record,
@@ -506,9 +507,7 @@ class FacetsProcessor:
                 model=self._model,
                 timeout_s=_call_budget(),
                 knowledge_signals=self._knowledge_signals,
-                brain_definitions=(
-                    definitions_for_record(record) if brain_definitions == "resolve" else brain_definitions
-                ),
+                **({} if definitions is None else {"brain_definitions": definitions}),
             )
         except FacetExtractionError as exc:
             refusal = provider_refusal(exc, self._model)
