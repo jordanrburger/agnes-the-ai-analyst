@@ -197,7 +197,6 @@ def _cached_builtin_embed(texts: list[str]) -> list[list[float]] | None:
     missing = list(dict.fromkeys(key for key in keys if key not in found))
     if missing:
         vectors = embed_builtin_texts([text for _model, text in missing])
-        # A model switch saved while encoding: the vectors may come from either model, so use none of them.
         if vectors is None or len(vectors) != len(missing) or builtin_model_name() != model:
             return None
         fresh = {key: array("f", vector) for key, vector in zip(missing, vectors)}
