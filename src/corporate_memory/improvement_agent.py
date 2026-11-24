@@ -463,13 +463,14 @@ class _Run:
             return author_scope(self._groups_of(signal.get("user_id")), self.knowledge_groups)
         return team_scope(self._team_groups_of(signal.get("user_id")))
 
-    def _receivable(self, signal: dict) -> Callable[[Candidate], bool] | None:
+    def _receivable(self, signal: dict, *, any_choice: bool = True) -> Callable[[Candidate], bool] | None:
         if not self._scoped(signal):
             return None
         author = self._author_scope(signal)
+        scopes = author.matching_scopes() if any_choice else (ALL, author.scope)
         groups = set(self._groups_of(signal.get("user_id")))
         readable = {d["id"] for d in self.domains if EVERYONE in d["readers"] or groups & set(d["readers"])}
-        return lambda candidate: author.receives(candidate.scope) and (
+        return lambda candidate: candidate.scope in scopes and (
             not candidate.domain_ids or bool(readable & set(candidate.domain_ids))
         )
 
@@ -692,7 +693,8 @@ class _Run:
         ranked, ranked_embedded = self.index.rank_scored(query, admits=admits)
         reopen = None
         rivals = ranked if key[0] == TARGET_KIND_MEMORY else []
-        rejected = self._rejected_match(key[0], query, rivals, ranked_embedded, admits)
+        own_scope = self._receivable(signal, any_choice=False)
+        rejected = self._rejected_match(key[0], query, rivals, ranked_embedded, own_scope)
         if rejected is not None:
             candidate, score = rejected
             deliberate = signal.get("confirmed_by_user") is True or bool(signal.get("approved_upstream"))
