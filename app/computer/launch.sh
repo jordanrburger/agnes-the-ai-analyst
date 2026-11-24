@@ -10,9 +10,10 @@ agent_env=(
     "PATH=/usr/local/bin:/usr/bin:/bin" "DISPLAY=${DISPLAY:-:99}" "LANG=C.UTF-8" "TERM=xterm-256color"
     "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright"
 )
+proxy_env=()
 for name in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
     if [[ -n "${!name:-}" ]]; then
-        agent_env+=("$name=${!name}")
+        proxy_env+=("$name=${!name}")
     fi
 done
 
@@ -34,6 +35,7 @@ case "${1:-}" in
         fi
         ;;
     terminal)
+        agent_env+=("${proxy_env[@]}")
         as_agent xterm -u8 -title Terminal -geometry 100x28 -fa "DejaVu Sans Mono" -fs 11 \
             -bg "#1b2030" -fg "#e6e9f0" -xrm "XTerm*selectToClipboard: true" -xrm "XTerm*scrollBar: false" \
             -e bash -l || true

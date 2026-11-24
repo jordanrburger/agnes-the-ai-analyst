@@ -106,6 +106,8 @@ write_files:
 
       ENV_FILE=/etc/agnes-computer/env
       WALLPAPER=/run/agnes-computer/wallpaper.png
+      LAUNCHER_FLAG=/etc/agnes-computer/launcher
+      PANEL=/opt/agnes-computer/tint2rc
       export DISPLAY=:99
 
       install -d -m 0700 "$(dirname "$ENV_FILE")"
@@ -151,8 +153,14 @@ write_files:
           for socket in /tmp/.X11-unix/X*; do
               DISPLAY=":${socket##*X}" timeout 5 feh --no-fehbg --bg-fill "$WALLPAPER" || true
           done
+          if [[ ! -e "$LAUNCHER_FLAG" ]]; then
+              bare=/run/agnes-computer/tint2rc
+              if sed 's/^panel_items = .*/panel_items = TC/' "$PANEL" > "$bare" 2>/dev/null; then
+                  PANEL="$bare"
+              fi
+          fi
           while true; do
-              tint2 -c /opt/agnes-computer/tint2rc >/dev/null 2>&1 || true
+              tint2 -c "$PANEL" >/dev/null 2>&1 || true
               sleep 2
           done
       ) &
@@ -657,9 +665,10 @@ write_files:
           "PATH=/usr/local/bin:/usr/bin:/bin" "DISPLAY=${DISPLAY:-:99}" "LANG=C.UTF-8" "TERM=xterm-256color"
           "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright"
       )
+      proxy_env=()
       for name in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
           if [[ -n "${!name:-}" ]]; then
-              agent_env+=("$name=${!name}")
+              proxy_env+=("$name=${!name}")
           fi
       done
 
@@ -681,6 +690,7 @@ write_files:
               fi
               ;;
           terminal)
+              agent_env+=("${proxy_env[@]}")
               as_agent xterm -u8 -title Terminal -geometry 100x28 -fa "DejaVu Sans Mono" -fs 11 \
                   -bg "#1b2030" -fg "#e6e9f0" -xrm "XTerm*selectToClipboard: true" -xrm "XTerm*scrollBar: false" \
                   -e bash -l || true
