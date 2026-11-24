@@ -262,6 +262,16 @@ question, with buttons named for what happens: **Share** /
 **Don't share**, **Run** / **Don't run**, or **Approve plan** / **Keep
 planning** for a proposed plan. Read what it wants to do before approving.
 Saying no is always safe: {{ brand }} stops that action and tells you.
+
+Where chat runs on the Copilot engine, a request waits until you answer
+it. {{ brand }}'s reply ends at the request and the conversation shows that
+it needs you; you can close the chat and answer hours or days later, and
+{{ brand }} carries on from there in a new reply. Sending a new message
+instead of answering counts as not answering: that action is not done,
+{{ brand }} handles your message, and asks again at the end of its reply if
+the action is still needed. Elsewhere a request you do not answer within a
+few minutes expires and nothing is done.
+
 Creating something only you can see, or a new version of your own private
 artifact, doesn't ask: the result appears in the conversation with **Open**
 and **Undo**. In a conversation about an artifact, every write asks.
