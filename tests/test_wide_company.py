@@ -12,9 +12,11 @@ from scripts.eval.company_build import BuildRequest, _collection_files, build_co
 from scripts.eval.extraction_score import score_extraction
 from scripts.eval.lock import load_lock, write_lock
 from scripts.eval.wide_company.check import WideCompanyProblem, run_checks
-from scripts.eval.wide_company.collisions import KINDS
+from scripts.eval.wide_company.collisions import KINDS, PAIRS_PER_KIND
 from scripts.eval.wide_company.false_merges import SHIPPED_RESOLVER, score_lock
 from scripts.eval.wide_company.generate import write_fixture
+from scripts.eval.wide_company.registry_namesakes import core_collisions
+from scripts.eval.wide_company.registry_namesakes import score_lock as score_registry
 
 COMMITTED_LOCK = Path(__file__).parent / "fixtures" / "eval" / "outfitters_wide" / "protocol.lock"
 ADVERSARIAL_LOCK = Path(__file__).parent / "fixtures" / "eval" / "outfitters_wide_adversarial" / "protocol.lock"
@@ -36,11 +38,15 @@ def test_generator_rebuilds_the_committed_hashes_and_passes_its_check(fixture_di
     assert report["cases_by_tier"] == {"narrow": 10, "medium": 15, "wide": 15}
 
 
+@pytest.fixture(scope="module")
+def adversarial_lock(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return write_fixture(tmp_path_factory.mktemp("wide-adversarial"), adversarial=True).path
+
+
 def test_adversarial_variant_rebuilds_its_lock_and_each_rule_merges_the_pairs_it_targets(
-    tmp_path_factory: pytest.TempPathFactory,
+    adversarial_lock: Path,
 ) -> None:
-    out = tmp_path_factory.mktemp("wide-adversarial")
-    built = write_fixture(out, adversarial=True)
+    built = load_lock(adversarial_lock)
     assert built.raw["files"] == load_lock(ADVERSARIAL_LOCK).raw["files"]
     assert run_checks(built)["documents"] == 5000
     report = score_lock(built.path)
@@ -66,6 +72,39 @@ def test_adversarial_variant_rebuilds_its_lock_and_each_rule_merges_the_pairs_it
         merged = {kind for kind, hit in rows[rule]["planted"].items() if not hit.startswith("0 ")}
         assert merged == kinds, rule
     assert all(row["unplanted"] == 0 for row in rows.values())
+
+
+def test_registry_first_links_namesakes_the_list_shares_a_core_with_and_reviews_two_rows(
+    adversarial_lock: Path,
+) -> None:
+    report = score_registry(adversarial_lock)
+
+    def linked(kind: str) -> set[str]:
+        return {
+            row["collision"]
+            for row in report["kinds"][kind]["examples_after"]
+            if any("by list" in how and "namesake" in how for how in row["forms"].values())
+        }
+
+    plain = report["kinds"]["plain"]
+    assert plain["pairs"] == 2 * PAIRS_PER_KIND * (len(KINDS) - 1)
+    assert plain["after"]["linked_by_list"] > 0
+    assert report["kinds"]["same_exact_core"]["after"]["false_merges"] == report["kinds"]["same_exact_core"]["pairs"]
+    two = report["kinds"]["two_namesakes"]
+    assert two["before"]["false_merges"] == 0
+    assert linked("two_namesakes") == {"reused_former_name"}
+    assert two["after"]["sent_to_review"] > 0
+    rules = {row["transformation"]: row for row in report["rules"]}
+    assert rules["group_or_holdings_added"]["list_links_on_a_one_row_list"].startswith("20 ")
+    assert rules["group_or_holdings_added"]["name_rules_collapse"].startswith("0 ")
+    assert rules["core_under_4_chars"]["list_links_on_a_one_row_list"].startswith("0 ")
+    assert core_collisions([("1", "Acme Ltd"), ("2", "Acme Inc"), ("3", "Beta Co"), ("4", "Xy Ltd")]) == {
+        "rows": 4,
+        "too_short_to_index": 1,
+        "distinct_cores": 2,
+        "cores_with_two_or_more_rows": 1,
+        "names_sharing_a_core": 2,
+    }
 
 
 def test_check_fails_when_a_source_document_stops_stating_a_fact(fixture_dir: Path) -> None:
