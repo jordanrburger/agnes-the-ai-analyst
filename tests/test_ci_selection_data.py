@@ -334,6 +334,30 @@ def test_misses_are_counted_once_per_pull_request_and_classified_only_from_evide
     assert classify("t/test_t.py::real", queued, {"1"})["class"] == "real_gap"
     assert classify("t/test_t.py::real", queued, set())["class"] == "unknown"
 
+    cut_short = flakiness_score.RunIndex(
+        [
+            flakiness_score.Attempt(
+                "1", "1", "merge_group", "a" * 40, "b" * 40, "01", {("test-shard", "3"), ("test-shard", "4")}
+            )
+        ]
+    )
+    cut_short.attempts[("1", "1")].empty_jobs.add(("test-shard", "4"))
+
+    def failed_in(shard: str) -> dict[str, list[flakiness_score.Result]]:
+        row = flakiness_score.Result(
+            "1", "1", "merge_group", "a" * 40, "b" * 40, "test-shard", shard, "failed", False, "01"
+        )
+        return {"t/test_t.py::real": [row]}
+
+    def classify_cut_short(shard: str) -> str:
+        return shadow_recall.classify_miss(
+            "t/test_t.py::real", queued, failed_in(shard), {}, cut_short, {}, [], set(), span
+        )["class"]
+
+    assert classify_cut_short("3") == "real_gap"
+    assert classify_cut_short("4") == "unknown"
+    assert classify_cut_short("9") == "unknown"
+
     def row(run_id: str, pr: str, classes: dict) -> dict:
         return {
             "run_id": run_id,

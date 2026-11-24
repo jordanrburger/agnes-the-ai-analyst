@@ -65,6 +65,7 @@ class Attempt:
     jobs: set[tuple[str, str]] = field(default_factory=set)
     has_empty_job: bool = False
     pr_number: str = ""
+    empty_jobs: set[tuple[str, str]] = field(default_factory=set)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -102,6 +103,10 @@ class RunIndex:
     def time_of(self, key: tuple[str, str], default: str) -> str:
         attempt = self.attempts.get(key)
         return attempt.recorded_at if attempt else default
+
+    def recorded_shard(self, key: tuple[str, str], job: str, shard: str) -> bool:
+        attempt = self.attempts.get(key)
+        return attempt is not None and (job, shard) in attempt.jobs and (job, shard) not in attempt.empty_jobs
 
     def complete_runs(self) -> int:
         return len({attempt.run_id for attempt in self.complete})
@@ -186,10 +191,12 @@ def load_runs(source: Source, since: datetime) -> RunIndex:
                 pr_number=row.get("pr_number", ""),
             )
         attempt.recorded_at = min(attempt.recorded_at, stamp) if attempt.recorded_at else stamp
-        attempt.jobs.add((row.get("job", ""), row.get("shard", "")))
+        job = (row.get("job", ""), row.get("shard", ""))
+        attempt.jobs.add(job)
         ran = row.get("tests_run", "")
         if not ran.isdigit() or int(ran) == 0:
             attempt.has_empty_job = True
+            attempt.empty_jobs.add(job)
     files_run: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
     for row in source.rows("test_files_run", since):
         key = (row["run_id"], row.get("run_attempt", ""), row.get("job", ""), row.get("shard", ""))
