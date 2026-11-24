@@ -7,7 +7,7 @@
     "spa": true,
     "title": "Workflows",
     "chrome": "app",
-    "guard": "agent_workflows",
+    "guard": "workflows_page",
     "admin": false
   },
   "gate": {}

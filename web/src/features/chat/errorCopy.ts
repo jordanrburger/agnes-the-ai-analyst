@@ -150,8 +150,8 @@ export const chatErrorCopy = (
   const unknownCmd = /unknown command:\s*(\/?[\w:.-]+)/i.exec(both)
   if (unknownCmd) {
     return (
-      `There is no ${unknownCmd[1]} command in this chat. Check the spelling, and that the skill is in your Library and added to your stack — ` +
-      'a chat already open will not see one saved since it started, so start a new chat after adding it.'
+      `There is no ${unknownCmd[1]} command in this chat. Check the spelling, and that the skill is in your Library and turned on for you — ` +
+      'a chat already open will not see one saved since it started, so start a new chat after turning it on.'
     )
   }
   if (/^server_restarting$/i.test(k)) return words.restarting
@@ -170,6 +170,7 @@ export const chatErrorCopy = (
   if (/^artifact/i.test(k) && msg) return msg
   if (/^agent_(paused|owner_deactivated)$/i.test(k) && msg) return msg
   if (/^job_session_busy$/i.test(k) && msg) return msg
+  if (/^computer_start_failed$/i.test(k) && msg) return msg
   if (/^context_clear_refused$/i.test(k) && msg) return msg
   if (/^context_exhausted$/i.test(k)) return words.contextExhausted
   if (/^message_(too_long|empty)$/i.test(k)) return msg || words.messageTooLong

@@ -515,6 +515,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/directory/sources": "directory.source_add",
     "POST /api/admin/directory/sources/{source}/scim-token": "directory.scim_token_issue",
     "PUT /api/admin/directory/sources/{source}/absences": "directory.absences_import",
+    "PUT /api/directory/sources/{source}/absences": "directory.absences_import",
     "POST /scim/v2/Users": "directory.scim_write",
     "PUT /scim/v2/Users/{scim_id}": "directory.scim_write",
     "PATCH /scim/v2/Users/{scim_id}": "directory.scim_write",
@@ -792,11 +793,6 @@ POSTURE: dict[str, str] = {
     "PUT /api/chat/sessions/{chat_id}/pin": "chat.session.pin_set",
     "PUT /api/chat/sessions/{chat_id}/title": "chat.session.title_update",
     "PUT /api/chat/sessions/{chat_id}/model": "chat.session.model_set",
-    # -- app.api.chat_copresence -----------------------------------------------
-    "POST /api/chat/{session_id}/fork": "chat.copresence.fork",
-    "POST /api/chat/{session_id}/invite": "chat.copresence.invite",
-    "POST /api/chat/{session_id}/join-ticket": "chat.copresence.join",
-    "POST /api/chat/{session_id}/leave": "chat.copresence.leave",
     # -- app.api.chat_session_files --------------------------------------------
     "POST /api/chat/sessions/{chat_id}/files/save-artefact": "chat.session_file.save_artefact",
     # -- app.api.chat_uploads --------------------------------------------------
@@ -1198,6 +1194,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.sharing -------------------------------------------------------
     "PUT /api/sharing/{resource_type}/{resource_id}": "sharing.state_update",
     "POST /api/sharing/{resource_type}/{resource_id}/declines/seen": "share_request.acknowledged",
+    "POST /api/sharing/artifact/{artifact_id}/outcome": "artifact.share.outcome_check",
     # -- app.api.slack ---------------------------------------------------------
     "POST /api/slack/bind": "slack.bind",
     "POST /api/teams/bind": "teams.bind",
@@ -1372,11 +1369,15 @@ POSTURE: dict[str, str] = {
     "PUT /api/artifacts/{artifact_id}/cover": "artifact.cover.set",
     "DELETE /api/artifacts/{artifact_id}/cover": "artifact.cover.clear",
     "DELETE /api/artifacts/{artifact_id}": "artifact.trash",
+    "POST /api/artifacts/review/trash": "artifact.review.trash",
     "POST /api/artifacts/{artifact_id}/restore": "artifact.restore",
     "DELETE /api/artifacts/{artifact_id}/purge": "artifact.purge",
     "POST /api/artifacts/{artifact_id}/versions": "artifact.version.submit",
     "POST /api/artifacts/{artifact_id}/edits": "artifact.version.submit",
     "PUT /api/artifacts/{artifact_id}/look-lock": "artifact.look_lock.set",
+    "DELETE /api/artifacts/{artifact_id}/working-copy": "artifact.working_copy.delete",
+    "POST /api/artifacts/{artifact_id}/working-copy/restore": "artifact.working_copy.restore",
+    "POST /api/artifacts/{artifact_id}/working-copy/publish": "artifact.version.submit",
     "POST /api/render-jobs": "render.request",
     "DELETE /api/artifacts/{artifact_id}/versions/{number}": "artifact.version.delete",
     "PUT /api/artifacts/{artifact_id}/head": "artifact.head.pin",
@@ -1499,6 +1500,7 @@ POSTURE: dict[str, str] = {
     "POST /api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": "workflow.invocation.reconcile",
     "POST /api/workflows/validate": "exempt:ui_support",
     "POST /api/workflows/{artifact_id}/edits/preview": "exempt:ui_support",
+    "POST /api/workflows/{artifact_id}/edits/propose": "exempt:ui_support",
     "POST /api/workflows/{artifact_id}/recipients-preview": "workflow.recipients.preview",
     "POST /api/workflows/bpmn-drafts": "exempt:ui_support",
     "POST /api/workflows/{artifact_id}/versions": "workflow.version.create",
@@ -1887,6 +1889,7 @@ READ_POSTURE: dict[str, str] = {
     # Request history + this process's roles: ids, targets and timestamps,
     # no data content.
     "GET /api/admin/processes/restarts": "exempt:ui_support",
+    "GET /api/admin/scheduler/jobs": "exempt:ui_support",
     # The scheduler's once-per-tick poll for a newer restart request.
     "GET /api/admin/processes/restart-signal": "exempt:noise",
     # -- app.api.admin_extraction (extraction observability, 2026-08-31 design §9) --
@@ -2024,6 +2027,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/teams-secrets": "teams.secret.read",
     "GET /api/admin/google-chat": "google_chat.secret.read",
     "GET /api/admin/search/api-key": "search.api_key.read",
+    "GET /api/admin/search/check": "exempt:health",
     "GET /api/admin/push-secrets": "push.secret.read",
     "GET /api/v1/me/push-devices": "exempt:self",
     "GET /api/me/phone-numbers": "phone.number.read",
@@ -2317,8 +2321,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/landing": "exempt:ui_support",
     "GET /api/chat/skills": "exempt:ui_support",
     "GET /api/chat/suggestions": "exempt:ui_support",
-    # -- app.api.chat_copresence --
-    "GET /api/chat/{session_id}/messages": "exempt:self",
     # -- app.api.chat_session_files --
     "GET /api/chat/sessions/{chat_id}/files": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/files/download": "chat.session_file.download",
@@ -2829,6 +2831,7 @@ READ_POSTURE: dict[str, str] = {
     # schedules and their outcomes. Same posture as the builder beside it.
     "GET /agents/schedules": "exempt:ui_support",
     "GET /apps/detail/{slug}": "exempt:ui_support",
+    "GET /apps/detail/{slug}/code": "exempt:ui_support",
     "GET /apps/view/{slug}": "exempt:ui_support",
     "GET /artefacts": "exempt:ui_support",
     "GET /ask": "exempt:ui_support",
@@ -2875,8 +2878,10 @@ READ_POSTURE: dict[str, str] = {
     # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
     "GET /api/artifacts": "artifact.read",
     "GET /api/artifacts/facets": "artifact.read",
+    "GET /api/artifacts/review": "artifact.read",
     "GET /api/artifacts/tags": "exempt:self",
     "GET /api/artifacts/working-copies": "exempt:self",
+    "GET /api/artifacts/{artifact_id}/working-copy": "exempt:self",
     "GET /api/artifacts/working-copies/{working_copy_id}": "exempt:self",
     "GET /api/artifacts/working-copies/{working_copy_id}/assist/chat": "exempt:self",
     "GET /api/artifacts/people": "exempt:ui_support",
@@ -2974,6 +2979,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/agent-content-grants": "artifact.read",
     "GET /api/artifacts/{artifact_id}/links": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/nearby": "artifact.read",
     "GET /api/artifacts/{artifact_id}/context": "artifact.read",
     "GET /api/artifacts/{artifact_id}/knowledge": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data": "artifact.read",
@@ -3276,11 +3282,7 @@ WS_POSTURE: dict[str, str] = {
     # `chat.session.tail_rejected` on a refused ticket), independent of this
     # map -- the middleware never intercepts websocket scopes.
     "WS /admin/chat/{chat_id}/tail": "chat.session.tail_view",
-    # -- app.api.chat / app.api.chat_copresence ----------------------------------
-    # Deliberately not auditing chat message CONTENT (policy, not a gap -- see the
-    # wave 2 plan's self-review notes); both streams are owner/participant-scoped.
     "WS /api/chat/sessions/{chat_id}/stream": "exempt:self",
-    "WS /api/chat/sessions/{session_id}/join": "exempt:self",
     # The caller's OWN conversations' status changes (running / awaiting input /
     # idle) — no content, no other user's data; its ticket issuance is audited.
     "WS /api/chat/status/stream": "exempt:self",
@@ -3865,6 +3867,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "my_secret_test": "mcp_user_secret.test",
     "admin_jobs_list": "exempt:noise",
     "admin_job_get": "exempt:noise",
+    "admin_scheduled_jobs": "exempt:ui_support",
     "admin_job_enqueue": "job.enqueue",
     "activity": "activity.read",
     "admin_knowledge_packaging_run": "run_knowledge_packaging",
@@ -4085,6 +4088,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_webhook_test": "artifact.webhook.test",
     "artifact_tag": "artifact.tags.update",
     "artifact_links": "artifact.read",
+    "artifact_nearby": "artifact.read",
+    "artifact_review": "artifact.read",
     "artifact_knowledge": "artifact.read",
     "artifact_space_curation": "artifact.read",
     "artifact_space_curate": "artifact.space.curate",
@@ -4124,6 +4129,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_outline": "artifact.read",
     "artifact_part_read": "artifact.read",
     "artifact_lock": "artifact.look_lock.set",
+    "artifact_working_copy_get": "exempt:self",
+    "artifact_working_copy_publish": "artifact.version.submit",
+    "artifact_working_copy_discard": "artifact.working_copy.delete",
+    "artifact_working_copy_restore": "artifact.working_copy.restore",
     "artifact_link_add": "artifact.related.add",
     "artifact_link_remove": "artifact.related.remove",
     "artifact_set_summary": "artifact.version.summary.update",
@@ -4193,12 +4202,14 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # precise action in each case, these name the primary one.
     "artifact_settings": "artifact.settings.update",
     "artifact_share_get": "exempt:ui_support",
+    "artifact_share_check": "artifact.share.outcome_check",
     "artifact_unshare": "artifact.share.update",
     "artifact_password": "artifact.password.set",
     "artifact_rotate_link": "artifact.link.rotate",
     "artifact_set_cover": "artifact.cover.set",
     "artifact_clear_cover": "artifact.cover.clear",
     "artifact_trash": "artifact.trash",
+    "artifact_review_trash": "artifact.review.trash",
     "artifact_restore": "artifact.restore",
     "artifact_purge": "artifact.purge",
     "artifact_version_delete": "artifact.version.delete",

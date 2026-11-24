@@ -52,7 +52,7 @@ def merges(pg_env):
 def _switches(*on: str):
     from app.switches import switch_value
 
-    managed = {"graph_write_time_resolution", "graph_auto_reconcile", "graph_merge_tools"}
+    managed = {"graph_write_time_resolution", "graph_auto_reconcile", "graph_merge_tools", "graph_word_order_key"}
     return patch(
         "app.switches.switch_value",
         side_effect=lambda name: name in on if name in managed else switch_value(name),
@@ -703,6 +703,63 @@ def test_the_plan_lists_rule_matches_and_write_keys_records_them(pg_env, graph, 
     with pg_env.connect() as conn:
         keys = conn.execute(sa.text("SELECT COUNT(DISTINCT natural_key) FROM node_match_keys")).scalar()
     assert keys == 3
+
+
+def test_reconcile_joins_a_name_whose_words_turn_around_unless_identifiers_differ(pg_env, graph):
+    doc = _doc(
+        "d1",
+        "Grade-B Ripstop Polyester is used. Ripstop Polyester Grade-B costs more. "
+        "Halden Rain Shell has SKU HRS-1. Rain Shell Halden has SKU RSH-2.",
+    )
+    with (
+        _switches("graph_auto_reconcile", "graph_word_order_key"),
+        patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
+    ):
+        graph.ingest_batch(
+            nodes=[
+                _node("material:grade-b-ripstop-polyester", doc, "Grade-B Ripstop Polyester is used."),
+                _node("product:halden-rain-shell", doc, "Halden Rain Shell has SKU HRS-1.", sku="HRS-1"),
+            ]
+        )
+        report = graph.ingest_batch(
+            nodes=[
+                _node("material:ripstop-polyester-grade-b", doc, "Ripstop Polyester Grade-B costs more."),
+                _node("product:rain-shell-halden", doc, "Rain Shell Halden has SKU RSH-2.", sku="RSH-2"),
+            ]
+        )
+    owners = _owners(pg_env)
+    assert owners["material:grade-b-ripstop-polyester"] == owners["material:ripstop-polyester-grade-b"]
+    assert owners["product:halden-rain-shell"] != owners["product:rain-shell-halden"]
+    assert report["resolution"]["merged"] == {"word_order": 1}
+    assert report["resolution"]["proposed"] == 1
+
+
+def test_reconcile_keeps_related_rotations_apart_and_joins_a_code_to_its_own_product(pg_env, graph):
+    text = "Alpine Lake Tent replaces Lake Tent Alpine. Lake Tent Alpine has SKU LTA-100. LTA-100 ships."
+    doc = _doc("d1", text)
+    with (
+        _switches("graph_auto_reconcile", "graph_word_order_key"),
+        patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
+    ):
+        report = graph.ingest_batch(
+            nodes=[
+                _node("product:alpine-lake-tent", doc, "Alpine Lake Tent replaces Lake Tent Alpine."),
+                _node("product:lake-tent-alpine", doc, "Lake Tent Alpine has SKU LTA-100.", sku="LTA-100"),
+                _node("product:lta-100", doc, "LTA-100 ships."),
+            ],
+            edges=[
+                {
+                    "src": "product:alpine-lake-tent",
+                    "dst": "product:lake-tent-alpine",
+                    "type": "replaces",
+                    "evidence": [{"doc_id": doc, "quote": "Alpine Lake Tent replaces Lake Tent Alpine."}],
+                }
+            ],
+        )
+    owners = _owners(pg_env)
+    assert owners["product:lta-100"] == owners["product:lake-tent-alpine"]
+    assert owners["product:alpine-lake-tent"] != owners["product:lake-tent-alpine"]
+    assert report["resolution"]["proposed"] == 1
 
 
 def test_values_of_two_different_identifiers_never_join(pg_env, graph):

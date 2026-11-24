@@ -115,6 +115,10 @@ class WorkingCopyCreated(WorkingCopyOut):
 
 class WorkingCopySummary(BaseModel):
     id: str
+    kind: Literal["markdown", "html"] = Field(
+        default="markdown",
+        description="markdown: a draft opened in the editor. html: unpublished in-place changes to an HTML artifact, opened in the viewer and discarded with DELETE /api/artifacts/{artifact_id}/working-copy; listed first on the first page.",
+    )
     artifact_id: str | None = None
     page_id: str | None = Field(
         default=None,
@@ -267,7 +271,12 @@ class WorkingCopyPublished(BaseModel):
 
 
 class WorkingCopyPreview(BaseModel):
-    revision: int = Field(ge=1)
+    revision: int = Field(ge=0)
+    vs_revision: int | None = Field(
+        default=None,
+        ge=0,
+        description="An earlier kept revision to highlight the changes against, with the removed words shown inline. HTML, composed and Markdown working copies; a Markdown copy keeps the revisions Agnes edited or restored.",
+    )
 
 
 class WorkingCopyPreviewCode(BaseModel):
@@ -487,6 +496,36 @@ def publish_working_copy(
     return svc.publish_body(result)
 
 
+def _html_preview_source(actor: Any, working_copy_id: str, body: WorkingCopyPreview) -> dict | None:
+    from src.artifacts.html_working_copies import HtmlWorkingCopies
+    from src.artifacts.service import service
+    from src.repositories import artifact_html_working_copies_repo
+
+    try:
+        artifact_html_working_copies_repo()
+    except Exception:  # noqa: BLE001 -- backends without HTML working copies have none to find
+        return None
+    try:
+        return _run(
+            lambda: HtmlWorkingCopies(service()).preview_source(actor, working_copy_id, body.revision, body.vs_revision)
+        )
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict) and exc.detail.get("error") == "working_copy_not_found":
+            return None
+        raise
+
+
+def _markdown_preview_source(actor: Any, working_copy_id: str, body: WorkingCopyPreview) -> dict | None:
+    from src.artifacts.markdown_agnes_edits import MarkdownAgnesEdits
+    from src.artifacts.service import service
+
+    if body.vs_revision is None:
+        return None
+    return _run(
+        lambda: MarkdownAgnesEdits(service()).preview_source(actor, working_copy_id, body.revision, body.vs_revision)
+    )
+
+
 @router.post("/{working_copy_id}/preview-code", response_model=WorkingCopyPreviewCode)
 def mint_preview_code(
     working_copy_id: str,
@@ -502,7 +541,11 @@ def mint_preview_code(
     from src.artifacts.secrets import new_handoff_code, preview_code_key
 
     _user, user_id = who
-    row = _run(lambda: svc.preview_source(who[0], user_id, working_copy_id, body.revision))
+    html_copy = _html_preview_source(who[0], working_copy_id, body)
+    markdown_copy = None if html_copy is not None else _markdown_preview_source(who[0], working_copy_id, body)
+    row = (
+        html_copy or markdown_copy or _run(lambda: svc.preview_source(who[0], user_id, working_copy_id, body.revision))
+    )
     config = instance_config.artifacts_config()
     host = (config.get("host") or "").strip().lower().rstrip(".")
     if not config.get("enabled") or not host:
@@ -519,12 +562,16 @@ def mint_preview_code(
         "parent": main_origin(),
         "binding": binding,
     }
+    if html_copy is not None or markdown_copy is not None:
+        payload["kind"] = "html" if html_copy is not None else "markdown"
+        payload["revision"] = body.revision
+        payload["vs_revision"] = body.vs_revision
     coordination().kv_set(preview_code_key(code), json.dumps(payload), ttl_s=EMBED_CODE_TTL_SECONDS)
     log_safe(
         user_id=user_id,
         action="artifact.working_copy.preview_code",
         resource=working_copy_id,
-        params={"revision": int(row["revision"])},
+        params={"revision": int(payload["revision"]), "vs_revision": payload.get("vs_revision")},
     )
     url = f"{instance_config.artifacts_origin(host)}/w/{row['id']}/preview?c={code}"
     return JSONResponse({"url": url, "expires_in": EMBED_CODE_TTL_SECONDS}, headers={"cache-control": "no-store"})

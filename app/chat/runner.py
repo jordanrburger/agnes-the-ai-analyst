@@ -362,6 +362,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_events",
         "artifact_outline",
         "artifact_part_read",
+        "artifact_working_copy_get",
         "artifact_facets",
         "artifact_follow_list",
         "artifact_recent",
@@ -377,6 +378,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_knowledge",
         "artifact_links",
         "artifact_list",
+        "artifact_nearby",
+        "artifact_review",
         "artifact_page_get",
         "artifact_page_links",
         "artifact_page_list",
@@ -389,6 +392,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_query",
         "artifact_read",
         "artifact_reads",
+        "artifact_share_check",
         "artifact_share_get",
         "artifact_starter_get",
         "artifact_tag_list",
@@ -1037,6 +1041,7 @@ _POSTING_TOOLS = frozenset(
         "capability_propose",
         "agent_secret_offer",
         "hand_off_to_agent",
+        "report_cant_answer",
     )
 )
 

@@ -205,10 +205,9 @@ def sessions(monkeypatch):
     state = SimpleNamespace(
         sessions=_Sessions(
             {
-                "cs_own": SimpleNamespace(agent_id="ag_1", is_co_session=False),
-                "cs_none": SimpleNamespace(agent_id=None, is_co_session=False),
-                "cs_co": SimpleNamespace(agent_id="ag_1", is_co_session=True),
-                "cs_dead": SimpleNamespace(agent_id="ag_dead", is_co_session=False),
+                "cs_own": SimpleNamespace(agent_id="ag_1"),
+                "cs_none": SimpleNamespace(agent_id=None),
+                "cs_dead": SimpleNamespace(agent_id="ag_dead"),
             }
         ),
         agents=_Agents(

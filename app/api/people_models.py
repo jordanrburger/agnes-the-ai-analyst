@@ -23,6 +23,13 @@ class AwayOut(BaseModel):
     today: bool = Field(description="The person is away today; false for an absence that is still to come.")
 
 
+class AbsenceOut(BaseModel):
+    start_date: date = Field(description="The first day away.")
+    end_date: date = Field(description="The last day away.")
+    start_half_day: bool = Field(default=False, description="The absence starts at midday on `start_date`.")
+    end_half_day: bool = Field(default=False, description="The absence ends at midday on `end_date`.")
+
+
 class PersonRefOut(BaseModel):
     email: str
     user_id: str | None = None
@@ -243,6 +250,14 @@ class PeopleSearchRow(BaseModel):
         default=None, description="With `coverage_reason=only_holder`, the Capability only they hold."
     )
     away: AwayOut | None = Field(default=None, description=AWAY_DESCRIPTION + " Null on an agent row.")
+    absences: list[AbsenceOut] | None = Field(
+        default=None,
+        description="With `away_from` and `away_to`, the person's approved absences that overlap that range, overlapping and back-to-back ones joined, earliest first and at most 50; an empty list when they have none. Null without a range and on an agent row.",
+    )
+    absences_truncated: bool | None = Field(
+        default=None,
+        description="With `away_from` and `away_to`, true when the person has more than 50 absences in that range and `absences` shows the first 50; ask for a shorter range for the rest. Null without a range.",
+    )
 
 
 class PeopleViewCounts(BaseModel):
@@ -254,7 +269,10 @@ class PeopleViewCounts(BaseModel):
     coverage: int | None = Field(
         default=None, description="Only counted while `view=coverage`; null in every other view."
     )
-    away: int = Field(default=0, description="People who are away today.")
+    away: int = Field(
+        default=0,
+        description="People who are away today; with `away_from` and `away_to`, people away at any time in that range.",
+    )
 
 
 class PeopleSearchResponse(BaseModel):

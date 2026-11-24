@@ -59,7 +59,7 @@ class RecordedTurnExecutor:
             if self.on_call:
                 self.on_call(call, session_id)
             return TurnOutcome(session_id, "", [], False, self.errors[call], 0.0)
-        session = SimpleNamespace(id=session_id, user_email=RUNNER, agent_id=None, is_co_session=False, started_at=None)
+        session = SimpleNamespace(id=session_id, user_email=RUNNER, agent_id=None, started_at=None)
         rules = "\n".join((render_check_session_rules(session) or {}).values())
         answer = self.answer_for(rules)
         if self.on_call:

@@ -102,27 +102,6 @@ def _lesson(lesson_id):
     return next(lesson for lesson in SLICE["lessons"] if lesson["id"] == lesson_id)
 
 
-def _co_session_rules(participants, domains):
-    from app.auth.session_principal import SessionPrincipal
-    from app.chat.memory_rules import render_memory_rule_files
-
-    principal = SessionPrincipal(
-        session_id="co-" + "-".join(participants),
-        participant_user_ids=list(participants),
-        participant_emails=[f"{p}@example.com" for p in participants],
-        intersection={"memory_domain": frozenset(domains)},
-    )
-    return "\n".join((render_memory_rule_files(f"{participants[0]}@example.com", principal=principal) or {}).values())
-
-
-def test_a_co_session_drops_an_item_only_when_everyone_behind_it_dismissed_it(world):
-    lesson = _lesson("return-labels-dismissed")
-    assert lesson["marker"] in _co_session_rules(["both1", "fin1"], ["md_company"])
-    world.dismiss("fin1", lesson["item_id"])
-    assert lesson["marker"] not in _co_session_rules(["both1", "fin1"], ["md_company"])
-    assert lesson["marker"] in _co_session_rules(["fin2", "sales1"], ["md_company"])
-
-
 def test_restoring_a_dismissed_item_brings_it_back_on_every_consumer(world):
     lesson = _lesson("return-labels-dismissed")
     world.restore("both1", lesson["item_id"])
@@ -200,7 +179,7 @@ def _register_attempt(proposal, session_id, *, arm="candidate", evaluation=None)
 
 
 def _runner_session(session_id):
-    return SimpleNamespace(id=session_id, user_email=RUNNER, agent_id=None, is_co_session=False, started_at=None)
+    return SimpleNamespace(id=session_id, user_email=RUNNER, agent_id=None, started_at=None)
 
 
 def _runner_rules(session_id):

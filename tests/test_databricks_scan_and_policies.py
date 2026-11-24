@@ -605,7 +605,11 @@ class TestScanWire:
         finally:
             conn.close()
 
-        assert ipc  # Arrow IPC bytes
+        from app.api.v2_arrow import parse_ipc_bytes
+
+        with ipc:
+            result = parse_ipc_bytes(ipc)
+        assert result.num_rows > 0 and "country" in result.column_names
         submitted = wh.statements[-1]
         assert submitted == "SELECT `country` FROM `main`.`sales`.`orders_raw`"
         assert "agnes_remote_q" not in submitted

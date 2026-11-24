@@ -117,7 +117,7 @@ from app.chat.agent_use import AgentUnavailable
 from app.chat.artifact_delegation_guard import deny_in_artifact_conversation
 from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
-from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager, is_blank_message
+from app.chat.manager import ComputerStartFailed, ConcurrencyCapHit, get_current_chat_manager, is_blank_message
 from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
@@ -337,9 +337,8 @@ def require_agent_runtime_principal(
     """Auth dependency for every `/api/v1/agents/{slug}/...` runtime route.
 
     Any restricted principal is hard-denied — this surface needs a real
-    (interactive-session or user-PAT) credential naming a single caller. A
-    `SessionPrincipal` carries no single identity to resolve an agent
-    against; an `AgentPrincipal` is the sandbox's own narrowed credential,
+    (interactive-session or user-PAT) credential naming a single caller. An
+    `AgentPrincipal` is the sandbox's own narrowed credential,
     which must never be able to drive the caller-facing agent API (nor
     read `user["id"]` off a frozen dataclass).
 
@@ -629,7 +628,7 @@ async def create_agent_response(
 
 #: Token types that mean "a person is driving this right now". Anything
 #: else presenting a valid credential is a program.
-_INTERACTIVE_TOKEN_TYPES = frozenset({"session", "co_session", "agent_session"})
+_INTERACTIVE_TOKEN_TYPES = frozenset({"session", "agent_session"})
 
 
 def _mandate_refusal(exc: MandateRefused) -> HTTPException:
@@ -1067,6 +1066,9 @@ async def _create_agent_response_impl(
                 if exc.code != RUN_CANCELLED:
                     raise _run_record_unavailable(exc.code) from None
                 refused = exc
+            except ComputerStartFailed as exc:
+                await asyncio.to_thread(_abandon_run, run_id, exc.code, str(exc))
+                raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from None
             except ConcurrencyCapHit as exc:
                 _abandon_run(run_id, "concurrency_cap", str(exc))
                 # Mirrors `app/api/chat.py::create_session`'s 429 for the same

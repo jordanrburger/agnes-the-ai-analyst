@@ -1,13 +1,13 @@
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { FlowLayout, FlowNodeSpec } from './flowLayout'
+import type { FlowEdgeSpec, FlowLayout, FlowNodeSpec } from './flowLayout'
 
 vi.mock('./flowLayout', async (original) => {
   const actual = await original<typeof import('./flowLayout')>()
   return {
     ...actual,
-    layoutFlow: (nodes: FlowNodeSpec[]): Promise<FlowLayout> =>
+    layoutFlow: (nodes: FlowNodeSpec[], edges: FlowEdgeSpec[]): Promise<FlowLayout> =>
       Promise.resolve({
         nodes: nodes.map((node, index) => ({
           id: node.id,
@@ -17,10 +17,17 @@ vi.mock('./flowLayout', async (original) => {
           height: 80,
           group: node.shape === 'group',
         })),
-        edges: [],
+        edges: edges.map((edge, index) => ({
+          id: `e${index}`,
+          from: edge.from,
+          to: edge.to,
+          points: [],
+          labelAt: null,
+        })),
         width: 200,
         height: nodes.length * 100,
         vertical: true,
+        wrapped: false,
       }),
   }
 })
@@ -129,7 +136,7 @@ describe('FlowDiagram', () => {
     expect(document.querySelector('.flow-diagram__problem')).toBeNull()
   })
 
-  it('puts the + buttons and the card menus in the tab order in reading order', async () => {
+  it('puts the + of a connector and the card menus in the tab order in reading order', async () => {
     const onOpen = vi.fn()
     const onInsert = vi.fn()
     const remove = vi.fn()
@@ -138,13 +145,9 @@ describe('FlowDiagram', () => {
         label="Flow"
         nodes={[
           { ...spec('a'), openable: true },
-          slot('s1', 'Add a step after “Step a”'),
           { ...spec('b'), openable: true },
         ]}
-        edges={[
-          { from: 'a', to: 's1' },
-          { from: 's1', to: 'b' },
-        ]}
+        edges={[{ from: 'a', to: 'b', insert: { id: 's1', label: 'Add a step after “Step a”' } }]}
         onOpen={onOpen}
         onInsert={onInsert}
         cardMenu={(id) => [
@@ -174,6 +177,30 @@ describe('FlowDiagram', () => {
     await userEvent.click(screen.getByText('Delete'))
     expect(remove).toHaveBeenCalledWith('b')
     expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('colours a card by its lane and names the lanes in use above the diagram', async () => {
+    render(
+      <FlowDiagram
+        label="Flow"
+        nodes={[
+          { ...spec('a'), lane: 'agents' },
+          { ...spec('b'), lane: 'people' },
+        ]}
+        edges={[]}
+        lanes={[
+          { id: 'people', label: 'People', color: 'violet' },
+          { id: 'agents', label: 'Agents', color: 'navy' },
+          { id: 'checks', label: 'Checks', color: 'amber' },
+        ]}
+      />,
+    )
+    await act(async () => {})
+    const legend = document.querySelector('.flow-diagram__legend')
+    expect(legend?.textContent).toBe('PeopleAgents')
+    const card = screen.getByRole('group', { name: 'Step a, in Agents' })
+    expect(card.getAttribute('data-lane')).toBe('agents')
+    expect(card.getAttribute('style')).toContain('--lane-main')
   })
 
   it('lets a group be selected and opens the kind menu behind a +', async () => {

@@ -66,9 +66,7 @@ ids) and `caller_user_id`, the person who started the session, which the
 timeline shows as the row's `user_id`. When that person is not the agent's
 owner, it also holds `caller_authority`: the ids, per resource type, that the
 run could reach when it started — the agent's authority narrowed to the
-caller's own, the same set the live request seams enforced at that moment. A
-co-session records no caller, since its participants together are the
-authority. A permanent chat delete and an account purge remove the caller, as
+caller's own, the same set the live request seams enforced at that moment. A permanent chat delete and an account purge remove the caller, as
 the table below lists.
 
 Retention, per trail:
@@ -251,10 +249,11 @@ turn has a `NULL` count, and a session with one counts its summary's
 `user_messages` on its start day when it started in the period, as before.
 The Activity strip, its daily chart and the leaderboard, and the Adoption
 KPIs, user table, drill-down and both 30-day trends take prompts from this
-read; sessions without a `user_id` keep their start-day prompts there.
-Sessions, hours and tokens in the Adoption trends, sessions and hours
-elsewhere on Adoption, the digest and the `/home` status frame still count by
-session start. `USAGE_PROCESSOR_VERSION` 16
+read, and both trends take tokens from it; sessions without a `user_id` keep
+their start-day prompts and tokens there. The `/home` status frame takes its
+sessions, prompts and tokens from it too, counting on the first day of its
+rolling window only the turns from the window's start. Sessions and hours on
+Adoption and the digest still count by session start. `USAGE_PROCESSOR_VERSION` 16
 re-reads every uploaded session once after the upgrade and fills the counts
 in; a telemetry session gets them on its next projection, or every one at once
 with `python scripts/backfill_usage_turn_days.py --reproject-telemetry`, which
@@ -351,7 +350,7 @@ package's table list, and a query on it answers 403. `agnes_telemetry`, `agnes_t
 `agnes_audit`, the issue tables, the two run tables and another person's
 personal-memory LLM calls are not covered, because they carry working
 directories, suggestion text, tool and MCP names, per-turn timing and per-call
-costs; chat-agent, co-session and channel principals, service accounts and
+costs; chat-agent and channel principals, service accounts and
 system identities keep their usual scope (principals get 403 on the table).
 Whoever should see usage data still needs the `agnes-usage` grant, which the
 table joins on the first boot that registers it, so for "everyone sees
@@ -384,7 +383,7 @@ browser session, a regular PAT, `agnes init --as-admin`) are unaffected
 (god-mode) and keep the unscoped view on all seven tables; an admin on a
 narrowed `surface='stack'` credential (the default `agnes init` PAT, the
 web-chat sandbox, an MCP connector) needs the grant and is filtered exactly
-like a non-admin grantee. Agents and co-sessions also keep access
+like a non-admin grantee. Agents also keep access
 without the grant — their authority is already owner grants ∩ scope. Full
 model: [`RBAC.md`](RBAC.md#internal-usage-tables-the-agnes-usage-package).
 
@@ -1919,7 +1918,7 @@ does.
   completion span as a child of the stored context, even when the turn and
   the completion run in different replicas (the collector stitches the two
   on `trace_id`). A record whose own `started_at` is AFTER this completion
-  began is refused rather than attributed — a co-driver's message can start
+  began is refused rather than attributed — another message can start
   turn N+1 before turn N's completion returns, and the session's last turn
   is not necessarily the turn that made this call. With the coordination
   backend unavailable, or with no usable record, the completion span is a
@@ -2151,7 +2150,7 @@ One record per session:
 | `primary_model`, `provider` | taken from the session's completed calls, and null when every call failed |
 | `total_prompt_tokens`, `total_completion_tokens`, `llm_cache_read_tokens`, `llm_cache_creation_tokens`, `total_cost` | summed over every `llm_calls` row of the session, failed and interrupted ones included; fallback to `chat_messages` token columns when no `llm_calls` row exists |
 | `cost_status` | `ledger` (complete recorded accounting), `transcript` (legacy message-token pricing), `partial` (only a recorded subtotal is known), or `unavailable` (no priced subtotal is available). For incomplete routed accounting, `total_cost` is nullable and never becomes an assumed zero. Known token counts remain available. |
-| `messages_json` | `[{role, content, turn_id, created_at, parts, by_other_person}]` — complete, tool_use and tool_result blocks included, in order. `by_other_person` is true when someone other than the session's owner wrote the message (a guest's turn copied out of a co-session); it carries no email |
+| `messages_json` | `[{role, content, turn_id, created_at, parts, by_other_person}]` — complete, tool_use and tool_result blocks included, in order. `by_other_person` is true when someone other than the session's owner wrote the message; it carries no email |
 | `tool_calls_json` | `[{turn_id, tool_name, input, output, is_error, started_at}]` |
 | `first_user_message`, `last_message_role`, `final_assistant_message_complete` | derived |
 | `last_run_status`, `has_error`, `error_types` | the session's `llm_calls` statuses and error frames, plus the transcript's own last word (`interrupted` when the turn was lost, `cancelled` when a person stopped it — the second is not an error) — a call is `ok`, `error` (the upstream refused or was unreachable, or a streamed answer carried an in-band `event: error` frame, in which case `error_type` is the provider's own error type such as `overloaded_error`, `unknown` when it was not a short `[a-z_]` token, never the provider's message) or `incomplete` (a stream that returned HTTP 200 but never reached its stop reason, i.e. a half-delivered answer, whose `error_type` says who ended it: `stream_client_disconnect` when the client went away first, `stream_upstream_ended` when the upstream closed without finishing, `stream_incomplete` when that could not be told). Each cut stream also logs one content-free `broker: streamed completion cut` warning with the provider, model, bytes forwarded, that classification and the provider's error type, and `has_error` counts everything that is not `ok` |

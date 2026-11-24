@@ -1035,56 +1035,6 @@
           }
         ]
       },
-      "ComputerFallbackFrame": {
-        "additionalProperties": false,
-        "description": "This turn runs in a temporary sandbox instead of the person's computer; ``message`` says why and what to do.",
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Id"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "reason": {
-            "title": "Reason",
-            "type": "string"
-          },
-          "seq": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Seq"
-          },
-          "type": {
-            "const": "computer_fallback",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "reason",
-          "message"
-        ],
-        "title": "ComputerFallbackFrame",
-        "type": "object"
-      },
       "ConfirmationRequiredFrame": {
         "additionalProperties": false,
         "properties": {
@@ -2425,7 +2375,6 @@
             "attachment_progress": "#/components/schemas/AttachmentProgressFrame",
             "cancel_result": "#/components/schemas/CancelResultFrame",
             "cancelled": "#/components/schemas/CancelledFrame",
-            "computer_fallback": "#/components/schemas/ComputerFallbackFrame",
             "confirmation_required": "#/components/schemas/ConfirmationRequiredFrame",
             "context_cleared": "#/components/schemas/ContextClearedFrame",
             "done": "#/components/schemas/DoneFrame",
@@ -2438,7 +2387,6 @@
             "question_resolved": "#/components/schemas/QuestionResolvedFrame",
             "ready": "#/components/schemas/ReadyFrame",
             "runner_ready": "#/components/schemas/RunnerReadyFrame",
-            "session_participants": "#/components/schemas/SessionParticipantsFrame",
             "session_renamed": "#/components/schemas/SessionRenamedFrame",
             "standing_instruction": "#/components/schemas/StandingInstructionFrame",
             "steer_result": "#/components/schemas/SteerResultFrame",
@@ -2471,9 +2419,6 @@
           },
           {
             "$ref": "#/components/schemas/SessionRenamedFrame"
-          },
-          {
-            "$ref": "#/components/schemas/SessionParticipantsFrame"
           },
           {
             "$ref": "#/components/schemas/HistoryMessageFrame"
@@ -2549,72 +2494,8 @@
           },
           {
             "$ref": "#/components/schemas/ContextClearedFrame"
-          },
-          {
-            "$ref": "#/components/schemas/ComputerFallbackFrame"
           }
         ]
-      },
-      "SessionParticipant": {
-        "additionalProperties": false,
-        "properties": {
-          "email": {
-            "title": "Email",
-            "type": "string"
-          }
-        },
-        "required": [
-          "email"
-        ],
-        "title": "SessionParticipant",
-        "type": "object"
-      },
-      "SessionParticipantsFrame": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Id"
-          },
-          "participants": {
-            "items": {
-              "$ref": "#/components/schemas/SessionParticipant"
-            },
-            "title": "Participants",
-            "type": "array"
-          },
-          "seq": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Seq"
-          },
-          "type": {
-            "const": "session_participants",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "participants"
-        ],
-        "title": "SessionParticipantsFrame",
-        "type": "object"
       },
       "SessionRenamedFrame": {
         "additionalProperties": false,
@@ -4128,6 +4009,11 @@
             "minimum": 1,
             "title": "Base Version",
             "type": "integer"
+          },
+          "selected_step": {
+            "default": null,
+            "title": "Selected Step",
+            "type": "string"
           },
           "yaml": {
             "maxLength": 262144,

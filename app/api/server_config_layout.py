@@ -943,7 +943,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "days",
         "help": "How long to keep the steps, sends and results of finished workflow runs. Empty keeps "
-        "instance workflow runs 30 days and people's workflow runs forever; a number applies to all and is at "
+        "service workflow runs 30 days and people's workflow runs forever; a number applies to all and is at "
         "least 7, 0 keeps them forever. A short record of each run stays in the audit log for as long as the audit log keeps its entries.",
     },
     "retention.artifact_visits_days": {
@@ -2289,6 +2289,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Retries on 429, 5xx and network errors, with backoff. 0 to 10.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.http.gzip": {
+        "label": "Compress rating requests",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Sends each request gzip-compressed (Content-Encoding: gzip), about a fifth of the size. "
+        "Turn on only when the rating service accepts it. Off by default.",
         "hidden": "tuning",
     },
     "session_analysis.sensitivity.actions.mnpi": {
@@ -3696,7 +3705,7 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Runs workflows (schedules, actions, signed triggers) while agentic workflows stay hidden: "
-        "people get 404, admins see only instance workflows. Off by default.",
+        "people get 404, admins see only service workflows. Off by default.",
     },
     "features.desktop_app_download": {
         "label": "macOS app download",
@@ -3888,25 +3897,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Hosted apps",
         "tier": "advanced",
         "help": "Lets an app owner allow agents to read the app through its description, over REST, the CLI and "
-        "MCP, under the app's data identity. Needs a Postgres-backed instance. Off by default.",
-        "control": "toggle",
-    },
-    "features.data_app_in_agnes_view": {
-        "label": "Open apps inside Agnes",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Shows a hosted app inside Agnes with an Ask Agnes bar, so people open it from the app menu "
-        "without leaving the page. Off by default.",
-        "control": "toggle",
-    },
-    "features.app_nav_pins": {
-        "label": "Pin apps to the menu",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Lets people pin an app, or one page of an app, to the left menu. Needs apps opened inside "
-        "Agnes. Off by default.",
+        "MCP, under the app's data identity. Also opens apps inside Agnes with an Ask Agnes bar and lets "
+        "people pin an app or a page of an app to the left menu. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
     "features.data_app_trash_enabled": {
@@ -5312,6 +5304,16 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
+    "features.connect_page": {
+        "label": "Use Agnes in your AI tool page",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Adds a page that sets up Claude, Claude Code and other tools in three steps, and sends the Help "
+        "menu, the Getting started checklist and a new person's first sign-in there. The welcome tour no longer "
+        "starts by itself.",
+        "control": "toggle",
+    },
     "features.sharepoint_scope_load": {
         "label": "Load one SharePoint scope",
         "area": "server",
@@ -5489,7 +5491,8 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "Agents",
         "tier": "advanced",
-        "help": "A connected-service tool that an admin marked read-only on Admin > MCP tools runs without an "
+        "help": "A connected-service tool that an admin marked read-only (Admin > MCP sources > a source > "
+        "Registered tools for this source, Mark read-only) runs without an "
         "approval card, also in runs nobody watches. Tools marked read-only only by their own server still ask. "
         "Has no effect on the legacy DuckDB app-state backend, which does not store the admin's mark. "
         "Off by default.",
@@ -6433,6 +6436,16 @@ FIELDS: dict[str, _Field] = {
         "control": "text",
         "essential": 45,
     },
+    "server.gateway_url": {
+        "label": "Gateway process address",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "help": "Only for an instance split into api and gateway processes: the address an api process uses "
+        "to reach the gateway process, for example http://gateway:8000. Empty: agent questions go through the "
+        "public address.",
+        "control": "text",
+    },
     "server.hostname": {
         "label": "Telegram verification host",
         "area": "server",
@@ -6748,7 +6761,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty keeps search to word matching.",
+        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image.",
     },
     "search.embeddings.model": {
         "label": "Embedding model",
@@ -6847,6 +6860,34 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Longest a search ranked by meaning may take. Past it the search answers with word matching only.",
         "unit": "milliseconds",
+        "control": "number",
+    },
+    "search.nearby_min_score": {
+        "label": "Nearby artifacts minimum score",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Lowest score, from 0 to 1, a Nearby artifacts result needs to be shown. Higher shows fewer, "
+        "closer results.",
+        "control": "number",
+    },
+    "search.nearby_template_similarity": {
+        "label": "Template similarity",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "How similar, from 0.8 to 0.99, two sections must be to count as copies of the same template "
+        "text. Lower catches more templates.",
+        "control": "number",
+    },
+    "search.nearby_template_min_artifacts": {
+        "label": "Template copies",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "A section with a near-identical copy in at least this many other artifacts counts as template "
+        "text, which Nearby artifacts ignores. From 2 to 2000.",
+        "unit": "artifacts",
         "control": "number",
     },
     "search.memory_max_sections": {
@@ -6996,6 +7037,17 @@ FIELDS: dict[str, _Field] = {
         "lock on the look. Off: edits and composed publishing are refused and published versions stay as they are.",
         "control": "toggle",
     },
+    "features.artifact_agnes_panel": {
+        "label": "Edit with Agnes",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "An Editor's edits made through Agnes go to a private working copy of an HTML artifact that only "
+        "that Editor sees; readers keep seeing the published version until the Editor publishes the working copy "
+        "or discards it. Needs the artifact viewer and the edit operations switches. Off: working copies cannot "
+        "be read, changed or published.",
+        "control": "toggle",
+    },
     "features.data_app_query_cost": {
         "label": "Track query cost per data app",
         "area": "server",
@@ -7061,6 +7113,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "After each extraction batch, merges existing Nodes the same rules now match, up to 50 a batch, each undoable. Works with or without the setting above.",
+        "control": "toggle",
+    },
+    "features.graph_word_order_key": {
+        "label": "Match names that only start from a different word",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": 'With either setting above on, a name of three or more words also matches one that differs only in which word it starts from, such as "Grade-B Ripstop Polyester" and "Ripstop Polyester Grade-B". Never for a type whose ontology marks a person\'s name.',
         "control": "toggle",
     },
     "features.session_topic_name_fit_check": {
@@ -7717,7 +7777,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Computers",
         "tier": "advanced",
-        "help": "A host-safety cap on computers running at once on this server, counted over everyone; 0 means no cap. A conversation that cannot start its computer because of it runs in a temporary sandbox and tells the person why.",
+        "help": "A host-safety cap on computers running at once on this server, counted over everyone; 0 means no cap. A conversation that cannot start its computer because of it does not run; the person is told why.",
     },
     "computers.max_per_owner": {
         "label": "Computers per person",
@@ -8456,12 +8516,12 @@ FIELDS: dict[str, _Field] = {
         "accepted only with a DMARC pass from this server.",
     },
     "workflows.instance_freshness_minutes": {
-        "label": "Escalate a failing instance workflow after",
+        "label": "Escalate a failing service workflow after",
         "area": "ai",
         "group": "Agents",
         "tier": "advanced",
         "unit": "minutes",
-        "help": "Time since the last successful run of an instance workflow after which admins get a second alert.",
+        "help": "Time since the last successful run of a service workflow after which admins get a second alert.",
     },
     "workflows.recipients_max_per_run": {
         "label": "Most people one workflow step may contact per run",

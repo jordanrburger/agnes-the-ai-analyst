@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app.roles import GATEWAY_PATHS
+
 _CADDYFILE = Path(__file__).resolve().parent.parent / "deploy" / "caddy" / "Caddyfile.mtier"
 
 
@@ -44,30 +46,6 @@ def test_handle_errors_serves_static_html_maintenance_page_not_hard_503():
 
 _ROOT = Path(__file__).resolve().parent.parent
 
-_GATEWAY_SURFACES = {
-    "/api/chat/*",
-    "/api/notifications/ws",
-    "/api/slack/*",
-    "/api/teams/messages",
-    "/api/v1/chat-channel-threads/*/messages",
-    "/api/v1/agents/*/sessions",
-    "/api/v1/sessions/*",
-    "/api/v1/agents/*/responses",
-    "/api/v1/agents/*/delegate",
-    "/api/broker/anthropic",
-    "/api/broker/anthropic/*",
-    "/api/kai/*",
-    "/api/v1/agents/*/conversation",
-    "/api/artifacts/*/action-runs/*/approval",
-    "/api/artifacts/*/presence",
-    "/api/me/artifact-live-cursors",
-    "/api/admin/semantic-auto-draft-sweep",
-    "/admin/chat",
-    "/admin/chat/*",
-    "/api/mcp/sse",
-    "/api/mcp/messages/*",
-}
-
 
 def _gateway_paths(text: str) -> tuple[int, set[str]]:
     at = text.index("@gateway path ")
@@ -78,7 +56,7 @@ def _gateway_paths(text: str) -> tuple[int, set[str]]:
 def test_main_caddyfile_routes_every_chat_manager_surface_to_the_gateway_first():
     text = (_ROOT / "Caddyfile").read_text()
     matcher_at, paths = _gateway_paths(text)
-    assert _GATEWAY_SURFACES <= paths, sorted(_GATEWAY_SURFACES - paths)
+    assert paths == set(GATEWAY_PATHS), sorted(paths ^ set(GATEWAY_PATHS))
     gateway_proxy = text.index("reverse_proxy @gateway {$AGNES_GATEWAY_UPSTREAM:app:8000} {", matcher_at)
     catch_all = text.index("reverse_proxy {$AGNES_API_UPSTREAM:app:8000} {", gateway_proxy)
     assert matcher_at < gateway_proxy < catch_all
@@ -105,7 +83,10 @@ def test_gateway_and_api_reverse_proxy_rules_untouched():
     assert "reverse_proxy api1:8000 api2:8000" in text
     api_blocks = [text[i : text.index("\n\t}", i)] for i in range(len(text)) if text.startswith("reverse_proxy api1:8000 api2:8000 {", i)]
     assert len(api_blocks) == 2
-    assert all("lb_policy least_conn" in [line.strip() for line in block.splitlines()] for block in api_blocks)
+    assert all("lb_policy random" in [line.strip() for line in block.splitlines()] for block in api_blocks)
+    assert "\t@api_streams path /api/mcp/http /api/mcp/http/ /api/mcp/http/mcp\n" in text
+    streams = text[text.index("reverse_proxy @api_streams api1:8000 api2:8000 {") :]
+    assert "lb_policy least_conn" in [line.strip() for line in streams[: streams.index("\n\t}")].splitlines()]
 
 
 def _reader_block() -> str:

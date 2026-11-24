@@ -23,7 +23,7 @@ export const NEWCOMER_STARTERS: AskSuggestion[] = [
   {
     id: 'newcomer-what-data',
     label: 'What data can I ask you about?',
-    reason: 'See what Agnes can reach for you',
+    reason: 'See what you can ask about',
     tone: 'neutral',
   },
 ]

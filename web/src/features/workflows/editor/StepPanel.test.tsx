@@ -218,6 +218,7 @@ describe('StepPanel', () => {
       jobs: loaded ? [{ name: 'sync', ownSchedule: false, params: schema }] : [],
       loading: !loaded,
       grant: () => 'Granted to this workflow.',
+      appHelp: (help: string) => help,
     })
     function JobHarness({ loaded }: { loaded: boolean }) {
       const forms = useFormSections()

@@ -226,12 +226,10 @@ def check_email_delivery(email_to: str | None = None) -> dict:
     # Same sender the login flows use — a bool, exceptions already logged.
     from app.auth.providers import password as password_provider
 
-    accepted = password_provider._send_mail(
-        email_to,
-        "Deployment doctor test email",
-        "This is a test message sent by the new-instance deployment doctor.\n"
-        "If you are reading it, outbound email works on this instance.",
-    )
+    from app.auth.email_templates import doctor_test_email
+
+    subject, body_text, body_html = doctor_test_email()
+    accepted = password_provider._send_mail(email_to, subject, body_text, body_html)
     if not accepted:
         return _row(
             "email-delivery",

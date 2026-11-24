@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import time
@@ -82,8 +83,10 @@ class HttpProvider:
         retries: int,
         client: httpx.Client | None = None,
         deadline: float | None = None,
+        compress: bool = False,
     ) -> None:
         self._url = url
+        self._compress = compress
         self._token = token
         self._timeout_s = timeout_s
         self._retries = max(0, retries)
@@ -159,11 +162,18 @@ class HttpProvider:
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
         return one_call(lambda: self._call(body, headers, events))
 
+    def _encode(self, body: dict, headers: dict) -> bytes:
+        data = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        if not self._compress:
+            return data
+        headers["Content-Encoding"] = "gzip"
+        return gzip.compress(data, compresslevel=6)
+
     def _call(self, body: dict, headers: dict, events: list[SessionEvent]) -> Rating:
         try:
             client, owned = self._open_client()
             try:
-                return self._post(client, body, headers, events)
+                return self._post(client, self._encode(body, headers), headers, events)
             finally:
                 if owned:
                     client.close()
@@ -172,16 +182,16 @@ class HttpProvider:
             return error_rating("provider call failed")
 
     def _send(
-        self, client: httpx.Client, body: dict, headers: dict, timeout: float
+        self, client: httpx.Client, body: bytes, headers: dict, timeout: float
     ) -> tuple[int, httpx.Headers, bytes]:
         until = time.monotonic() + timeout
-        with client.stream("POST", self._url, json=body, headers=headers, timeout=timeout) as response:
+        with client.stream("POST", self._url, content=body, headers=headers, timeout=timeout) as response:
             if time.monotonic() >= until:
                 raise _TooLate
             content = _read_capped(response, until) if response.status_code == 200 else b""
             return response.status_code, response.headers, content
 
-    def _post(self, client: httpx.Client, body: dict, headers: dict, events: list[SessionEvent]) -> Rating:
+    def _post(self, client: httpx.Client, body: bytes, headers: dict, events: list[SessionEvent]) -> Rating:
         failure = "provider call failed"
         for attempt in range(self._retries + 1):
             remaining = self._remaining()

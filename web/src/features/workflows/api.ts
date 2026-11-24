@@ -5,6 +5,7 @@ import { serviceAppsOf, type ServiceApp } from './instanceJob'
 import type { RunQuery } from './runsFilter'
 import type {
   AppJob,
+  BuiltInJobs,
   EditPreview,
   EditPreviewRequest,
   EventWebhook,
@@ -89,6 +90,7 @@ export function workflowsApi(api: ApiClient) {
       const { data, truncated } = await unwrap(api.GET('/api/workflows'))
       return { rows: data, truncated: truncated === true }
     },
+    builtInJobs: async (): Promise<BuiltInJobs> => unwrap(api.GET('/api/admin/scheduler/jobs')),
     show: (id: string, version?: number | null, before?: number | null): Promise<WorkflowShow> =>
       unwrap(
         api.GET('/api/workflows/{artifact_id}', {

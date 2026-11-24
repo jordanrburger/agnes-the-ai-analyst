@@ -529,12 +529,31 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   a negative value is refused.
   To change a registered tool without registering it again,
   `agnes admin mcp tool update <tool_id>` takes `--mutating` or
-  `--no-mutating`, `--enabled` or `--disabled`, `--description` or `--description-file`, and
+  `--no-mutating`, `--read-only` or `--no-read-only`, `--enabled` or `--disabled`,
+  `--description` or `--description-file`, and
   `--input-schema`; only the fields you pass change, so the tool's grants and
   its stored schema stay as they are. The change is audited with the names of
   the fields that changed. A workflow reads with a tool only once you mark it
-  `--no-mutating` here: the read-only flag a tool gets when it is registered
-  comes from the connected server and does not count.
+  `--no-mutating` or `--read-only` here, or on the source's page in
+  [MCP sources](/admin/mcp-sources): the **Access** column of **Registered
+  tools for this source** shows each passthrough tool as **Writes**,
+  **Read-only** (registered as read-only, usually from its server's own hint,
+  and not confirmed by an admin) or
+  **Marked read-only**, and **Mark read-only** and
+  **Remove read-only mark** in the tool's ⋯ menu set and take back your mark,
+  with Undo in the confirmation. The read-only flag a tool gets when it is registered
+  comes from the connected server and does not count. `--no-read-only` takes
+  your mark back without making the tool mutating, so it stays available to
+  everyone it is granted to. Chat on the `claude-code` and `copilot` harnesses
+  then asks for an approval again unless something else already allows the
+  call, and a workflow can no longer read with the tool: a workflow that was
+  activated while the tool was marked stops until you mark the tool again.
+  Chat on the kai engine
+  follows `--mutating` only and does not change. A tool that can
+  change data cannot be marked read-only. `agnes admin mcp tool list` shows
+  the mark in its `READ_ONLY` column. The mark needs the Postgres app-state
+  backend; on the legacy DuckDB backend the source's page says so and offers
+  no mark actions.
   A tool that returns a very large result can fill a chat's context. In
   [Instance settings](/admin/server-config), switch on **Shorten oversized MCP
   tool results** and set **Largest MCP tool result** (default 100,000
@@ -606,9 +625,12 @@ different people and last opened for every app, for the window you pick at the t
 or by opened and not opened, and order it from **Display**; it shows counts, not
 the names of the people. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
-and **Delete…**. Transferring revokes the app's credentials, so it must be
-redeployed, and an app that reads data as its owner needs your confirmation
-because afterwards it reads what the new owner can reach. Both the previous and
+and **Delete…**. Transferring revokes the app's credentials first, so it must be
+redeployed; an app that runs as a service account keeps running and only its
+drafts are stopped. If a credential cannot be revoked, the transfer is refused,
+the owner stays the same and the app may already be stopped; transfer again to
+finish. An app that reads data as its owner needs your confirmation, because
+afterwards it reads what the new owner can reach. Both the previous and
 the new owner get a notice in their Agnes inbox. When an app has collected
 tables, deleting it asks whether to delete them too; left unchecked, the tables
 stay in the catalog. **Remove unused apps** previews the apps nobody has used
@@ -710,8 +732,9 @@ their own sign-in. It is off until you do two things in
 
 A listed tool is used only while it is a tool in passthrough mode (called
 live, not materialized into tables), enabled, and recorded
-as read-only on its source's page in [MCP sources](/admin/mcp-sources) (or
-with `agnes admin mcp tool update <tool_id> --no-mutating`), and only for an
+as not changing data (its **Access** on its source's page in
+[MCP sources](/admin/mcp-sources) is **Read-only** or **Marked read-only**, or
+set with `agnes admin mcp tool update <tool_id> --no-mutating`), and only for an
 enabled source where each person signs in with their own account. A tool that can change data is
 refused even for admins. Reports that already use a tool stop showing its
 numbers the next time they are opened after you remove it from the list,
@@ -1268,6 +1291,19 @@ from forming in the first place:
   each one joins the first group, in that same order, it can join with every
   member; the groups that result become review items against each other.
 
+A third setting, **Match names that only start from a different word**, also
+off by default, adds one rule to both: a name of three or more words matches
+one that differs only in which word it starts from, such as "Grade-B Ripstop
+Polyester" and "Ripstop Polyester Grade-B", or "West Orchard Garden Store" and
+"Garden Store West Orchard". Swapped inner words ("Rubber Cork Grade-B" against
+"Cork Rubber Grade-B") never match, a name with a word made only of digits
+("ZX-1234-XL") never uses it, and a type whose ontology marks a person's name
+never uses it. Different values of an Identifying
+Attribute still turn the match into a review item. On its own it does nothing.
+A person-shaped name in a type that doesn't mark a person's name can match its
+own words turned around ("Ana Lucia Duarte" and "Duarte Ana Lucia"); mark the
+type's name `identity: person_name` in the ontology to stop it.
+
 Whether a match may join entities from different collections follows **Who can
 see a graph node**:
 
@@ -1321,7 +1357,9 @@ suggestion with the `--identity type.attribute=role` it prints, and mark it in
 the ontology once the plan looks right. Apply the plan as above, with
 `agnes admin graph merge --plan`. Add `--write-keys` once to record the names
 already in the graph, so the settings recognise them, and to keep together the
-names of every entity merged before; it merges nothing.
+names of every entity merged before; it merges nothing. With **Match names
+that only start from a different word** on, add `--word-order` to both, so the
+list, the suggestions and the recorded names include that rule.
 
 ## SharePoint
 
@@ -1577,7 +1615,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   Activity page, counted on the day they happened (on an instance that keeps
   its state in DuckDB, on the day the session started); sessions and hours
   count sessions that started in the window. The trend charts count prompts
-  the same way, and everything else by the day a session started.
+  and tokens the same way, and everything else by the day a session started.
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no

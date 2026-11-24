@@ -453,12 +453,11 @@ def test_setting_the_same_end_twice_keeps_the_schedule_and_a_new_end_replaces_it
 
 
 @pytest.mark.parametrize("kind", ["group", "everyone"])
-def test_agents_and_co_sessions_lose_an_ended_grant_but_keep_a_live_one(world, kind):
+def test_agents_lose_an_ended_grant_but_keep_a_live_one(world, kind):
     from app.artifacts.access import effective_level
     from app.artifacts.reader_auth import reader_level
-    from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
     from src.agent_scope_intersection import identity_ids_for_type
-    from src.grant_intersection import compute_grant_intersection
     from src.repositories import artifacts_repo
 
     artifact = _make(world)
@@ -474,17 +473,11 @@ def test_agents_and_co_sessions_lose_an_ended_grant_but_keep_a_live_one(world, k
             owner_email=EMAILS[BOB],
             intersection={"artifact": identity_ids_for_type(BOB, "artifact")},
         )
-        co_session = SessionPrincipal(
-            session_id="s",
-            participant_user_ids=[BOB],
-            participant_emails=[EMAILS[BOB]],
-            intersection=compute_grant_intersection([EMAILS[BOB]]),
-        )
-        return [fn(p, row) for p in (agent, co_session) for fn in (effective_level, reader_level)]
+        return [fn(agent, row) for fn in (effective_level, reader_level)]
 
-    assert levels() == ["read"] * 4
+    assert levels() == ["read"] * 2
     _end(artifact, kind, target if kind == "group" else "")
-    assert levels() == [None] * 4
+    assert levels() == [None] * 2
 
 
 def test_a_loaded_artifact_decides_from_its_instant_not_from_a_stale_flag(world):

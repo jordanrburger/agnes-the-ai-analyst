@@ -51,11 +51,12 @@ function DataAppViewRoute() {
   const { slug } = Route.useParams()
   const { api, bootstrap } = Route.useRouteContext()
   const client = dataAppDetailApi(api)
-  const on = bootstrap.switches?.data_app_in_agnes_view === true
+  const on = bootstrap.switches?.data_app_viewer === true
+  const agentAccessOn = bootstrap.switches?.agent_data_app_access === true
   const search = Route.useSearch()
-  const pinsOn = on && bootstrap.switches?.app_nav_pins === true
+  const pinsOn = agentAccessOn
   const brand = bootstrap.instance.brand_short || 'Agnes'
-  const canChat = on && bootstrap.user.can_chat === true
+  const canChat = agentAccessOn && bootstrap.user.can_chat === true
   const [panel, setPanel] = useState<string | null>(null)
 
   const query = useQuery({
@@ -75,7 +76,7 @@ function DataAppViewRoute() {
   const access = useQuery({
     queryKey: AGENT_ACCESS_QUERY_KEY(slug),
     queryFn: () => client.agentAccess(slug),
-    enabled: running,
+    enabled: running && agentAccessOn,
     retry: false,
   })
 
@@ -127,7 +128,9 @@ function DataAppViewRoute() {
           lead: <KindTile kind="app" size={20} />,
           title: entity.name,
           marks: <StatusMark tone={state.tone} label={state.label} quiet />,
-          panelEntry: { tab: ASK_PANEL, text: brand, icon: <AgnesSparkle /> },
+          panelEntry: agentAccessOn
+            ? { tab: ASK_PANEL, text: brand, icon: <AgnesSparkle /> }
+            : undefined,
           menu: [
             ...(canOpenApp(entity)
               ? [{ label: 'Open in a new tab', href: entity.url, external: true }]
@@ -194,13 +197,17 @@ function DataAppViewRoute() {
         if (!activeTab) return withAsk(open('', entity.name))
         return withAsk(open(activeTab.path, `${entity.name} — ${activeTab.label}`))
       }}
-      panels={() => [
-        {
-          value: ASK_PANEL,
-          label: brand,
-          body: <AppAskThread session={ask.session} chatId={ask.chatId} brand={brand} />,
-        },
-      ]}
+      panels={() =>
+        agentAccessOn
+          ? [
+              {
+                value: ASK_PANEL,
+                label: brand,
+                body: <AppAskThread session={ask.session} chatId={ask.chatId} brand={brand} />,
+              },
+            ]
+          : []
+      }
       panel={panel}
       onPanelChange={setPanel}
       loading="Loading app…"

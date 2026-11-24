@@ -173,6 +173,10 @@ class CorpusFilesRepository:
         rows = self.conn.execute("SELECT id FROM corpus_files WHERE corpus_id = ?", [corpus_id]).fetchall()
         return [r[0] for r in rows]
 
+    def has_files_outside_sharepoint(self, corpus_id: str) -> bool:
+        row = self.conn.execute("SELECT 1 FROM corpus_files WHERE corpus_id = ? LIMIT 1", [corpus_id]).fetchone()
+        return row is not None
+
     def list_for_corpus(
         self,
         corpus_id: str,

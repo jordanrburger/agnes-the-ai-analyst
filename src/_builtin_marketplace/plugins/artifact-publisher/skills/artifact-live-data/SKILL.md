@@ -40,7 +40,7 @@ artifact audience (the groups it may serve). `data_mode="shared"` without
 `data_identity_user_id` is refused ("shared data needs a backing account").
 You cannot list the eligible accounts yourself, and the user rarely knows an
 account id, so do not ask for one. Send the user to the Data panel instead
-(next section): its *Technical account* list shows exactly the accounts this
+(next section): its *Service account* list shows exactly the accounts this
 artifact may use, and marks any that cannot read the tables the queries use.
 If the list is empty, an admin has to create or enable one (the *Service accounts*
 section of `/admin/users`, then set its *Artifact audience*); an admin can check an account's coverage
@@ -90,7 +90,7 @@ walk them through it in these terms:
 | What the user sees | What it means and what to do |
 |---|---|
 | *No live data* | The document shows only what is written in it. |
-| *Same data for everyone* | `shared`. Pick an account in *Technical account*, then **Save data settings**. Only accounts an admin enabled for artifacts are listed, with the groups each may serve ("May serve readers in: …"); the artifact must not be shared beyond those groups. An account marked "cannot read …" lacks access to those tables: pick another, or ask an admin to grant it the data package. |
+| *Same data for everyone* | `shared`. Pick an account in *Service account*, then **Save data settings**. Only accounts an admin enabled for artifacts are listed, with the groups each may serve ("May serve readers in: …"); the artifact must not be shared beyond those groups. An account marked "cannot read …" lacks access to those tables: pick another, or ask an admin to grant it the data package. |
 | *Each reader sees their own* | `viewer`. Greyed out with "Only members of the "Artifact live-data authors" group and Admins can choose this" when the user is not approved: an admin adds them to that group. |
 | *Open account* (next to the account) | Admin-only link to the account's settings. Authors do not need it. |
 | *Refresh at most* | The cadence: readers opening the page more often reuse the last result. |

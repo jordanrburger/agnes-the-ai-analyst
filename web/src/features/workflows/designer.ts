@@ -7,6 +7,18 @@ export const ASK_PARAM = 'ask'
 export const WORKFLOW_SAVED_MESSAGE = 'agnes:workflow-saved'
 export const WORKFLOW_TURN_END_MESSAGE = 'agnes:workflow-turn-end'
 
+const firstAsks = new Map<string, string>()
+
+export function handFirstAsk(artifactId: string, text: string): void {
+  firstAsks.set(artifactId, text)
+}
+
+export function takeFirstAsk(artifactId: string): string | null {
+  const text = firstAsks.get(artifactId) ?? null
+  firstAsks.delete(artifactId)
+  return text
+}
+
 export function canDesign(show: WorkflowShow | undefined, isAdmin = false): boolean {
   return (
     show !== undefined &&

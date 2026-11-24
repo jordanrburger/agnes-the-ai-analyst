@@ -169,12 +169,21 @@ describe('library display names and owners', () => {
       'Admin',
     ])
     expect(labels('library', false)).toEqual(['Upload files'])
-    expect(labels('plugins')).toEqual(['Build a skill', 'Build a plugin', 'Connect a tool'])
+    expect(labels('plugins')).toEqual([
+      'Build a skill',
+      'Build a plugin',
+      'Upload a skill or plugin',
+      'Connect a tool',
+    ])
     const tab = (view: ViewId, admin = true) => {
       const action = addMenu(page(admin), () => {}, 'plugins', view)
       return action && !('menu' in action) ? action.label : action
     }
-    expect(tab('skills')).toBe('Build a skill')
+    const skills = addMenu(page(true), () => {}, 'plugins', 'skills')
+    expect(skills && 'menu' in skills && skills.menu.map((item) => item.label)).toEqual([
+      'Build a skill',
+      'Upload a skill or plugin',
+    ])
     expect(tab('plugins')).toBe('Build a plugin')
     expect(tab('connections')).toBe('Connect a tool')
     expect(tab('connections', false)).toBeUndefined()

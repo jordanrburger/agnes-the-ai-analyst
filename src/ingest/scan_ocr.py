@@ -1933,7 +1933,8 @@ def transcribe_scan(
     """
     transcriber = ScanTranscriber(settings, client=client, source_path=source_path)
     try:
-        return transcriber.transcribe(path)
+        text = transcriber.transcribe(path)
+        return text if transcriber.page_text_found else ""
     finally:
         _publish(transcriber.last_usage)
 

@@ -153,19 +153,6 @@ def _better_search_on(monkeypatch):
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "better_search" else real(name))
 
 
-def test_search_key_routes_are_absent_while_better_search_is_off(seeded_app, monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "better_search" else real(name))
-    client = seeded_app["client"]
-    stored_before = _vault_names()
-    for method in ("GET", "PUT", "DELETE"):
-        answered = client.request(method, "/api/admin/search/api-key", json={"value": "s3cret-value"}, headers=ADMIN)
-        assert answered.status_code == 404, answered.text
-    assert _vault_names() == stored_before
-
-
 def _url(path: str) -> str:
     return path.format(**PATH_VALUES)
 

@@ -24,7 +24,8 @@ instance at `/documentation/iphone-app`.
 
 ## Build
 
-Requirements: Xcode 16 or later (Xcode 26 or later to upload to TestFlight) and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+Requirements: Xcode 27.1 or later (the CI image's default is 27.1, and uploads to
+TestFlight require it) and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 **2.46.0** (the version CI installs, pinned by checksum in
 `.github/workflows/ios-app.yml`; `project.yml` refuses older versions).
 
@@ -136,7 +137,7 @@ App/
       Chat/                         the answer renderer: Markdown blocks, SVG and diagram figures, charts, code, chips
   Resources/
     pele.global.js                  Pele 1.10.1 (MIT, pele-LICENSE.txt), the Mermaid renderer the web uses
-NotificationService/                the notification service extension: applies agnes_badge to the badge store
+NotificationService/                the notification service extension: applies agnes_badge to the badge store, adds the server label
 Shared/                             compiled into the app and the extension: SQLite badge store, push badge parsing
 Entitlements/                       aps-environment: development (Debug), production (Release); App Group on the app and the extension
 Tests/                              AgnesPhoneTests
@@ -163,7 +164,24 @@ is rendered by the bundled Pele in a bare `JavaScriptCore` context (no DOM,
 no network) and its SVG goes through the same sanitizer. Flint charts are
 drawn natively with Swift Charts.
 
-The signed-in screen is `MainTabView`: one `NavigationStack` per tab. On
+The signed-in screen is `MainTabView`: one `NavigationStack` per tab. In a
+regular-width window (the open iPhone Duo, a large iPhone in landscape) Needs
+you, Agents and Artifacts show their list beside that stack:
+`ListDetailView` keeps one `NavigationStack` with the same path and the same
+pushed screens in both widths and only moves the list between the stack's root
+and its own column, so a fold never recreates an open conversation.
+The list itself is rebuilt in its other place on a
+fold: `ListPlace` scrolls it back to its top row, and its search text, filter and
+sign-out dialog live on the parent. `NavigationSplitView` is not used: on iOS 27.1 its collapse breaks going back
+from a screen pushed inside the detail column. The column split follows the
+division the system reserves at the hinge (`reservedRegions(kind: .division)`,
+iOS 27.1). The transcript does not use `defaultScrollAnchor(.bottom)` for size changes: on
+iOS 27 it moves by the lazy stack's estimated height and can end past the last
+message, which shows an empty transcript. `ConversationView.follow` scrolls to the
+end instead, without animation, until the reader scrolls away. `TranscriptPlace` remembers where the transcript was and restores it
+when the width changes (iOS 18 or later); a drag, a send
+or Latest cancels it. Unsent drafts live in `DraftStore`, in memory, per sign-in
+and session. On
 sign-in it asks `GET /api/artifacts?limit=1` and `GET /api/data-apps?view=mine`
 once; a tab whose answer is `404`, or `403` with a code containing
 `disabled`, is hidden, any other answer shows it (and the tab shows its own
@@ -188,7 +206,8 @@ registration, badge counts, teardown, 401) carries its own account and
 credential generation instead: a `401` expires only the account whose token got
 it, and nothing of an old credential touches a new sign-in of the same server.
 The selected tab is `AppModel.tab`, and the Agents tab's navigation is a value
-path of `AgentRoute` (agent slug, name, optional topic id) with
+path of `ScreenRoute` (an `AgentRoute`, agent slug, name and optional topic
+id, or an `ArtifactRoute`) with
 `AppModel.open(_:)` to switch to the Agents tab and jump to one. Push
 notifications hook in there: one `PushRegistrar` owns the permission and the
 device token for the whole app and keeps one registration and binding per
@@ -302,10 +321,21 @@ The extension is network-free. For a known, active binding it applies the
 count and sets the notification's badge to the new sum. For an unknown or
 tombstoned binding, or a push without the fields (an older server), it does
 not apply anything but still sets the badge to the current sum, so a late push
-of a signed-out server cannot put its own `aps.badge` on the icon. Only when
-the store cannot be opened or written, or the extension runs out of time
-(`serviceExtensionTimeWillExpire`), does the original content go through and
-iOS shows that server's `aps.badge`. The app activates a binding in the store
+of a signed-out server cannot put its own `aps.badge` on the icon. Apart from a
+timeout (below), only when the store cannot be opened or written does the
+original content go through and iOS shows that server's `aps.badge`. Once the
+computed badge has been published as the fallback, the extension reads the
+active rows once more; when the alert's binding is among them and
+they span two or more accounts, it sets the alert's subtitle to that binding's
+account origin formatted like the account switcher (host, plus the port when
+it is not the default), taken from the store and never from the payload. With
+one account, or for an unknown or tombstoned binding, the subtitle stays as it
+arrived. If the extension runs out of time (`serviceExtensionTimeWillExpire`)
+before the computed badge has been published as the fallback, the original
+content goes through; once it has been published, a timeout delivers the
+computed badge and skips only the label. Foreground
+alerts are system banners of the same extension-modified content, so they
+carry the same label. The app activates a binding in the store
 when a push registration succeeds, seeding the count from its latest reading
 of that server (with its `as_of`) and tombstoning the older bindings of the
 same account; a binding loaded from the Keychain at launch is added if it is
@@ -521,7 +551,7 @@ runs for a pull request.
    choose.
 2. **App ID with Push Notifications.** In the Apple Developer account, Identifiers,
    make sure `com.keboola.agnes.ios` is an explicit App ID and has the
-   **Push Notifications** capability enabled. Without it the archive cannot
+   **Push Notifications** capability enabled. Without it the export cannot
    be signed with `aps-environment`. Only that capability is needed; leave
    **Broadcast Capability** off (it is for Live Activities broadcast
    channels, which the app does not use). Enabling the capability
@@ -534,10 +564,14 @@ runs for a pull request.
    that group on both App IDs. Cloud signing can create a missing App ID and
    switch the capability on, but it is not reliable at creating a new group
    container and assigning it, so do this by hand once before the first
-   archive with the extension. The workflow checks that the archive embeds
-   `AgnesNotificationService.appex` and that the app and the extension are
-   both signed with the group, and stops otherwise. The export uses automatic
-   signing, which provisions every embedded bundle.
+   archive with the extension. The workflow archives without a certificate and
+   signs the archive ad hoc with the entitlements files, so a run does not add
+   an Apple Development certificate to the account (the account allows only
+   a limited number). The export signs both bundles with the cloud-managed
+   distribution certificate. The workflow stops before the upload when the app
+   or the extension lacks the group, or the app lacks the production
+   `aps-environment`. An embedded framework or another extension needs its own
+   signing line in that step.
 4. **Team API key.** In App Store Connect, Users and Access, Integrations, App
    Store Connect API, Team Keys: create a key with the **Admin** role (cloud
    signing needs it). Download the `.p8` once; note the key id and the issuer id.
@@ -553,8 +587,8 @@ Actions, **iOS TestFlight**, **Run workflow**, branch `main` (or a `v*` tag).
 Or `gh workflow run ios-testflight.yml --ref main`. The version is the
 `pyproject.toml` version; the build number is
 `<run id / 1000000>.<run id % 1000000>.<attempt>`, so a re-run is a new build.
-The workflow needs a macOS runner with Xcode 26 or later and the iOS 26 SDK
-(an Apple requirement for uploads); the app itself still targets iOS 17.
+The workflow needs a macOS runner with Xcode 27.1 or later and the iOS 27.1 SDK
+(an older SDK runs windowed on the iPhone Duo); the app itself still targets iOS 17.
 
 The job is done when the upload is accepted. App Store Connect then processes
 the build, which can take several minutes; testers see it only afterwards.

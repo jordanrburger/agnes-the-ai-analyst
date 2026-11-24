@@ -961,8 +961,7 @@ caller: its scope is `all` or a group the caller belongs to (matched by
 group id, so a renamed group keeps receiving it), and it sits in
 at least one memory domain the caller is granted. Admins are granted every
 domain but still need group membership for a group scope. An item with no
-domain reaches every unrestricted caller in its scope. A scoped agent or a
-co-session receives only items in its own domain scope (never a domainless
+domain reaches every unrestricted caller in its scope. A scoped agent receives only items in its own domain scope (never a domainless
 item), with the groups shared by every person it acts for. There is no vote,
 no "required" flag and no `distribution_mode`: approved means delivered, except
 to a person who dismissed the item (see *Dismissals and problem reports (M6)*
@@ -1004,8 +1003,7 @@ own budget (`company_decisions.bundle_token_budget`).
 
 **Attribution.** `memory_item_usage` records, per chat conversation, the item
 revisions it was delivered (when its rules are materialised for a solo or
-agent session, natively or in the engine workspace; co-sessions are not
-recorded) and retrieved (when it calls `knowledge_search` from the
+agent session, natively or in the engine workspace) and retrieved (when it calls `knowledge_search` from the
 sandbox). Analyst sessions on a laptop are not attributed yet.
 
 **Domain views and counts.** `/memory/d/<slug>`, `GET
@@ -1042,7 +1040,7 @@ the dismissals of the people behind the caller into
 `DeliveryAudience.dismissed`, and `admits` refuses a dismissed item, so it
 leaves the person's chat rules, their `agnes pull` domain bundles (and with
 them the manifest md5), `knowledge_search` and the domain views and counts
-together. It narrows nobody else's delivery. A co-session or an agent session
+together. It narrows nobody else's delivery. An agent session
 drops an item only when **every** person behind it dismissed it
 (`dismissed_by_all`), so one person's preference never narrows another's
 answers. An admin's dismissals apply to their own sessions; the admin browse of
@@ -1081,8 +1079,7 @@ names the item, never the note.
 | Report a problem | `POST /api/memory/received/{item_id}/reports` `{"note"}` (`202`) | `agnes memory items report <id> --note …` |
 
 Every route is any signed-in person's, about their own delivery only; an item
-that does not reach the caller is `404 item_not_found`, and a co-session or
-agent token is refused. None of them has an MCP tool: dismissing and reporting
+that does not reach the caller is `404 item_not_found`, and an agent token is refused. None of them has an MCP tool: dismissing and reporting
 are a person's own judgement about what they receive.
 
 ## Memory checks (M4)

@@ -90,7 +90,7 @@ wheels = [
 
 [[package]]
 name = "agnes-the-ai-analyst"
-version = "2026.47.0"
+version = "2026.48.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic", extra = ["vertex"] },
@@ -204,6 +204,7 @@ server = [
     { name = "python-dotenv" },
     { name = "python-multipart" },
     { name = "redis" },
+    { name = "regex" },
     { name = "resvg-py" },
     { name = "slowapi" },
     { name = "soxr" },
@@ -335,6 +336,7 @@ requires-dist = [
     { name = "pytz", specifier = ">=2024.1" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "redis", marker = "extra == 'server'", specifier = ">=5.0" },
+    { name = "regex", marker = "extra == 'server'", specifier = ">=2026.5.9" },
     { name = "resvg-py", marker = "extra == 'server'", specifier = ">=0.5.0" },
     { name = "rich", specifier = ">=13.0.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.16.8" },

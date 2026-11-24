@@ -24,6 +24,15 @@ when you are away from your computer. It does a few things well:
 - lists the artifacts you can open and shows them in the app, read only;
 - lists the apps you can open and opens them in Safari.
 
+On the open iPhone Duo, and on a large iPhone held sideways, **Needs you**,
+**Agents** and **Artifacts** show their list beside what you chose. An artifact
+opens beside the **Needs you** list; an approval or a question waiting in a chat
+opens its conversation in **Agents**. Opening or closing the iPhone Duo keeps what you were
+doing: the conversation, the message you were typing, an answer being written
+and the artifact you were reading. A message you typed but did not send also
+waits for you when you go to another conversation and back, until you close the
+app, switch servers or sign out.
+
 Everything else - your Library, editing or sharing artifacts, managing apps,
 team channels, the rest of your Inbox and settings - stays on the web. It
 needs iOS 17 or later.
@@ -62,8 +71,9 @@ server** asks for the address of another server and signs you in the same
 way as the first time; signing in again to a server you already use
 replaces that sign-in.
 
-Notifications arrive from every server you are signed in to. Tapping one
-switches to its server and opens the conversation. The number on the app
+Notifications arrive from every server you are signed in to. Each one shows
+under its title the address of the server it came from; with a single server
+this line is left out. Tapping one switches to its server and opens the conversation. The number on the app
 icon adds up the new items of all your servers; the number on the **Needs
 you** tab counts only the server on screen. The icon stays current while
 the app is closed: each notification brings its server's latest number, and
