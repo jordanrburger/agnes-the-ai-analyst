@@ -11,6 +11,32 @@ export function grantFailure(error: unknown): GrantFailure {
   return 'failed'
 }
 
+function failure(response: Response, error: unknown): ApiError {
+  return new ApiError(`${response.status} ${response.statusText}`.trim(), response.status, [], error)
+}
+
+export const uiCommandsApi = (api: ApiClient) => ({
+  poll: async (slug: string, wait: number, signal: AbortSignal): Promise<unknown> => {
+    const { data, error, response } = await api.GET('/api/data-apps/{slug}/ui-commands', {
+      params: { path: { slug }, query: { wait } },
+      signal,
+    })
+    if (error !== undefined || !response.ok) throw failure(response, error)
+    return data
+  },
+  report: async (
+    slug: string,
+    id: string,
+    body: { ok: boolean; message: string; result?: unknown; declined?: boolean },
+  ): Promise<void> => {
+    const { error, response } = await api.POST(
+      '/api/data-apps/{slug}/ui-commands/{command_id}/result',
+      { params: { path: { slug, command_id: id } }, body },
+    )
+    if (error !== undefined || !response.ok) throw failure(response, error)
+  },
+})
+
 export const dataAppViewApi = (api: ApiClient) => ({
   previewGrant: async (slug: string): Promise<void> => {
     const { error, response } = await api.POST('/api/data-apps/{slug}/preview-grant', {

@@ -13727,6 +13727,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/ui-commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["poll_data_app_ui_commands_api_data_apps__slug__ui_commands_get"];
+        put?: never;
+        post: operations["send_data_app_ui_command_api_data_apps__slug__ui_commands_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/ui-commands/{command_id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["report_data_app_ui_command_result_api_data_apps__slug__ui_commands__command_id__result_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/usage": {
         parameters: {
             query?: never;
@@ -29183,6 +29215,9 @@ export interface components {
             status: string;
             synced_at?: string | null;
             tabs?: {
+                [key: string]: unknown;
+            }[];
+            ui_targets?: {
                 [key: string]: unknown;
             }[];
             untrusted_data: boolean;
@@ -45309,6 +45344,11 @@ export interface components {
             saved_by: string;
             targets: string[];
         };
+        PendingUiCommandsOut: {
+            commands?: {
+                [key: string]: unknown;
+            }[];
+        };
         PeopleAgentFacts: {
             description?: string | null;
             needs?: ("you" | "owner") | null;
@@ -52854,6 +52894,21 @@ export interface components {
             state: "running" | "possibly_running" | "uncertain" | "idle";
             turns?: components["schemas"]["TurnRecordResponse"][];
         };
+        UiCommandAcceptedOut: {
+            accepted: boolean;
+        };
+        UiCommandOut: {
+            app: string;
+            message: string;
+            notice?: string | null;
+            open_url: string;
+            result?: unknown;
+            status: string;
+            target: string;
+            untrusted_data: boolean;
+        } & {
+            [key: string]: unknown;
+        };
         UiPreviewFeedbackRow: {
             comment?: string | null;
             first_seen_at?: string | null;
@@ -53784,6 +53839,9 @@ export interface components {
             declared: boolean;
             notice?: string | null;
             tabs?: {
+                [key: string]: unknown;
+            }[];
+            ui_targets?: {
                 [key: string]: unknown;
             }[];
             untrusted_data: boolean;
@@ -55124,6 +55182,18 @@ export interface components {
             base_url: string;
             expires_at: string | null;
             token: string;
+        };
+        _UiCommandBody: {
+            parameters?: {
+                [key: string]: unknown;
+            };
+            target: string;
+        };
+        _UiCommandResultBody: {
+            declined: boolean;
+            message: string;
+            ok: boolean;
+            result?: unknown;
         };
         app__api__admin_dashboard__SetupStep: {
             aside?: components["schemas"]["SetupStepLink"] | null;
@@ -102268,6 +102338,146 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataAppTrashOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    poll_data_app_ui_commands_api_data_apps__slug__ui_commands_get: {
+        parameters: {
+            query?: {
+                wait?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingUiCommandsOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_data_app_ui_command_api_data_apps__slug__ui_commands_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["_UiCommandBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UiCommandOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_data_app_ui_command_result_api_data_apps__slug__ui_commands__command_id__result_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                command_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["_UiCommandResultBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UiCommandAcceptedOut"];
                 };
             };
             401: {

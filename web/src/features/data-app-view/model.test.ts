@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   askFromFrame,
+  commandMessage,
+  commandResultFromFrame,
+  confirmationLine,
+  uiCommandsFrom,
   currentScheme,
   frameAskAllowed,
   frameOrigin,
@@ -116,5 +120,39 @@ describe('frameAskAllowed', () => {
     expect(frameAskAllowed(10_000, 0, false)).toBe(true)
     expect(frameAskAllowed(10_000, 6_000, false)).toBe(false)
     expect(frameAskAllowed(10_000, 0, true)).toBe(false)
+  })
+})
+
+describe('ui commands', () => {
+  const raw = {
+    id: 'c1',
+    target: 'send',
+    kind: 'click',
+    description: 'Send reminders',
+    destructive: true,
+    parameters: { n: 1 },
+    agent: 'Finance agent',
+  }
+  it('keeps well-formed commands and drops the rest', () => {
+    const commands = uiCommandsFrom({ commands: [raw, { id: 'c2', target: 'x', kind: 'eval' }, 7] })
+    expect(commands).toHaveLength(1)
+    expect(confirmationLine(commands[0]!)).toBe('Finance agent wants to: Send reminders')
+    expect(uiCommandsFrom(null)).toEqual([])
+  })
+  it('sends the app only the declared fields', () => {
+    expect(commandMessage(uiCommandsFrom({ commands: [raw] })[0]!)).toEqual({
+      type: 'agnes:command',
+      id: 'c1',
+      target: 'send',
+      kind: 'click',
+      parameters: { n: 1 },
+    })
+  })
+  it('accepts only the answer for the command that is waiting', () => {
+    const answer = { type: 'agnes:command-result', id: 'c1', ok: true, message: 'ok', result: { a: 1 } }
+    expect(commandResultFromFrame(answer, 'c1')).toEqual({ ok: true, message: 'ok', result: { a: 1 } })
+    expect(commandResultFromFrame(answer, 'c2')).toBeNull()
+    expect(commandResultFromFrame({ ...answer, ok: 'yes' }, 'c1')).toBeNull()
+    expect(commandResultFromFrame({ ...answer, type: 'agnes:ask' }, 'c1')).toBeNull()
   })
 })
