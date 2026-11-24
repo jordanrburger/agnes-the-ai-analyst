@@ -61,8 +61,10 @@ def cards_report(
     pending or of unknown outcome, and the median and 90th percentile seconds until a person answered. `outcomes`
     splits them by outcome and by the surface the winning answer says it came from (`iphone`, `macos`, `web`, `cli`
     or `unknown`; `null` when no person answered). A surface is what the client reported about itself. `pushes`
-    counts, per kind and device, the notifications Apple accepted and the ones a person opened, from `pushes_since`:
-    the delivery ledger keeps 30 days. No prompt, title, command or answer is recorded.
+    counts, per kind and device, the notifications Apple accepted from `pushes_since` on and how many of those a person
+    opened: the delivery ledger keeps 30 days, and only of phones that are still registered, because removing a phone
+    removes its history. A question answered through an engine that confirms it only in its own response is timed until
+    that confirmation. No prompt, title, command or answer is recorded.
     """
     from src.repositories import chat_card_facts_repo
 

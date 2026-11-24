@@ -5379,7 +5379,9 @@ approval and question cards raised in the window that a person could answer. `ou
 `denied`, `answered`, `dismissed`, `timed_out`, `cancelled`, `ended`, `unattended`, `pending` or
 `unknown`; `surface` is the `X-Agnes-Client` value of the answer that won (`iphone`, `macos`, `web`,
 `cli`, else `unknown`), `null` when no person answered. The header is what the client says about itself.
-`pushes` counts deliveries per device from `pushes_since`, at most 30 days back. Postgres-only (`501
+`pushes` counts, per device, the notifications sent from `pushes_since` on (at most 30 days back) and how
+many of those were opened, for phones that are still registered: removing a phone removes its history. A
+question the engine confirms only in its own response is timed until that confirmation. Postgres-only (`501
 requires_postgres_backend` on DuckDB). Audit action `chat.cards_report.read`. CLI: `agnes admin cards
 report`. MCP: `admin_cards_report`.
 

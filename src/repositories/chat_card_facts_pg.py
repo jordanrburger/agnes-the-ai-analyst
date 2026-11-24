@@ -33,8 +33,8 @@ _OUTCOMES = (
     "GROUP BY kind, state, resolved_surface ORDER BY kind, state, resolved_surface"
 )
 _PUSHES = (
-    "SELECT kind, count(sent_at) AS sent, count(first_opened_at) AS opened FROM push_deliveries "
-    "WHERE created_at >= :since AND kind <> 'retract' GROUP BY kind ORDER BY kind"
+    "SELECT kind, count(*) AS sent, count(first_opened_at) AS opened FROM push_deliveries "
+    "WHERE sent_at >= :since AND kind <> 'retract' GROUP BY kind ORDER BY kind"
 )
 
 

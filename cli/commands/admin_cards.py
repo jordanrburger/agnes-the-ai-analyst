@@ -38,7 +38,10 @@ def _lines(data: dict[str, Any]) -> list[str]:
             lines.append(f"  {outcome['outcome']}{surface}: {outcome['cards']}{timing}")
     if not data["kinds"]:
         lines.append("No cards were raised in this period.")
-    lines += ["", f"Push notifications since {str(data['pushes_since'])[:16]} UTC (kept for 30 days):"]
+    lines += [
+        "",
+        f"Push notifications since {str(data['pushes_since'])[:16]} UTC, phones still registered (kept for 30 days):",
+    ]
     for row in data["pushes"]:
         label = _PUSH_LABELS.get(row["kind"], row["kind"])
         lines.append(f"  {label}: {row['sent']} sent, {row['opened']} opened")
@@ -55,7 +58,7 @@ def report(
 ) -> None:
     """Show how fast and where chat approvals and questions are answered.
 
-    Per kind: how many were raised, answered by a person, still pending or of unknown outcome, and the median and 90th percentile time to an answer, split by outcome and by the client that answered. Also how many push notifications were sent and opened.
+    Per kind: how many were raised, answered by a person, still pending or of unknown outcome, and the median and 90th percentile time to an answer, split by outcome and by the client that answered. Also how many push notifications were sent in the period and how many of those were opened; only phones that are still registered are counted, and at most 30 days back.
     Server-only: the server records these numbers and they are never pulled locally.
     """
     resp = api_get("/api/admin/cards/report", params={"days": days})

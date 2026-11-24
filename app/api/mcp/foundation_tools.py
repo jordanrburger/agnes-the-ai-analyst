@@ -11593,7 +11593,7 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="Read Chat Card Report")
     async def admin_cards_report(days: int = 7) -> dict:
-        """How chat approvals and questions that waited on a person were answered (admin only): per kind the cards raised, answered by people, pending and unknown with median and 90th percentile seconds, the same by outcome and answering client, and push notifications sent and opened. `days` is 1 to 365; push counts cover at most 30 days. A client names itself, so it is analytics, not proof.
+        """How chat approvals and questions that waited on a person were answered (admin only): per kind the cards raised, answered by people, pending and unknown with median and 90th percentile seconds, the same by outcome and answering client, and push notifications sent and opened. `days` is 1 to 365; push counts cover notifications sent in the last 30 days at most, to phones that are still registered. A client names itself, so it is analytics, not proof.
 
         Mirrors ``GET /api/admin/cards/report`` and ``agnes admin cards report``.
         """
