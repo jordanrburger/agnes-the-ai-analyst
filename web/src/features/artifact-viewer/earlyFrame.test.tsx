@@ -5,7 +5,7 @@ import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { holdForFrame, settleFrame, useAfterFrame } from '../../afterFrame'
 import { createApiClient } from '../../api/client'
-import { earlyFrame, leaveEarlyFrame, type EarlyFrame } from '../../artifactOpen'
+import { dropGateAnswer, earlyFrame, leaveEarlyFrame, type EarlyFrame } from '../../artifactOpen'
 import { ArtifactFrame, type PreparedFrame } from '../../patterns/ArtifactFrame'
 import { ENTITY_CHECKS } from '../../routeGate'
 import { viewerApi } from './api'
@@ -232,10 +232,30 @@ describe('the first answer', () => {
       new URLSearchParams(),
     )
     expect(gate.response.status).toBe(status)
-    const viewer = viewerApi(api, 'a1').artifact()
+    const viewer = viewerApi(api, 'a1').artifact(true)
     if (status === 200) expect(await viewer).toMatchObject({ id: 'a1' })
     else await expect(viewer).rejects.toMatchObject({ status })
     expect(fetched).toHaveBeenCalledTimes(status === 200 ? 0 : 1)
+  })
+
+  it('is never given to a refresh, nor kept past the next gate or five seconds', async () => {
+    let title = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json({ id: 'a1', title: `read ${++title}` })),
+    )
+    const api = createApiClient('csrf', 'http://localhost')
+    const gate = () =>
+      ENTITY_CHECKS.artifact!.get(api, { artifact_id: 'a1' }, new URLSearchParams())
+    const viewer = viewerApi(api, 'a1')
+    await gate()
+    expect(await viewer.artifact()).toMatchObject({ title: 'read 2' })
+    await gate()
+    dropGateAnswer(api)
+    expect(await viewer.artifact(true)).toMatchObject({ title: 'read 4' })
+    await gate()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5_001)
+    expect(await viewer.artifact(true)).toMatchObject({ title: 'read 6' })
   })
 
   it('of another account is asked again', async () => {
@@ -245,7 +265,7 @@ describe('the first answer', () => {
     )
     open(json({ id: 'a1', title: 'theirs' }, 200, 'other'))
     const api = createApiClient('csrf', 'http://localhost')
-    expect(await viewerApi(api, 'a1').artifact()).toMatchObject({ title: 'mine' })
+    expect(await viewerApi(api, 'a1').artifact(true)).toMatchObject({ title: 'mine' })
   })
 })
 

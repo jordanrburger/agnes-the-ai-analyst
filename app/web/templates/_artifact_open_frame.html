@@ -77,12 +77,12 @@
     iframe.referrerPolicy = 'no-referrer';
     iframe.addEventListener('load', () => { early.loaded = true; });
     iframe.src = early.src + early.hash;
-    early.iframe = iframe;
-    const railWidth = matchMedia('(min-width: 1025px)').matches ? 248 : 0;
+    const railWidth = window.innerWidth >= 1025 ? 248 : 0;
     iframe.style.cssText = `position:fixed;top:56px;left:${railWidth}px;width:calc(100vw - ${railWidth}px);`
       + 'height:calc(100dvh - 56px);border:0;visibility:hidden';
     const start = document.createElement('div');
     start.append(iframe);
     document.documentElement.append(start);
+    early.iframe = iframe;
   })();
 </script>

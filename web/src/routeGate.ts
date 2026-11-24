@@ -1,5 +1,5 @@
 import type { ApiClient } from './api/client'
-import { readArtifactForGate } from './artifactOpen'
+import { dropGateAnswer, readArtifactForGate } from './artifactOpen'
 import {
   type Bootstrap,
   type FeatureOffInfo,
@@ -523,6 +523,7 @@ export async function clientGate(
 ): Promise<Gate> {
   const serverRedirected = memory.firstLoad
   memory.firstLoad = false
+  dropGateAnswer(api)
   const entry = routeEntryFor(bootstrap, pathname)
   if (!entry?.spa) return OPEN
   const search = new URLSearchParams(searchStr)

@@ -55,7 +55,7 @@ function errorText(error: unknown, response: Response): string {
 export function viewerApi(api: ApiClient, id: string) {
   const path = { params: { path: { artifact_id: id } } }
   return {
-    artifact: () => unwrap<ArtifactView>(readArtifactForViewer(api, id)),
+    artifact: (first = false) => unwrap<ArtifactView>(readArtifactForViewer(api, id, first)),
     versions: async (): Promise<VersionList> => {
       const page = await unwrap<{ data: VersionRow[]; reader_version?: number | null }>(
         api.GET('/api/artifacts/{artifact_id}/versions', path as never),

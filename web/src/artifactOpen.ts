@@ -46,11 +46,15 @@ export function leaveEarlyFrame(pathname: string | null): void {
 
 type Answer = Promise<{ response: Response; data?: unknown; error?: unknown }>
 
-const ANSWER_AGE_MS = 30_000
-const answered = new WeakMap<
-  ApiClient,
-  { id: string; identity: string; at: number; answer: Answer }
->()
+const ANSWER_AGE_MS = 5_000
+interface Held {
+  id: string
+  identity: string
+  settledAt: number | null
+  answer: Answer
+}
+
+const answered = new WeakMap<ApiClient, Held>()
 
 function takeFirstResponse(id: string): ((request: Request) => Promise<Response>) | undefined {
   const first = typeof window !== 'undefined' ? window.__agnesArtifactOpen : undefined
@@ -73,19 +77,32 @@ function readArtifact(api: ApiClient, id: string): Answer {
   })
 }
 
+export function dropGateAnswer(api: ApiClient): void {
+  answered.delete(api)
+}
+
 export function readArtifactForGate(api: ApiClient, id: string): Answer {
   const answer = readArtifact(api, id)
-  answered.set(api, { id, identity: currentIdentity(), at: Date.now(), answer })
+  const held: Held = { id, identity: currentIdentity(), settledAt: null, answer }
+  const settled = () => {
+    held.settledAt = Date.now()
+  }
+  answer.then(settled, settled)
+  answered.set(api, held)
   return answer
 }
 
-export async function readArtifactForViewer(api: ApiClient, id: string): Promise<Awaited<Answer>> {
-  const gate = answered.get(api)
+export async function readArtifactForViewer(
+  api: ApiClient,
+  id: string,
+  first: boolean,
+): Promise<Awaited<Answer>> {
+  const gate = first ? answered.get(api) : undefined
   answered.delete(api)
   if (
     gate?.id === id &&
     gate.identity === currentIdentity() &&
-    Date.now() - gate.at < ANSWER_AGE_MS
+    (gate.settledAt === null || Date.now() - gate.settledAt < ANSWER_AGE_MS)
   ) {
     const answer = await gate.answer.catch(() => null)
     if (answer && answer.response.status < 500 && gate.identity === currentIdentity()) return answer

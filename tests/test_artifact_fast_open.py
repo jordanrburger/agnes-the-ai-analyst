@@ -77,6 +77,27 @@ def test_a_signed_in_open_carries_one_spendable_frame(opened):
     assert "embed-gate.js" in opened.reader.get(frame["src"]).text
 
 
+def test_preparing_is_audited_once_and_records_no_read(opened):
+    rows: list[dict] = []
+    reads: list[tuple] = []
+    opened.patch.setattr("app.web.artifact_open.log_safe", lambda **row: rows.append(row))
+    opened.patch.setattr("app.api.artifacts_reader._record_read", lambda *args, **kwargs: reads.append(args))
+
+    frame = _prepared(opened.main.get(PATH, headers=NAVIGATION))["frame"]
+
+    assert rows == [
+        {
+            "user_id": "analyst1",
+            "action": "artifact.embed_code.create",
+            "resource": "pub_1",
+            "params": {"via": "page_open"},
+        }
+    ]
+    assert reads == []
+    opened.reader.get(frame["src"])
+    assert len(reads) == 1
+
+
 def test_an_unchanged_working_copy_still_opens_on_the_published_page(opened):
     _html_working_copy(opened)
     rows = [{"revision": 0, "html_sha256": "a"}, {"revision": 2, "html_sha256": "a"}]
