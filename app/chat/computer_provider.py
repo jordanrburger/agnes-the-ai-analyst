@@ -604,6 +604,18 @@ class ComputerSandboxProvider:
         handle._start_pump()
         return handle
 
+    async def running_session_ids(self, name: str) -> list[str]:
+        try:
+            return list(await asyncio.to_thread(self._client.list_sessions, name))
+        except ComputersRunnerError as exc:
+            raise _runner_error(exc) from exc
+
+    async def stop_session(self, name: str, session_id: str) -> None:
+        try:
+            await asyncio.to_thread(self._client.session_signal, name, session_id, "STOP")
+        except ComputersRunnerError as exc:
+            raise _runner_error(exc) from exc
+
     async def pause(self, handle: ComputerSessionHandle) -> None:
         await handle._detach()
         await asyncio.to_thread(self._client.session_signal, handle.computer_name, handle.session_id, "STOP")

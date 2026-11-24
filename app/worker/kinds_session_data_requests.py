@@ -96,9 +96,7 @@ def report_for(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _enabled() -> bool:
-    from app.api.cant_answer import enabled
-
-    return get_session_analysis_config() is not None and enabled()
+    return get_session_analysis_config() is not None
 
 
 def run(*, now: datetime | None = None) -> dict[str, Any]:

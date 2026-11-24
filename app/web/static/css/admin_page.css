@@ -75,6 +75,7 @@
 }
 .apg-sechead__title {
     margin: 0;
+    overflow-wrap: anywhere;
     font-size: var(--fs-15, 15px);
     line-height: var(--lhr-15, 32px);
     font-weight: var(--fw-600, 600);

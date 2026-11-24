@@ -6,6 +6,7 @@ from typing import Any
 
 import yaml
 
+from src.ingest.embeddings import builtin_dimension
 from src.knowledge_repository import paths as kr_paths
 from src.knowledge_repository import privacy, storage
 from src.knowledge_repository.reader import RepositoryReader
@@ -130,7 +131,7 @@ def _jsonable(value: Any) -> Any:
 
 def _chunks(sections: list[tuple[str | None, str]]) -> list[dict[str, Any]]:
     from src.ingest.chunking import chunk_text
-    from src.ingest.embeddings import embed_texts
+    from src.ingest.embeddings import embed_builtin_texts
     from src.ingest.text_extract import ExtractResult
 
     full = "\n\n".join(text for _, text in sections)
@@ -139,7 +140,7 @@ def _chunks(sections: list[tuple[str | None, str]]) -> list[dict[str, Any]]:
         {"ordinal": p.ordinal, "text": p.text, "section_path": p.section_path} for p in pieces if p.text.strip()
     ]
     if rows:
-        vectors = embed_texts([row["text"] for row in rows])
+        vectors = embed_builtin_texts([row["text"] for row in rows])
         if vectors and len(vectors) == len(rows):
             for row, vector in zip(rows, vectors):
                 row["embedding"] = vector
@@ -220,7 +221,8 @@ def index_once(user_id: str) -> dict[str, Any]:
         repositories.set_indexed_sha(user_id, None)
         return {"status": "empty"}
     stale = index.has_stale_labels(reader=reader, classifier_version=privacy.CLASSIFIER_VERSION)
-    if head == state["indexed_sha"] and not stale:
+    other_vectors = set(index.paths_with_other_embeddings(reader=reader, dimension=builtin_dimension()))
+    if head == state["indexed_sha"] and not stale and not other_vectors:
         return {"status": "current", "head_sha": head}
     blobs = storage.tree_blobs(user_id, head)
     policy, policy_sha = _policy(user_id, blobs)
@@ -234,7 +236,7 @@ def index_once(user_id: str) -> dict[str, Any]:
         wanted[path] = (sha, size)
     indexed = index.indexed_files(reader=reader)
     removed = [p for p in indexed if p not in wanted]
-    changed = [p for p, (sha, _) in wanted.items() if indexed.get(p) != sha]
+    changed = [p for p, (sha, _) in wanted.items() if indexed.get(p) != sha or p in other_vectors]
     moved: list[tuple[str, str]] = []
     by_blob = {indexed[p]: p for p in removed}
     for path in list(changed):

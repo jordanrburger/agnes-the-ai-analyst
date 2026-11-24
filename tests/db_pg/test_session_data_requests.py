@@ -14,12 +14,9 @@ QUERY = "mcp__agnes__query"
 
 @pytest.fixture
 def env(tmp_path, monkeypatch, pg_engine):
-    from app import switches
     from app.worker import kinds_session_data_requests as job
 
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
     monkeypatch.setattr(job, "_enabled", lambda: True)
     from src.repositories import users_repo
 

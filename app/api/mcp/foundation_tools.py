@@ -96,7 +96,6 @@ def _self_call_client() -> httpx.AsyncClient:
     )
 
 
-
 def _with_unmatched_reasons(fn):
     from src.directory.unmatched import REASONS, words
 
@@ -1392,6 +1391,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_telemetry_quiet",
     "admin_telemetry_health",
     "admin_telemetry_worker_load",
+    "admin_cards_report",
     "telemetry_status",
     "admin_telemetry_identity_assign",
     "admin_telemetry_identity_unassign",
@@ -3147,11 +3147,11 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not quiet_on:
         hidden.update(("admin_telemetry_quiet", "telemetry_status"))
     try:
-        from app.api.cant_answer import enabled as cant_answer_enabled
         from app.api.cant_answer import hints_enabled as data_request_hints_enabled
+        from src.repositories import use_pg
 
-        cant_answer_on = cant_answer_enabled()
-        data_request_hints_on = data_request_hints_enabled()
+        cant_answer_on = bool(use_pg())
+        data_request_hints_on = cant_answer_on and data_request_hints_enabled()
     except Exception:  # noqa: BLE001
         cant_answer_on = data_request_hints_on = False
     if not cant_answer_on:
@@ -11588,6 +11588,19 @@ def register_foundation_tools(
                 headers=headers_fn(),
                 params={"window": window, "limit": limit},
                 timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {**r.json(), "origin": "server"}
+
+    @tool(read_only=True, title="Read Chat Card Report")
+    async def admin_cards_report(days: int = 7) -> dict:
+        """How chat approvals and questions that waited on a person were answered (admin only): per kind the cards raised, answered by people, pending and unknown with median and 90th percentile seconds, the same by outcome and answering client, and push notifications sent and opened. `days` is 1 to 365; push counts cover notifications sent in the last 30 days at most, to phones that are still registered. A client names itself, so it is analytics, not proof.
+
+        Mirrors ``GET /api/admin/cards/report`` and ``agnes admin cards report``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/cards/report", headers=headers_fn(), params={"days": days}, timeout=30
             )
             _raise_for_status_with_detail(r)
             return {**r.json(), "origin": "server"}
@@ -21772,9 +21785,7 @@ def register_foundation_tools(
         return await _artifact_call(
             "post",
             f"/api/sharing/artifact/{_path_segment(artifact_id)}/outcome",
-            json=_artifact_share_body(
-                state, group, users, stored, end_value=end_value if end_given else _NO_END_ARG
-            ),
+            json=_artifact_share_body(state, group, users, stored, end_value=end_value if end_given else _NO_END_ARG),
         )
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Remove Artifact Sharing")

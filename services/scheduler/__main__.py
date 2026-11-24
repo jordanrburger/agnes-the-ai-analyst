@@ -1191,10 +1191,9 @@ def _session_failure_issues_schedule() -> "str | None":
 def _session_data_requests_schedule() -> "str | None":
     try:
         from app.instance_config import get_session_analysis_config
-        from app.switches import switch_value
         from src.repositories import use_pg
 
-        if not use_pg() or get_session_analysis_config() is None or not switch_value("cant_answer_reports"):
+        if not use_pg() or get_session_analysis_config() is None:
             return None
     except Exception:
         logger.exception("scheduler: failed to read the session-analysis Data Requests config")
@@ -1231,9 +1230,9 @@ def _session_topic_findings_schedule() -> "str | None":
 
 def _corpus_chunks_embed_schedule() -> "str | None":
     try:
-        from src.ingest.embeddings import embedding_extra_installed
+        from src.ingest.embeddings import embedding_source_available
 
-        installed = embedding_extra_installed()
+        installed = embedding_source_available()
     except Exception:
         logger.exception("scheduler: could not tell whether the embeddings extra is installed")
         return None

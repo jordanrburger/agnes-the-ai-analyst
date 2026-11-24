@@ -1054,6 +1054,14 @@ CATALOG: dict[str, AuditEvent] = {
     "push.device.remove": AuditEvent(
         "push.device.remove", "mutation", "A user removed one of their push notification devices."
     ),
+    "push.delivery.open": AuditEvent(
+        "push.delivery.open", "mutation", "A user opened a push notification on their registered device."
+    ),
+    "chat.cards_report.read": AuditEvent(
+        "chat.cards_report.read",
+        "read",
+        "An admin read how chat approvals and questions are answered: counts, times and answering clients.",
+    ),
     "phone.enrolment.start": AuditEvent(
         "phone.enrolment.start",
         "mutation",

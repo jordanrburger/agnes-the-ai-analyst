@@ -1190,12 +1190,18 @@ status. The endpoint requires admin auth (the sidecar's
 ## The `-rich` image variant (office documents)
 
 The standard image ships the `embeddings` extra: CPU-only `torch`,
-sentence-transformers and scikit-learn, plus the bge-small weights, baked
+sentence-transformers and scikit-learn, plus the bge-m3 and bge-small weights, baked
 in under `HF_HOME=/opt/agnes-models/huggingface`. That gives hybrid
 (semantic + lexical) Collections retrieval and session-analysis topic
-clustering on every instance. It costs about 1 to 1.2 GB of image. The process
-that first embeds loads the model and holds about 600 MB more memory: the
-worker for topic clustering, and the API process for Collections search.
+clustering on every instance. It costs about 3.5 GB of image (bge-m3 weights are about 2.2 GB). The process
+that first embeds loads the model and holds it: about 2.3 GB more memory for
+bge-m3 and about 0.5 GB for bge-small, in each of the worker (topic clustering,
+the backfill) and the API process (Collections search). On a CPU bge-m3 embeds about 0.6
+chunks per second and bge-small about 9 (900-character chunks, one machine); a
+model server set under `search.embeddings` replaces the built-in model for
+artifacts and collections, and their text goes to that server. Notes, session
+analysis and corporate memory always use the built-in model, so their text stays
+on the instance; the worker and the API process still load that model on demand.
 
 Chunks indexed before an instance had the extra have no vector. The
 `corpus-chunks-embed` job fills them in, with no re-ingest. The scheduler
@@ -1210,7 +1216,7 @@ the two LIGHT-lane slots for at most about a minute.
 
 The model encodes on half the CPUs of the container it runs in, at most
 four threads: one thread on the default two-CPU app container, four on a
-container with eight or more. One thread embeds about 10–20 chunks a second,
+container with eight or more. On bge-small one thread embeds about 10–20 chunks a second (bge-m3: about 0.6 on a CPU),
 or roughly 36,000–72,000 an hour. So 10,000 chunks take about 10–20 minutes,
 100,000 take two to three hours and a million take about a day. Four
 threads are roughly twice as fast. While a backlog drains, those threads
@@ -1497,8 +1503,8 @@ to spare. Separate replicas let Caddy choose a process per request.
   checks, both on the `caddy` service:
   `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` and
   `AGNES_API_FAIL_DURATION=3s`. Every proxy that uses `AGNES_API_UPSTREAM`
-  picks an available replica at random (`lb_policy random`), except the MCP
-  connector's transport paths (see below), and with a non-zero `AGNES_API_FAIL_DURATION` leaves out for
+  picks the replica with the fewest requests in flight (`lb_policy
+  least_conn`), and with a non-zero `AGNES_API_FAIL_DURATION` leaves out for
   that long a replica after a transport failure (a refused connection, or a
   connection reset before the response headers; an HTTP error status alone
   does not count), so a restarting replica stops drawing new requests after
@@ -1508,9 +1514,8 @@ to spare. Separate replicas let Caddy choose a process per request.
   response headers; Caddy's load balancer does not fail a POST that was
   already sent over to another replica. The parquet
   download check and the hosted data apps proxy have no retry window. `AGNES_API_FAIL_DURATION` defaults to `0s`
-  (off), and with the default single upstream the policy has nothing to
-  choose from, so a deployment without replicas still sends every request to
-  the same upstream address with the same retry settings.
+  (off), and with the default single upstream `least_conn` has nothing to
+  choose from, so a deployment without replicas behaves as before.
 - **Keep the internal addresses reachable.** Give every replica the network
   alias `api` on the default network, so callers that address `api:8000`
   reach a replica chosen by Docker DNS for each new connection, and `app` on
@@ -1531,20 +1536,12 @@ to spare. Separate replicas let Caddy choose a process per request.
 - **Metrics stay per process**: replicas are labelled by their container
   hostname and process id, as workers were.
 
-The MCP connector's transport paths (`/api/mcp/http`, `/api/mcp/http/` and
-`/api/mcp/http/mcp`) hold requests open for hours, so on the primary and
-legacy domains every request on them, short tool calls included, goes to the replica with the fewest requests in
-flight (`lb_policy least_conn`), which spreads those streams evenly. Caddy
-counts requests in flight per replica address across all proxies, so the
-open streams, about forty per replica on a busy instance, dominate that
-count. For other requests that Caddy forwards to the api replicas, it
-therefore picks an available replica at random: a replica that has just restarted lost its streams, has the
-lowest count, and would otherwise receive nearly every new request until
-clients reconnect their streams to it, which overloads it for tens of
-minutes. The connector's other endpoints under `/api/mcp/http/` are spread at random too,
-for example registration, token exchange and revocation. On a legacy domain
-its authorization requests are redirected to the primary domain first. The
-connector is stateless, so any replica serves any request.
+Each long-lived request (MCP stream, server-sent events) counts as one request
+in flight on its replica, so `least_conn` sends new requests to the available
+replica with the lowest total. A restarted replica loses its streams, so it
+starts with the lowest count and draws short requests while its total stays
+below its peers'. The MCP
+connector at `/api/mcp/http` is stateless, so any replica serves any request.
 The older SSE transport (`/api/mcp/sse` with its `/api/mcp/messages/` posts)
 keeps each session in the memory of the process that opened the stream, so
 the proxy sends both to the gateway upstream with the other surfaces that

@@ -96,6 +96,8 @@ enum PhoneText {
   static let contents = "Contents"
   static let homePage = "Home Page"
   static let openInSafari = "Open in Safari"
+  static let open = "Open"
+  static func openDestination(_ destination: String) -> String { "Open \(destination)?" }
   static let openingArtifact = "Opening the artifact"
   static let spaceIndexEmpty = "This Space has no artifacts you can open yet."
   static let spaceIndexLocked = "You do not have access"
