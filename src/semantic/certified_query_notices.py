@@ -133,6 +133,7 @@ def run(certification_id: str) -> dict[str, Any]:
     if trigger is None:
         return {"status": "skipped", "reason": "not_found"}
     sent = failed = 0
+    unsent = False
     for certification in repo.unsent_recertifications(trigger["certified_query_id"]):
         certifier = users_repo().get_info_by_ids([certification["certified_by"]]).get(certification["certified_by"])
         after = ""
@@ -151,8 +152,11 @@ def run(certification_id: str) -> dict[str, Any]:
                     _toast(owner, payload)
             after = owners[-1]
         repo.settle_unreachable_notices(certification["id"])
+        unsent = bool(repo.unsent_notice_owners(certification["id"], "", 1)) or unsent
     if sent:
         notify_job_waiters(repo.engine)
     if failed:
         raise RuntimeError(f"certified query notice: {failed} owners failed, {sent} sent")
+    if unsent:
+        raise RuntimeError(f"certified query notice: some artifacts are still unsent, {sent} owners sent")
     return {"status": "sent", "owners": sent}

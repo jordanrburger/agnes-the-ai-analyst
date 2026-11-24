@@ -242,7 +242,7 @@ class CertifiedQueriesPgRepository:
                     VALUES
                       (:id, :query_id, :definition_hash, :owner, CAST(:reference_params AS JSONB),
                        CAST(:expected_result AS JSONB), CAST(:tolerance AS JSONB), :certified_by,
-                       CURRENT_TIMESTAMP, :admin_override, CAST(:part_hashes AS JSONB))
+                       clock_timestamp(), :admin_override, CAST(:part_hashes AS JSONB))
                     """
                 ),
                 {

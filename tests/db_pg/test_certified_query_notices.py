@@ -233,6 +233,32 @@ def test_a_transfer_between_attempts_neither_repeats_nor_loses_a_delivery(env, m
     assert sorted(d["body"]["artifact_id"] for d in env.deliveries()) == ["p1", "p2"]
 
 
+def test_a_transfer_during_the_run_is_retried_for_the_new_owner(env, monkeypatch):
+    env.execute("INSERT INTO users (id, email, name, active) VALUES ('a0', 'a0@test.com', 'First', TRUE)")
+    first = env.certify()
+    env.artifact("p1", "admin1", "Revenue", first)
+    env.artifact("p2", "analyst1", "Costs", first)
+    hook = env.webhook("p2", ["certification"])
+    again = env.certify()
+    real = notices._send_owner
+
+    def transfer_first(repo, certification, owner, certifier):
+        if owner == "analyst1":
+            env.execute("UPDATE artifacts SET owner_user_id = 'a0' WHERE id = 'p2'")
+        return real(repo, certification, owner, certifier)
+
+    with monkeypatch.context() as during:
+        during.setattr(notices, "_send_owner", transfer_first)
+        with pytest.raises(RuntimeError, match="still unsent, 1 owners sent"):
+            env.run(again)
+    assert env.deliveries() == []
+    assert env.run(again)["owners"] == 1
+    assert len(env.inbox("admin1")) == 1 and env.inbox("analyst1") == []
+    (notice,) = env.inbox("a0")
+    assert notice["url"] == "/artifacts/p2#pd-data"
+    assert [d["webhook_id"] for d in env.deliveries()] == [hook["id"]]
+
+
 def test_revoking_before_the_job_still_sends_and_names_the_parts(env):
     first = env.certify()
     env.artifact("p1", "admin1", "Revenue", first)
