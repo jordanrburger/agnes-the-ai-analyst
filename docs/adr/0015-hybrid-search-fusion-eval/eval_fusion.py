@@ -88,10 +88,10 @@ def report(title: str, stats: dict) -> None:
         print(f"{kind:12s} {mode:13s} {s['hit@1']:>4}/{n:<3} {s['hit@10']:>4}/{n:<3} {s['rr'] / n:7.3f}  {conf}")
 
 
-def halvorsen(corpus_repo: Path) -> None:
+def halvorsen(corpus_repo: Path, queries_file: str) -> None:
     prose = sorted((corpus_repo / "source" / "prose").glob("*.md"))
     chunks = build_chunks([(p.stem, p.read_text(encoding="utf-8")) for p in prose])
-    queries = json.loads((Path(__file__).parent / "halvorsen-queries.json").read_text(encoding="utf-8"))
+    queries = json.loads((Path(__file__).parent / queries_file).read_text(encoding="utf-8"))
     report(f"Halvorsen prose: {len(prose)} docs, {len(queries)} queries", score(chunks, queries))
 
 
@@ -116,10 +116,16 @@ def bulk() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compare hybrid-search fusion variants (ADR 0015).")
     parser.add_argument("--halvorsen", type=Path, help="checkout of keboola/agnes-sharepoint-corpus")
+    parser.add_argument(
+        "--queries",
+        default="halvorsen-queries.json",
+        choices=["halvorsen-queries.json", "halvorsen-queries-cs.json", "halvorsen-queries-sk.json"],
+        help="the query set: English, or the same 153 queries with the 60 paraphrases in Czech or Slovak",
+    )
     parser.add_argument("--skip-bulk", action="store_true")
     args = parser.parse_args()
     if args.halvorsen:
-        halvorsen(args.halvorsen)
+        halvorsen(args.halvorsen, args.queries)
     if not args.skip_bulk:
         bulk()
 
