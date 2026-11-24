@@ -1068,7 +1068,7 @@ _INSUFFICIENT_PRIVILEGE_SQLSTATE = "42501"
 
 
 _REPAIR_AWAITS_SCHEMA_CHECK = "agnes: schema check pending after repairing: "
-_DEFERRED_INDEXES_IN_MARKER = "; deferred indexes: "
+_DEFERRED_INDEXES_IN_MARKER = " ; deferred indexes: "
 _DATA_STATEMENT = re.compile(
     r"^\s*(?:(?:INSERT|UPDATE|DELETE|TRUNCATE|MERGE)\b|WITH\b.*\b(?:INSERT|UPDATE|DELETE)\b)",
     re.IGNORECASE | re.DOTALL,
