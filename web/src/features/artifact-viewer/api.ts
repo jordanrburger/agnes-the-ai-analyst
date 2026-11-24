@@ -1,3 +1,4 @@
+import type { RequestOutcome } from '../artifact-detail/requestOutcome'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
@@ -26,6 +27,7 @@ export interface AccessRequest {
   message?: string | null
   created_at?: string | null
   requester?: { name?: string | null; email?: string | null } | null
+  data_outcome?: RequestOutcome
 }
 
 export const VIEWER_KEYS = {

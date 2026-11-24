@@ -47,6 +47,7 @@ export interface AgentsTodayProps {
   api: ApiClient
   agents: AgentIndexRow[] | null | undefined
   schedules: ScheduleRow[] | null | undefined
+  defaultOpensHere?: boolean
   limit?: number
   title?: string
   link?: (href: string, children: ReactNode) => ReactNode
@@ -68,6 +69,7 @@ export function AgentsToday({
   api,
   agents,
   schedules,
+  defaultOpensHere = true,
   limit = 4,
   title = 'Today',
   link,
@@ -76,8 +78,8 @@ export function AgentsToday({
   const recent = useRecentRuns(api)
   const [all, setAll] = useState(false)
   const digest = useMemo(
-    () => buildDigest(recent.data?.data ?? [], agents, schedules),
-    [recent.data, agents, schedules],
+    () => buildDigest(recent.data?.data ?? [], agents, schedules, defaultOpensHere),
+    [recent.data, agents, schedules, defaultOpensHere],
   )
   if (!recent.data || recent.data.data.length === 0) return null
   const lines = digest.lines

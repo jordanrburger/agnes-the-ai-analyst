@@ -4,7 +4,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from src.ingest.embeddings import embed_texts, embedding_extra_installed
+from src.ingest.embeddings import embed_texts, embedding_source_available
 from src.repositories import corpus_chunks_repo, jobs_repo
 
 
@@ -25,8 +25,12 @@ def backfill_missing_embeddings(
     time_budget_seconds: float = TIME_BUDGET_SECONDS,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
-    if not embedding_extra_installed():
-        return {"status": "skipped", "reason": "the agnes[embeddings] extra is not installed", "embedded": 0}
+    if not embedding_source_available():
+        return {
+            "status": "skipped",
+            "reason": "no embedding source: the agnes[embeddings] extra is not installed and no embedding endpoint is set",
+            "embedded": 0,
+        }
     repo = corpus_chunks_repo()
     deadline = clock() + time_budget_seconds
     started_mid_table = after_id is not None

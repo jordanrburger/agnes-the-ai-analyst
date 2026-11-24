@@ -6436,6 +6436,16 @@ FIELDS: dict[str, _Field] = {
         "control": "text",
         "essential": 45,
     },
+    "server.gateway_url": {
+        "label": "Gateway process address",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "help": "Only for an instance split into api and gateway processes: the address an api process uses "
+        "to reach the gateway process, for example http://gateway:8000. Empty: agent questions go through the "
+        "public address.",
+        "control": "text",
+    },
     "server.hostname": {
         "label": "Telegram verification host",
         "area": "server",
@@ -6746,12 +6756,27 @@ FIELDS: dict[str, _Field] = {
         "help": "A search finds artifacts with any of its words, ranked by relevance. With an embedding model below it also ranks by meaning and shows the section that matched best. Off by default.",
         "control": "toggle",
     },
+    "search.embeddings.builtin_model": {
+        "label": "Built-in search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "The model built into the image. It reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Changing it re-embeds the stored texts in the background; until then a text matches by words only.",
+        "control": "radio",
+        "option_labels": {
+            "bge-m3": ["BGE-M3", "Many languages, 1024 numbers per text. The default."],
+            "bge-small": [
+                "BGE-small",
+                "English only, 384 numbers per text. For instances that already hold large embedded collections.",
+            ],
+        },
+    },
     "search.embeddings.url": {
         "label": "Embedding model address",
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image.",
+        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections; notes, corporate memory and session analysis stay on the built-in model.",
     },
     "search.embeddings.model": {
         "label": "Embedding model",
@@ -6878,6 +6903,25 @@ FIELDS: dict[str, _Field] = {
         "help": "A section with a near-identical copy in at least this many other artifacts counts as template "
         "text, which Nearby artifacts ignores. From 2 to 2000.",
         "unit": "artifacts",
+        "control": "number",
+    },
+    "search.breaker_failures": {
+        "label": "Failures before the search models pause",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "After this many failed calls in a row (1 to 100) to an embedding or re-ranking model, searches stop "
+        "calling it and use word matching until the pause ends.",
+        "unit": "calls",
+        "control": "number",
+    },
+    "search.breaker_pause_seconds": {
+        "label": "Pause of a failing search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "How long searches skip a model that failed repeatedly, then one call tries it again.",
+        "unit": "seconds",
         "control": "number",
     },
     "search.memory_max_sections": {

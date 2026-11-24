@@ -86,7 +86,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
 
 *Container · Caddy*
 
-TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes the surfaces that need a chat manager or one process (chat, notifications, Slack, Teams, the agent session API, the legacy MCP SSE transport) to the gateway and everything else to the api, picking one of several api replicas at random, except the MCP connector's long-lived transport paths, which go to the replica with the fewest requests in flight; forward_auth to /check-access guards parquet downloads.
+TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes the surfaces that need a chat manager or one process (chat, notifications, Slack, Teams, the agent session API, the legacy MCP SSE transport) to the gateway and everything else to the api, choosing among several api replicas the one with the fewest requests in flight; forward_auth to /check-access guards parquet downloads.
 
 - Uses:
   - → `api` role: api — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
@@ -289,6 +289,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - → `coordination` Coordination backend — Rate limits, caches, leases, notifications [in-process or Redis]
   - → `stateDisk` Instance data disk — Config overlay, uploads, clones, collection files and queued backend-switch jobs [File]
   - → `worker` role: worker — Queues jobs [job queue]
+  - → `gateway` role: gateway — MCP tools' chat, agent and session-file calls on an instance split into processes [HTTP]
 - Used by:
   - ← `caddy` Caddy — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
   - ← `gateway` role: gateway — In-process calls into shared api code: broker policy, artifacts, repositories [in-process]
@@ -1491,7 +1492,7 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
 
 *Component · Python*
 
-Direct-grant diffs, the audience rule that keeps a service-account-backed artifact inside that account's groups, viewer-mode author approval, access requests, mentions and reader watch channels. A grantee notification re-reads the grant first, so a revoke is never announced. With the artifact guests switch on, Editors invite, list, re-role, extend and remove guests of one artifact; the invitation email is sent only if the invitation is still live, and links the reader host's guest sign-in page.
+Direct-grant diffs, the audience rule that keeps a service-account-backed artifact inside that account's groups, the check of who a share would give live data and the partial save that leaves out the others, viewer-mode author approval, access requests, mentions and reader watch channels. A grantee notification re-reads the grant first, so a revoke is never announced. With the artifact guests switch on, Editors invite, list, re-role, extend and remove guests of one artifact; the invitation email is sent only if the invitation is still live, and links the reader host's guest sign-in page.
 
 - Uses:
   - → `apiNotify` Notifications and operator mirrors — Grantee, access-request and mention notifications [in-process]
@@ -2214,6 +2215,7 @@ Live chat and agent sessions: per-conversation executors, the turn pump, streame
   - → `worker` role: worker — Queues agent_response and agent_run jobs [job queue]
 - Used by:
   - ← `caddy` Caddy — /api/chat/\*, /api/notifications/ws, /api/slack/\*, /api/teams/messages [HTTP]
+  - ← `api` role: api — MCP tools' chat, agent and session-file calls on an instance split into processes [HTTP]
 
 #### Session lifecycle
 

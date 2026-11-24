@@ -48,7 +48,7 @@ import { InlineAnswer } from '../../patterns'
 import { agentFix } from '../agent-fixes/model'
 import { AgentsTodayLine } from '../agent-fixes/AgentsToday'
 import { holdRailBadgeRefresh, syncRailBadge } from './railBadge'
-import { LeadResolve, NotificationResolve } from './ResolveActions'
+import { LeadResolve, NotificationResolve, RequestNotice } from './ResolveActions'
 import { decidedOnlyHere, inlineKind, useInboxResolve } from './useInboxResolve'
 import { PHONE_QUERY, SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
@@ -828,7 +828,7 @@ export function InboxPage({
         leaving={resolve.leaving}
         rowAction={(item) =>
           (inboxNext || decidedOnlyHere(item)) && tab === 'needs_you' && inlineKind(item) ? (
-            <NotificationResolve item={item} resolve={resolve} />
+            <NotificationResolve api={api} item={item} resolve={resolve} />
           ) : undefined
         }
         rowBelow={(item) =>
@@ -840,6 +840,12 @@ export function InboxPage({
                 onSend={(text) => resolve.answer(item, text)}
                 onCancel={() => resolve.setAnswering(null)}
               />
+            </div>
+          ) : (inboxNext || decidedOnlyHere(item)) &&
+            tab === 'needs_you' &&
+            inlineKind(item) === 'access' ? (
+            <div className="tw:ml-14 tw:pr-3 tw:pb-1">
+              <RequestNotice api={api} item={item} />
             </div>
           ) : null
         }

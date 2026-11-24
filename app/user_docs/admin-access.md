@@ -131,8 +131,10 @@ Library collections, knowledge (memory) domains, marketplace plugins, MCP
 tools and more. On [Access](/admin/access), groups are listed beside the
 open group: pick one to see its members and what it can use, add people (or
 invite someone who has no account yet), change a grant's tier, revoke it, or
-use **Grant access** to give the group more. To start from
-the resource instead, open [Access by resource](/admin/access/resources): it
+use **Grant access** to give the group more. When available, the owner's email
+appears under an agent's name so you can tell it apart from other agents with
+the same name. You can also search by the owner's email. To start from the
+resource instead, open [Access by resource](/admin/access/resources): it
 lists everything that can be granted with the groups that hold it. Open one to
 change a group's tier, revoke a grant or share it with more groups.
 
@@ -172,6 +174,25 @@ granted package that carries the table and the command that adds it.
 
 The same package can be Automatic for one group and Optional for another.
 If any of a person's grants is Automatic, Automatic wins.
+
+### What a package's readers see
+
+Sharing a package gives each member of the group every table in it, but not
+always every row. A package's page in Admin marks the tables that limit what
+a reader sees:
+
+- **Access policy**: rows are filtered or columns hidden per reader. The
+  link opens the policy; the info icon beside it shows the policy's note.
+- **Passthrough**: reads run as each person, with their own permissions in
+  the source. The source decides what they see; an access policy can only
+  narrow it. The info icon beside it says the same.
+
+Under **Sharing**, **Check what each group sees** previews every table with
+an access policy once per shared group and shows how many rows a member of
+only that group sees. Columns a policy hides, and rules that depend on who
+the person is, show in the table's own policy preview. For passthrough tables it says the source decides, because the answer
+differs per person. When a person's preview is missing a table, the note
+naming the fix also says what sharing the whole package would expose.
 
 ## Check before you tell someone: Access by person
 

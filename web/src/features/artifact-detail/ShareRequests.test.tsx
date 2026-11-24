@@ -22,6 +22,7 @@ const REQUEST = {
 }
 
 let open = true
+let dataOutcome: unknown = null
 let decision: () => Response
 let calls: Call[]
 
@@ -30,7 +31,8 @@ function setup(quickShare = true) {
   decision = () =>
     json({ ...REQUEST, status: 'approved', granted_level: 'read', decided_at: REQUEST.created_at })
   calls = stubApi({
-    'GET /api/artifacts/access-requests': () => json({ items: open ? [REQUEST] : [] }),
+    'GET /api/artifacts/access-requests': () =>
+      json({ items: open ? [{ ...REQUEST, data_outcome: dataOutcome }] : [] }),
     'GET /api/artifacts/a1/page-context': () => json({ quick_share_enabled: quickShare }),
     'POST /api/artifacts/access-requests/r1/decision': () => {
       const response = decision()
@@ -60,6 +62,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  dataOutcome = null
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -84,6 +87,42 @@ describe('ShareRequests', () => {
     expect(decisions()[0]?.body).toEqual({ decision: 'approve', level: 'manage' })
     await toastShown(/Ana Novak.*Editor/, 'success')
     await waitFor(() => expect(screen.queryByText('Ana Novak')).toBeNull())
+  })
+
+  it('disables Approve with the reason when the requester needs data approval', async () => {
+    dataOutcome = {
+      data: 'needs_data_approval',
+      reason: 'not_covered',
+      approvable: false,
+      blockers: [],
+    }
+    setup()
+    const approve = await screen.findByRole('button', { name: "Approve Ana Novak's request" })
+    expect(approve).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(approve)
+    expect(screen.queryByText(/Approving…/)).toBeNull()
+    expect(screen.getByText(/Needs data approval/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: "Decline Ana Novak's request" })).not.toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+  })
+
+  it('lets Approve through with a warning when the data is blocked for everyone', async () => {
+    dataOutcome = {
+      data: 'blocked',
+      reason: 'artifact_blocked',
+      approvable: true,
+      blockers: [{ kind: 'group', id: 'g1', name: 'Operations' }],
+    }
+    setup()
+    expect(
+      await screen.findByText(/Approving opens the artifact without the data/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: "Approve Ana Novak's request" })).not.toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
   })
 
   it('declines with no role and says so', async () => {

@@ -146,8 +146,10 @@ def _admission_capacity(
     rows = (
         conn.execute(
             sa.text(
-                "SELECT DISTINCT chat_id FROM chat_turns WHERE lower(user_email) = lower(:email) "
-                "AND exec_state IN ('pending', 'reserved', 'delivered', 'ambiguous')"
+                "SELECT DISTINCT t.chat_id FROM chat_turns t WHERE lower(t.user_email) = lower(:email) "
+                "AND (t.exec_state = 'pending' OR (t.exec_state IN ('reserved', 'delivered', 'ambiguous') "
+                "AND EXISTS (SELECT 1 FROM chat_owner o WHERE o.chat_id = t.chat_id "
+                "AND o.generation = t.generation AND o.lease_expires_at > now())))"
             ),
             {"email": sender_email},
         )

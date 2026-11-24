@@ -1194,6 +1194,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.sharing -------------------------------------------------------
     "PUT /api/sharing/{resource_type}/{resource_id}": "sharing.state_update",
     "POST /api/sharing/{resource_type}/{resource_id}/declines/seen": "share_request.acknowledged",
+    "POST /api/sharing/artifact/{artifact_id}/outcome": "artifact.share.outcome_check",
     # -- app.api.slack ---------------------------------------------------------
     "POST /api/slack/bind": "slack.bind",
     "POST /api/teams/bind": "teams.bind",
@@ -4202,6 +4203,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # precise action in each case, these name the primary one.
     "artifact_settings": "artifact.settings.update",
     "artifact_share_get": "exempt:ui_support",
+    "artifact_share_check": "artifact.share.outcome_check",
     "artifact_unshare": "artifact.share.update",
     "artifact_password": "artifact.password.set",
     "artifact_rotate_link": "artifact.link.rotate",
