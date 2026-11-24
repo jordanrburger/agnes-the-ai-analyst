@@ -23030,7 +23030,7 @@ def _policy_preview_referenced_group_literals(policy_sql: str) -> list[str]:
         return []
 
     def _unparen(node: exp.Expression | None) -> exp.Expression | None:
-        while isinstance(node, exp.Paren):
+        while isinstance(node, (exp.Paren, exp.Cast)):
             node = node.this
         return node
 
