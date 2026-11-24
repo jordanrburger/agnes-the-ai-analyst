@@ -44359,6 +44359,7 @@ export interface components {
         OverviewShare: {
             grant_id: string;
             group_id: string;
+            group_key?: string | null;
             group_name: string;
             is_everyone: boolean;
             member_count: number;

@@ -146,6 +146,7 @@ class OverviewShare(BaseModel):
     grant_id: str
     group_id: str
     group_name: str
+    group_key: Optional[str] = None
     requirement: Literal["available", "required"]
     member_count: int
     is_everyone: bool
@@ -317,6 +318,7 @@ def build_package_overview(
             entry = {
                 "id": grp["id"],
                 "name": group_labels.group_label(grp),
+                "key": grp["name"],
                 "is_system": bool(grp.get("is_system")),
                 "is_everyone": is_everyone,
                 "member_count": members_repo.count_members(grp["id"]),
@@ -337,6 +339,7 @@ def build_package_overview(
                     grant_id=g["id"],
                     group_id=g["group_id"],
                     group_name=grp.get("name") or group_labels.group_label(g.get("group_name")) or g["group_id"],
+                    group_key=grp.get("key"),
                     # 'available' | 'required' on the wire; Optional | Automatic
                     # on the page — what each one DOES to a workspace.
                     requirement=g.get("requirement") or "available",

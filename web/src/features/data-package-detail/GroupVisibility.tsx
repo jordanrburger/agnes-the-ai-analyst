@@ -17,9 +17,7 @@ function tableName(t: OverviewTable): string {
 
 function cellFor(preview: PolicyGroupsPreview | null, share: OverviewShare): string {
   if (!preview || preview.mapping_warning) return UNAVAILABLE
-  const row = preview.groups.find(
-    (g) => g.group === share.group_name || g.label === share.group_name,
-  )
+  const row = preview.groups.find((g) => g.group === share.group_key)
   if (!row) return 'Not previewed'
   if (row.error) return UNAVAILABLE
   if (row.row_verdict === 'all_rows') return 'All rows'
@@ -50,7 +48,7 @@ export function GroupVisibility({
           client.previewGroups(
             t.id,
             null,
-            sharing.map((s) => s.group_name),
+            sharing.flatMap((s) => (s.group_key ? [s.group_key] : [])),
           ),
         ),
       )
@@ -92,7 +90,7 @@ export function GroupVisibility({
       {check.data ? (
         <ResultTable
           label="Rows each shared group sees"
-          caption="Counts rows only. Columns a policy hides show in the table's own policy preview."
+          caption="Counts rows as a member of only that group would see them, without their email or other identity. Columns a policy hides, and rules that depend on who the person is, show in the table's own policy preview."
           columns={['Table', ...sharing.map((s) => s.group_name)]}
           rows={[
             ...check.data.map((o) => [

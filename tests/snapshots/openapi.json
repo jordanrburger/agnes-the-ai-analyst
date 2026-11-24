@@ -111834,6 +111834,17 @@
             "title": "Group Id",
             "type": "string"
           },
+          "group_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Key"
+          },
           "group_name": {
             "title": "Group Name",
             "type": "string"
