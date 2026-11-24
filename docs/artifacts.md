@@ -2627,7 +2627,12 @@ process hop adds well under a millisecond to a call. The worker also sets an ala
 seconds and exits when its pipe closes, so it never outlives its caller. At most eight
 model calls run at once per process; a search that finds every slot taken does not wait: without an
 embedding slot it answers `search_mode: degraded`, without a re-ranking slot it keeps the
-fused order with `reranked: false`. Every database statement of the search runs under a
+fused order with `reranked: false`. Per model address, a search that sees `search.breaker_failures` failed calls in a row
+(an answer other than 200, a connection error, invalid JSON, or a call that ran out its own timeout with at least
+200 ms to spend) stops calling that address for `search.breaker_pause_seconds`: embeddings answer `search_mode:
+degraded` and the re-ranker is skipped at once, with the last error in the log line and in `agnes admin search-models
+check`; after the pause one search call tries again and a success closes the pause. The check and indexing are never
+held back by it, and a successful check closes it. Every database statement of the search runs under a
 `statement_timeout` and `lock_timeout` of the time left when it starts, nested steps share
 the one budget, and waiting for a free pooled connection is bounded by it too. When the
 deadline has passed before the word-matching fallback starts, the fallback still gets

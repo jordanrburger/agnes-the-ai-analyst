@@ -43209,6 +43209,9 @@ export interface components {
             reported_at: string;
         };
         ModelVerdict: {
+            breaker?: {
+                [key: string]: unknown;
+            } | null;
             detail: string;
             model?: string | null;
             ms?: number | null;
