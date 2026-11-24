@@ -65,17 +65,14 @@ def test_report_ignores_queries_logged_before_the_app_was_created(seeded_app):
     from datetime import UTC, datetime, timedelta
 
     from src.data_apps import query_cost
-    from src.db import get_system_db
-    from src.repositories.audit import AuditRepository
+    from src.repositories import audit_repo
 
-    conn = get_system_db()
-    AuditRepository(conn).log(
+    audit_repo().log(
         user_id="alice",
         action="query.remote",
         result="success",
         params={"data_app_slug": "reused", "bytes_scanned": 1, "bytes_billed": 1, "duration_ms": 10},
     )
-    conn.close()
 
     later = datetime.now(UTC) + timedelta(hours=1)
     assert query_cost.build_report({"slug": "reused"}, "today")["summary"]["queries"] == 1
