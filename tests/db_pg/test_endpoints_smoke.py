@@ -1625,6 +1625,37 @@ class TestMemoryQuestionOffersSmoke:
         assert c.get("/api/chat/nope/question-offer", headers=h).status_code in (403, 404)
 
 
+class TestDecisionOffersSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/decision-offers", headers=h).status_code == 404
+        from src.company_decisions import offers
+
+        real = switches.switch_value
+        on = {"corporate_memory_v2", "company_decisions", "memory_decision_offers"}
+        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
+        monkeypatch.setattr(offers, "on", lambda: True)
+        responses = [
+            c.get("/api/decision-offers/do_x", headers=h),
+            c.post("/api/decision-offers/do_x/answer", json={"reading": "A"}, headers=h),
+            c.post("/api/decision-offers/do_x/not-sure", headers=h),
+            c.post("/api/decision-offers/do_x/not-me", headers=h),
+            c.get("/api/decision-offers/do_x/people", headers=h),
+            c.post("/api/decision-offers/do_x/ask", json={"user_id": "nobody"}, headers=h),
+            c.post("/api/decision-offers/items/oi_0000000000000000", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 7, [r.text for r in responses]
+            return
+        assert [r.status_code for r in responses] == [404] * 7, [r.text for r in responses]
+        assert c.get("/api/decision-offers", headers=h).json()["items"] == []
+        assert c.post("/api/decision-offers/stop", json={"enabled": False}, headers=h).status_code == 200
+        assert c.get("/api/decision-offers?surface=claude_code", headers=h).status_code == 404
+        assert c.get("/api/chat/nope/decision-offer", headers=h).status_code in (403, 404)
+
+
 class TestMemoryQuestionAsksSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
         from src.corporate_memory import question_routing

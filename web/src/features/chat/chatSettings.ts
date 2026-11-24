@@ -26,6 +26,7 @@ export type ChatSettings = Pick<
   | 'quickChoices'
   | 'approvalAskAgain'
   | 'questionOffers'
+  | 'decisionOffers'
 >
 
 export const chatSettings = (bootstrap: Bootstrap): ChatSettings => {
@@ -55,5 +56,6 @@ export const chatSettings = (bootstrap: Bootstrap): ChatSettings => {
     quickChoices: bootstrap.chat_quick_choices === true,
     approvalAskAgain: bootstrap.chat_approval_ask_again === true,
     questionOffers: bootstrap.chat_question_offers === true,
+    decisionOffers: bootstrap.chat_decision_offers === true,
   }
 }

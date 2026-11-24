@@ -1,0 +1,371 @@
+import { Badge, Button, ButtonInline, Label, MessageBubble, Textarea } from '@keboola/design'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useId, useState } from 'react'
+import { ApiError } from '../../api/errors'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { LeaveGuard } from '../../patterns/leaveGuard'
+import { PersonAvatar } from '../../patterns/PersonAvatar'
+import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
+import { StateView } from '../../patterns/StateView'
+import { errorCode } from './api'
+import type {
+  DecisionOffer,
+  DecisionOfferApi,
+  DecisionOfferEnvelope,
+  DecisionOfferKind,
+  DecisionSentTo,
+} from './decisionOfferApi'
+
+const MAX_NOTE = 500
+
+export const DECISION_OFFER_COPY = {
+  label: 'Something Agnes needs settled',
+  twoAnswers: 'Two answers',
+  notConfirmed: 'Not confirmed yet',
+  isRight: (label: string) => `${label} is right`,
+  notSure: 'Not sure',
+  askSomeone: 'Ask someone',
+  notMe: 'Not me',
+  stop: "Don't ask me about this",
+  appliesToEveryone:
+    "Your answer applies to everyone. If someone answers differently later, the area's curator decides.",
+  approvesProposal: 'Your answer approves or rejects what a colleague taught Agnes.',
+  askedBy: (name: string) => `${name} asks you to decide.`,
+  peopleLoading: 'Finding people who may know…',
+  peopleFailed: "Couldn't find people who may know. Pick someone below.",
+  nobodyFound: 'Nobody else stands out. Pick someone below.',
+  someoneElse: 'Someone else',
+  someoneElsePlaceholder: 'Search by name or email',
+  noteLabel: 'Note for them (optional)',
+  ask: 'Ask',
+  asking: 'Sending…',
+  sent: (sentTo: DecisionSentTo) =>
+    `Sent to ${sentTo.name} on ${CHANNEL_WORDS[sentTo.channel]}. Agnes tells you when they answer.`,
+  sentSomewhere: 'Sent. Agnes tells you when they answer.',
+  settled: 'Thanks. That is now the company answer.',
+  confirmed: 'Thanks. Agnes will use that.',
+  disagreed: 'Thanks. Someone answered differently before you, so the curator will decide.',
+  notSureDone: "Thanks. We'll ask someone else.",
+  notMeDone: "Got it. We won't ask you this one again.",
+  stopped: "We won't ask you again.",
+  gone: 'Someone settled this already. Thanks anyway.',
+  notForPerson: "They can't see this one. Pick someone else.",
+  failed: "Couldn't send that. Try again.",
+} as const
+
+const CHANNEL_WORDS: Record<DecisionSentTo['channel'], string> = {
+  chat: 'their chat app',
+  email: 'email',
+  inbox: 'the Agnes inbox',
+}
+
+const KIND_BADGE: Record<DecisionOfferKind, string> = {
+  two_answers: DECISION_OFFER_COPY.twoAnswers,
+  rule_vs_definition: DECISION_OFFER_COPY.twoAnswers,
+  not_confirmed: DECISION_OFFER_COPY.notConfirmed,
+}
+
+type Settled = 'settled' | 'disagreed' | 'not_sure' | 'asked' | 'not_me' | 'stopped' | 'gone'
+
+const fromOutcome = (offer: DecisionOffer): Settled | null => {
+  switch (offer.outcome) {
+    case null:
+      return null
+    case 'closed':
+      return 'gone'
+    default:
+      return offer.outcome
+  }
+}
+
+const settledText = (settled: Settled, offer: DecisionOffer, sentTo: DecisionSentTo | null) => {
+  switch (settled) {
+    case 'settled':
+      return offer.kind === 'not_confirmed'
+        ? DECISION_OFFER_COPY.confirmed
+        : DECISION_OFFER_COPY.settled
+    case 'disagreed':
+      return DECISION_OFFER_COPY.disagreed
+    case 'not_sure':
+      return DECISION_OFFER_COPY.notSureDone
+    case 'asked':
+      return sentTo ? DECISION_OFFER_COPY.sent(sentTo) : DECISION_OFFER_COPY.sentSomewhere
+    case 'not_me':
+      return DECISION_OFFER_COPY.notMeDone
+    case 'stopped':
+      return DECISION_OFFER_COPY.stopped
+    case 'gone':
+      return DECISION_OFFER_COPY.gone
+  }
+}
+
+const GONE_CODES = new Set(['offer_settled', 'item_gone', 'offer_not_found', 'item_not_found'])
+
+const failureCode = (error: unknown): string =>
+  error instanceof ApiError && (error.status === 409 || error.status === 404)
+    ? errorCode(error)
+    : ''
+
+export type DecisionOfferClient = Pick<
+  DecisionOfferApi,
+  | 'answerDecisionOffer'
+  | 'notSureDecisionOffer'
+  | 'notMeDecisionOffer'
+  | 'decisionOfferPeople'
+  | 'askDecisionOffer'
+  | 'stopDecisionOffers'
+  | 'searchDecisionPeople'
+>
+
+export const decisionOfferPeopleKey = (offerId: string) => ['decision-offer', offerId, 'people']
+
+export const DecisionOfferBody = ({
+  offer,
+  sentTo = null,
+  client,
+  onChange,
+}: {
+  offer: DecisionOffer
+  sentTo?: DecisionSentTo | null
+  client: DecisionOfferClient
+  onChange?: (next: DecisionOfferEnvelope) => void
+}) => {
+  const [settled, setSettled] = useState<Settled | null>(() => fromOutcome(offer))
+  const [sent, setSent] = useState<DecisionSentTo | null>(sentTo)
+  const [asking, setAsking] = useState(false)
+  const [note, setNote] = useState('')
+  const [other, setOther] = useState<PersonOption | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const pickerId = useId()
+  const noteId = useId()
+  const fail = (failure: unknown) => {
+    const code = failureCode(failure)
+    if (GONE_CODES.has(code)) {
+      setSettled('gone')
+      return
+    }
+    setError(
+      code === 'item_not_for_person'
+        ? DECISION_OFFER_COPY.notForPerson
+        : DECISION_OFFER_COPY.failed,
+    )
+  }
+  const done = (next: DecisionOfferEnvelope, fallback: Settled) => {
+    onChange?.(next)
+    const outcome = next.offer ? fromOutcome(next.offer) : null
+    setSettled(outcome ?? fallback)
+  }
+  const answer = useMutation({
+    mutationFn: (reading: string) => client.answerDecisionOffer(offer.offer_id, reading),
+    onSuccess: (next) => done(next, 'settled'),
+    onError: fail,
+    meta: { errorShownInline: true, success: { inPlace: true } },
+  })
+  const notSure = useMutation({
+    mutationFn: () => client.notSureDecisionOffer(offer.offer_id),
+    onSuccess: (next) => done(next, 'not_sure'),
+    onError: fail,
+    meta: { errorShownInline: true, success: { inPlace: true } },
+  })
+  const notMe = useMutation({
+    mutationFn: () => client.notMeDecisionOffer(offer.offer_id),
+    onSuccess: (next) => done(next, 'not_me'),
+    onError: fail,
+    meta: { errorShownInline: true, success: { inPlace: true } },
+  })
+  const stop = useMutation({
+    mutationFn: () => client.stopDecisionOffers(offer.offer_id),
+    onSuccess: () => setSettled('stopped'),
+    onError: fail,
+    meta: { errorShownInline: true, success: { inPlace: true } },
+  })
+  const ask = useMutation({
+    mutationFn: (userId: string) => client.askDecisionOffer(offer.offer_id, userId, note.trim()),
+    onSuccess: (next) => {
+      onChange?.(next)
+      setSent(next.sent_to)
+      setSettled('asked')
+    },
+    onError: fail,
+    meta: { errorShownInline: true, success: { inPlace: true } },
+  })
+  const people = useQuery({
+    queryKey: decisionOfferPeopleKey(offer.offer_id),
+    queryFn: () => client.decisionOfferPeople(offer.offer_id),
+    enabled: asking && settled === null,
+    retry: false,
+    staleTime: Infinity,
+    meta: { errorShownInline: true },
+  })
+  const busy =
+    answer.isPending || notSure.isPending || notMe.isPending || stop.isPending || ask.isPending
+  const run = (action: () => void) => () => {
+    setError(null)
+    action()
+  }
+  const twoSided = offer.kind !== 'not_confirmed'
+  const askButton = (userId: string, name: string) => (
+    <Button
+      size="small"
+      variant="secondary"
+      aria-label={`Ask ${name}`}
+      disabled={busy}
+      disabledReason={busy ? 'Wait until the last answer is sent.' : undefined}
+      onClick={run(() => ask.mutate(userId))}
+    >
+      {ask.isPending && ask.variables === userId
+        ? DECISION_OFFER_COPY.asking
+        : DECISION_OFFER_COPY.ask}
+    </Button>
+  )
+  return (
+    <section aria-label={DECISION_OFFER_COPY.label} className="tw:flex tw:flex-col tw:gap-3">
+      <LeaveGuard dirty={settled === null && asking && note.trim() !== ''} />
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+        <Badge color={twoSided ? 'warning-subtle' : 'gray-inverse'}>{KIND_BADGE[offer.kind]}</Badge>
+      </div>
+      {offer.asked_by && (
+        <p className="tw:m-0 tw:text-sm">{DECISION_OFFER_COPY.askedBy(offer.asked_by)}</p>
+      )}
+      {offer.note && <p className="tw:m-0 tw:text-sm tw:italic">“{offer.note}”</p>}
+      <p className="tw:m-0 tw:font-semibold">{offer.question}</p>
+      {twoSided && (
+        <ol className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
+          {offer.readings.map((reading) => (
+            <li key={reading.label} className="tw:flex tw:gap-2">
+              <span className="tw:font-semibold">{reading.label}</span>
+              <span className="tw:flex tw:min-w-0 tw:flex-col">
+                <span>{reading.statement}</span>
+                {reading.source && (
+                  <span className="tw:text-sm tw:text-muted-foreground">{reading.source}</span>
+                )}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {settled ? (
+        <p className="tw:m-0 tw:text-sm" role="status">
+          {settledText(settled, offer, sent)}
+        </p>
+      ) : (
+        <>
+          <div className="tw:flex tw:flex-wrap tw:gap-2">
+            {offer.readings.map((reading) => (
+              <Button
+                key={reading.label}
+                size="small"
+                variant="secondary"
+                disabled={busy}
+                onClick={run(() => answer.mutate(reading.label))}
+              >
+                {twoSided ? DECISION_OFFER_COPY.isRight(reading.label) : reading.statement}
+              </Button>
+            ))}
+            <Button
+              size="small"
+              variant="secondary"
+              disabled={busy}
+              onClick={run(() => notSure.mutate())}
+            >
+              {DECISION_OFFER_COPY.notSure}
+            </Button>
+            {!asking && (
+              <Button size="small" disabled={busy} onClick={() => setAsking(true)}>
+                {DECISION_OFFER_COPY.askSomeone}
+              </Button>
+            )}
+          </div>
+          {asking && (
+            <div className="tw:flex tw:flex-col tw:gap-3">
+              {people.isPending ? (
+                <StateView state="loading" message={DECISION_OFFER_COPY.peopleLoading} />
+              ) : people.isError ? (
+                <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+                  {DECISION_OFFER_COPY.peopleFailed}
+                </p>
+              ) : people.data.length === 0 ? (
+                <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+                  {DECISION_OFFER_COPY.nobodyFound}
+                </p>
+              ) : (
+                <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
+                  {people.data.map((person) => (
+                    <li key={person.user_id} className="tw:flex tw:items-center tw:gap-3">
+                      <PersonAvatar user={{ name: person.name }} size={28} />
+                      <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
+                        <span className="tw:font-semibold">{person.name}</span>
+                        <span className="tw:text-sm tw:text-muted-foreground">
+                          {[person.title, person.reason].filter(Boolean).join(' · ')}
+                        </span>
+                      </span>
+                      {askButton(person.user_id, person.name)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="tw:flex tw:flex-col tw:gap-2">
+                <Label htmlFor={pickerId}>{DECISION_OFFER_COPY.someoneElse}</Label>
+                <div className="tw:flex tw:items-center tw:gap-2">
+                  <div className="tw:min-w-0 tw:flex-1">
+                    <PersonPicker
+                      id={pickerId}
+                      source="decision-offer-people"
+                      search={client.searchDecisionPeople}
+                      value={other}
+                      onChange={setOther}
+                      disabled={busy}
+                      placeholder={DECISION_OFFER_COPY.someoneElsePlaceholder}
+                    />
+                  </div>
+                  {other && askButton(other.id, other.name || other.email)}
+                </div>
+              </div>
+              <div className="tw:flex tw:flex-col tw:gap-2">
+                <Label htmlFor={noteId}>{DECISION_OFFER_COPY.noteLabel}</Label>
+                <Textarea
+                  id={noteId}
+                  value={note}
+                  maxLength={MAX_NOTE}
+                  disabled={busy}
+                  onChange={(event) => setNote(event.target.value)}
+                />
+              </div>
+            </div>
+          )}
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            {offer.kind === 'not_confirmed' && offer.waits_for_review
+              ? DECISION_OFFER_COPY.approvesProposal
+              : DECISION_OFFER_COPY.appliesToEveryone}
+          </p>
+          <div className="tw:flex tw:flex-wrap tw:gap-3">
+            <ButtonInline
+              className="tw:text-sm"
+              disabled={busy}
+              onClick={run(() => notMe.mutate())}
+            >
+              {DECISION_OFFER_COPY.notMe}
+            </ButtonInline>
+            <ButtonInline className="tw:text-sm" disabled={busy} onClick={run(() => stop.mutate())}>
+              {DECISION_OFFER_COPY.stop}
+            </ButtonInline>
+          </div>
+        </>
+      )}
+      {error && (
+        <p className="tw:m-0 tw:text-sm tw:text-destructive" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  )
+}
+
+export const DecisionOfferCard = ({
+  seed,
+  ...body
+}: Parameters<typeof DecisionOfferBody>[0] & { seed: string }) => (
+  <MessageBubble variant="assistant" avatar={<AgentAvatar seed={seed} size={24} kind="default" />}>
+    <DecisionOfferBody key={body.offer.offer_id} {...body} />
+  </MessageBubble>
+)

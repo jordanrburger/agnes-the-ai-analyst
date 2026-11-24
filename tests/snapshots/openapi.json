@@ -12424,6 +12424,33 @@
         "title": "AnswerCard",
         "type": "object"
       },
+      "AnswerIn": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "reading": {
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Reading",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reading"
+        ],
+        "title": "AnswerIn",
+        "type": "object"
+      },
       "AnswerOut": {
         "properties": {
           "reason": {
@@ -28553,6 +28580,33 @@
         "title": "AskBody",
         "type": "object"
       },
+      "AskIn": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "user_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "AskIn",
+        "type": "object"
+      },
       "AskOut": {
         "properties": {
           "asked_of": {
@@ -38902,6 +38956,11 @@
           },
           "artifacts": {
             "$ref": "#/components/schemas/ArtifactsPageData"
+          },
+          "decision_offers": {
+            "default": false,
+            "title": "Decision Offers",
+            "type": "boolean"
           },
           "media_upload": {
             "$ref": "#/components/schemas/MediaUpload"
@@ -58587,6 +58646,243 @@
           "source_thread_ids"
         ],
         "title": "DecisionDraft",
+        "type": "object"
+      },
+      "DecisionOfferEnvelope": {
+        "properties": {
+          "offer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionOfferOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sent_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SentTo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "DecisionOfferEnvelope",
+        "type": "object"
+      },
+      "DecisionOfferOut": {
+        "description": "Something the company knowledge has not settled, offered to the caller with the readings to choose from.",
+        "properties": {
+          "asked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who forwarded this to the caller, when someone did.",
+            "title": "Asked By"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "kind": {
+            "enum": [
+              "two_answers",
+              "rule_vs_definition",
+              "not_confirmed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "offer_id": {
+            "title": "Offer Id",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "settled",
+                  "disagreed",
+                  "not_sure",
+                  "asked",
+                  "not_me",
+                  "stopped",
+                  "closed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "reading": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reading"
+          },
+          "readings": {
+            "items": {
+              "$ref": "#/components/schemas/ReadingOut"
+            },
+            "title": "Readings",
+            "type": "array"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
+          "waits_for_review": {
+            "default": false,
+            "title": "Waits For Review",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "offer_id",
+          "kind",
+          "subject",
+          "question"
+        ],
+        "title": "DecisionOfferOut",
+        "type": "object"
+      },
+      "DecisionOfferRequest": {
+        "properties": {
+          "turn_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id"
+        ],
+        "title": "DecisionOfferRequest",
+        "type": "object"
+      },
+      "DecisionOffersOut": {
+        "properties": {
+          "asked": {
+            "description": "Of those, forwarded to a colleague.",
+            "title": "Asked",
+            "type": "integer"
+          },
+          "closed": {
+            "default": 0,
+            "description": "Of those, closed without an answer.",
+            "title": "Closed",
+            "type": "integer"
+          },
+          "disagreed": {
+            "description": "Of those, answered differently from an earlier answer; sent to curators.",
+            "title": "Disagreed",
+            "type": "integer"
+          },
+          "median_hours_to_settled": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Median hours from the first card on an item to the answer that settled it.",
+            "title": "Median Hours To Settled"
+          },
+          "not_me": {
+            "description": "Of those, the person said it is not for them.",
+            "title": "Not Me",
+            "type": "integer"
+          },
+          "not_sure": {
+            "description": "Of those, the person did not know.",
+            "title": "Not Sure",
+            "type": "integer"
+          },
+          "open": {
+            "description": "Of those, still waiting.",
+            "title": "Open",
+            "type": "integer"
+          },
+          "settled": {
+            "description": "Of those, answered and settled by the person.",
+            "title": "Settled",
+            "type": "integer"
+          },
+          "shown": {
+            "description": "Decision cards shown in the window, in web chat, Claude Code and from links.",
+            "title": "Shown",
+            "type": "integer"
+          },
+          "stopped": {
+            "description": "Of those, the person turned cards off.",
+            "title": "Stopped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "shown",
+          "settled",
+          "disagreed",
+          "not_sure",
+          "asked",
+          "not_me",
+          "stopped",
+          "open"
+        ],
+        "title": "DecisionOffersOut",
         "type": "object"
       },
       "DecisionPeopleOut": {
@@ -79352,7 +79648,7 @@
           "asker": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PersonOut"
+                "$ref": "#/components/schemas/app__api__collaborative_sessions__PersonOut"
               },
               {
                 "type": "null"
@@ -83925,7 +84221,7 @@
             "type": "string"
           },
           "invited_by": {
-            "$ref": "#/components/schemas/PersonOut"
+            "$ref": "#/components/schemas/app__api__collaborative_sessions__PersonOut"
           },
           "message": {
             "anyOf": [
@@ -106763,7 +107059,7 @@
             "type": "string"
           },
           "invited_by": {
-            "$ref": "#/components/schemas/PersonOut"
+            "$ref": "#/components/schemas/app__api__collaborative_sessions__PersonOut"
           },
           "message": {
             "anyOf": [
@@ -109748,6 +110044,76 @@
           "messages_copied"
         ],
         "title": "OpenInFullChatResponse",
+        "type": "object"
+      },
+      "OpenItemOut": {
+        "properties": {
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "readings": {
+            "items": {
+              "$ref": "#/components/schemas/ReadingOut"
+            },
+            "title": "Readings",
+            "type": "array"
+          },
+          "settle_path": {
+            "title": "Settle Path",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "terms": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Terms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "item_id",
+          "kind",
+          "subject",
+          "question",
+          "readings",
+          "terms",
+          "settle_path"
+        ],
+        "title": "OpenItemOut",
+        "type": "object"
+      },
+      "OpenItemsOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OpenItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "weekly_left": {
+            "title": "Weekly Left",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "weekly_left"
+        ],
+        "title": "OpenItemsOut",
         "type": "object"
       },
       "OpenQuestionAnswerIn": {
@@ -116309,6 +116675,22 @@
         "title": "PeopleGroupRow",
         "type": "object"
       },
+      "PeopleOut": {
+        "properties": {
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/app__api__decision_offers__PersonOut"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "people"
+        ],
+        "title": "PeopleOut",
+        "type": "object"
+      },
       "PeopleSearchResponse": {
         "properties": {
           "data": {
@@ -117134,41 +117516,6 @@
         "title": "PersonGroupOut",
         "type": "object"
       },
-      "PersonOut": {
-        "properties": {
-          "email": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Email"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "user_id": {
-            "title": "User Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "user_id"
-        ],
-        "title": "PersonOut",
-        "type": "object"
-      },
       "PersonRef": {
         "properties": {
           "deleted": {
@@ -117789,6 +118136,17 @@
           "days": {
             "title": "Days",
             "type": "integer"
+          },
+          "decision_offers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionOffersOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Decision cards shown in the window and what became of them; null while the memory_decision_offers switch is off."
           },
           "embeddings": {
             "$ref": "#/components/schemas/EmbeddingsOut"
@@ -119429,6 +119787,19 @@
           "text"
         ],
         "title": "PostToMainBody",
+        "type": "object"
+      },
+      "PreferenceIn": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "PreferenceIn",
         "type": "object"
       },
       "PreferredLanguage": {
@@ -123654,7 +124025,7 @@
           "asker": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PersonOut"
+                "$ref": "#/components/schemas/app__api__collaborative_sessions__PersonOut"
               },
               {
                 "type": "null"
@@ -123715,7 +124086,7 @@
             "type": "string"
           },
           "lender": {
-            "$ref": "#/components/schemas/PersonOut"
+            "$ref": "#/components/schemas/app__api__collaborative_sessions__PersonOut"
           },
           "mutating": {
             "default": false,
@@ -124455,6 +124826,29 @@
           "name"
         ],
         "title": "ReachItem",
+        "type": "object"
+      },
+      "ReadingOut": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "statement",
+          "source"
+        ],
+        "title": "ReadingOut",
         "type": "object"
       },
       "ReadingSection": {
@@ -141526,6 +141920,29 @@
         "title": "SensitivityReport",
         "type": "object"
       },
+      "SentTo": {
+        "properties": {
+          "channel": {
+            "enum": [
+              "chat",
+              "email",
+              "inbox"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "channel"
+        ],
+        "title": "SentTo",
+        "type": "object"
+      },
       "SentimentRow": {
         "properties": {
           "total": {
@@ -146337,7 +146754,7 @@
           "owner": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PersonOut"
+                "$ref": "#/components/schemas/app__api__collaborative_sessions__PersonOut"
               },
               {
                 "type": "null"
@@ -150755,6 +151172,28 @@
           "cols"
         ],
         "title": "SheetTab",
+        "type": "object"
+      },
+      "ShownIn": {
+        "properties": {
+          "item_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Item Id",
+            "type": "string"
+          },
+          "session_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "session_id"
+        ],
+        "title": "ShownIn",
         "type": "object"
       },
       "SignalCount": {
@@ -182095,6 +182534,41 @@
         "title": "PersonRefOut",
         "type": "object"
       },
+      "app__api__collaborative_sessions__PersonOut": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "PersonOut",
+        "type": "object"
+      },
       "app__api__computer_logins__ResultBody": {
         "properties": {
           "error": {
@@ -182210,6 +182684,40 @@
           "user_email"
         ],
         "title": "ExchangeResponse",
+        "type": "object"
+      },
+      "app__api__decision_offers__PersonOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "reason"
+        ],
+        "title": "PersonOut",
         "type": "object"
       },
       "app__api__issues__CommentCreate": {
@@ -252261,6 +252769,144 @@
         ]
       }
     },
+    "/api/chat/{chat_id}/decision-offer": {
+      "get": {
+        "description": "The decision card offered in the caller's own web conversation, if one was. Needs `memory_decision_offers`\n(`404 decision_offers_disabled` otherwise).",
+        "operationId": "get_decision_offer_api_chat__chat_id__decision_offer_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Decision Offer",
+        "tags": [
+          "decisions"
+        ]
+      },
+      "post": {
+        "description": "After a turn finished in the caller's own web conversation, offer one thing the company knowledge has not\nsettled that the conversation is about, if any: two statements that contradict each other, a team rule that\ndiffers from a definition, or a fact that never passed its check. One card per conversation, counting a question\noffer; three a week per person, counting question asks. Never in shared, channel, private, agent or API\nconversations, never something the caller taught, never to someone who turned cards off.",
+        "operationId": "make_decision_offer_api_chat__chat_id__decision_offer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionOfferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Make Decision Offer",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
     "/api/chat/{chat_id}/question-offer": {
       "get": {
         "description": "The open knowledge question offered in the caller's own conversation, if one was. `offer` is null when none\nwas. Needs `memory_question_offers` on (`404 question_offers_disabled` otherwise).",
@@ -259590,6 +260236,717 @@
         "summary": "Debug Throw",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/decision-offers": {
+      "get": {
+        "description": "The open items the caller may settle, most recent first, optionally narrowed to a topic. With\n`surface=claude_code` it answers 404 unless `memory_decision_offers_claude_code` is on, and returns nothing to a\nperson who turned cards off; the Claude Code hook caches it.",
+        "operationId": "list_open_items_api_decision_offers_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "topic",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Topic"
+            }
+          },
+          {
+            "in": "query",
+            "name": "surface",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Surface"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenItemsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Open Items",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/claude-code/shown": {
+      "post": {
+        "description": "Record that the Claude Code hook showed an item in a session, so the per-conversation and weekly limits count\nit. Returns nothing when the session already had one or the week's limit is reached.",
+        "operationId": "shown_in_claude_code_api_decision_offers_claude_code_shown_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShownIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Shown In Claude Code",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/items/{item_id}": {
+      "post": {
+        "description": "Open the card for one open item the caller may settle, for a link from Claude Code or the open items list.\nThe same card comes back while it is open. `404 item_not_found` when the item is settled, gone or not for the\ncaller.",
+        "operationId": "open_item_offer_api_decision_offers_items__item_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Item Offer",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/stop": {
+      "post": {
+        "description": "Turn decision cards off (or back on) for the caller, in web chat and Claude Code.",
+        "operationId": "stop_offers_api_decision_offers_stop_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Offer Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferenceIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Offers",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/{offer_id}": {
+      "get": {
+        "description": "One decision card of the caller's, for the settle page. `404 offer_not_found` for someone else's card.",
+        "operationId": "get_offer_api_decision_offers__offer_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Offer",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/{offer_id}/answer": {
+      "post": {
+        "description": "Answer a card with one of its readings. Two answers or a rule against a definition: the first answer records a\ncompany decision in the caller's name; a later different answer is sent to the area's curators. An unconfirmed\nfact: Yes confirms it and No retires it; with review approval it approves or rejects the waiting proposal.\n`409 offer_settled` once answered, `409 item_gone` when the item no longer exists.",
+        "operationId": "answer_offer_api_decision_offers__offer_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Offer",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/{offer_id}/ask": {
+      "post": {
+        "description": "Forward the card to a person the caller picked. They get it in the Agnes inbox and in the chat app they\nlinked, or by email when they linked none. Nothing is sent without this call. `409 item_not_for_person` when the\nperson may not see the item.",
+        "operationId": "ask_offer_api_decision_offers__offer_id__ask_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ask Offer",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/{offer_id}/not-me": {
+      "post": {
+        "description": "Say the item is not for the caller. It is never offered to them again.",
+        "operationId": "not_me_offer_api_decision_offers__offer_id__not_me_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Not Me Offer",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/{offer_id}/not-sure": {
+      "post": {
+        "description": "Say the caller does not know. The item stays open for others.",
+        "operationId": "not_sure_offer_api_decision_offers__offer_id__not_sure_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Not Sure Offer",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
+    "/api/decision-offers/{offer_id}/people": {
+      "get": {
+        "description": "Up to three people who may know, each with the reason: the metric's owner, the people who taught the fact,\nthe area's curators, the person whose job covers the topic and their manager.",
+        "operationId": "offer_people_api_decision_offers__offer_id__people_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "offer_id",
+            "required": true,
+            "schema": {
+              "title": "Offer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeopleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Offer People",
+        "tags": [
+          "decisions"
         ]
       }
     },

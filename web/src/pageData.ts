@@ -100,6 +100,7 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
       'chat_quick_choices',
       'chat_approval_ask_again',
       'chat_question_offers',
+      'chat_decision_offers',
       'chat_message_max_chars',
     ],
     applies: (_b, pathname, entry) =>
@@ -120,6 +121,7 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
         chat_quick_choices: chat.quick_choices,
         chat_approval_ask_again: chat.approval_ask_again,
         chat_question_offers: chat.question_offers,
+        chat_decision_offers: 'decision_offers' in chat && chat.decision_offers === true,
         chat_message_max_chars: chat.message_max_chars,
       }
     },

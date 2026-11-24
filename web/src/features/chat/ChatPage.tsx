@@ -170,6 +170,9 @@ import { useWelcomeTour } from './useWelcomeTour'
 import { NotifyOfferCard } from './NotifyOfferCard'
 import { QuestionOfferCard } from './QuestionOfferCard'
 import { useQuestionOffer } from './useQuestionOffer'
+import { DecisionOfferCard } from './DecisionOfferCard'
+import { decisionOfferApi } from './decisionOfferApi'
+import { decisionOfferKey, useDecisionOffer } from './useDecisionOffer'
 import { GapResolverCard } from './GapResolverCard'
 import { GAP_INTRO, gapCandidates, gapDone } from './gapResolver'
 import type { StackCandidate } from './addCommand'
@@ -225,6 +228,7 @@ export interface ChatPageProps {
   quickChoices?: boolean
   approvalAskAgain?: boolean
   questionOffers?: boolean
+  decisionOffers?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string, pinned?: boolean) => void
   onClearLink: () => void
@@ -346,6 +350,7 @@ export const ChatPage = ({
   quickChoices = false,
   approvalAskAgain = false,
   questionOffers = false,
+  decisionOffers = false,
   onCreated,
   onOpen,
   onClearLink,
@@ -354,6 +359,7 @@ export const ChatPage = ({
   onNewChat,
 }: ChatPageProps) => {
   const client = useMemo(() => chatApi(api), [api])
+  const decisionClient = useMemo(() => decisionOfferApi(api), [api])
   const queryClient = useQueryClient()
   const host = useAgentConversationHost()
   const active = host?.active ?? true
@@ -1249,13 +1255,24 @@ export const ChatPage = ({
     answerStarted: answerStarted(session.state),
     client: lifecycle,
   })
-  const questionOffer = useQuestionOffer({
+  const offerWaiting = Object.values(session.state.decisions).some((card) => card.decision === null)
+  const { offer: questionOffer, noneFor: questionNoneFor } = useQuestionOffer({
     enabled: questionOffers && !readOnly,
     chatId,
     turnInFlight: session.state.turnInFlight,
-    waiting: Object.values(session.state.decisions).some((card) => card.decision === null),
+    waiting: offerWaiting,
     items: session.state.items,
     client,
+  })
+  const decisionOffer = useDecisionOffer({
+    enabled: decisionOffers && !readOnly,
+    chatId,
+    turnInFlight: session.state.turnInFlight,
+    waiting: offerWaiting,
+    items: session.state.items,
+    questionFirst: questionOffers && !readOnly,
+    questionNoneFor,
+    client: decisionClient,
   })
   useWelcomeTour({
     eligible:
@@ -2132,6 +2149,19 @@ export const ChatPage = ({
               chatId={chatId}
               seed={agent.seed}
               client={client}
+            />
+          </div>
+        )}
+        {!showLanding && chatId && !questionOffer && decisionOffer?.offer && (
+          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <DecisionOfferCard
+              offer={decisionOffer.offer}
+              sentTo={decisionOffer.sent_to}
+              seed={agent.seed}
+              client={decisionClient}
+              onChange={(next) => {
+                if (next.offer) queryClient.setQueryData(decisionOfferKey(chatId), next)
+              }}
             />
           </div>
         )}

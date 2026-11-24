@@ -222,6 +222,45 @@ def _conflicts(
     return out
 
 
+def _definition_of(terms: Sequence[str], definitions: Sequence[Definition]) -> Definition | None:
+    wanted = {_fold(t) for t in terms}
+    return next((d for d in definitions if d.variants & wanted or _fold(d.term) in wanted), None)
+
+
+def _held_for_definitions(proposals: Sequence[Mapping[str, Any]], definitions: Sequence[Definition]) -> list[OpenItem]:
+    out: list[OpenItem] = []
+    for proposal in proposals:
+        payload = proposal.get("payload") or {}
+        named = [str(t) for t in payload.get("defined_terms") or []]
+        if not named or payload.get("conflict_item_ids") or proposal.get("action") not in ("create", "update"):
+            continue
+        definition = _definition_of(named, definitions)
+        statement = _short(payload.get("statement") or proposal.get("statement"))
+        if definition is None or not statement or _fold(statement) == _fold(definition.text):
+            continue
+        people = int(proposal.get("support_distinct_users") or 1)
+        out.append(
+            OpenItem(
+                key=f"held:{proposal['id']}:{_fold(definition.term)}",
+                kind=RULE_VS_DEFINITION,
+                subject=f"How to count {definition.term}",
+                question=f"Agnes knows two ways to count {definition.term}. Which is right?",
+                readings=(
+                    Reading("A", definition.text, f"Company definition. {definition.source}"),
+                    Reading(
+                        "B", statement, f"Taught by {people} {'person' if people == 1 else 'people'}, not approved yet"
+                    ),
+                ),
+                terms=tuple(sorted(definition.variants | {_fold(t) for t in named})),
+                domain_id=(payload.get("domain_ids") or [None])[0],
+                proposal_id=str(proposal["id"]),
+                author_ids=_proposal_authors(proposal),
+                waits_for_review=True,
+            )
+        )
+    return out
+
+
 def _waiting_reviews(proposals: Sequence[Mapping[str, Any]], definitions: Sequence[Definition]) -> list[OpenItem]:
     out: list[OpenItem] = []
     for proposal in proposals:
@@ -233,8 +272,7 @@ def _waiting_reviews(proposals: Sequence[Mapping[str, Any]], definitions: Sequen
             continue
         subject = _short(payload.get("title") or statement)
         text = f"{subject}. {statement}"
-        named = [str(t) for t in payload.get("defined_terms") or []]
-        terms = sorted({v for d in definitions for v in d.variants if names_term(text, v)} | {_fold(t) for t in named})
+        terms = sorted({v for d in definitions for v in d.variants if names_term(text, v)})
         out.append(
             OpenItem(
                 key=f"waiting:{proposal['id']}",
@@ -315,8 +353,11 @@ def collect(user: Mapping[str, Any], *, settled_keys: Iterable[str] = ()) -> lis
     found += _clash_items(calm, definitions, support)
     clashed = {i for item in found for i in item.item_ids}
     found += _unconfirmed_items([i for i in calm if str(i["id"]) not in clashed], definitions)
+    held = _held_for_definitions(proposals, definitions)
+    found += held
     if approval_policy() != "auto":
-        found += _waiting_reviews(proposals, definitions)
+        held_ids = {i.proposal_id for i in held}
+        found += _waiting_reviews([p for p in proposals if str(p["id"]) not in held_ids], definitions)
     done = set(settled_keys)
     people = load_people()
     return [

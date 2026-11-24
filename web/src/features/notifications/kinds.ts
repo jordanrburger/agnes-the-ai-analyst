@@ -95,6 +95,13 @@ const KINDS: Record<string, KindStyle> = {
     glyph: 'question',
     tone: 'neutral',
   },
+  decision_offer_asked: { label: 'Asked to settle', glyph: 'question', tone: 'neutral' },
+  decision_offer_answered: {
+    label: 'Your colleague settled it',
+    glyph: 'question',
+    tone: 'neutral',
+  },
+  decision_offer_disagreed: { label: 'People disagree', glyph: 'question', tone: 'neutral' },
   decision_request_draft: {
     label: 'Your agent drafted a request',
     glyph: 'question',

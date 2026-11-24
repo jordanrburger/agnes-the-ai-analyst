@@ -129,11 +129,8 @@ class DecisionOffersPgRepository:
 
     def counts_since(self, since: datetime) -> dict[str, int]:
         t = self._table
-        stmt = (
-            sa.select(sa.func.coalesce(t.c.outcome, "open"), sa.func.count())
-            .where(t.c.offered_at >= since)
-            .group_by(sa.func.coalesce(t.c.outcome, "open"))
-        )
+        outcome = sa.func.coalesce(t.c.outcome, sa.literal_column("'open'")).label("outcome")
+        stmt = sa.select(outcome, sa.func.count()).where(t.c.offered_at >= since).group_by(sa.literal_column("1"))
         with self._engine.connect() as conn:
             found = {str(k): int(v) for k, v in conn.execute(stmt)}
         counts = {key: found.get(key, 0) for key in (*OFFER_OUTCOMES, "open")}

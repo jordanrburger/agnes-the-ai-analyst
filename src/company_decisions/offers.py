@@ -319,7 +319,7 @@ def _apply(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str, 
             return str(item.proposal_id)
         return _confirm_item(user, item, right, note)
     decision_id = _record_decision(user, item, chosen, offer_id)
-    if item.kind == TWO_ANSWERS and item.proposal_id:
+    if item.proposal_id and not (item.kind == RULE_VS_DEFINITION and item.item_ids):
         try:
             _decide_proposal(user, item, chosen.label == "B", note)
         except Exception:
