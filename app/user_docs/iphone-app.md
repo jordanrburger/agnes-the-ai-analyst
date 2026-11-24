@@ -72,8 +72,8 @@ way as the first time; signing in again to a server you already use
 replaces that sign-in.
 
 Notifications arrive from every server you are signed in to. Each one shows
-under its title the address of the server it came from; with a single server
-this line is left out. Tapping one switches to its server and opens the conversation. The number on the app
+under its title the address of the server it came from, after what it is about;
+with a single server the address is left out. Tapping one switches to its server and opens what it is about. The number on the app
 icon adds up the new items of all your servers; the number on the **Needs
 you** tab counts only the server on screen. The icon stays current while
 the app is closed: each notification brings its server's latest number, and
@@ -96,9 +96,33 @@ later: choose **Turn on notifications** in the account menu (your profile
 icon) or in the **More** tab (it opens the iPhone's Settings when iOS has
 already been told no).
 
-Tapping a notification opens the **Agents** tab on that conversation or topic,
-where its card is waiting; you answer there, never from the lock screen. A
-notification for a chat you started on the web, outside an agent, opens that
+Tapping a notification about a chat opens the **Agents** tab on that conversation
+or topic, at the card it is about; you answer there, never from the lock screen. A
+notification about something else, such as an artifact or a workflow, opens it the
+way it opens from **Needs you**; when it is no longer available or was already
+handled, the app shows **Needs you** and says so.
+
+Press and hold a notification about something that needs you for two choices:
+
+- **Review** opens it, the same as tapping it.
+- **Remind me in 5 min** shows the notification again in 5 minutes. When less than
+  10 minutes are left to answer, it comes back halfway to that time instead, and
+  with less than a minute left the notification simply stays. The reminder is
+  removed once the phone learns that the matter was handled, or when you sign
+  out. This is best effort: a phone that is offline can still show it, and iOS can
+  show it a little late.
+
+Before the app opens something that needs you from a notification, it checks that
+it is you with Face ID, Touch ID or the phone's passcode; right after you unlocked
+the phone with Face ID or Touch ID it does not ask again. If the check is
+cancelled, nothing opens and you can choose **Try again**. A phone without a
+passcode opens it directly, and other notifications open without the check.
+
+Under **Notifications** in the account menu choose, for each server, **Everything**
+or **Only what needs me**. The choice appears once the server supports it and
+returns to **Everything** when you sign out.
+
+A notification for a chat you started on the web, outside an agent, opens that
 chat in Safari. While
 you are looking at the same conversation the app does not show a banner for
 it. Notifications only arrive from a server whose administrator has set

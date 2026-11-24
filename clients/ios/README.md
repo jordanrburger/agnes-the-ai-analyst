@@ -112,6 +112,7 @@ App/
     Push/
       PushRegistrar.swift           permission flow, per-server token registration with bounded retries, binding-based routing
       PushModels.swift              binding, payload checks, environment, tap routing, retract matching, sign-out sequence
+      PushActions.swift             notification categories and actions, the device owner check, reminder timing and content
       NotificationReconciler.swift  removes delivered card notifications on a retract push and on every foreground
       PushBindingKeychain.swift     one registration binding per server origin
       SystemPushCenter.swift        UserNotifications and UIApplication behind the PushSystem and NotificationTray seams
@@ -261,7 +262,13 @@ again, or opens the iPhone's Settings once iOS has been told no.
 
 While signed in and allowed, every launch and foreground calls
 `registerForRemoteNotifications`; each device token (lowercase hex) is sent with
-`PUT /api/v1/me/push-devices {device_token, environment}`. The answer's
+`PUT /api/v1/me/push-devices {device_token, environment, capabilities, alert_level}`
+(`capabilities` is `["structured_v1"]`; a server that refuses the two new fields
+with `400` or `422` gets the plain body at once). `alert_level` is
+**Notifications** in the account menu, `everything` or `needs_you`, kept per
+server and forgotten on sign-out; the row shows only when the server's answer
+carries `alert_level`, a change registers again, and one that did not get
+through is sent on the next foreground. The answer's
 `{id, registration_generation}` is stored in the Keychain with the instance
 origin, the token id and the environment. `503 push_not_enabled` marks push
 unavailable for that instance and login (a new sign-in tries again); other
@@ -330,7 +337,8 @@ timeout (below), only when the store cannot be opened or written does the
 original content go through and iOS shows that server's `aps.badge`. Once the
 computed badge has been published as the fallback, the extension reads the
 active rows once more; when the alert's binding is among them and
-they span two or more accounts, it sets the alert's subtitle to that binding's
+they span two or more accounts, it adds to the alert's subtitle (`phrase · host`,
+or the host alone when there is no phrase) that binding's
 account origin formatted like the account switcher (host, plus the port when
 it is not the default), taken from the store and never from the payload. With
 one account, or for an unknown or tombstoned binding, the subtitle stays as it
@@ -379,19 +387,51 @@ list (a plain web chat) is checked with `GET /api/chat/sessions/{id}/status`
 and opened at `{origin}/chat?session=<id>` in Safari; a `403` or `404` there
 shows a quiet message. A banner is suppressed in the foreground only
 while that exact session is on screen (`ConversationModel` reports the visible
-session, so the topic picker counts). Notifications carry no actions on the
-lock screen: deciding a card always happens in the conversation.
+session, so the topic picker counts); a notification without a conversation
+always shows.
+
+A notification without a `session_id` carries a `notification_id`: the app asks
+the account of the binding for `GET /api/notifications/{id}` and opens the row
+like a row of the Needs you tab, a chat card at its exact request. A row that is
+gone, refused or already resolved, or a server without that call, opens Needs you
+with a message. The payload's `delivery_id` is reported once per tap with
+`POST /api/push/opened`, best effort.
+
+The app registers two categories. `AGNES_UPDATE` has no actions.
+`AGNES_NEEDS_YOU` has **Review** (foreground, the same as a tap) and **Remind me
+in 5 min** (no foreground); neither decides anything, deciding a card always
+happens in the conversation. A tap or Review on a needs-you notification (by
+category, or an approval or question of an older server) first runs
+`deviceOwnerAuthentication` with a 60-second reuse of a biometric device unlock,
+before the account is switched or the row fetched. A refusal opens nothing and
+shows **Try again**; a phone without a passcode skips the check. The check waits
+until the app is active. A tap that arrives before the app has restored its
+accounts, or while it is not active, is kept with its action, binding, generation
+and sign-in, and is dropped when that account signs out or its sign-in is
+replaced; the account is checked again after the check and after the lookup.
+
+**Remind me in 5 min** copies the alert into a local notification for the same
+binding and generation: after 5 minutes, or halfway to the payload's `deadline`
+when less than 10 minutes remain. With less than 60 seconds left nothing is
+scheduled and the notification is put back without a sound. While the Keychain is
+locked the binding is checked against the badge store. A reminder, waiting or
+delivered, is removed by the same rules as the original: a retract, the
+foreground check, sign-out, a replaced sign-in or binding. Best effort: a phone
+that has not learnt of the resolution still shows it, and iOS may delay it.
 
 A card answered elsewhere, expired or cancelled is cleared best effort. A
-silent push (`content-available`) with `agnes_kind: "retract"`, `request_id`
-and `chat_id` removes the delivered notifications whose `request_id` matches;
+silent push (`content-available`) with `agnes_kind` or `kind` `"retract"` and a
+`notification_id` removes the notifications of that inbox row; with `request_id`
+and `chat_id` it removes the delivered notifications whose `request_id` matches;
 if a notification of that conversation carries no `request_id`, it is removed
 when the conversation's turn has ended. On every foreground the app also
 checks each conversation that still has a delivered approval or question
 notification (up to ten per foreground, the least recently checked first, so
 every conversation is reached) with `GET /api/chat/sessions/{id}/status` and removes
 them when its `state` is `idle` (a card only waits inside a running turn) or
-the conversation answers `404`. iOS may delay or drop silent pushes, so a stale
+the conversation answers `404`. A notification of an inbox row is checked the
+same way (up to ten rows) with `GET /api/notifications/{id}` and removed when the
+row is resolved, read or gone; a server without that call removes nothing. iOS may delay or drop silent pushes, so a stale
 notification can stay until the next foreground.
 
 ### Needs you
@@ -462,7 +502,9 @@ REST (bearer personal access token, JSON):
 | `GET /api/data-apps?view=all\|mine\|shared&q=…` | the Apps tab (bare list: `name`, `effective_description`, `owner_name`, `state_label`, `reachable`, `url`, `kind`, `external_url`, `cover_url`); a reachable app's `url`, resolved against the origin and `https` only, opens in Safari, which does not share the app's sign-in, so Safari may ask the person to sign in to the instance once |
 | every REST call and cover | a redirect to another scheme, host or port loses the `Authorization` header; a redirect off `https` is refused (`RedirectGuard`, a per-task delegate, so an injected `URLSession` keeps working) |
 | `POST /cli/auth/exchange`, `DELETE /auth/tokens/{id}` | sign-in and sign-out |
-| `PUT /api/v1/me/push-devices {device_token, environment}`, `DELETE /api/v1/me/push-devices/{id}` | push registration (`{id, registration_generation}`); `503 push_not_enabled` when the instance has push off or not set up for that environment |
+| `X-Agnes-Client: iphone` on every REST call | which client answered, for measurement only |
+| `GET /api/notifications/{id}`, `POST /api/push/opened {delivery_id}` | the row behind a notification; the tap report. A server without them: Needs you with a message; no report |
+| `PUT /api/v1/me/push-devices {device_token, environment, capabilities, alert_level}`, `DELETE /api/v1/me/push-devices/{id}` | push registration (`{id, registration_generation}`); `503 push_not_enabled` when the instance has push off or not set up for that environment |
 | `GET /api/chat/sessions/{id}/status` | `state` (`idle` clears the conversation's delivered card notifications) |
 | `GET /api/notifications?section=needs_you&limit=100` | the Needs you tab (`items[]`: `id`, `kind`, `title`, `body`, `url`, `reason`, `created_at`, `resolved_at`, `needs_you`) |
 | `GET /api/notifications/unread-count` | the badge (`needs_you`) |
@@ -533,7 +575,9 @@ the login changed is discarded, retries are bounded and honor `Retry-After`, sig
 before any network call and still revokes when the delete fails, authorization is requested only when
 not determined, and a tap resolves to a topic. `NotificationReconcilerTests` covers a retract removing only
 its own card, foreground reconciliation keeping answers and busy conversations, and where a Needs you row
-opens. `BadgeStoreTests` covers the badge store: an older count is ignored, a
+opens. `PushActionsTests` covers Review and Remind: a cancelled check, no passcode, an account replaced or
+signed out during the check, a tap kept across restore, reminder timing and every way a reminder is cancelled,
+old payloads, an unknown row and the per-server setting. `BadgeStoreTests` covers the badge store: an older count is ignored, a
 tombstoned binding stays ignored, the icon sums active bindings only, an
 unknown, tombstoned or incomplete push shows the store total instead of its own
 badge, an unseeded row stays out of the sum and is seeded on activation, a

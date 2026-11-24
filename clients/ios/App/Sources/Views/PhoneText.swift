@@ -65,6 +65,16 @@ enum PhoneText {
   static let pushExplainerLater = "Not now"
   static let pushUnavailable = "Notifications are not set up on this server."
   static let notificationUnavailable = "That conversation is no longer available."
+  static let pushReview = "Review"
+  static let pushRemind = "Remind me in 5 min"
+  static let deviceCheckReason = "Confirm it is you to open what needs you."
+  static let deviceCheckTitle = "Not opened"
+  static let deviceCheckRefused = "\(brand) could not confirm it is you, so it did not open what the notification is about."
+  static let itemUnavailable = "That item is no longer available. Here is what needs you now."
+  static let itemHandled = "That was already handled. Here is what needs you now."
+  static let notifications = "Notifications"
+  static let alertEverything = "Everything"
+  static let alertNeedsYou = "Only what needs me"
   static let needsYouTitle = Vocabulary.desktopAgentStatusNeedsYou
   static let needsYouEmptyTitle = "Nothing needs you right now"
   static let needsYouEmptyBody =

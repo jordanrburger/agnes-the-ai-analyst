@@ -27,6 +27,7 @@ final class SystemPushCenter: PushSystem, NotificationTray {
 
   func clearDelivered() {
     UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
     setBadge(0)
   }
 
@@ -38,6 +39,22 @@ final class SystemPushCenter: PushSystem, NotificationTray {
 
   func remove(_ identifiers: [String]) {
     UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
+  }
+
+  func scheduled() async -> [DeliveredCard] {
+    await UNUserNotificationCenter.current().pendingNotificationRequests().map { request in
+      DeliveredCard(identifier: request.identifier, userInfo: request.content.userInfo)
+    }
+  }
+
+  func schedule(_ identifier: String, content: UNNotificationContent, after delay: TimeInterval?) async {
+    let trigger = delay.map { UNTimeIntervalNotificationTrigger(timeInterval: max(1, $0), repeats: false) }
+    try? await UNUserNotificationCenter.current().add(
+      UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+  }
+
+  func cancel(_ identifiers: [String]) {
+    UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: identifiers)
   }
 
   func setBadge(_ count: Int) {

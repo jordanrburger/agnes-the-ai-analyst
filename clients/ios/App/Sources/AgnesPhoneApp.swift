@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     super.init()
     AgnesAPI.removeStaleShareFiles()
     UNUserNotificationCenter.current().delegate = self
+    UNUserNotificationCenter.current().setNotificationCategories(PushCategory.all)
   }
 
   func application(
@@ -44,10 +45,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   nonisolated func userNotificationCenter(
     _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
   ) async {
-    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-      let payload = PushPayload(userInfo: response.notification.request.content.userInfo)
+    let content = response.notification.request.content
+    guard let action = PushAction(identifier: response.actionIdentifier),
+      let payload = PushPayload(userInfo: content.userInfo)
     else { return }
-    await model.handleTap(payload)
+    if action == .remind {
+      await model.remind(payload, content: content)
+    } else {
+      Task { await model.handleTap(payload, action: action) }
+    }
   }
 }
 

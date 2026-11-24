@@ -9,6 +9,8 @@ enum ReadOnlyWayForward {
 struct ConversationView: View {
   @Bindable var model: ConversationModel
   var wayForward: ReadOnlyWayForward?
+  var focusRequestID: String? = nil
+  @State private var focusedRequestID: String?
   @Environment(\.scenePhase) private var scenePhase
   @FocusState private var composerFocused: Bool
   @State private var atBottom = true
@@ -138,6 +140,9 @@ struct ConversationView: View {
           guard !model.loadingEarlier else { return }
           follow(proxy: proxy)
         }
+        .onChange(of: focusBlockID, initial: true) { _, block in
+          focusCard(block, proxy: proxy)
+        }
         .onChange(of: model.sendCount) { _, _ in
           scrollToBottom(proxy: proxy)
         }
@@ -200,6 +205,25 @@ struct ConversationView: View {
   private func follow(proxy: ScrollViewProxy) {
     guard restoring == nil, place.follows else { return }
     proxy.scrollTo(Self.bottomID, anchor: .bottom)
+  }
+
+  private var focusBlockID: String? {
+    guard let focusRequestID, focusRequestID != focusedRequestID else { return nil }
+    return ToolSteps.blocks(from: model.items).first { block in
+      if case .item(let item) = block { return item.card?.requestID == focusRequestID }
+      return false
+    }?.id
+  }
+
+  private func focusCard(_ block: String?, proxy: ScrollViewProxy) {
+    guard let block else { return }
+    focusedRequestID = focusRequestID
+    place.moves += 1
+    guard #available(iOS 18.0, *) else {
+      proxy.scrollTo(block, anchor: .center)
+      return
+    }
+    beginRestore(place.hold(.block(block, fraction: 0.5)), proxy: proxy)
   }
 
   private func widthChanged(proxy: ScrollViewProxy) {

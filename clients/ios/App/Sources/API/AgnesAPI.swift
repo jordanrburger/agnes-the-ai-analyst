@@ -81,10 +81,11 @@ struct ExchangeResult: Equatable, Sendable {
 struct PushRegistration: Equatable, Sendable {
   let id: String
   let generation: Int
+  var alertLevelSupported = false
 }
 
 protocol PushBackend: Sendable {
-  func registerPushDevice(token: String, environment: String) async throws -> PushRegistration
+  func registerPushDevice(token: String, environment: String, alertLevel: AlertLevel) async throws -> PushRegistration
   func deletePushDevice(id: String) async throws
 }
 
@@ -144,7 +145,12 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
-struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend {
+struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend {
+  static let clientHeader = "X-Agnes-Client"
+  static let clientName = "iphone"
+  static let pushCapabilities = ["structured_v1"]
+
+
   let origin: URL
   let token: String?
   let session: URLSession
@@ -380,6 +386,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   func imageData(_ raw: String) async throws -> Data {
     guard let url = resolve(raw), RedirectGuard.sameOrigin(url, origin) else { throw APIError.invalidResponse }
     var request = URLRequest(url: url)
+    request.setValue(AgnesAPI.clientName, forHTTPHeaderField: AgnesAPI.clientHeader)
     request.timeoutInterval = timeout
     request.setValue("image/*", forHTTPHeaderField: "Accept")
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
@@ -400,14 +407,37 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     _ = try await send("DELETE", "/auth/tokens/\(Self.segment(id))")
   }
 
-  func registerPushDevice(token: String, environment: String) async throws -> PushRegistration {
-    let value = try await send(
-      "PUT", "/api/v1/me/push-devices",
-      body: .object(["device_token": .string(token), "environment": .string(environment)]))
+  func registerPushDevice(token: String, environment: String, alertLevel: AlertLevel) async throws -> PushRegistration {
+    let legacy: [String: JSONValue] = ["device_token": .string(token), "environment": .string(environment)]
+    var body = legacy
+    body["capabilities"] = .array(Self.pushCapabilities.map(JSONValue.string))
+    body["alert_level"] = .string(alertLevel.rawValue)
+    let value: JSONValue
+    do {
+      value = try await send("PUT", "/api/v1/me/push-devices", body: .object(body))
+    } catch let error as APIError where Self.refusesFields(error) {
+      value = try await send("PUT", "/api/v1/me/push-devices", body: .object(legacy))
+    }
     guard let id = value["id"]?.stringValue, !id.isEmpty,
       let generation = value["registration_generation"]?.intValue
     else { throw APIError.invalidResponse }
-    return PushRegistration(id: id, generation: generation)
+    return PushRegistration(
+      id: id, generation: generation, alertLevelSupported: value["alert_level"]?.stringValue != nil)
+  }
+
+  static func refusesFields(_ error: APIError) -> Bool {
+    guard case .server(let status, _, _) = error else { return false }
+    return status == 400 || status == 422
+  }
+
+  func notification(id: String) async throws -> NeedsYouItem {
+    let value = try await send("GET", "/api/notifications/\(Self.segment(id))")
+    guard let item = NeedsYouItem.decode(value) else { throw APIError.invalidResponse }
+    return item
+  }
+
+  func reportPushOpened(deliveryID: String) async throws {
+    _ = try await send("POST", "/api/push/opened", body: .object(["delivery_id": .string(deliveryID)]))
   }
 
   func deletePushDevice(id: String) async throws {
@@ -490,6 +520,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     guard let url = components.url else { throw APIError.invalidResponse }
     var request = URLRequest(url: url)
+    request.setValue(AgnesAPI.clientName, forHTTPHeaderField: AgnesAPI.clientHeader)
     request.httpMethod = method
     request.timeoutInterval = timeout
     request.setValue("application/json", forHTTPHeaderField: "Accept")
