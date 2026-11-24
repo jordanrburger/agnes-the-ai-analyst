@@ -59,8 +59,8 @@ struct ArtifactScreen: View {
               failure = PhoneText.artifactFailed
             },
             onRefused: refused,
-            onPage: showPage,
-            onArtifact: openArtifact,
+            onPage: { showPage($0, fragment: $1, version: $2, link: $3, leave: $4) },
+            onArtifact: { openArtifact($0, url: $1, leave: $2) },
             routesInApp: { app.linkTarget(for: $0)?.link }
           )
           .opacity(webLoaded ? 1 : 0)
@@ -110,7 +110,7 @@ struct ArtifactScreen: View {
     opener.cancel()
   }
 
-  private func showPage(_ id: String?, fragment: String?, version: Int?, link: URL) {
+  private func showPage(_ id: String?, fragment: String?, version: Int?, link: URL, leave: @escaping LeaveReader) {
     stopPendingTaps()
     let token = tapToken
     let known = id == nil || pages.contains(where: { $0.id == id })
@@ -119,7 +119,7 @@ struct ArtifactScreen: View {
       return
     }
     guard let artifactID = info?.id else {
-      UIApplication.shared.open(link)
+      leave(link)
       return
     }
     let revision = app.loginRevision
@@ -155,7 +155,7 @@ struct ArtifactScreen: View {
       case .failure(APIError.unauthorized):
         app.expire(rejecting: api)
       case .failure:
-        UIApplication.shared.open(link, options: [:], completionHandler: nil)
+        leave(link)
       }
     }
   }
@@ -170,13 +170,13 @@ struct ArtifactScreen: View {
     }
   }
 
-  private func openArtifact(_ link: ArtifactLink, url: URL) {
+  private func openArtifact(_ link: ArtifactLink, url: URL, leave: @escaping LeaveReader) {
     stopPendingTaps()
     guard let push else {
-      UIApplication.shared.open(url)
+      leave(url)
       return
     }
-    opener.open(url, app: app, push: push)
+    opener.open(url, app: app, push: push, openOutside: leave)
   }
 
   private func refused(status: Int, signIn: Bool) {
@@ -312,14 +312,16 @@ private struct ReaderSkeleton: View {
   }
 }
 
+typealias LeaveReader = @MainActor (URL) -> Void
+
 struct ReaderWebView: UIViewRepresentable {
   let url: URL
   let policy: ReaderPolicy
   let onFinish: () -> Void
   let onFail: () -> Void
   let onRefused: (Int, Bool) -> Void
-  let onPage: (String?, String?, Int?, URL) -> Void
-  let onArtifact: (ArtifactLink, URL) -> Void
+  let onPage: (String?, String?, Int?, URL, @escaping LeaveReader) -> Void
+  let onArtifact: (ArtifactLink, URL, @escaping LeaveReader) -> Void
   var routesInApp: (URL) -> ArtifactLink? = { _ in nil }
 
   func makeCoordinator() -> Coordinator {
@@ -333,6 +335,7 @@ struct ReaderWebView: UIViewRepresentable {
     configuration.websiteDataStore = .nonPersistent()
     let view = WKWebView(frame: .zero, configuration: configuration)
     view.navigationDelegate = context.coordinator
+    context.coordinator.view = view
     view.allowsLinkPreview = false
     view.isOpaque = false
     view.backgroundColor = .clear
@@ -371,17 +374,18 @@ struct ReaderWebView: UIViewRepresentable {
     var onFinish: () -> Void
     var onFail: () -> Void
     var onRefused: (Int, Bool) -> Void
-    var onPage: (String?, String?, Int?, URL) -> Void
-    var onArtifact: (ArtifactLink, URL) -> Void
+    var onPage: (String?, String?, Int?, URL, @escaping LeaveReader) -> Void
+    var onArtifact: (ArtifactLink, URL, @escaping LeaveReader) -> Void
     var routesInApp: (URL) -> ArtifactLink?
     var loaded: URL?
     var refusing = false
     var gate = ReaderLinkGate()
+    weak var view: WKWebView?
 
     init(
       policy: ReaderPolicy, onFinish: @escaping () -> Void, onFail: @escaping () -> Void,
-      onRefused: @escaping (Int, Bool) -> Void, onPage: @escaping (String?, String?, Int?, URL) -> Void,
-      onArtifact: @escaping (ArtifactLink, URL) -> Void, routesInApp: @escaping (URL) -> ArtifactLink?
+      onRefused: @escaping (Int, Bool) -> Void, onPage: @escaping (String?, String?, Int?, URL, @escaping LeaveReader) -> Void,
+      onArtifact: @escaping (ArtifactLink, URL, @escaping LeaveReader) -> Void, routesInApp: @escaping (URL) -> ArtifactLink?
     ) {
       self.policy = policy
       self.onFinish = onFinish
@@ -424,7 +428,7 @@ struct ReaderWebView: UIViewRepresentable {
       case .proceed(let navigation):
         perform(navigation, url: url)
       case .confirm(let navigation):
-        confirm(navigation, url: url, in: webView)
+        confirm(url, in: webView) { $0.perform(navigation, url: url) }
       case .check(let navigation, let point):
         let document = loaded
         Task { [weak self, weak webView] in
@@ -450,19 +454,28 @@ struct ReaderWebView: UIViewRepresentable {
       case .allow, .cancel:
         break
       case .showPage(let id, let fragment, let version):
-        onPage(id, fragment, version, url)
+        onPage(id, fragment, version, url, leave)
       case .openArtifact(let link):
-        onArtifact(link, url)
+        onArtifact(link, url, leave)
       case .openOutside(let target):
         if let link = routesInApp(target) {
-          onArtifact(link, target)
+          onArtifact(link, target, leave)
         } else {
           UIApplication.shared.open(target, options: [:], completionHandler: nil)
         }
       }
     }
 
-    private func confirm(_ navigation: ReaderNavigation, url: URL, in webView: WKWebView) {
+    private var leave: LeaveReader {
+      { [weak self, document = loaded] url in
+        guard let self, let view = self.view, view.navigationDelegate === self, self.loaded == document,
+          case .confirm = self.gate.resolve(.openOutside(url), matchesTouchedLink: false)
+        else { return }
+        self.confirm(url, in: view) { _ in UIApplication.shared.open(url) }
+      }
+    }
+
+    private func confirm(_ url: URL, in webView: WKWebView, then proceed: @escaping @MainActor (Coordinator) -> Void) {
       let alert = UIAlertController(
         title: PhoneText.openDestination(ArtifactReading.destination(url)), message: nil, preferredStyle: .alert)
       alert.addAction(
@@ -471,8 +484,9 @@ struct ReaderWebView: UIViewRepresentable {
         })
       alert.addAction(
         UIAlertAction(title: PhoneText.open, style: .default) { [weak self] _ in
-          self?.gate.confirmationEnded(declined: false)
-          self?.perform(navigation, url: url)
+          guard let self else { return }
+          self.gate.confirmationEnded(declined: false)
+          proceed(self)
         })
       var presenter = webView.window?.rootViewController
       while let presented = presenter?.presentedViewController, !presented.isBeingDismissed { presenter = presented }
