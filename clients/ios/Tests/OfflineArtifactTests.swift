@@ -196,6 +196,7 @@ final class OfflineArtifactTests: XCTestCase {
   }
 
   private func saved(_ library: OfflineLibrary? = nil) async -> OfflineLibrary {
+    for store in stores { store.flush() }
     let library = library ?? makeLibrary()
     await begin(library)
     library.save("art_1", origin: origin)
