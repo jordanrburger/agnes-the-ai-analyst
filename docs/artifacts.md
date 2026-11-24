@@ -1465,7 +1465,11 @@ An entry may also carry `"reader_filters": ["country"]` and
   always runs the query's newest active certification. With
   `metric_governance` off, publishing such an entry answers `422
   feature_disabled` and existing entries are served `unverified`
-  `feature_disabled` (rows that are withheld below stay withheld).
+  `feature_disabled` (rows that are withheld below stay withheld). While it is
+  off, an entry whose pin is not the newest certification runs nothing:
+  rows computed for the pinned definition, while it is unchanged, or for a
+  certification the report already followed stay; other rows are withheld,
+  and so are all rows of such an entry with MCP inputs.
 - **Following the certification.** At every run Agnes binds the stored
   parameters into the current definition and resolves the tables from that
   SQL, so after the query is changed and certified again the entry runs the
@@ -1549,7 +1553,8 @@ An entry may also carry `"reader_filters": ["country"]` and
   refresh runs only the groups that are due (catalog entries, queries over
   fetches, and each entry with inputs on its own), so a failing entry never
   re-runs a sibling before its interval. A result counts towards
-  `max_viewer_cache_bytes_per_reader`. A run reports no progress
+  `max_viewer_cache_bytes_per_reader`; its rows are kept apart from the
+  metadata, so freshness and status never read them. A run reports no progress
   (`/fetch-progress` covers fetches only). When the stored inputs break an
   instance limit the entry is `lapsed` `inputs_invalid`. Frozen copies of a
   certified number, in a prepared or finished report action and in a stored

@@ -1490,9 +1490,10 @@ class ArtifactsService:
             from src.semantic.certified_query_checks import enqueue_check
 
             repo = certified_queries_repo()
-            for certification_id in dict.fromkeys(u["certification_id"] for u in usage):
-                if repo.get_check(certification_id) is None:
-                    enqueue_check(certification_id)
+            query_ids = list(dict.fromkeys(u["certified_query_id"] for u in usage))
+            for certification in repo.newest_active_certifications(query_ids).values():
+                if repo.get_check(certification["id"]) is None:
+                    enqueue_check(certification["id"])
         except Exception:
             log.warning("artifacts: could not enqueue the first certified query check", exc_info=True)
 

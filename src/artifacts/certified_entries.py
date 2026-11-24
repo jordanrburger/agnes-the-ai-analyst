@@ -32,6 +32,10 @@ CHECK_OVERDUE = "check_overdue"
 DATA_TOO_OLD = "data_too_old"
 TRUNCATED = "truncated"
 FEATURE_DISABLED = "feature_disabled"
+NOT_FOLLOWED_TEXT = (
+    "this query was certified again; reports do not follow a new certification "
+    "while metric governance is turned off on this instance"
+)
 INPUTS_OFF_TEXT = "MCP inputs of certified queries are turned off on this instance, so no rows are shown"
 
 WITHHOLDING_LAPSES = frozenset(
@@ -90,6 +94,7 @@ class Current:
     message: str | None = None
     sql: str | None = None
     values: dict[str, Any] | None = None
+    frozen: bool = False
 
     @property
     def has_inputs(self) -> bool:
@@ -210,6 +215,31 @@ def pin_entry(query: Query) -> tuple[Query, str, frozenset[str]]:
 
 
 def assess(query: Query, definition: dict[str, Any] | None, cert: dict[str, Any] | None) -> Current:
+    from app.instance_config import get_metric_governance_enabled
+
+    state = _newest(query, definition, cert)
+    return state if get_metric_governance_enabled() else _without_following(query, state)
+
+
+def _without_following(query: Query, state: Current) -> Current:
+    from src.repositories import certified_queries_repo
+
+    pin, cert = query.pin or {}, state.certification
+    if cert is None or cert["id"] == pin.get("certification_id"):
+        return state
+    reason = CERTIFICATION_SUPERSEDED
+    if cert["definition_hash"] != pin.get("definition_hash") or cert["reference_owner_user_id"] != pin.get(
+        "reference_owner_user_id"
+    ):
+        reason = DEFINITION_CHANGED
+    else:
+        pinned = certified_queries_repo().get_certification(str(pin.get("certification_id") or ""))
+        if pinned is None or pinned.get("revoked_at") is not None:
+            reason = CERTIFICATION_REVOKED
+    return replace(state, lapse=reason, message=NOT_FOLLOWED_TEXT, frozen=True)
+
+
+def _newest(query: Query, definition: dict[str, Any] | None, cert: dict[str, Any] | None) -> Current:
     if definition is None or cert is None or cert.get("revoked_at") is not None:
         return _lapsed(definition, CERTIFICATION_REVOKED)
     if cert["definition_hash"] != definition["definition_hash"] or cert["reference_owner_user_id"] != definition.get(
@@ -279,6 +309,17 @@ def matches(evidence: Any, state: Current) -> bool:
     return state.same_as({"id": evidence.get("certification_id"), "definition_hash": evidence.get("definition_hash")})
 
 
+def servable(evidence: Any, state: Current) -> bool:
+    if not state.frozen:
+        return matches(evidence, state)
+    if not _is_certified(evidence) or evidence.get("lapsed"):
+        return False
+    cert = state.certification or {}
+    return evidence.get("definition_hash") == cert["definition_hash"] and (
+        state.lapse == CERTIFICATION_SUPERSEDED or evidence.get("certification_id") == cert["id"]
+    )
+
+
 def same_certification(first: Any, second: Any) -> bool:
     keys = ("kind", "certification_id", "definition_hash")
     a, b = (e if _is_certified(e) else {} for e in (first, second))
@@ -294,7 +335,7 @@ def carryable(query: Any, prior: Any) -> bool:
         state = fresh(query)
     except Exception:  # noqa: BLE001
         return False
-    return not state.has_inputs and matches(prior.get("evidence"), state)
+    return not state.has_inputs and servable(prior.get("evidence"), state)
 
 
 def moved(query: Query, certification: dict[str, Any] | None) -> Hold | None:
@@ -311,13 +352,13 @@ def hold(query: Query, evidence: Any, *, mode: str | None, stored: bool = False)
 
 
 def hold_of(state: Current, evidence: Any, *, mode: str | None, stored: bool = False) -> Hold | None:
-    if state.lapse is not None:
+    if state.lapse is not None and not (state.frozen and servable(evidence, state)):
         return Hold(state.lapse, str(state.message))
     if state.has_inputs and mode == "shared":
         return Hold(INPUT_NEEDS_VIEWER_MODE, LAPSE_TEXT[INPUT_NEEDS_VIEWER_MODE])
     if state.has_inputs and not query_inputs.enabled():
         return Hold(FEATURE_DISABLED, INPUTS_OFF_TEXT)
-    if (stored or _is_certified(evidence)) and not matches(evidence, state):
+    if (stored or _is_certified(evidence)) and not servable(evidence, state):
         return Hold(CERTIFICATION_SUPERSEDED, LAPSE_TEXT[CERTIFICATION_SUPERSEDED])
     return None
 
@@ -335,6 +376,8 @@ def refreshable_on_open(
     if state.lapse is not None or state.has_inputs or state.certification is None:
         return False
     evidence = (row or {}).get("evidence") or {}
+    if (row or {}).get("last_error"):
+        return True
     if _is_certified(evidence) and (evidence.get("failed") or not matches(evidence, state)):
         return True
     if not (state.definition or {}).get("refresh_on_open"):

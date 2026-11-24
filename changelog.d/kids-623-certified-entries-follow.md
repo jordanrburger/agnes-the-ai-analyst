@@ -8,4 +8,5 @@
 - **Reports follow the newest certification of a certified query.** After a query is changed and certified again,
   every report that uses it, existing, shared and public ones included, shows the new version at its next refresh
   without a republish. Rows computed for an earlier certification are withheld until then. When the parameters
-  stored in the report no longer fit, nothing runs and the error names the parameter.
+  stored in the report no longer fit, nothing runs and the error names the parameter. With `metric_governance` off,
+  reports follow no newer certification.
