@@ -87,7 +87,7 @@ class ChatCardFacts:
     def card_resolved(self, chat_id: str, frame: dict, winner: Callable[[tuple[str, str, str]], str | None]) -> None:
         kind = RESOLVED_FRAMES.get(str(frame.get("type") or ""))
         request_id = frame.get("request_id")
-        if kind is None or not request_id:
+        if kind is None or not request_id or frame.get("remembered"):
             return
         outcome = outcome_for(kind, frame.get("decision"))
         answered_from = winner((chat_id, kind, str(request_id)))
