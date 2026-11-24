@@ -7,6 +7,7 @@ import typer
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
 from cli.commands.admin_activity import activity_app
 from cli.commands.admin_agents import admin_agents_app
+from cli.commands.admin_access_requests import admin_access_requests_app
 from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_sensitivity_key import admin_sensitivity_key_app
 from cli.commands.session_ratings import sensitivity_backfill
@@ -253,6 +254,12 @@ admin_app.add_typer(
     name="kai",
     help="Configure the Kai agent engine: the E2B key and domain.",
     rich_help_panel=_SECTION_AI,
+)
+admin_app.add_typer(
+    admin_access_requests_app,
+    name="access-requests",
+    help="Manage the data package access request webhook's signing secret, kept in the server's vault.",
+    rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(
     admin_ai_key_app,

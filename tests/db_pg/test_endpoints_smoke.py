@@ -265,6 +265,144 @@ class TestDataPackageQualityReportSmoke:
 
 
 @pytest.mark.pg_only
+class TestPackageAccessRequestsSmoke:
+    def _setup(self, s, registered_table_both, destination, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from src.repositories import table_registry_repo
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        c, h = s["client"], _admin_headers(s)
+        table_id = registered_table_both["table_id"]
+        policy = "SELECT * FROM smoke_orders WHERE list_contains($user_groups, 'finance')"
+        table_registry_repo().set_access_policy(table_id, policy, None, "admin1")
+        pkg = c.post("/api/admin/data-packages", json={"slug": "orders-pkg", "name": "Orders"}, headers=h).json()
+        assert c.post(f"/api/admin/data-packages/{pkg['id']}/tables", json={"table_id": table_id}, headers=h).is_success
+        readers = c.post("/api/admin/groups", json={"name": "readers"}, headers=h).json()["id"]
+        assert c.post(f"/api/admin/groups/{readers}/members", json={"email": "analyst@test.com"}, headers=h).is_success
+        grant = {"group_id": readers, "resource_type": "data_package", "resource_id": pkg["id"]}
+        assert c.post("/api/admin/grants", json=grant, headers=h).status_code == 201
+        sections = {
+            "features": {"package_access_requests": True},
+            "access_policies": {"enabled": True},
+            "access_requests": {
+                "destination": destination,
+                "url_template": "https://tickets.example.org/new?package={package}&table={table}&who={user_email}&why={reason}",
+                "webhook_url": "https://hooks.example.org/access",
+            },
+        }
+        assert c.post("/api/admin/server-config", json={"sections": sections}, headers=h).status_code == 200
+        monkeypatch.setattr("app.services.package_access_requests.time.sleep", lambda _s: None)
+        return c, h, pkg, table_id
+
+    def _detail(self, c, s):
+        r = c.get("/api/data-packages/orders-pkg/detail", headers=_analyst_headers(s))
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def test_url_destination_opens_the_filled_https_address(self, seeded_app_both, registered_table_both, monkeypatch):
+        c, h, pkg, table_id = self._setup(seeded_app_both, registered_table_both, "url", monkeypatch)
+        a = _analyst_headers(seeded_app_both)
+        assert self._detail(c, seeded_app_both)["tables"][0]["access"]["state"] == "no_access"
+        url = f"/api/data-packages/orders-pkg/access-requests"
+        assert c.post(url, json={"tables": ["not-a-table"]}, headers=a).status_code == 422
+        made = c.post(url, json={"tables": [table_id], "reason": "need it & more"}, headers=a)
+        assert made.status_code == 200, made.text
+        body = made.json()
+        assert body["created"] is True and body["request"]["status"] == "opened"
+        assert body["url"] == (
+            "https://tickets.example.org/new?package=orders-pkg&table="
+            f"{table_id}&who=analyst%40test.com&why=need%20it%20%26%20more"
+        )
+        again = c.post(url, json={"tables": [table_id]}, headers=a).json()
+        assert again["created"] is False and again["request"]["id"] == body["request"]["id"]
+        assert self._detail(c, seeded_app_both)["tables"][0]["access_request"]["status"] == "opened"
+        bad = {"access_requests": {"url_template": "http://tickets.example.org/{table}"}}
+        assert c.post("/api/admin/server-config", json={"sections": bad}, headers=h).status_code == 422
+
+    def test_webhook_destination_signs_retries_and_decision_never_grants(
+        self, seeded_app_both, registered_table_both, monkeypatch
+    ):
+        c, h, pkg, table_id = self._setup(seeded_app_both, registered_table_both, "webhook", monkeypatch)
+        a = _analyst_headers(seeded_app_both)
+        url = "/api/data-packages/orders-pkg/access-requests"
+        assert c.put("/api/admin/access-requests/webhook-secret", json={"value": "s" * 24}, headers=h).status_code == 204
+        sent = []
+
+        def fake_post(target, secret, payload, timeout_s=None):
+            sent.append((target, secret, payload))
+            if len(sent) < 3:
+                raise OSError("down")
+            return 200, b'{"request_id": "REQ-7", "status_url": "https://tickets.example.org/REQ-7"}'
+
+        monkeypatch.setattr("app.chat.webhook_delivery.post_signed_for_answer", fake_post)
+        made = c.post(url, json={"tables": [table_id], "reason": "quarter close"}, headers=a)
+        assert made.status_code == 200, made.text
+        assert len(sent) == 3 and sent[0][0] == "https://hooks.example.org/access" and sent[0][1] == "s" * 24
+        assert set(sent[0][2]) == {"package_id", "tables", "user", "reason", "requested_at"}
+        assert sent[0][2]["user"] == "analyst@test.com" and sent[0][2]["tables"] == [table_id]
+        assert made.json()["request"]["receiver_request_id"] == "REQ-7"
+        assert made.json()["request"]["status_url"] == "https://tickets.example.org/REQ-7"
+        shown = self._detail(c, seeded_app_both)["tables"][0]["access_request"]
+        assert shown["status"] == "pending" and shown["receiver_request_id"] == "REQ-7"
+
+        decision = "/api/admin/data-packages/access-requests/decision"
+        assert c.post(decision, json={"request_id": "REQ-7", "decision": "declined"}, headers=a).status_code == 403
+        done = c.post(decision, json={"request_id": "REQ-7", "decision": "declined", "note": "Ask finance"}, headers=h)
+        assert done.status_code == 200, done.text
+        detail = self._detail(c, seeded_app_both)["tables"][0]
+        assert detail["access"]["state"] == "no_access"
+        assert detail["access_request"]["status"] == "declined" and detail["access_request"]["decision_note"] == "Ask finance"
+        assert c.post(decision, json={"request_id": "REQ-7", "decision": "approved"}, headers=h).status_code == 409
+
+    def test_failed_delivery_is_readable_and_access_clears_the_request(
+        self, seeded_app_both, registered_table_both, monkeypatch
+    ):
+        c, h, pkg, table_id = self._setup(seeded_app_both, registered_table_both, "webhook", monkeypatch)
+        a = _analyst_headers(seeded_app_both)
+        c.put("/api/admin/access-requests/webhook-secret", json={"value": "s" * 24}, headers=h)
+        url = "/api/data-packages/orders-pkg/access-requests"
+
+        def refused(target, secret, payload, timeout_s=None):
+            raise ValueError("refused")
+
+        monkeypatch.setattr("app.chat.webhook_delivery.post_signed_for_answer", refused)
+        failed = c.post(url, json={"tables": [table_id]}, headers=a)
+        assert failed.status_code == 502 and failed.json()["detail"]["code"] == "access_request_delivery_failed"
+        assert self._detail(c, seeded_app_both)["tables"][0]["access_request"] is None
+
+        monkeypatch.setattr(
+            "app.chat.webhook_delivery.post_signed_for_answer", lambda *args, **kw: (200, b'{"request_id": "R-1"}')
+        )
+        assert c.post(url, json={"tables": [table_id]}, headers=a).status_code == 200
+        group = c.post("/api/admin/groups", json={"name": "finance"}, headers=h).json()["id"]
+        member = c.post(f"/api/admin/groups/{group}/members", json={"email": "analyst@test.com"}, headers=h)
+        assert member.status_code == 201, member.text
+        cleared = self._detail(c, seeded_app_both)["tables"][0]
+        assert cleared["access"] is None and cleared["access_request"] is None
+
+    def test_off_shows_nothing_and_the_right_is_refused_for_everyone(
+        self, seeded_app_both, registered_table_both, monkeypatch
+    ):
+        c, h, pkg, table_id = self._setup(seeded_app_both, registered_table_both, "off", monkeypatch)
+        a = _analyst_headers(seeded_app_both)
+        detail = self._detail(c, seeded_app_both)
+        assert detail["request_access"] is None and detail["tables"][0]["access_request"] is None
+        off = c.post("/api/data-packages/orders-pkg/access-requests", json={"tables": [table_id]}, headers=a)
+        assert off.status_code == 404 and off.json()["detail"]["code"] == "access_requests_off"
+        everyone = next(g["id"] for g in c.get("/api/admin/groups", headers=h).json() if g["name"] == "Everyone")
+        grant = {
+            "group_id": everyone,
+            "resource_type": "data_package_access_decision",
+            "resource_id": "data_package_access_decision",
+        }
+        assert c.post("/api/admin/grants", json=grant, headers=h).status_code == 422
+        own = c.post("/api/admin/groups", json={"name": "approvers"}, headers=h).json()["id"]
+        assert c.post("/api/admin/grants", json={**grant, "group_id": own}, headers=h).status_code == 201
+        assert c.post("/api/admin/grants", json={**grant, "group_id": own, "scope": "everyone"}, headers=h).status_code == 422
+
+
+@pytest.mark.pg_only
 class TestDataAppLabelsSmoke:
     def test_label_round_trip_and_filter(self, seeded_app_both, monkeypatch):
         from app import instance_config

@@ -449,6 +449,9 @@ _PUBLIC_ADMIN_MUTATING: frozenset[str] = frozenset(
 )
 
 
+_RESOURCE_GRANT_GATED_ADMIN_PATHS: frozenset[str] = frozenset({"/api/admin/data-packages/access-requests/decision"})
+
+
 def test_admin_endpoints_all_require_admin(shared_app):
     from fastapi.routing import APIRoute
 
@@ -482,6 +485,8 @@ def test_admin_endpoints_all_require_admin(shared_app):
         if not route.path.startswith("/api/admin/"):
             continue
         if route.path in _PUBLIC_ADMIN_MUTATING and route.methods.isdisjoint({"GET", "HEAD", "OPTIONS"}):
+            continue
+        if route.path in _RESOURCE_GRANT_GATED_ADMIN_PATHS:
             continue
         gates = _ADMIN_GATES + _READ_ONLY_GATES if route.methods <= {"GET", "HEAD"} else _ADMIN_GATES
         if not _has_require_admin(route.dependant, gates):

@@ -175,6 +175,7 @@ __all__ = [
     "ontology_drafts_repo",
     "share_requests_repo",
     "connection_access_requests_repo",
+    "package_access_requests_repo",
     "graph_ingest_runs_repo",
     "source_anchors_repo",
     "facts_prompt_repo",
@@ -885,6 +886,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "connection_access_requests": {
         PG: ("src.repositories.connection_access_requests_pg", "ConnectionAccessRequestsPgRepository"),
+    },
+    "package_access_requests": {
+        PG: ("src.repositories.package_access_requests_pg", "PackageAccessRequestsPgRepository"),
     },
     # Agent-sharing approval queue (Track C6) — PG-only, A3 ratchet: no
     # DuckDB backend.
@@ -2163,6 +2167,10 @@ def user_external_identities_repo() -> Any:
 
 def connection_access_requests_repo() -> Any:
     return _build("connection_access_requests")
+
+
+def package_access_requests_repo() -> Any:
+    return _build("package_access_requests")
 
 
 def share_requests_repo() -> Any:

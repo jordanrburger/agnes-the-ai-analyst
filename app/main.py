@@ -814,6 +814,7 @@ from app.api.admin import router as admin_router
 from app.api.admin_adoption import router as admin_adoption_router
 from app.api.admin_agents import router as admin_agents_router
 from app.api.admin_ai_key import router as admin_ai_key_router
+from app.api.package_access_requests import router as package_access_requests_router
 from app.api.admin_sensitivity_provider_key import router as admin_sensitivity_provider_key_router
 from app.api.admin_analytics import router as admin_analytics_router
 from app.api.admin_artifact_guests import router as admin_artifact_guests_router
@@ -4269,6 +4270,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_data_app_files_secrets_router)
     app.include_router(admin_data_apps_router)
     app.include_router(admin_ai_key_router)
+    app.include_router(package_access_requests_router)
     app.include_router(admin_sensitivity_provider_key_router)
     app.include_router(admin_voice_secrets_router)
     app.include_router(admin_teams_secrets_router)
