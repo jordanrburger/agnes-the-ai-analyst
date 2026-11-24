@@ -127,8 +127,9 @@ replaces steps 1-3 above:
   the `^{}` line, when present, is the commit of an annotated tag).
 - Pass both as `POSTGRES_IMAGE` and `PGVECTOR_COMMIT` rather than relying on
   the recipe's defaults, build for `linux/amd64`, the fleet VMs' only platform,
-  and push under an explicit tag that does not exist yet: a rebuild of the
-  same versions gets a suffix (`-2`) rather than moving a registered tag.
+  and push under an explicit tag that does not exist yet. A tag already
+  registered is never moved; stop before pushing when it exists, since the
+  fleet accepts only `<postgres version>-alpine-pgvector<pgvector version>`.
 - Verify that `crane digest <registry>/<name>:<tag>` returns the top-level
   digest the push reported (an index's digest when the push publishes an
   index), then run that digest in a throwaway container with `--platform linux/amd64`,
@@ -137,8 +138,8 @@ replaces steps 1-3 above:
   initialization one), and check `postgres --version` and the extension's `extversion`
   after `CREATE EXTENSION vector` against the tag.
 
-The register's Source column names the base, the pgvector commit and the
-recipe's revision; the build toolchain the recipe installs is not pinned.
+For a pgvector build the register's Source column names the base, the
+pgvector commit and the recipe's revision; the build toolchain the recipe installs is not pinned.
 
 ### Register of manual copies
 
