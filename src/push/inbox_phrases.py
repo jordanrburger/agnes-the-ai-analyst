@@ -100,6 +100,7 @@ PHRASES: dict[str, Phrase] = {
     "issue_connector_paused": Phrase(ADMIN, "A connector is paused"),
     "certification_request_resolved": Phrase(KNOWLEDGE, "A certification request was answered"),
     "certified_query_check": Phrase(KNOWLEDGE, "A certified query needs attention"),
+    "certified_query_recertified": Phrase(KNOWLEDGE, "A certified query was certified again"),
     "data_request_resolved": Phrase(KNOWLEDGE, "A data request was answered"),
     "folder_reindex": Phrase(KNOWLEDGE, "A folder was reindexed"),
     "knowledge_report": Phrase(KNOWLEDGE, "Someone reported a problem"),
