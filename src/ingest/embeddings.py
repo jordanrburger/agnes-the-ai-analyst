@@ -27,9 +27,10 @@ BUILTIN_MODELS = {
     "bge-m3": ("BAAI/bge-m3", 1024),
     "bge-small": ("BAAI/bge-small-en-v1.5", 384),
 }
-DEFAULT_BUILTIN = "bge-small"
+DEFAULT_BUILTIN = "bge-m3"
 MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
 LEGACY_BUILTIN = "bge-small"
+CPU_PERCENT_DEFAULT = 25
 MAX_SEQ_LENGTH = 1024
 INDEX_TIMEOUT_S = 30.0
 _MAX_ENCODE_THREADS = 4
@@ -39,6 +40,26 @@ _model = None  # lazily loaded SentenceTransformer (or False once known-absent)
 _model_name = None
 _model_lock = threading.Lock()
 _mps_encode_lock = threading.Lock()
+
+
+def _m3_default_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("bge_m3_default"))
+
+
+def background_cpu_percent() -> int:
+    try:
+        from app.instance_config import get_value
+
+        percent = int(get_value("search", "embeddings", "background_cpu_percent", default=CPU_PERCENT_DEFAULT))
+    except Exception:
+        return CPU_PERCENT_DEFAULT
+    return min(100, max(1, percent))
+
+
+def background_rest_factor() -> float:
+    return (100 - background_cpu_percent()) / background_cpu_percent()
 
 
 def builtin_model_key() -> str:
@@ -51,7 +72,7 @@ def builtin_model_key() -> str:
         raw = None
     key = str(raw).strip().lower() if raw is not None else ""
     if key not in BUILTIN_MODELS:
-        key = DEFAULT_BUILTIN
+        key = DEFAULT_BUILTIN if _m3_default_on() else LEGACY_BUILTIN
     if key != LEGACY_BUILTIN:
         from src.repositories import use_pg
 

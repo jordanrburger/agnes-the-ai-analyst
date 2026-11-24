@@ -207,6 +207,7 @@ SWEEP: dict[str, SweptFlag] = {
     "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
     "learned_check_results": SweptFlag(("features", "learned_check_results")),
     "better_search": SweptFlag(("features", "better_search")),
+    "bge_m3_default": SweptFlag(("features", "bge_m3_default")),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
