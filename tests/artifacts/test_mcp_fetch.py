@@ -1267,12 +1267,21 @@ def test_a_throttled_page_is_called_again_after_its_wait_only_when_the_run_honou
 
 
 @pytest.mark.parametrize("retry_after", [None, 5.0, 60.0])
-def test_a_throttled_page_fails_at_once_when_no_wait_fits_before_the_deadline(retry_after):
+def test_a_throttled_page_fails_at_once_when_no_wait_fits_before_the_deadline(retry_after, monkeypatch):
+    import src.artifacts.mcp_fetch as mcp_fetch
+
+    waits: list[float] = []
+    sleep = asyncio.sleep
+
+    async def record(delay, *args, **kwargs):
+        waits.append(delay)
+        await sleep(0)
+
+    monkeypatch.setattr(mcp_fetch.asyncio, "sleep", record)
     upstream = Upstream(_throttled(retry_after), _ok({"items": [{"id": 1}]}))
-    started = time.monotonic()
     result = _run([_fetch()], upstream, deadline_s=5.0, honour_retry_after=True).fetches["issues"]
     assert (result.kind, result.reason, len(upstream.calls)) == ("throttled", "upstream_rate_limited", 1)
-    assert time.monotonic() - started < 2.0
+    assert not [wait for wait in waits if wait]
 
 
 def test_a_result_names_the_declared_columns_whose_path_was_in_any_row():
