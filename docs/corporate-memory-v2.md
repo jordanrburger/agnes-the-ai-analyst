@@ -414,15 +414,24 @@ proposal is an active member of it. It sets `scope: group:<id>`, writes
 `team_hint_group` with `rule: domain_group`, the domain and a `reason`
 (returned by `/api/memory/proposals` as `team_hint_group.reason` and shown in
 Review), replaces the held sentence in the payload `reason`, and clears
-`scope_held`, all under the proposal's row lock. Delivery still requires the
+`scope_held`, all under the proposal's row lock. Only a `drafted` or
+`verified` proposal is picked. A `verified` one goes back to `drafted`, so its
+checks run again for the group: a check reads the memory of the proposal's
+scope (`check_sessions.check_audience`), so a verdict for `all` says nothing
+about the group's own items. Once a proposal is scoped to a group,
+`policy.counted_support` counts the team-hinted evidence it holds, and the
+agent matches a later identical lesson from an author whose choices include
+that group (`AuthorScope.matching_scopes`), so the evidence attaches instead
+of starting a second proposal. Delivery still requires the
 domain grant, so the picked group's members reach it only through that grant:
 the pick never reaches anyone the domain did not already admit, and never
 anyone outside a group the author is in. When no single group fits, a person
 chooses. The pick runs when the agent writes or attaches to a proposal, and
 on every `review.sweep_verified()` pass for the verified proposals the sweep
 looks at, so proposals that were already waiting are picked on the next check
-tick (the sweep runs only under `approval_policy: auto` or
-`trust_upstream_approval`). The approval policy still decides: a picked
+tick and checked again for their group (the sweep runs only under
+`approval_policy: auto` or `trust_upstream_approval`; under `review` they keep
+waiting for a person). The approval policy still decides: a picked
 proposal applies automatically only when `auto_audience_hints` allows `team`.
 
 An identical lesson already recorded in an open proposal is attached to it as

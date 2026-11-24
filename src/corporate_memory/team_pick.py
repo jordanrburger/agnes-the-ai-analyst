@@ -15,11 +15,12 @@ from src.corporate_memory.knowledge_scope import (
 from src.corporate_memory.policy import SCOPE_HELD_KEY
 from src.corporate_memory.scope import ALL, MemoryReader
 from src.grant_scopes import EVERYONE
-from src.repositories.improvement_proposals_pg import OPEN_STATUSES, TARGET_KIND_MEMORY
+from src.repositories.improvement_proposals_pg import STATUS_DRAFTED, STATUS_VERIFIED, TARGET_KIND_MEMORY
 
 logger = logging.getLogger(__name__)
 
 DOMAIN_GROUP_RULE = "domain_group"
+PICKABLE_STATUSES = (STATUS_DRAFTED, STATUS_VERIFIED)
 
 
 def domain_team_reason(domain: str) -> str:
@@ -38,7 +39,7 @@ def waits_for_team(proposal: dict[str, Any]) -> bool:
     payload = proposal.get("payload") or {}
     return (
         (proposal.get("target_kind") or TARGET_KIND_MEMORY) == TARGET_KIND_MEMORY
-        and proposal.get("status") in OPEN_STATUSES
+        and proposal.get("status") in PICKABLE_STATUSES
         and payload.get("audience_hint") == TEAM_HINT
         and payload.get(SCOPE_HELD_KEY) is True
         and not payload.get(TEAM_HINT_GROUP_KEY)
@@ -134,5 +135,7 @@ def pick_team(proposal_id: str) -> bool:
         proposals.set_payload_value(proposal_id, TEAM_HINT_GROUP_KEY, team_group, conn=conn)
         proposals.set_payload_value(proposal_id, "reason", _picked_reason(payload, name, why), conn=conn)
         proposals.set_payload_value(proposal_id, SCOPE_HELD_KEY, None, conn=conn)
+        if locked["status"] == STATUS_VERIFIED:
+            proposals.requeue_for_evaluation(proposal_id, statuses=(STATUS_VERIFIED,), conn=conn)
     logger.info("memory team pick: proposal %s reaches only %s", proposal_id, name)
     return True

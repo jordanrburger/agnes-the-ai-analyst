@@ -35,7 +35,10 @@ class AuthorScope:
     choices: tuple[tuple[str, str], ...] = ()
 
     def receives(self, scope: str) -> bool:
-        return scope in (ALL, self.scope)
+        return scope in self.matching_scopes()
+
+    def matching_scopes(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys((ALL, self.scope, *(f"group:{group_id}" for group_id, _ in self.choices))))
 
 
 def team_hint_scope_on() -> bool:

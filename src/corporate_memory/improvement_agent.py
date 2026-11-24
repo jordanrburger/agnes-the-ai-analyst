@@ -476,7 +476,7 @@ class _Run:
     def _matching_scopes(self, signal: dict) -> tuple[str, ...] | None:
         if not self._scoped(signal):
             return None
-        return tuple(dict.fromkeys((ALL, self._author_scope(signal).scope)))
+        return self._author_scope(signal).matching_scopes()
 
     def _offered_to(self, author: AuthorScope) -> list[dict[str, Any]]:
         if author.group is None:

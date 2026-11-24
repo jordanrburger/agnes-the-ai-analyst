@@ -395,8 +395,9 @@ class MemoryProposalSummaryOut(BaseModel):
     audience_hint: str | None = None
     team_hint_group: TeamHintKeptGroupOut | None = Field(
         None,
-        description="The group a proposal hinted as one team's knowledge was kept to, because its author is in only "
-        "that group. Null while the `memory_team_hint_scope` switch is off.",
+        description="The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, "
+        "when the author is in several, the one of them granted the proposal's memory domain (see `reason`). Null "
+        "while the `memory_team_hint_scope` switch is off.",
     )
     team_hint_choices: list[TeamHintGroupOut] = Field(
         default_factory=list,
