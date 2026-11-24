@@ -36,6 +36,7 @@ EMBED_TIMEOUT_MS_DEFAULT = 300
 EMBED_BATCH_DEFAULT = 32
 MODEL_CALL_SLOTS = 8
 BREAKER_FAILURES_DEFAULT = 5
+BREAKER_FAILURES_MAX = 100
 BREAKER_PAUSE_S_DEFAULT = 30
 BREAKER_UNCLIPPED = 0.9
 INDEX, SEARCH, PROBE = "index", "search", "probe"
@@ -97,18 +98,18 @@ class _Breaker:
     def ok(self, completed_at: float | None = None, threshold: int = 1) -> None:
         with self._lock:
             later = [t for t in self._failure_times if completed_at is not None and t > completed_at]
+            self._failure_times = later
+            self._failures = len(later)
             if len(later) >= threshold:
                 return
             reopened = self._retry_at is not None
-            self._failure_times = later
-            self._failures = len(later)
             self._retry_at = None
         if reopened:
             log.info("artifacts: the search model answers again (%s)", self._host)
 
     def failed(self, error: str, threshold: int, pause: float) -> None:
         with self._lock:
-            self._failure_times = [*self._failure_times[-99:], time.monotonic()]
+            self._failure_times = [*self._failure_times[-(BREAKER_FAILURES_MAX - 1) :], time.monotonic()]
             self._failures = len(self._failure_times)
             self._last_error = error
             opening = self._retry_at is None
@@ -499,7 +500,7 @@ def nearby_template_similarity() -> float:
 
 
 def breaker_failures() -> int:
-    return _positive_int(BREAKER_FAILURES_DEFAULT, "breaker_failures")
+    return min(_positive_int(BREAKER_FAILURES_DEFAULT, "breaker_failures"), BREAKER_FAILURES_MAX)
 
 
 def breaker_pause_seconds() -> int:

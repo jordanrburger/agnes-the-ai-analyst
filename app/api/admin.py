@@ -7474,8 +7474,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 5,
             "hint": (
-                "Failed calls in a row to a search model (embeddings or re-ranking) after which searches stop "
-                "calling it and use word matching. Read on every call."
+                "Failed calls in a row, 1 to 100, to a search model (embeddings or re-ranking) after which searches "
+                "stop calling it and use word matching. Read on every call."
             ),
         },
         "breaker_pause_seconds": {

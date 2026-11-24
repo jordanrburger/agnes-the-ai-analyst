@@ -6885,8 +6885,8 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "After this many failed calls in a row to an embedding or re-ranking model, searches stop calling it "
-        "and use word matching until the pause ends.",
+        "help": "After this many failed calls in a row (1 to 100) to an embedding or re-ranking model, searches stop "
+        "calling it and use word matching until the pause ends.",
         "unit": "calls",
         "control": "number",
     },
