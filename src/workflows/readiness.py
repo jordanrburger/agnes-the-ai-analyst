@@ -1537,13 +1537,13 @@ def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None
             )
             continue
         app_row = data_apps_repo().get(grant["app_id"])
-        if app_row is None or not schedulable(app_row):
+        runnable = app_row is not None and schedulable(app_row)
+        if not runnable:
             run.red(
                 "app_not_runnable",
                 f"app {grant['app_slug']!r} is not deployed and running, so the {granted} cannot start",
                 subject=name,
             )
-            continue
         job_row = data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"])
         if job_row is None:
             run.red("job_not_found", f"the app no longer declares the granted {granted}", subject=name)
@@ -1579,7 +1579,7 @@ def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None
             run.red("service_account_inactive", "the service account the job runs as is not active", subject=name)
         elif problem is not None:
             run.red("job_not_granted", f"the {granted} cannot be started by this workflow", subject=name)
-        else:
+        elif runnable:
             run.ok("job_granted", f"the workflow may start the {granted}", subject=name)
 
 

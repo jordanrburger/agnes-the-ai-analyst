@@ -22,10 +22,12 @@ def hand_over(*, user_id: str, artifact_id: str, new_owner_user_id: str) -> dict
         workflow = workflows_repo().get(artifact_id)
         if workflow is None:
             raise WorkflowError("no such workflow")
-        if exposure.is_instance_owner(workflow["owner_user_id"]) or exposure.is_instance_owner(new_owner_user_id):
+        if exposure.is_instance_owner(workflow["owner_user_id"]):
             raise OwnerFixed("a service workflow stays owned by Agnes, and no workflow is handed to Agnes")
         if workflow["owner_user_id"] != user_id:
             raise NotEligible("only the workflow's owner hands it over")
+        if exposure.is_instance_owner(new_owner_user_id):
+            raise OwnerFixed("a service workflow stays owned by Agnes, and no workflow is handed to Agnes")
         if new_owner_user_id == user_id:
             raise WorkflowError("the workflow already belongs to you")
         from src.repositories import users_repo
