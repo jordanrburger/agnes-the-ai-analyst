@@ -8622,16 +8622,17 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   `input_needs_connection` (with `connect_url`), `input_forbidden`, `input_unavailable`,
   `input_throttled`, `input_budget_exhausted`, `input_deadline`, `input_too_large`,
   `input_truncated` (page limit reached or the tool said its answer is incomplete),
-  `input_type_mismatch`, `input_column_missing` (certify only: a declared column's path
-  is in no row of an answer that has rows; the detail adds `column` and `columns`) or
-  `input_failed`. A check or a run that meets such a column does not fail: it loads the
-  column as empty values and names it, the check in `missing_columns` of its per-input
-  detail and in `check.inputs_missing_columns` (`{input: [columns]}`, null for a query
-  without inputs), the run in `inputs_meta[].missing_columns`. A column typed
+  `input_type_mismatch`, `input_column_missing` (a declared column's path is in no row of
+  an answer that has rows; the detail adds `column` and `columns`) or `input_failed`. A
+  run (`POST .../run`) that meets such a column does not fail: it loads the column as
+  empty values and names it in `inputs_meta[].missing_columns`, and a number computed
+  from it is not the certified one. A column typed
   `DECIMAL(p,s)` keeps amounts exact, so a sum certifies against a decimal string with
-  zero tolerance. A call the source throttles (Agnes's own per-tool rate limit, or an
+  zero tolerance; a JSON number with more than 15 significant digits is
+  `input_type_mismatch`, so longer amounts must arrive as strings. A call the source throttles (Agnes's own per-tool rate limit, or an
   upstream HTTP 429 with `Retry-After`) is repeated after the wait it names, at least one
-  second, when that wait ends before the run deadline; otherwise it is `input_throttled` at once. A
+  second, when that wait ends before the run deadline (a source on the legacy SSE
+  transport does not pass `Retry-After` on, so its 429 is not repeated); otherwise it is `input_throttled` at once. A
   certification stores `input_fingerprints`, per input `{row_count, rows_sha256,
   fetched_at}`, returned in `reference`; each check adds `rows_sha256`, `fetched_at` and
   `changed` to its per-input detail, and `check.inputs_changed` lists the inputs whose

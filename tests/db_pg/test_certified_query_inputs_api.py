@@ -938,29 +938,34 @@ def test_a_declared_column_missing_in_every_row_fails_certify_and_is_named_by_a_
 
     cert_id = certified_queries_repo().newest_active_certifications([query["id"]])[query["id"]]["id"]
     with _upstream(renamed):
-        assert checks.run_check(cert_id)["status"] == "ok"
+        assert checks.run_check(cert_id)["status"] == "error"
         ran = _run(client, admin_token, query["slug"])
     stored = certified_queries_repo().get_check(cert_id)["detail"]
-    assert stored["inputs"]["crm_mrr"]["missing_columns"] == ["new_accounts"]
+    assert (stored["reason"], stored["input"], stored["column"]) == ("input_column_missing", "crm_mrr", "new_accounts")
     assert ran.status_code == 200, ran.text
     assert ran.json()["rows"] == [["2026-01", 100, None], ["2026-02", 200, None]]
     assert [meta["missing_columns"] for meta in ran.json()["inputs_meta"]] == [["new_accounts"]]
 
-    named = {"crm_mrr": ["new_accounts"]}
-    rest = client.get(f"/api/certified-queries/{query['slug']}", headers=_h(admin_token)).json()
-    assert rest["check"]["inputs_missing_columns"] == named
-    assert _mcp_get(monkeypatch, client, admin_token, query["slug"])["check"]["inputs_missing_columns"] == named
     from cli.main import app as cli_app
     from tests._cli import CliRunner
     from tests.test_cli_api_parity import _patch_cli_to_testclient
 
     _patch_cli_to_testclient(monkeypatch, ["cli.commands.certified_query"], client, admin_token)
-    shown = CliRunner().invoke(cli_app, ["certified-query", "show", query["slug"]])
-    assert shown.exit_code == 0, shown.output
-    assert "Input crm_mrr: no row had new_accounts in the last check" in shown.output
+    args = ["certified-query", "run", query["slug"], "--param", "n=0", "--param", "date_from=2026-01-01"]
+    with _upstream(renamed):
+        text = CliRunner().invoke(cli_app, args)
+    assert text.exit_code == 0, text.output
+    assert "Input crm_mrr: no row had new_accounts" in text.output
 
-    with _upstream(nulls):
-        assert checks.run_check(cert_id)["status"] == "ok"
-    assert "missing_columns" not in certified_queries_repo().get_check(cert_id)["detail"]["inputs"]["crm_mrr"]
-    rest = client.get(f"/api/certified-queries/{query['slug']}", headers=_h(admin_token)).json()
-    assert rest["check"]["inputs_missing_columns"] == {}
+
+def test_a_zero_hashes_alike_whatever_its_sign():
+    from decimal import Decimal
+
+    from src.query_inputs import InputRelation
+    from src.semantic.certified_query_inputs import rows_sha256
+
+    columns = (("amount", "DECIMAL(18,2)"), ("ratio", "DOUBLE"))
+    plain = InputRelation(columns=columns, rows=((Decimal("0.00"), 0.0),))
+    signed = InputRelation(columns=columns, rows=((Decimal("-0.00"), -0.0),))
+    other = InputRelation(columns=columns, rows=((Decimal("-0.01"), 0.0),))
+    assert rows_sha256(plain) == rows_sha256(signed) != rows_sha256(other)

@@ -131,8 +131,6 @@ def show_query(
         typer.echo(f"Daily check:     {check['health']}{reason}, last run {check.get('last_check_at') or 'never'}")
         if check.get("inputs_changed"):
             typer.echo(f"Inputs changed since certification: {', '.join(check['inputs_changed'])}")
-        for name, columns in (check.get("inputs_missing_columns") or {}).items():
-            typer.echo(f"Input {name}: no row had {', '.join(columns)} in the last check")
     typer.echo("Parameters:")
     typer.echo(json_lib.dumps(data["parameters"], indent=2))
     if data.get("inputs"):

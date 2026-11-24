@@ -1186,7 +1186,21 @@ def test_a_decimal_column_keeps_amounts_exact_on_every_run():
     assert whole.fetches["issues"].rows == ((Decimal("1234.50"),), (Decimal("7.00"),))
 
 
-@pytest.mark.parametrize("value", ["1.234", "12345678901234567.00", "1e3", "twelve", True, [1], math.inf, 0.125])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "1.234",
+        "12345678901234567.00",
+        "1e3",
+        "twelve",
+        True,
+        [1],
+        math.inf,
+        0.125,
+        1234567890123456.78,
+        12345678901234.56,
+    ],
+)
 def test_a_value_that_is_not_an_exact_decimal_of_the_declared_shape_is_a_type_error(value):
     result = _run([_fetch(columns=MONEY)], Upstream(_ok({"items": [{"amount": value}]}))).fetches["issues"]
     assert (result.kind, result.reason) == ("invalid", "fetch_type_error")
@@ -1202,6 +1216,17 @@ def test_a_malformed_decimal_type_is_refused_where_a_spec_is_saved_and_where_it_
     assert "DECIMAL(p,s)" in (_column_error(column) or "")
     result = _run([_fetch(columns=[column])], Upstream()).fetches["issues"]
     assert (result.kind, result.reason) == ("invalid", "fetch_spec_invalid")
+
+
+def test_a_json_number_of_at_most_fifteen_significant_digits_is_kept_and_a_longer_amount_passes_as_text():
+    values = [9999999999999.99, 990691.91, 1e15, "1234567890123456.78"]
+    result = _run([_fetch(columns=MONEY)], Upstream(_ok({"items": [{"amount": v} for v in values]}))).fetches["issues"]
+    assert [str(row[0]) for row in result.rows] == [
+        "9999999999999.99",
+        "990691.91",
+        "1000000000000000.00",
+        "1234567890123456.78",
+    ]
 
 
 def _throttled(retry_after):

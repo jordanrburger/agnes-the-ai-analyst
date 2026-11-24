@@ -1074,9 +1074,11 @@ class _Probe:
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     async def on_response(self, response: httpx2.Response) -> None:
-        if response.request.method == "POST" and response.status_code >= 400:
+        if response.request.method != "POST":
+            return
+        self.retry_after = response.headers.get("Retry-After") if response.status_code == 429 else None
+        if response.status_code >= 400:
             self.http_status = response.status_code
-            self.retry_after = response.headers.get("Retry-After") if response.status_code == 429 else None
 
     def effective_phase(self) -> str:
         if self.phase == "call" and getattr(self.session, "reply_received", False):

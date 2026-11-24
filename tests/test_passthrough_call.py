@@ -218,6 +218,23 @@ def test_a_rejected_personal_sign_in_upstream_needs_a_connection(seeded_app, mon
     assert (outcome.kind, outcome.reason) == ("needs_connection", "upstream_auth_rejected")
 
 
+def test_a_probe_drops_the_retry_after_of_a_429_once_a_later_post_succeeds():
+    import httpx2
+
+    from connectors.mcp.client import _Probe
+
+    def answer(method: str, status: int, headers: dict[str, str] | None = None) -> httpx2.Response:
+        return httpx2.Response(status, headers=headers, request=httpx2.Request(method, "https://source.test/mcp"))
+
+    probe = _Probe()
+    asyncio.run(probe.on_response(answer("POST", 429, {"Retry-After": "7"})))
+    assert (probe.http_status, probe.retry_after) == (429, "7")
+    asyncio.run(probe.on_response(answer("GET", 200)))
+    assert probe.retry_after == "7"
+    asyncio.run(probe.on_response(answer("POST", 202)))
+    assert (probe.http_status, probe.retry_after) == (429, None)
+
+
 @pytest.mark.parametrize(
     ("header", "retry_after"),
     [("7", 7.0), ("Wed, 21 Oct 2015 07:28:00 GMT", 0.0), ("soon", None), (None, None)],

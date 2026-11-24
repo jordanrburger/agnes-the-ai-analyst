@@ -1,15 +1,16 @@
 ### Added
 - **Certified-query inputs are safe for money and steadier in daily use.** A fetch column
   can be typed `DECIMAL(p,s)`: an amount sent as text (`"990691.91"`) or as a number is
-  kept exactly, a value that does not fit is a type error and nothing is rounded, so a sum
+  kept exactly, a value that does not fit is a type error and nothing is rounded (a JSON
+  number with more than 15 significant digits is refused too, send it as text), so a sum
   certifies against a decimal string with zero tolerance; Artifact fetches accept the type
   too. When a tool call of a certified query is throttled and names a wait (Agnes's own
   rate limit, or an upstream HTTP 429 with `Retry-After`), Agnes waits and calls again
   (after at least one second) while the wait ends before the run deadline, instead of
   failing with `input_throttled`. A declared column that is in no row of an answer stops
-  certifying with `input_column_missing`, naming the input and the column; a daily check
-  or a run loads it as empty values and names it (`check.inputs_missing_columns`,
-  `inputs_meta[].missing_columns`, `agnes certified-query show` and `run`). A certification stores a row count and hash of every input, each daily check
+  certifying and the daily check with `input_column_missing`, naming the input and the
+  column; a run loads it as empty values and names it (`inputs_meta[].missing_columns`,
+  `agnes certified-query run`, `certified_query_run`). A certification stores a row count and hash of every input, each daily check
   compares its rows with them, and `agnes certified-query show`, the API and
   `certified_query_get` list the inputs that changed since certification
   (`check.inputs_changed`). Behind the rollout switch `certified_query_mcp_inputs`.

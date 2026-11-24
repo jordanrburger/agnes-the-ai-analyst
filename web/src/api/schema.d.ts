@@ -32818,9 +32818,6 @@ export interface components {
         CertifiedQueryCheckHealth: {
             health: "healthy" | "missing" | "lapsed";
             inputs_changed?: string[] | null;
-            inputs_missing_columns?: {
-                [key: string]: string[];
-            } | null;
             last_check_at?: string | null;
             next_sweep_at?: string | null;
             reason?: string | null;

@@ -51,6 +51,7 @@ _INT64_MAX = 2**63 - 1
 _INTEGER_TEXT = re.compile(r"^[+-]?\d{1,19}$")
 _DECIMAL_TEXT = re.compile(r"^[+-]?\d+(\.\d+)?$")
 _DECIMAL_CONTEXT = Context(prec=MAX_DECIMAL_PRECISION + 2)
+FLOAT_EXACT_DIGITS = 15
 _MISSING = object()
 
 _LIMIT_DEFAULTS = {
@@ -309,6 +310,8 @@ def _exact_decimal(value: Any, precision: int, scale: int) -> Decimal:
         number = Decimal(value)
     elif isinstance(value, float):
         number = Decimal(repr(_finite(value)))
+        if len(number.normalize().as_tuple().digits) > FLOAT_EXACT_DIGITS:
+            raise ValueError(f"a number with more than {FLOAT_EXACT_DIGITS} significant digits must be sent as text")
     elif isinstance(value, str) and _DECIMAL_TEXT.match(value.strip()):
         number = Decimal(value.strip())
     else:

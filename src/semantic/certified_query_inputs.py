@@ -256,7 +256,9 @@ def _canonical_cell(value: Any, column_type: str) -> Any:
     if column_type in ("DATE", "TIMESTAMP"):
         return value.isoformat()
     if decimal_type(column_type) is not None:
-        return format(value, "f")
+        return format(value if value else abs(value), "f")
+    if isinstance(value, float) and value == 0:
+        return 0.0
     return value
 
 
@@ -301,18 +303,6 @@ def inputs_changed(check: dict[str, Any] | None) -> list[str]:
     if not isinstance(inputs, dict):
         return []
     return sorted(name for name, entry in inputs.items() if isinstance(entry, dict) and entry.get("changed") is True)
-
-
-def inputs_missing_columns(check: dict[str, Any] | None) -> dict[str, list[str]]:
-    detail = (check or {}).get("detail")
-    inputs = detail.get("inputs") if isinstance(detail, dict) else None
-    if not isinstance(inputs, dict):
-        return {}
-    return {
-        name: list(entry["missing_columns"])
-        for name, entry in sorted(inputs.items())
-        if isinstance(entry, dict) and entry.get("missing_columns")
-    }
 
 
 def via(query_id: str) -> str:
@@ -449,7 +439,7 @@ def fetch(
         if failure is not None:
             raise failure
         missing = _missing_columns(spec, result)
-        if missing and run_kind == RUN_CERTIFY:
+        if missing and run_kind in (RUN_CERTIFY, RUN_CHECK):
             raise _column_missing(spec, missing)
         relations[spec.name] = InputRelation(columns=result.columns, rows=result.rows)
         detail[spec.name] = {"rows": result.row_count, "pages": result.pages}
