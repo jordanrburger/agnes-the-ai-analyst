@@ -1033,6 +1033,7 @@ SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP = {
     "0643_settings_change_withdrawn": "0642_inbox_push",
     "0644_settings_change_withdrawn": "0643_pkg_quality_reports",
     "0645_settings_change_withdrawn": "0644_computer_held_profile",
+    "0646_settings_change_withdrawn": "0645_session_facets_brain_use",
 }
 
 

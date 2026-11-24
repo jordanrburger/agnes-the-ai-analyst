@@ -12,7 +12,7 @@ PREFIXES = tuple(f"{server}-" for server in sorted(SERVERS))
 _DELEGATE_SCHEMA = {
     "type": "object",
     "properties": {
-        "agent_slug": {"type": "string", "description": "The slug of the agent to delegate to"},
+        "agent_slug": {"type": "string", "description": "The name, slug or id of the agent to delegate to"},
         "message": {"type": "string", "description": "The request the delegate answers"},
     },
     "required": ["agent_slug", "message"],

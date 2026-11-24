@@ -207,4 +207,7 @@ def run_access_ends(payload: dict) -> dict:
         return {"status": "skipped", "reason": "artifacts_disabled"}
     repo = artifact_access_ends_repo()
     ended = _record_ended(repo)
-    return {"status": "ok", "ended": ended, **_remind(repo, _reminder_hours())}
+    from src.repositories import artifact_data_approvals_repo
+
+    lapsed = artifact_data_approvals_repo().lapse_stale(BATCH)
+    return {"status": "ok", "ended": ended, "data_approvals_lapsed": lapsed, **_remind(repo, _reminder_hours())}

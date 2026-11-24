@@ -364,6 +364,7 @@ The bundle, starter and CSS are reader-host routes: `design-systems.md`.
 | `admin_artifacts_transfer` | `agnes admin artifacts transfer ARTIFACT_ID --to USER_ID` | `POST /api/admin/artifacts/{id}/transfer-ownership` |
 | `admin_artifacts_deactivated_owners` | `agnes admin artifacts deactivated-owners` | `GET /api/admin/artifacts/deactivated-owners` |
 | `admin_artifacts_owned_by` | `agnes admin artifacts owned-by USER` | `GET /api/admin/artifacts/owned-by/{user_id}` |
+| `admin_artifacts_data_approvals` | `agnes admin artifacts data-approvals [--artifact ID] [--user USER] [--state valid\|not_valid]` | `GET /api/admin/artifact-data-approvals` |
 | `admin_artifacts_reassign` | `agnes admin artifacts reassign --from USER --to USER [--artifact ID ...]` | `POST /api/admin/artifacts/reassign` |
 | `admin_artifacts_audience` | `agnes admin artifacts audience SERVICE_ACCOUNT_ID [--groups a,b \| --clear]` | `GET` / `PUT /api/admin/service-accounts/{id}/artifact-audience` |
 | `admin_artifacts_code_review` | `agnes admin artifacts code-review ARTIFACT_ID --approve\|--revoke --reason TEXT` | `POST /api/admin/artifacts/{id}/code-review` |

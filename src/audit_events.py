@@ -4654,6 +4654,32 @@ CATALOG: dict[str, AuditEvent] = {
         "Nothing was changed (params: user_ids of the people who would gain access, people, skipped, blockers, or the "
         "error of a refused check — ids and counts only, never emails).",
     ),
+    "artifact.data_approval.granted": AuditEvent(
+        "artifact.data_approval.granted",
+        "mutation",
+        "An admin allowed one person an artifact's service-account live data (params: approval_id, user_id, "
+        "account_id, tables, ends_at, replaces).",
+    ),
+    "artifact.data_approval.revoked": AuditEvent(
+        "artifact.data_approval.revoked",
+        "mutation",
+        "An admin took one person's approval for an artifact's live data away.",
+    ),
+    "artifact.data_approval.lapsed": AuditEvent(
+        "artifact.data_approval.lapsed",
+        "mutation",
+        "An approval for an artifact's live data stopped holding: it ended, or what it was given for changed.",
+    ),
+    "artifact.data_approval.list": AuditEvent(
+        "artifact.data_approval.list",
+        "read",
+        "An admin read who may see which artifact's live data.",
+    ),
+    "artifact.data_approval.repeat": AuditEvent(
+        "artifact.data_approval.repeat",
+        "mutation",
+        "An admin repeated a decision about an artifact's live data that already held; nothing changed.",
+    ),
     "artifact.access.ended": AuditEvent(
         "artifact.access.ended",
         "mutation",

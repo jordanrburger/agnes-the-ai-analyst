@@ -196,4 +196,17 @@ describe('framePassage', () => {
       }),
     ).toEqual({ exact: 'and don’t', prefix: 'focus, ', suffix: ' stop.' })
   })
+
+  it('does not take a word from a neighbouring paragraph', () => {
+    expect(
+      framePassage({
+        type: 'pub-select',
+        exact: 'Vznikne tvrzení',
+        prefix: 'Sonnet 5',
+        suffix: 'Za',
+        before: 0,
+        after: 0,
+      }),
+    ).toEqual({ exact: 'Vznikne tvrzení', prefix: 'Sonnet 5', suffix: 'Za' })
+  })
 })

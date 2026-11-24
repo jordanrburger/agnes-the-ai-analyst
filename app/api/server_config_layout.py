@@ -627,6 +627,24 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 3,
     },
+    "features.package_access_requests": {
+        "label": "Show restricted tables on packages",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "A table of a data package that an access policy gives the reader no rows of shows as locked with a "
+        "reason, and a query that touches such a table says it is restricted instead of answering no data. Off by default.",
+        "control": "toggle",
+    },
+    "access_requests.decided_by_text": {
+        "label": "Who decides access to a package",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "One sentence, up to 200 characters, shown under a locked table of a data package. Leave empty for "
+        "the generic line. Needs the restricted tables switch above.",
+        "control": "text",
+    },
     "support.intake_url": {
         "label": "Support tracker intake URL",
         "area": "integrations",
@@ -3566,6 +3584,15 @@ FIELDS: dict[str, _Field] = {
         "help": "The daily Topic check also lists named agents whose conversations keep failing across Topics, and whether each could get an Instruction Proposal. A finding changes nothing by itself. Needs Topic findings on. Off by default.",
         "control": "toggle",
     },
+    "features.package_quality_report": {
+        "label": "Quality reports on data packages",
+        "area": "data",
+        "group": "Stack & packages",
+        "tier": "advanced",
+        "help": "Package pages show the score your own quality tool sent, with the full report on click. "
+        "Packages without a report say Not scored yet. Off, reports are kept but not shown.",
+        "control": "toggle",
+    },
     "features.stack_auto_membership": {
         "label": "Add granted items automatically",
         "area": "data",
@@ -5524,6 +5551,22 @@ FIELDS: dict[str, _Field] = {
         "critical, or everything. Deleting an agent, sharing with everyone and plans always ask; spending over a "
         "wallet budget is refused by the wallet. Off by default.",
         "control": "toggle",
+    },
+    "features.approval_level_limit": {
+        "label": "Agents may act without asking, at most",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "The highest level a person may choose in their settings. A level someone chose above it counts as "
+        "this limit until you raise it again. Deleting an agent, sharing with everyone and plans always ask. Tools "
+        "an agent's owner pre-approved for it keep skipping the card at every limit. Used only while approval levels "
+        "are on.",
+        "control": "radio",
+        "option_labels": {
+            "ask": ["Always ask", "Every action waits, except tools an agent's owner pre-approved"],
+            "except_critical": ["Everything except critical", "Live chat requests run without a card"],
+            "everything": ["Everything", "Also scheduled, triggered and delegated runs"],
+        },
     },
     "features.agent_surface_parity": {
         "label": "Manage agents from the CLI and Claude too",

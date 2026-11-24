@@ -3032,7 +3032,8 @@ async def _call_delegation_endpoint(agent_slug: str, message: str) -> dict:
 
     import httpx
 
-    url = f"{server.rstrip('/')}/api/v1/agents/{urllib.parse.quote(agent_slug, safe='')}/delegate"
+    segment = urllib.parse.quote(agent_slug.replace("/", "-"), safe="")
+    url = f"{server.rstrip('/')}/api/v1/agents/{segment}/delegate"
     # Bound generously under `_DELEGATION_TIMEOUT_S` (`app/chat/manager.py`,
     # 180s) — the manager's own wait for B's turn is the tighter,
     # authoritative bound, so this client timeout only needs to comfortably
@@ -3042,7 +3043,7 @@ async def _call_delegation_endpoint(agent_slug: str, message: str) -> dict:
     timeout = httpx.Timeout(connect=15.0, read=200.0, write=30.0, pool=15.0)
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(url, json={"message": message})
+            resp = await client.post(url, json={"message": message, "agent": agent_slug})
         resp.raise_for_status()
         result = resp.json()
         return result if isinstance(result, dict) else {"status": "denied", "reason": "bad_response"}
@@ -3058,7 +3059,9 @@ async def _call_delegation_endpoint(agent_slug: str, message: str) -> dict:
 
 _DELEGATE_TO_AGENT_DESCRIPTION = (
     "Delegate this request to another Agnes agent you are permitted to run, "
-    "identified by its slug. The delegate answers under YOUR CALLER's own "
+    "named in `agent_slug` by its name, slug or id. When no single agent matches, "
+    "the answer lists the agents you can use in `candidates` and the attempt does "
+    "not count: delegate again with one of their ids. The delegate answers under YOUR CALLER's own "
     "data access (never yours) and returns control to you once it answers. "
     "Depth-1 only: the delegate cannot itself delegate, and you may delegate "
     "at most once per turn."

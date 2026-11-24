@@ -14,7 +14,6 @@ import {
   mainSections,
   WatchOut,
 } from '../../../features/catalog-package-detail/sections'
-import { QualityNote } from '../../../features/catalog-package-detail/quality'
 import type { DataPackageDetail } from '../../../features/catalog-package-detail/types'
 import { humanError } from '../../../api/errorMessages'
 
@@ -109,7 +108,6 @@ function CatalogPackageDetailRoute() {
         <>
           <AvailabilityNote pkg={pkg} />
           <WatchOut pkg={pkg} />
-          <QualityNote pkg={pkg} />
         </>
       )}
       sections={(pkg) => mainSections(pkg, canChat, { term: tableSearch, setTerm: setTableSearch })}
