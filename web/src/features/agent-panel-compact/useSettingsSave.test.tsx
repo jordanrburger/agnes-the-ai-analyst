@@ -99,22 +99,22 @@ describe('useSettingsSave', () => {
     ['the limit the save answered with still allows it', 'everything', 1],
     ['the limit the save answered with is lower', 'except_critical', 0],
   ] as const)('offers Undo of an override only when %s', async (_case, savedLimit, undoOffered) => {
-    const { api, pending } = deferredApi()
+    const requestLimit = savedLimit === 'everything' ? 'except_critical' : 'everything'
+    const api = {
+      saveSetting: async (_id: string, _field: SettingField, value: AgentSettings) =>
+        settings({ ...value, asksBefore: { level: 'ask', effective: 'ask', limit: savedLimit } }),
+    } as unknown as CompactPanelApi
     const start = settings({
-      asksBefore: { level: 'everything', effective: 'everything', limit: 'everything' },
+      asksBefore: { level: 'everything', effective: 'everything', limit: requestLimit },
     })
     const { save } = mount(api, start)
 
-    let saving: Promise<unknown> = Promise.resolve()
-    act(() => {
-      saving = save.current(
+    await act(() =>
+      save.current(
         'asksBefore',
-        settings({ asksBefore: { level: 'ask', effective: 'ask', limit: savedLimit } }),
-      )
-    })
-    await waitFor(() => expect(pending).toHaveLength(1))
-    act(() => pending[0]?.resolve())
-    await act(() => saving)
+        settings({ asksBefore: { level: 'ask', effective: 'ask', limit: requestLimit } }),
+      ),
+    )
 
     expect(undoActions).toHaveLength(undoOffered)
   })
