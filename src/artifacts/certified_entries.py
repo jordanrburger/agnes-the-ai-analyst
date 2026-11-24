@@ -222,21 +222,10 @@ def assess(query: Query, definition: dict[str, Any] | None, cert: dict[str, Any]
 
 
 def _without_following(query: Query, state: Current) -> Current:
-    from src.repositories import certified_queries_repo
-
-    pin, cert = query.pin or {}, state.certification
-    if cert is None or cert["id"] == pin.get("certification_id"):
+    cert = state.certification
+    if cert is None or cert["id"] == (query.pin or {}).get("certification_id"):
         return state
-    reason = CERTIFICATION_SUPERSEDED
-    if cert["definition_hash"] != pin.get("definition_hash") or cert["reference_owner_user_id"] != pin.get(
-        "reference_owner_user_id"
-    ):
-        reason = DEFINITION_CHANGED
-    else:
-        pinned = certified_queries_repo().get_certification(str(pin.get("certification_id") or ""))
-        if pinned is None or pinned.get("revoked_at") is not None:
-            reason = CERTIFICATION_REVOKED
-    return replace(state, lapse=reason, message=NOT_FOLLOWED_TEXT, frozen=True)
+    return replace(state, lapse=CERTIFICATION_SUPERSEDED, message=NOT_FOLLOWED_TEXT, frozen=True)
 
 
 def _newest(query: Query, definition: dict[str, Any] | None, cert: dict[str, Any] | None) -> Current:
@@ -312,11 +301,26 @@ def matches(evidence: Any, state: Current) -> bool:
 def servable(evidence: Any, state: Current) -> bool:
     if not state.frozen:
         return matches(evidence, state)
-    if not _is_certified(evidence) or evidence.get("lapsed"):
+    newest = state.certification
+    if newest is None or not _is_certified(evidence) or evidence.get("lapsed"):
         return False
-    cert = state.certification or {}
-    return evidence.get("definition_hash") == cert["definition_hash"] and (
-        state.lapse == CERTIFICATION_SUPERSEDED or evidence.get("certification_id") == cert["id"]
+    if evidence.get("definition_hash") != newest["definition_hash"]:
+        return False
+    if evidence.get("certification_id") == newest["id"]:
+        return True
+    own = _certification(str(evidence.get("certification_id") or ""))
+    return (
+        own is not None
+        and own.get("revoked_at") is None
+        and own["reference_owner_user_id"] == newest["reference_owner_user_id"]
+    )
+
+
+def _certification(certification_id: str) -> dict[str, Any] | None:
+    from src.repositories import certified_queries_repo
+
+    return scoped(
+        ("certification", certification_id), lambda: certified_queries_repo().get_certification(certification_id)
     )
 
 

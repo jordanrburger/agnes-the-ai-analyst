@@ -249,7 +249,7 @@ def _artifact_descriptor(artifact_id: str, principal: Any, query_name: str | Non
         if certified:
             data["certified"] = certified
         data["withheld"] = {
-            query.name: (live.snapshot(artifact, query.name, viewer=person) or {}).get("last_error")
+            query.name: (live.snapshot(artifact, query.name, viewer=person, include_rows=False) or {}).get("last_error")
             for query in queries
         }
     return {"kind": "artifact", "id": artifact_id, "definition": digest(data)}

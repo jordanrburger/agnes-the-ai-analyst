@@ -506,6 +506,16 @@ def test_a_failed_input_is_refreshed_on_open_after_its_own_retry_floor(live, pub
     assert live.snapshot(pub, "big", viewer=VIEWER) is None
 
 
+def test_input_rows_are_not_committed_once_governance_is_off(live, pub, joined, upstream, monkeypatch):
+    governance = {"on": True}
+    monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: governance["on"])
+    joined["recertify"](SQL + " AND s.amount > 0", inputs=[_input()])
+    take = live.data_repo.lock_viewer_cache
+    monkeypatch.setattr(live.data_repo, "lock_viewer_cache", lambda *a: governance.update(on=False) or take(*a))
+    result = _refresh(live, pub)
+    assert len(upstream.calls) == 1 and result["rows"] == [] and result["reason"] == "certification_superseded"
+
+
 def test_freshness_never_loads_the_rows_and_rows_belong_to_their_run(live, pub, upstream, runner, cache, monkeypatch):
     runner.default.rows = [[f"row\u2028{n}"] for n in range(100)]
     _refresh(live, pub)
@@ -513,6 +523,7 @@ def test_freshness_never_loads_the_rows_and_rows_belong_to_their_run(live, pub, 
     monkeypatch.setattr(cache, "kv_get", lambda key: read.append(key) or real(key))
     live.manifest_for(pub, viewer=VIEWER)
     live.next_allowed_at(pub, VIEWER)
+    assert "rows" not in live.snapshot(pub, "big", viewer=VIEWER, include_rows=False)
     assert read and not [key for key in read if ":rows:" in key]
     snapshot = live.snapshot(pub, "big", viewer=VIEWER)
     assert len(snapshot["rows"]) == snapshot["row_count"] == 100
