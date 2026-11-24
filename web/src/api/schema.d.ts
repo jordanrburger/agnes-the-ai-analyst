@@ -36625,6 +36625,7 @@ export interface components {
             slug: string;
         };
         DelegateRequest: {
+            agent?: string | null;
             message: string;
         };
         DeletedCount: {

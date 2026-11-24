@@ -55,6 +55,7 @@ const STEP_PAST: Readonly<Record<string, string>> = {
   Sampling: 'Sampled',
   Copying: 'Copied',
   Handing: 'Handed',
+  Asking: 'Asked',
   Buying: 'Bought',
   Browsing: 'Browsed',
   Syncing: 'Synced',

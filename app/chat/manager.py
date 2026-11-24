@@ -1173,6 +1173,14 @@ _STATUS_FRAME_TYPES = frozenset(
 _DELEGATION_TIMEOUT_S = 180
 
 
+def _resolve_delegation_target(
+    chat_id: str, caller_user_id: str, ref: str, exclude_id: str | None
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    return resolve_runnable_agent(
+        caller_user_id, ref, exclude_id=exclude_id, owned_only=session_audience.is_private(chat_id)
+    )
+
+
 def _exchange_consult_verdict(chat_id: str, target_slug: str, caller_user_id: str) -> str | None:
     try:
         from src.agent_exchanges.service import consult_verdict
@@ -12591,9 +12599,9 @@ class ChatManager:
         runs, so B can never itself delegate to a C.
 
         One-delegate-per-turn: ``live.delegated_this_turn`` is set the
-        moment a request clears the depth guard (regardless of whether the
-        budget and availability checks that follow allow or deny it; a
-        target that matches no agent the caller can run gives it back) and is reset only
+        moment a request with a resolved target clears the exchange and
+        per-turn guards (regardless of whether the RBAC/budget checks that
+        follow allow or deny it) and is reset only
         when the delegating session's next turn starts EXECUTING — not when a
         message is merely delivered behind the running turn
         (``LiveSession.delegated_this_turn``).
@@ -12641,7 +12649,33 @@ class ChatManager:
                 "answer": None,
                 "message": "Delegation is depth-1 only — an agent you were delegated to cannot itself delegate.",
             }
-        consult = await asyncio.to_thread(_exchange_consult_verdict, chat_id, target_slug, caller_user_id)
+        target, candidates = await asyncio.to_thread(
+            _resolve_delegation_target, chat_id, caller_user_id, target_slug, live.agent_id
+        )
+        if target is None:
+            write_audit(
+                user_email=caller_email,
+                action="chat.delegation_denied",
+                details={"session_id": chat_id, "target_slug": target_slug, "reason": "agent_not_runnable"},
+            )
+            return {
+                "status": "denied",
+                "reason": "agent_not_runnable",
+                "agent_slug": target_slug,
+                "answer": None,
+                "candidates": candidates,
+                "message": (
+                    f"No single agent you can use matches '{target_slug}'. "
+                    + (
+                        "Delegate again with the `id` of one of `candidates`, or ask the person which one they "
+                        "meant; this attempt did not use up the turn's delegation."
+                        if candidates
+                        else "There is no other agent you can use, so tell the person and continue without it."
+                    )
+                ),
+            }
+        target_slug = str(target.get("slug") or target_slug)
+        consult = await asyncio.to_thread(_exchange_consult_verdict, chat_id, str(target["id"]), caller_user_id)
         if consult is not None and consult != "ok":
             return {
                 "status": "denied",
@@ -12670,37 +12704,6 @@ class ChatManager:
                 "message": "Type a message to send.",
             }
         live.delegated_this_turn = True
-
-        target = agents_repo().get_runnable_by_slug(caller_user_id, target_slug)
-        candidates: list[dict[str, Any]] = []
-        if target is None:
-            target, candidates = await asyncio.to_thread(
-                resolve_runnable_agent, caller_user_id, target_slug, exclude_id=live.agent_id
-            )
-        if target is None:
-            live.delegated_this_turn = False
-            write_audit(
-                user_email=caller_email,
-                action="chat.delegation_denied",
-                details={"session_id": chat_id, "target_slug": target_slug, "reason": "agent_not_runnable"},
-            )
-            return {
-                "status": "denied",
-                "reason": "agent_not_runnable",
-                "agent_slug": target_slug,
-                "answer": None,
-                "candidates": candidates,
-                "message": (
-                    f"No single agent you can use matches '{target_slug}'. "
-                    + (
-                        "Delegate again with the slug of one of `candidates`, or ask the person which one they meant; "
-                        "this attempt did not use up the turn's delegation."
-                        if candidates
-                        else "There is no other agent you can use, so tell the person and continue without it."
-                    )
-                ),
-            }
-        target_slug = str(target.get("slug") or target_slug)
 
         try:
             child_private = await asyncio.to_thread(

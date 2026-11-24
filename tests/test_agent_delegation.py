@@ -185,7 +185,7 @@ class TestDelegationOutputAndRbac:
         assert result["status"] == "denied"
         assert result["reason"] == "agent_not_runnable"
         assert result["answer"] is None
-        assert result["candidates"] == [{"slug": "c-agent", "name": "c-agent"}]
+        assert [(c["slug"], c["name"]) for c in result["candidates"]] == [("c-agent", "c-agent")]
         assert a_live.delegated_this_turn is False
         # No child session was ever created.
         assert mgr.list_live() == [a_live]
@@ -563,7 +563,7 @@ class TestDelegationHttpSeam:
         _register_a_live_session(mgr, a_session.id, "grantee@test.com")
 
         b_id = str(uuid.uuid4())
-        _seed_agent(agent_id=b_id, owner_id="grantee1", slug="agent-b-http-seam")
+        _seed_agent(agent_id=b_id, owner_id="grantee1", slug="agent-b-http-seam", name="Sales / Finance")
 
         token = mint_agent_session_jwt(a_session.id)
 
@@ -575,8 +575,8 @@ class TestDelegationHttpSeam:
                 async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
                     task = asyncio.create_task(
                         c.post(
-                            "/api/v1/agents/agent-b-http-seam/delegate",
-                            json={"message": "hi from A"},
+                            "/api/v1/agents/Sales%20-%20Finance/delegate",
+                            json={"message": "hi from A", "agent": "Sales / Finance"},
                             headers={"Authorization": f"Bearer {token}"},
                         )
                     )
@@ -675,6 +675,11 @@ def test_http_delegate_from_a_private_session_to_someone_elses_agent_is_refused(
             return {"id": "agent_theirs", "owner_user_id": "someone_else", "slug": slug, "token_budget_monthly": None}
 
     monkeypatch.setattr(manager_mod, "agents_repo", lambda: _Agents())
+    monkeypatch.setattr(
+        manager_mod,
+        "_resolve_delegation_target",
+        lambda chat_id, user_id, ref, exclude_id: (_Agents().get_runnable_by_slug(user_id, ref), []),
+    )
     token = mint_agent_session_jwt(a_session.id)
     set_current_chat_manager(mgr)
     try:

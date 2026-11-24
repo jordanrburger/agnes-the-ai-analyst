@@ -49,7 +49,7 @@ def usable_agents(person_id: str) -> list[dict[str, Any]]:
 
 
 def agent_candidates(agents: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [{"slug": a.get("slug"), "name": a.get("name")} for a in agents][:CANDIDATES_LIMIT]
+    return [{"id": a.get("id"), "slug": a.get("slug"), "name": a.get("name")} for a in agents][:CANDIDATES_LIMIT]
 
 
 def match_agent(ref: str, pool: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
@@ -63,7 +63,7 @@ def match_agent(ref: str, pool: list[dict[str, Any]]) -> tuple[dict[str, Any] | 
 
 
 def resolve_runnable_agent(
-    person_id: str, ref: str, *, exclude_id: str | None = None
+    person_id: str, ref: str, *, exclude_id: str | None = None, owned_only: bool = False
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     from src.repositories import agents_repo
 
@@ -72,7 +72,11 @@ def resolve_runnable_agent(
         agent = agents_repo().get_runnable_by_slug(person_id, value)
         if agent is not None:
             return agent, []
-    pool = [a for a in usable_agents(person_id) if str(a["id"]) != str(exclude_id or "")]
+    pool = [
+        a
+        for a in usable_agents(person_id)
+        if str(a["id"]) != str(exclude_id or "") and (not owned_only or str(a.get("owner_user_id")) == str(person_id))
+    ]
     if not value:
         return None, agent_candidates(pool)
     return match_agent(value, pool)

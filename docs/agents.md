@@ -450,10 +450,12 @@ the `/agents` builder as clients, and run one-shot with
   It is a plain `/api/v1` caller with no privileged backchannel.
 - **Delegation.** During a live, user-driven turn an agent may delegate one sub-request to
   another agent the caller can run: the in-sandbox `delegate_to_agent` tool calls
-  `POST /api/v1/agents/{slug}/delegate`, where `{slug}` is the agent's slug, id or name (the
-  same matching as a handoff, over the agents the caller owns or was granted). No match or
-  several answer `agent_not_runnable` with `candidates` and do not use up the turn's
-  delegation. `ChatManager.handle_delegation` spawns the
+  `POST /api/v1/agents/{slug}/delegate` (the body's `agent`, when given, overrides `{slug}` so a
+  name with a `/` still arrives), naming the agent by slug, id or name (the same matching as a
+  handoff, over the agents the caller owns or was granted; only their own agents once the
+  conversation is private). No match or several answer `agent_not_runnable` with `candidates`
+  (`id`, `slug`, `name`) and do not use up the turn's delegation; an Agent Exchange answering
+  run's consult rules are checked against the resolved agent. `ChatManager.handle_delegation` spawns the
   delegate as a fresh child session under the original caller's identity, never either
   agent owner's. Row-level access policies therefore bind to the caller, so a delegation
   cannot widen what the caller sees. Delegation is depth-1 (a delegate cannot delegate) and

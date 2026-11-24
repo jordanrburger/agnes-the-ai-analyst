@@ -55,6 +55,11 @@ def deleg(pg_engine_at_head, monkeypatch, tmp_path):
         )
     monkeypatch.setattr("src.repositories.chat_session_repo", lambda: repo)
     monkeypatch.setattr(manager_mod, "agents_repo", lambda: _Agents())
+    monkeypatch.setattr(
+        manager_mod,
+        "_resolve_delegation_target",
+        lambda chat_id, user_id, ref, exclude_id: (_Agents().get_runnable_by_slug(user_id, ref), []),
+    )
     monkeypatch.setattr(manager_mod, "llm_usage_repo", lambda: _Usage())
     audits: list[dict] = []
     monkeypatch.setattr(manager_mod, "write_audit", lambda **kw: audits.append(kw))
