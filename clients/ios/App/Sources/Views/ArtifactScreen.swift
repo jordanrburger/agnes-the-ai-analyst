@@ -34,6 +34,9 @@ struct ArtifactScreen: View {
   @State private var revealing: String?
   @State private var capturing = false
   @State private var passageNotice: String?
+  @State private var opening = OfflineOpening()
+  @State private var patient = false
+  @State private var savedContent: OfflineContent?
 
   init(route: ArtifactRoute, api: AgnesAPI) {
     self.route = route
@@ -48,7 +51,25 @@ struct ArtifactScreen: View {
   var body: some View {
     ZStack {
       Paper.canvas.ignoresSafeArea()
-      if homeIsIndex, pageID == nil, pinnedVersion == nil {
+      if let savedContent, opening.savedCopyID != nil {
+        VStack(spacing: 0) {
+          OfflineBanner(
+            manifest: savedCopy?.manifest.copyID == savedContent.manifest.copyID
+              ? savedCopy?.manifest ?? savedContent.manifest : savedContent.manifest,
+            pageID: pageID,
+            offersUpdate: opening.updateOffered || app.offline.network.reachable, onUpdate: updateSaved)
+          OfflineReaderPane(
+            content: savedContent, fragment: fragment, instance: api.origin, onLink: openSavedLink
+          )
+          .id(SavedDocumentKey(copyID: savedContent.manifest.copyID, pageID: savedContent.document.pageID))
+        }
+      } else if case .locked(let access) = opening.phase {
+        ListMessage(title: nil, message: OfflineText.locked(access), actionTitle: PhoneText.tryAgain) { attempt += 1 }
+      } else if opening.phase == .closed {
+        ListMessage(
+          title: nil, message: failure ?? OfflineText.closed, tone: Paper.dangerInk, actionTitle: PhoneText.tryAgain
+        ) { attempt += 1 }
+      } else if homeIsIndex, pageID == nil, pinnedVersion == nil {
         SpaceIndexScreen(spaceID: route.id, api: api)
       } else if protected {
         ListMessage(title: nil, message: PhoneText.artifactProtected, actionTitle: PhoneText.openInSafari) {
@@ -63,10 +84,14 @@ struct ArtifactScreen: View {
           ReaderWebView(
             url: embedURL,
             policy: ReaderPolicy(readerURL: info?.readerURL, initial: embedURL, origin: api.origin),
-            onFinish: { webLoaded = true },
+            onFinish: {
+              webLoaded = true
+              opening.loaded(opening.attempt)
+            },
             onFail: {
               webLoaded = false
               failure = PhoneText.artifactFailed
+              fallBack(opening.attempt)
             },
             onRefused: refused,
             onPage: { showPage($0, fragment: $1, version: $2, link: $3, leave: $4) },
@@ -105,8 +130,9 @@ struct ArtifactScreen: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
-        if let comments, comments.phase != .unavailable { commentsButton(comments) }
-        if !pages.isEmpty { contentsMenu }
+        if savedContent == nil, let comments, comments.phase != .unavailable { commentsButton(comments) }
+        if !shownPages.isEmpty { contentsMenu }
+        if let offlineOrigin, !showsIndex { OfflineControl(artifactID: route.id, origin: offlineOrigin) }
         if let link = currentReaderLink {
           ShareLink(item: link) {
             Image(systemName: "square.and.arrow.up")
@@ -124,7 +150,14 @@ struct ArtifactScreen: View {
     .task(id: loadKey) {
       let key = loadKey
       guard shown != key else { return }
-      if await load() { shown = key }
+      if showSavedPage() {
+        shown = key
+        return
+      }
+      let running = opening.start()
+      savedContent = nil
+      watch(running)
+      if await load(running) { shown = key }
       if !Task.isCancelled, comments == nil { closeComments() }
     }
     .task(id: comments?.id) {
@@ -148,6 +181,117 @@ struct ArtifactScreen: View {
       if panel.isOpen { column?.claim(panel, route: route) }
     }
     .onChange(of: app.loginRevision) { _, _ in closeComments() }
+    .onChange(of: savedCopy) { _, copy in
+      opening.copyChanged(to: copy, showing: pageID)
+      if opening.savedCopyID == nil { savedContent = nil }
+    }
+    .onChange(of: savedRefusal) { _, refusal in
+      if let refusal { passageNotice = OfflineText.refused(refusal) }
+    }
+  }
+
+  private var offlineOrigin: String? { app.offlineOrigin(for: api) }
+
+  private var savedCopy: OfflineCopy? {
+    offlineOrigin.flatMap { app.offline.copy(route.id, origin: $0) }
+  }
+
+  private var savedRefusal: OfflineRefusal? {
+    guard let offlineOrigin, case .refused(let refusal) = app.offline.activity(route.id, origin: offlineOrigin) else {
+      return nil
+    }
+    return refusal
+  }
+
+  private var showsIndex: Bool { homeIsIndex && pageID == nil && pinnedVersion == nil }
+
+  private var shownPages: [PageChoice] {
+    guard let savedContent else { return pages.map { PageChoice(id: $0.id, title: $0.title) } }
+    return savedContent.manifest.documents.compactMap { document in
+      document.pageID.map { PageChoice(id: $0, title: document.title) }
+    }
+  }
+
+  private func fallbackCopy() -> OfflineCopy? {
+    guard let copy = savedCopy, let document = copy.manifest.document(pageID: pageID),
+      pinnedVersion == nil || pinnedVersion == document.version
+    else { return nil }
+    return copy
+  }
+
+  private func watch(_ running: Int) {
+    let patient = patient
+    self.patient = false
+    guard let offlineOrigin, fallbackCopy() != nil else { return }
+    Task {
+      opening.checked(running, await app.offline.verify(route.id, origin: offlineOrigin))
+      if opening.savedCopyID == nil { savedContent = nil }
+    }
+    guard !patient else { return }
+    Task {
+      try? await Task.sleep(for: OfflineOpening.patience)
+      opening.timedOut(running, copy: fallbackCopy())
+      showSaved()
+    }
+  }
+
+  private func fallBack(_ running: Int) {
+    guard opening.isWaiting(running) else { return }
+    opening.unavailable(running, copy: fallbackCopy())
+    showSaved()
+  }
+
+  private func showSaved() {
+    guard opening.savedCopyID != nil, savedContent == nil, let offlineOrigin else { return }
+    guard let content = app.offline.content(route.id, pageID: pageID, origin: offlineOrigin) else {
+      opening.denied(opening.attempt)
+      return
+    }
+    savedContent = content
+    shown = loadKey
+    failure = nil
+    protected = false
+    embedURL = nil
+    webLoaded = false
+    comments = nil
+    closeComments()
+  }
+
+  private func showSavedPage() -> Bool {
+    guard opening.savedCopyID != nil, let savedContent, pinnedVersion == nil,
+      savedContent.manifest.document(pageID: pageID) != nil, let offlineOrigin
+    else { return false }
+    guard savedContent.document.pageID != pageID else { return true }
+    guard let content = app.offline.content(route.id, pageID: pageID, origin: offlineOrigin) else { return false }
+    self.savedContent = content
+    return true
+  }
+
+  private func updateSaved() {
+    stopPendingTaps()
+    patient = true
+    info = nil
+    savedContent = nil
+    _ = opening.start()
+    attempt += 1
+  }
+
+  private func openSavedLink(_ link: OfflineLink) {
+    switch link {
+    case .page(let id, let fragment):
+      self.fragment = fragment
+      pageID = id
+    case .artifact(let link):
+      guard let offlineOrigin, let route = app.offline.route(for: link, origin: offlineOrigin), let push else {
+        passageNotice = OfflineText.notSaved
+        return
+      }
+      push(route)
+    case .outside(let url):
+      UIApplication.shared.open(url)
+    case .notSaved:
+      passageNotice = OfflineText.pageNotSaved
+    }
   }
 
   private var comments: ArtifactCommentsModel? {
@@ -333,6 +477,9 @@ struct ArtifactScreen: View {
 
   private func refused(status: Int, signIn: Bool) {
     webLoaded = false
+    if status >= 500 || status == 429 { fallBack(opening.attempt) }
+    if opening.savedCopyID != nil { return }
+    opening.loaded(opening.attempt)
     if signIn {
       failure = PhoneText.artifactSignInAgain
     } else if status == 401 || (status == 403 && info?.passwordActive == true) {
@@ -411,11 +558,12 @@ struct ArtifactScreen: View {
           set: { selected in
             stopPendingTaps()
             pinnedVersion = nil
+            fragment = nil
             pageID = selected
           })
       ) {
         Text(PhoneText.homePage).tag(String?.none)
-        ForEach(pages) { page in
+        ForEach(shownPages) { page in
           Text(page.title).tag(Optional(page.id))
         }
       }
@@ -431,7 +579,13 @@ struct ArtifactScreen: View {
     return ArtifactReading.pinned(url, version: pinnedVersion)
   }
 
-  private func load() async -> Bool {
+  private func load(_ running: Int) async -> Bool {
+    let finished = await loadOnline(running)
+    if !Task.isCancelled, failure != nil || showsIndex { opening.loaded(running) }
+    return finished
+  }
+
+  private func loadOnline(_ running: Int) async -> Bool {
     failure = nil
     protected = false
     webLoaded = false
@@ -443,17 +597,19 @@ struct ArtifactScreen: View {
     passageNotice = nil
     passages.documentChanged()
     let fragment = self.fragment
-    self.fragment = nil
     do {
       if info == nil {
         async let detail = api.artifact(id: route.id)
         async let listed = pagesOrEmpty()
         async let index = indexOrAuthored()
-        info = try await detail
+        let found = try await detail
+        guard opening.isWaiting(running) else { return late(running) }
+        info = found
         app.noteReaderURL(info?.readerURL, from: api)
         pages = await listed
         homeIsIndex = await index
       }
+      guard opening.isWaiting(running) else { return late(running) }
       guard let info else { return false }
       if homeIsIndex, pageID == nil, pinnedVersion == nil {
         if linkedComment != nil, let version = info.headVersion { offerComments(info, page: nil, version: version) }
@@ -462,6 +618,7 @@ struct ArtifactScreen: View {
       if let pageID, !pages.contains(where: { $0.id == pageID }) {
         let refreshed = try await api.artifactPages(id: route.id)
         guard !Task.isCancelled, self.pageID == pageID else { return false }
+        guard opening.isWaiting(running) else { return late(running) }
         pages = refreshed
         guard pages.contains(where: { $0.id == pageID }) else {
           failure = PhoneText.artifactPageMissing
@@ -479,6 +636,7 @@ struct ArtifactScreen: View {
       }
       offerComments(info, page: page, version: version)
       let code = try await api.embedCode(artifactID: info.id, version: version, pageID: page?.id)
+      guard opening.isWaiting(running) else { return late(running) }
       guard !Task.isCancelled else { return false }
       guard
         let url = ArtifactReading.embedURL(
@@ -487,17 +645,40 @@ struct ArtifactScreen: View {
         failure = PhoneText.artifactFailed
         return false
       }
+      self.fragment = nil
       embedURL = url
       return true
     } catch APIError.unauthorized {
       app.expire(rejecting: api)
       return false
     } catch {
+      guard opening.isWaiting(running) else { return late(running, error) }
       guard !Task.isCancelled else { return false }
+      switch OfflineFailure.of(error) {
+      case .unavailable, .rateLimited, .unreadable:
+        if fallbackCopy() != nil {
+          fallBack(running)
+          return opening.savedCopyID != nil
+        }
+      default:
+        break
+      }
       let message = (error as? APIError)?.userMessage
       failure = message.map { "\(PhoneText.artifactFailed) \($0)" } ?? PhoneText.artifactFailed
       return false
     }
+  }
+
+  private func late(_ running: Int, _ error: Error? = nil) -> Bool {
+    if let error {
+      if OfflineFailure.of(error) == .denied {
+        opening.denied(running)
+        savedContent = opening.savedCopyID == nil ? nil : savedContent
+      }
+    } else {
+      opening.loaded(running)
+    }
+    return opening.savedCopyID != nil
   }
 
   private func indexOrAuthored() async -> Bool {
@@ -510,13 +691,23 @@ struct ArtifactScreen: View {
   }
 }
 
+struct PageChoice: Identifiable, Equatable {
+  let id: String
+  let title: String
+}
+
+private struct SavedDocumentKey: Hashable {
+  let copyID: String
+  let pageID: String?
+}
+
 private struct LoadKey: Equatable {
   let pageID: String?
   let version: Int?
   let attempt: Int
 }
 
-private struct ReaderSkeleton: View {
+struct ReaderSkeleton: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       Capsule().fill(Paper.surfaceSunken).frame(width: 220, height: 20)

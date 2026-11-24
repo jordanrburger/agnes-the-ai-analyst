@@ -145,7 +145,7 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
-struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend {
+struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend, OfflineBackend {
   static let clientHeader = "X-Agnes-Client"
   static let clientName = "iphone"
   static let pushCapabilities = ["structured_v1"]
@@ -354,6 +354,22 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   static func viewPurposeRefused(_ error: APIError) -> Bool {
     guard case .server(let status, let code, _) = error else { return false }
     return status == 422 || (status == 409 && code == "artifact_viewer_disabled")
+  }
+
+  func plainEmbedCode(artifactID: String, version: Int, pageID: String?) async throws -> String {
+    try await mintEmbedCode(artifactID: artifactID, version: version, pageID: pageID, purpose: .embed).code
+  }
+
+  func offlineFacts(id: String) async throws -> OfflineFacts {
+    try OfflineFacts.decode(try await send("GET", "/api/artifacts/\(Self.segment(id))"), requested: id)
+  }
+
+  func offlinePages(id: String) async throws -> [OfflinePageRef] {
+    do {
+      return try OfflinePageRef.decodeList(try await send("GET", "/api/artifacts/\(Self.segment(id))/pages"))
+    } catch APIError.server(404, "artifact_knowledge_spaces_disabled", _) {
+      return []
+    }
   }
 
   private func mintEmbedCode(

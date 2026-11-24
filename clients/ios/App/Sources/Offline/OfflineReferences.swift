@@ -1,0 +1,144 @@
+import Foundation
+
+enum OfflineResource: Hashable, Sendable {
+  case library(String)
+  case font(String)
+  case designSheet(String)
+  case asset(share: String, sha256: String)
+
+  var path: String {
+    switch self {
+    case .library(let name): "/_static/\(name)"
+    case .font(let name): "/_static/fonts/\(name)"
+    case .designSheet(let ref): "/ds/\(ref)/css"
+    case .asset(let share, let sha256): "/p/\(share)/assets/\(sha256)"
+    }
+  }
+
+  var isText: Bool {
+    switch self {
+    case .library, .designSheet: true
+    case .font(let name): name.hasSuffix(".css")
+    case .asset: false
+    }
+  }
+
+  static func parse(_ path: String, share: String) -> OfflineResource? {
+    let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+    guard parts.first == "" else { return nil }
+    switch parts.count {
+    case 3 where parts[1] == "_static":
+      return isName(parts[2]) && parts[2].contains(".") ? .library(parts[2]) : nil
+    case 4 where parts[1] == "_static" && parts[2] == "fonts":
+      return parts[3] == "fonts.css" ? .font("fonts.css") : nil
+    case 5 where parts[1] == "_static" && parts[2] == "fonts":
+      return isSlug(parts[3]) && parts[4].hasSuffix(".woff2") && isSlug(String(parts[4].dropLast(6)))
+        ? .font("\(parts[3])/\(parts[4])") : nil
+    case 4 where parts[1] == "ds" && parts[3] == "css":
+      return isName(parts[2]) ? .designSheet(parts[2]) : nil
+    case 5 where parts[1] == "p" && parts[2] == share && parts[3] == "assets":
+      return isSHA256(parts[4]) ? .asset(share: share, sha256: parts[4]) : nil
+    default:
+      return nil
+    }
+  }
+
+  static func isSHA256(_ value: String) -> Bool {
+    value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+  }
+
+  private static func isName(_ value: String) -> Bool {
+    !value.isEmpty && value.utf8.count <= 128 && !value.allSatisfy { $0 == "." }
+      && value.utf8.allSatisfy { isAlphanumeric($0) || $0 == 45 || $0 == 46 || $0 == 95 || $0 == 126 }
+  }
+
+  private static func isSlug(_ value: String) -> Bool {
+    !value.isEmpty
+      && value.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
+  }
+
+  private static func isAlphanumeric(_ byte: UInt8) -> Bool {
+    (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
+  }
+}
+
+struct OfflineScan: Equatable, Sendable {
+  var resources: [OfflineResource] = []
+  var unsupported = 0
+}
+
+enum OfflineBytes {
+  struct Cleaned: Sendable {
+    let data: Data
+    let tokens: [String: String]
+  }
+
+  private static let assetToken = try! NSRegularExpression(
+    pattern: #"(/p/[A-Za-z0-9_-]{1,128}/assets/([0-9a-f]{64}))\?t=([A-Za-z0-9_.~%=-]+)"#)
+  private static let signedToken = try! NSRegularExpression(
+    pattern: #"eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}"#)
+  private static let reference = try! NSRegularExpression(
+    pattern: #"(?<![A-Za-z0-9_.~%/:&?>-])(/(?:_static|ds|p)/[A-Za-z0-9_.~/-]+)(\?[^"'`)\s,<>\\]*)?"#)
+  private static let sheetLink = try! NSRegularExpression(
+    pattern: #"url\(\s*["']?([^"')\s]+)|@import\s+["']([^"']+)"#, options: .caseInsensitive)
+
+  static func cleaned(_ data: Data, code: String?) throws -> Cleaned {
+    guard let text = String(data: data, encoding: .isoLatin1) else { throw OfflineRefusal.credential }
+    let source = text as NSString
+    let whole = NSRange(location: 0, length: source.length)
+    var tokens: [String: String] = [:]
+    for match in assetToken.matches(in: text, range: whole) {
+      tokens[source.substring(with: match.range(at: 2))] = source.substring(with: match.range(at: 3))
+    }
+    let stripped = tokens.isEmpty ? text : assetToken.stringByReplacingMatches(in: text, range: whole, withTemplate: "$1")
+    let rest = NSRange(location: 0, length: (stripped as NSString).length)
+    guard signedToken.firstMatch(in: stripped, range: rest) == nil else { throw OfflineRefusal.credential }
+    if let code, !code.isEmpty, stripped.contains(code) { throw OfflineRefusal.credential }
+    guard let bytes = tokens.isEmpty ? data : stripped.data(using: .isoLatin1) else { throw OfflineRefusal.credential }
+    return Cleaned(data: bytes, tokens: tokens)
+  }
+
+  static func scan(_ data: Data, share: String, readerHost: String, sheetAt path: String? = nil) -> OfflineScan {
+    guard let text = String(data: data, encoding: .isoLatin1) else { return OfflineScan(unsupported: 1) }
+    let source = text as NSString
+    let whole = NSRange(location: 0, length: source.length)
+    var scan = OfflineScan()
+    var seen: Set<OfflineResource> = []
+    func take(_ candidate: String, query: String?) {
+      guard let resource = OfflineResource.parse(candidate, share: share) else { return }
+      if case .designSheet = resource, query != nil {
+        scan.unsupported += 1
+        return
+      }
+      if seen.insert(resource).inserted { scan.resources.append(resource) }
+    }
+    for match in reference.matches(in: text, range: whole) {
+      var candidate = source.substring(with: match.range(at: 1))
+      let query = match.range(at: 2)
+      if query.location == NSNotFound { while let last = candidate.last, last == "." { candidate.removeLast() } }
+      take(candidate, query: query.location == NSNotFound ? nil : source.substring(with: query))
+    }
+    for prefix in ["/_static/", "/ds/", "/p/\(share)/assets/"] {
+      var start = 0
+      let needle = "https://\(readerHost)\(prefix)"
+      while true {
+        let found = source.range(
+          of: needle, options: .caseInsensitive, range: NSRange(location: start, length: source.length - start))
+        guard found.location != NSNotFound else { break }
+        scan.unsupported += 1
+        start = found.location + found.length
+      }
+    }
+    guard let path, let base = URL(string: "https://reader.invalid\(path)") else { return scan }
+    for match in sheetLink.matches(in: text, range: whole) {
+      let group = match.range(at: 1).location == NSNotFound ? 2 : 1
+      let raw = source.substring(with: match.range(at: group))
+      guard !raw.hasPrefix("/"), !raw.contains(":"),
+        let url = URL(string: raw, relativeTo: base)?.absoluteURL, url.host == "reader.invalid",
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+      else { continue }
+      take(components.percentEncodedPath, query: components.percentEncodedQuery)
+    }
+    return scan
+  }
+}

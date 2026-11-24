@@ -1,6 +1,7 @@
 import AgnesCore
 import Observation
 import SwiftUI
+import UIKit
 
 struct ArtifactRoute: Hashable, Sendable {
   let id: String
@@ -28,6 +29,7 @@ final class ArtifactListModel {
   private(set) var loadingMore = false
   private(set) var searched = false
   private(set) var refreshing = false
+  private(set) var unreachable = false
   private var total = 0
   private var nextOffset = 0
   private var scope: ListScope = .all
@@ -35,6 +37,7 @@ final class ArtifactListModel {
   private var generation = 0
 
   var hasMore: Bool { nextOffset < total }
+  var isLoaded: Bool { phase == .loaded }
 
   func shows(scope: ListScope, query: String) -> Bool {
     phase == .loaded && self.scope == scope && self.query == query
@@ -44,6 +47,7 @@ final class ArtifactListModel {
     generation += 1
     let current = generation
     loadingMore = false
+    unreachable = false
     if rows.isEmpty || phase != .loaded { phase = .loading } else { refreshing = true }
     defer { if current == generation { refreshing = false } }
     do {
@@ -85,6 +89,7 @@ final class ArtifactListModel {
 
   private func handle(_ error: Error, onUnauthorized: () -> Void) {
     let apiError = error as? APIError ?? .transport(error.localizedDescription)
+    if case .transport = apiError { unreachable = true }
     if apiError == .unauthorized {
       onUnauthorized()
     } else {
@@ -99,22 +104,23 @@ struct ArtifactListView: View {
   let loader: CoverLoader?
   @State private var model = ArtifactListModel()
   @State private var path: [ScreenRoute] = []
-  @State private var scope: ListScope = .all
+  @State private var scope: ArtifactScope = .list(.all)
+  @State private var scopeBeforeOffline: ArtifactScope?
   @State private var query = ""
   @State private var confirmingSignOut = false
   @State private var signingOut = false
 
   var body: some View {
     ListDetailView(
-      path: $path, firstRow: model.rows.first?.id, emptyText: PhoneText.pickArtifact, emptySymbol: "doc.text"
+      path: $path, firstRow: scope == .saved ? savedRows.first?.id : model.rows.first?.id, emptyText: PhoneText.pickArtifact, emptySymbol: "doc.text"
     ) {
       List {
         Section {
-          ScopePicker(scope: $scope)
+          ArtifactScopePicker(scope: Binding(get: { scope }, set: { choose($0) }))
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
         }
-        content
+        if scope == .saved { savedList } else { content }
       }
       .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
@@ -123,12 +129,16 @@ struct ArtifactListView: View {
       .searchable(text: $query, prompt: PhoneText.searchArtifacts)
       .refreshable { await reload() }
       .task(id: ReloadKey(scope: scope, query: query)) {
-        guard !model.shows(scope: scope, query: query) else { return }
+        guard case .list(let listed) = scope, !model.shows(scope: listed, query: query) else { return }
         if !query.isEmpty {
           try? await Task.sleep(for: .milliseconds(300))
           guard !Task.isCancelled else { return }
         }
         await reload()
+      }
+      .onChange(of: app.offline.network.reachable) { _, reachable in
+        if reachable, let before = scopeBeforeOffline { choose(before) }
+        if !reachable, !model.isLoaded { showSavedWhileOffline() }
       }
       .toolbar {
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
@@ -141,6 +151,54 @@ struct ArtifactListView: View {
     .environment(\.pushArtifact) { route in path.append(.artifact(route)) }
     .tint(Paper.action)
     .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
+  }
+
+  private var savedRows: [SavedRow] {
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    return app.offline.copies(origin: session.origin)
+      .filter { term.isEmpty || $0.manifest.facts.title.localizedCaseInsensitiveContains(term) }
+      .map(SavedRow.init)
+  }
+
+  private func choose(_ next: ArtifactScope) {
+    scopeBeforeOffline = nil
+    scope = next
+  }
+
+  private func showSavedWhileOffline() {
+    guard scope != .saved, !app.offline.copies(origin: session.origin).isEmpty else { return }
+    scopeBeforeOffline = scope
+    scope = .saved
+  }
+
+  @ViewBuilder
+  private var savedList: some View {
+    if scopeBeforeOffline != nil {
+      Text(OfflineText.offlineList)
+        .font(.footnote)
+        .foregroundStyle(Paper.infoInk)
+        .listRowBackground(Paper.infoBackground)
+    }
+    let rows = savedRows
+    if rows.isEmpty {
+      if query.isEmpty {
+        ListMessage(title: OfflineText.emptyTitle, message: OfflineText.emptyBody).listRowBackground(Color.clear)
+      } else {
+        ListMessage(title: nil, message: OfflineText.noMatches, actionTitle: PhoneText.clearSearch) { query = "" }
+          .listRowBackground(Color.clear)
+      }
+    }
+    ForEach(rows) { row in
+      let route = ArtifactRoute(id: row.id, title: row.copy.manifest.facts.title)
+      ListDetailRow(route: .artifact(route), selected: path.first?.artifactID == row.id) {
+        path = [.artifact(route)]
+      } label: {
+        OfflineRow(copy: row.copy).keepsListPlace(row.id)
+      }
+      .swipeActions {
+        Button(OfflineText.remove, role: .destructive) { app.offline.remove(row.id, origin: session.origin) }
+      }
+    }
   }
 
   @ViewBuilder
@@ -178,7 +236,11 @@ struct ArtifactListView: View {
           ) {
             path = [.artifact(ArtifactRoute(id: row.id, title: row.title))]
           } label: {
-            ArtifactRowView(row: row, loader: loader, searching: model.searched).keepsListPlace(row.id)
+            ArtifactRowView(
+              row: row, loader: loader, searching: model.searched,
+              saved: app.offline.copy(row.id, origin: session.origin) != nil
+            )
+            .keepsListPlace(row.id)
           }
           .opacity(model.refreshing ? 0.5 : 1)
           .onAppear {
@@ -194,7 +256,16 @@ struct ArtifactListView: View {
 
   private func reload() async {
     guard let api = app.api else { return }
-    await model.reload(api: api, scope: scope, query: query, onUnauthorized: { app.expire(rejecting: api) })
+    guard case .list(let listed) = scope else {
+      if let before = scopeBeforeOffline {
+        choose(before)
+      } else {
+        await app.offline.verifyDue()
+      }
+      return
+    }
+    await model.reload(api: api, scope: listed, query: query, onUnauthorized: { app.expire(rejecting: api) })
+    if model.unreachable, query.isEmpty { showSavedWhileOffline() }
   }
 
   private func loadMore() async {
@@ -203,8 +274,73 @@ struct ArtifactListView: View {
   }
 }
 
+enum ArtifactScope: Hashable {
+  case list(ListScope)
+  case saved
+
+  static let all: [ArtifactScope] = ListScope.allCases.map(ArtifactScope.list) + [.saved]
+
+  var title: String {
+    switch self {
+    case .list(let scope): scope.title
+    case .saved: OfflineText.scope
+    }
+  }
+}
+
+private struct SavedRow: Identifiable {
+  let copy: OfflineCopy
+
+  var id: String { copy.manifest.artifactID }
+}
+
+private struct ArtifactScopePicker: View {
+  @Binding var scope: ArtifactScope
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      ArtifactScopeSegments(scope: $scope).frame(maxWidth: .infinity)
+      Picker(PhoneText.scopePicker, selection: $scope) {
+        ForEach(ArtifactScope.all, id: \.self) { scope in
+          Text(scope.title).tag(scope)
+        }
+      }
+      .pickerStyle(.menu)
+    }
+  }
+}
+
+private struct ArtifactScopeSegments: UIViewRepresentable {
+  @Binding var scope: ArtifactScope
+
+  func makeCoordinator() -> Coordinator { Coordinator() }
+
+  func makeUIView(context: Context) -> UISegmentedControl {
+    let control = UISegmentedControl(items: ArtifactScope.all.map(\.title))
+    control.apportionsSegmentWidthsByContent = true
+    control.accessibilityLabel = PhoneText.scopePicker
+    control.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+    return control
+  }
+
+  func updateUIView(_ control: UISegmentedControl, context: Context) {
+    context.coordinator.choose = { scope = $0 }
+    control.selectedSegmentIndex = ArtifactScope.all.firstIndex(of: scope) ?? UISegmentedControl.noSegment
+  }
+
+  @MainActor
+  final class Coordinator: NSObject {
+    var choose: (ArtifactScope) -> Void = { _ in }
+
+    @objc func changed(_ control: UISegmentedControl) {
+      guard ArtifactScope.all.indices.contains(control.selectedSegmentIndex) else { return }
+      choose(ArtifactScope.all[control.selectedSegmentIndex])
+    }
+  }
+}
+
 private struct ReloadKey: Equatable {
-  let scope: ListScope
+  let scope: ArtifactScope
   let query: String
 }
 
@@ -212,6 +348,7 @@ struct ArtifactRowView: View {
   let row: ArtifactSummary
   let loader: CoverLoader?
   let searching: Bool
+  var saved = false
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
@@ -239,6 +376,12 @@ struct ArtifactRowView: View {
           .lineLimit(1)
       }
       Spacer(minLength: 0)
+      if saved {
+        Image(systemName: "arrow.down.circle.fill")
+          .font(.footnote)
+          .foregroundStyle(Paper.textMuted)
+          .accessibilityLabel(OfflineText.saved)
+      }
     }
     .padding(.vertical, 4)
     .accessibilityElement(children: .combine)

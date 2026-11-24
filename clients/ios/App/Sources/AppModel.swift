@@ -84,6 +84,7 @@ final class AppModel {
 
   let push: PushRegistrar
   let commentDrafts: CommentDraftStore
+  let offline: OfflineLibrary
   let reconciler: NotificationReconciler
 
   typealias Teardown = @Sendable (AuthSession, PushBinding?) async -> TeardownResult
@@ -130,11 +131,12 @@ final class AppModel {
     pendingUnregisters: PendingUnregisterStoring? = nil, now: (() -> Date)? = nil,
     deviceCheck: (any DeviceOwnerChecking)? = nil, pushInbox: ((AgnesAPI) -> any PushInboxBackend)? = nil,
     dismissSheets: (@MainActor () -> Void)? = nil, conversationLookup: ((AgnesAPI) -> any ConversationLookup)? = nil,
-    commentDrafts: CommentDraftStore? = nil, defaults: UserDefaults = .standard
+    commentDrafts: CommentDraftStore? = nil, offline: OfflineLibrary? = nil, defaults: UserDefaults = .standard
   ) {
     let push = push ?? PushRegistrar.live()
     self.push = push
     self.commentDrafts = commentDrafts ?? CommentDraftStore()
+    self.offline = offline ?? OfflineLibrary()
     self.reconciler = reconciler ?? NotificationReconciler(tray: SystemPushCenter())
     self.store = accounts ?? AccountStore()
     self.teardown = teardown ?? Self.networkTeardown
@@ -152,6 +154,11 @@ final class AppModel {
     phase = .locked
     push.badgeSeed = { [weak self] origin in
       self?.readings[origin].map { BadgeSeed(count: $0.count, asOf: $0.asOf) }
+    }
+    self.offline.onUnauthorized = { [weak self] account in self?.expire(account) }
+    self.offline.onReconnect = { [weak self] in
+      guard let self else { return }
+      Task { await self.offline.verifyDue() }
     }
     start(store.load())
     push.onUnauthorized = { [weak self] origin, credential in self?.expire(origin: origin, credential: credential) }
@@ -180,7 +187,11 @@ final class AppModel {
       }
     }
     accounts = live
-    for account in live { push.begin(account) }
+    if store.answered { offline.sweep(keeping: live) }
+    for account in live {
+      push.begin(account)
+      beginOffline(account)
+    }
     push.retainCurrentBadges()
     if !live.isEmpty, !expiredBindings.isEmpty {
       let reconciler = reconciler
@@ -195,6 +206,12 @@ final class AppModel {
       phase = .signedOut(notice: nil)
       push.endAll()
     }
+  }
+
+  private func beginOffline(_ account: Account) {
+    offline.begin(account)
+    let hosts = offline.readerHosts(origin: account.origin)
+    if !hosts.isEmpty { readerHosts[account.origin, default: []].formUnion(hosts) }
   }
 
   @discardableResult
@@ -313,6 +330,8 @@ final class AppModel {
     accounts = AccountStore.ordered(accounts + [account])
     addingServer = false
     commentDrafts.purge(origin: account.origin, keeping: account.session)
+    offline.end(origin: account.origin, keeping: account.session)
+    beginOffline(account)
     push.begin(account)
     countApplied[account.origin] = nil
     refreshShownCounts()
@@ -367,6 +386,7 @@ final class AppModel {
   }
 
   private func removeLocally(_ account: Account) -> PushBinding? {
+    offline.end(origin: account.origin)
     MessageImageCache.shared.reset()
     let binding = push.end(origin: account.origin)
     counts[account.origin] = nil
@@ -429,6 +449,10 @@ final class AppModel {
 
   func commentDrafts(for api: AgnesAPI) -> CommentDraftScope? {
     account(of: api).map { commentDrafts.scope(for: $0.session) }
+  }
+
+  func offlineOrigin(for api: AgnesAPI) -> String? {
+    account(of: api)?.origin
   }
 
   private func account(of api: AgnesAPI) -> Account? {
@@ -604,6 +628,8 @@ final class AppModel {
 
   func restore() async {
     resumeIfLocked()
+    offline.startMonitoring()
+    Task { await offline.verifyDue() }
     await push.refresh()
     restored = true
     refreshShownCounts()
@@ -619,6 +645,7 @@ final class AppModel {
     if phase == .locked {
       guard resumeIfLocked() else { return }
     }
+    Task { await offline.verifyDue() }
     await resumePendingTap()
     push.retainCurrentBadges()
     refreshShownCounts()
