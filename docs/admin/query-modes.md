@@ -73,9 +73,9 @@ The most common use case for `remote`. Data stays in BQ; analysts query on deman
 - `roles/bigquery.jobUser` on the *billing* project (run jobs)
 - `roles/bigquery.readSessionUser` on the *billing* project (read results through the Storage Read API)
 - `roles/bigquery.dataViewer` on the dataset (read access)
-- `roles/serviceusage.serviceUsageConsumer` on the *billing* project, only when the SA was created in another Google Cloud project; without it every query fails with 403 `USER_PROJECT_DENIED`
+- `roles/serviceusage.serviceUsageConsumer` on the *billing* project when the SA lacks `serviceusage.services.use` there (typically an SA created in another Google Cloud project); without it every query fails with 403 `USER_PROJECT_DENIED`
 
-Details, the error each missing role causes and a `gcloud` example: [DATA_SOURCES.md → Service account roles](../DATA_SOURCES.md#service-account-roles).
+Where each role goes, common errors and a `gcloud` example: [DATA_SOURCES.md → Service account roles](../DATA_SOURCES.md#service-account-roles).
 
 **Register via UI:** `/admin/tables` → "Add table" → Source type `bigquery` → Mode `remote` → fill `dataset` (your BQ dataset name) + `source_table` (the BQ table id within that dataset).
 
@@ -95,7 +95,7 @@ After registration, smoke-test the SA's access:
 agnes query --remote "SELECT COUNT(*) FROM sales_2024"
 ```
 
-A 403 here means the SA is missing one of the roles above; `Storage Read API permission denied` means `readSessionUser` is missing, `USER_PROJECT_DENIED` means `serviceUsageConsumer` is missing. Fix in IAM and re-test.
+A BigQuery permission error here means the SA is missing one of the roles above; `Storage Read API permission denied` means `readSessionUser` is missing, `USER_PROJECT_DENIED` means `serviceUsageConsumer` is missing. Fix in IAM and re-test.
 
 **Cost guardrail:** `bq_max_scan_bytes` (default 5 GiB) refuses queries whose pre-execution scan estimate exceeds the cap. Configurable in `/admin/server-config`. When an analyst hits the cap, the response includes a hint to use `agnes snapshot create --where '<predicate>'` to materialise a scoped subset locally.
 

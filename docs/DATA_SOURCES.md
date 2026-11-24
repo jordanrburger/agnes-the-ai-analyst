@@ -266,18 +266,27 @@ registered: registering a table already runs a query and reads its result.
 | `roles/bigquery.jobUser` | the billing project | runs queries: the connection test, remote queries, views, scan estimates, materialized tables, snapshots |
 | `roles/bigquery.readSessionUser` | the billing project | reads query results and remote tables through the BigQuery Storage Read API |
 | `roles/bigquery.dataViewer` | every dataset Agnes reads (or the data project) | reads table data and metadata |
-| `roles/serviceusage.serviceUsageConsumer` | the billing project, only when the service account was created in another Google Cloud project | lets the service account use BigQuery in a project that is not its own |
+| `roles/serviceusage.serviceUsageConsumer` | the billing project, when the service account lacks `serviceusage.services.use` there | lets the service account use BigQuery in that project |
 
-The billing project is `billing_project` when set, otherwise the data project.
+The billing project is the connection's `billing_project`, else
+`data_source.bigquery.billing_project`, else the data project; a
+`BIGQUERY_PROJECT` environment variable replaces both. See
+[Project moves and the billing project](#project-moves-and-the-billing-project).
 
-Without `roles/bigquery.readSessionUser`, the connection test passes but table
-registration fails with `BigQuery Storage Read API permission denied while
-creating a read session`. A service account from another project
-without `roles/serviceusage.serviceUsageConsumer` fails every query with
-`USER_PROJECT_DENIED` ("Caller does not have required permission to use
-project"). A service account created in the billing project itself does not
-need that role.
+Without `roles/bigquery.readSessionUser`, the connection test passes but
+registering a remote table fails with `BigQuery Storage Read API permission
+denied while creating a read session`. The table stays registered without its
+view; after granting the role, `POST /api/admin/registry/rebuild` builds it.
+A materialized table hits the same error at its first sync.
 
+Without `serviceusage.services.use` on the billing project, every query fails
+with 403 `USER_PROJECT_DENIED` ("Caller does not have required permission to
+use project"). In testing, a service account created in the billing project
+had that permission without an extra grant, and one created in another project
+did not.
+
+Columns protected by policy tags or data masking need the matching
+fine-grained reader or masked reader grant for the service account as well.
 A view also needs read access to the tables it selects from. When those tables
 live in another dataset, grant `roles/bigquery.dataViewer` there too, or make
 the view an authorized view of that dataset.
