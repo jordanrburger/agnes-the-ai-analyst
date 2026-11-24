@@ -10,7 +10,6 @@
     "admin": false,
     "guard": "computers",
     "full_width": true,
-    "app_screen": true,
     "sheet": true
   },
   "gate": {}

@@ -970,6 +970,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
             },
           }
         : {}),
+      askAgainId: frame.client_msg_id && frame.persisted && retry ? frame.client_msg_id : undefined,
     },
   )
   return {
@@ -1423,6 +1424,9 @@ const onFrame = (
 
 const hasSending = (state: TranscriptState) =>
   state.items.some((i) => i.kind === 'message' && i.message.status === 'sending')
+
+export const answerStarted = (state: TranscriptState) =>
+  state.turnInFlight && state.computerStarting !== true && !hasSending(state)
 
 const withoutRestartNotice = (items: readonly TranscriptItem[]) =>
   items.filter((it) => !(it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID))

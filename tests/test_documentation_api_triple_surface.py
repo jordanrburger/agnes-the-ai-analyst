@@ -3866,6 +3866,13 @@ _EXEMPT: dict[str, str] = {
         "the same data the grandfathered GET /api/admin/data-packages "
         "plus /api/admin/grants expose to CLI/MCP"
     ),
+    "/api/admin/data-packages/{pkg_id}/quality-report": (
+        "machine feed: an operator's quality tool pushes an externally computed "
+        "quality-report/v1 document per package on a schedule; reached from the "
+        "CLI (`agnes admin data-package quality-report-set` / `-delete`). "
+        "Deliberately no MCP tool: an agent has no score to compute or push, and "
+        "readers get the stored report through library_show"
+    ),
     "/api/admin/data-packages/{pkg_id}/overview": (
         "admin-only read model for the /admin/data-packages/{id} web page — "
         "the same data the grandfathered GET /api/admin/data-packages/{pkg_id} "

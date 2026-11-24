@@ -3030,10 +3030,13 @@ def get_data(
 
     parsed = live.manifest(pub) if pub.get("data_mode") == "viewer" and fetches_enabled() else None
     has_fetches = bool(getattr(parsed, "fetches", None))
-    reader = user if has_fetches and pub.get("data_mode") == "viewer" and _plain_person(user) else None
-    if reader is not None and not _may_see_own_viewer_data(live, pub, reader, request):
-        reader = None
-    manifest = live.manifest_for(pub, viewer=reader) if reader is not None else live.manifest_for(pub)
+    manifest = live.manifest_for(pub)
+    runs_as_reader = has_fetches or any(entry.get("own_sign_in") for entry in manifest["queries"])
+    reader = user if runs_as_reader and pub.get("data_mode") == "viewer" and _plain_person(user) else None
+    if reader is not None and _may_see_own_viewer_data(live, pub, reader, request):
+        manifest = live.manifest_for(pub, viewer=reader)
+    for entry in manifest["queries"]:
+        entry.pop("own_sign_in", None)
     if has_fetches:
         from src.artifacts.fetch_live import manifest_fetches
 

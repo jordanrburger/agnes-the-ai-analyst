@@ -1215,6 +1215,14 @@ _Avoid_: Approver, steward, decider, Memory Curator (curates knowledge, does not
 The grant that makes a group's members Decision Owners for one Memory Domain.
 _Avoid_: Decision permission, curation (a different grant)
 
+## Data Packages
+
+How a package of tables is described to the people who use it.
+
+**Quality Report**:
+One document an operator's own quality tool sends for a data package, in the `quality-report/v1` shape: a score or a grade, its parts, notices, what would raise it and each table's own score. Agnes stores the newest one and shows it on the package page and in `library_show`; it never computes, weights or interprets the score, and every label and sentence in it is the tool's. The page names it after the tool (its `source.name`, such as "Hygiene Score").
+_Avoid_: Quality score (that is one number in it), health, data quality check, certification
+
 ## Source Access
 
 Whose identity a data source sees when Agnes reads it for someone.
@@ -1497,6 +1505,10 @@ _Avoid_: Tag, label, annotation (a Semantic Annotation), metadata
 The latest Session Analysis run of one corpus that the AI provider refused for every conversation, because it does not serve the model asked for, rejects the credentials or reports the budget spent. It names the corpus, the model and when it happened, and clears once a later run of that corpus succeeds. A conversation that fails on its own is not one.
 _Avoid_: error (alone), outage, provider error (it is the provider's answer, not a fault in it)
 
+**Verdict Provenance**:
+The two stamps on a conversation's success-or-failure verdict that say what decided it: the version of the rules that turn the AI's reading and the person's feedback into a verdict (`reconcile_version`), and the Agnes release that ran them (`agnes_release`). A verdict kept from an earlier run keeps its stamps; a Correct Refusal label leaves them as they are. Conversations analysed before the stamps existed have none.
+_Avoid_: version (alone), build, model version (the AI model is recorded separately)
+
 **User Sentiment**:
 The Conversation Facet for how the person reacted to the answers, judged only from what they wrote after their first request: no reaction, positive, neutral, negative or frustrated. **No reaction** means they wrote nothing after the request, or nothing that shows how they took it; it is the default and is never counted as neutral. Sentiment is reported over conversations with more than one turn, and no reaction is one of the levels counted there.
 _Avoid_: Satisfaction, mood, tone
@@ -1622,6 +1634,10 @@ _Avoid_: Notification inbox, notifications page, activity feed, notification cen
 **Needs you**:
 The tab of the Inbox holding Notifications whose work still waits on their recipient: an access request to decide, a scheduled agent that failed or asks something, an expiring artifact, live data held for review, an item waiting in an admin queue. A Notification stays there until it is a Handled notification, whether or not it was read, and the bell's number counts these.
 _Avoid_: To-do, action items, tasks, inbox (for this part alone)
+
+**Badge count**:
+The number on the iPhone app's icon: the Needs you items that arrived or came back since the person last looked at their Inbox, one each. A single request in an admin queue counts; the one row that sums up a whole admin queue does not.
+_Avoid_: Unread count, notification count
 
 **Update**:
 A Notification that asks nothing of its recipient, such as a mention, a share or a Handled notification. Updates sit below Needs you, grouped by day, and an unread one shows as a dot on the bell, never as its number.

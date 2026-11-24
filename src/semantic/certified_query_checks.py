@@ -147,6 +147,16 @@ def enqueue_check(certification_id: str) -> dict[str, Any]:
     return job or {}
 
 
+def enqueue_check_after_certify(query_id: str, certification_id: str) -> None:
+    from src.repositories import certified_queries_repo
+
+    try:
+        if query_id in certified_queries_repo().swept_query_ids():
+            enqueue_check(certification_id)
+    except Exception:
+        logger.warning("could not enqueue the check of certification %s", certification_id, exc_info=True)
+
+
 def _error(reason: str, **extra: Any) -> tuple[str, dict[str, Any]]:
     return STATUS_ERROR, {"reason": reason, **extra}
 

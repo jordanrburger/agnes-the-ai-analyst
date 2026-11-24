@@ -214,6 +214,19 @@ struct AccountToolbar: ToolbarContent {
             Label(PhoneText.addServer, systemImage: "plus")
           }
         }
+        if app.push.showsAlertLevel(origin: session.origin) {
+          Picker(
+            selection: Binding(
+              get: { app.push.alertLevel(origin: session.origin) },
+              set: { app.push.setAlertLevel($0, origin: session.origin) })
+          ) {
+            Text(PhoneText.alertEverything).tag(AlertLevel.everything)
+            Text(PhoneText.alertNeedsYou).tag(AlertLevel.needsYou)
+          } label: {
+            Label(PhoneText.notifications, systemImage: "bell")
+          }
+          .pickerStyle(.menu)
+        }
         if app.push.canEnable {
           Button(PhoneText.enableNotifications) {
             Task { await app.push.enableNotifications() }

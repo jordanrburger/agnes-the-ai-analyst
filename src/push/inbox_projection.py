@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from src.inbox_roll_up import asks_person
 from src.push.inbox_phrases import NEEDS_YOU_BODY, UPDATE_BODY, phrase_for
 from src.push.text import clip
 
@@ -150,7 +151,7 @@ def project(row: dict[str, Any], user: dict[str, Any]) -> InboxProjection | None
     target_type = str(row.get("target_type") or "")
     target_id = str(row.get("target_id") or "")
     phrase = phrase_for(kind)
-    asks = kind in NEEDS_YOU_KINDS
+    asks = asks_person(row, NEEDS_YOU_KINDS)
     title, body = phrase.area, ""
     try:
         if target_id and target_type in _TITLES:

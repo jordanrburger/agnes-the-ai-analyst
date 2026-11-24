@@ -27,6 +27,9 @@ const say = (brand: string) => ({
   conversationCap:
     'You already have the maximum number of conversations running. ' +
     'Wait for one to finish, or delete it, then try again.',
+  conversationCapUndelivered:
+    `${brand} didn't get this message: you already have as many conversations running as you can at once. ` +
+    'Once one of them finishes, or you stop it, ask again.',
   monthlyBudget:
     'This agent has used up its monthly token budget, so it cannot answer until the next month. ' +
     "The agent's owner can raise the monthly token cap in the agent's boundaries settings.",
@@ -192,7 +195,8 @@ export const chatErrorCopy = (
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
     return `${brand} needs a chat engine to answer, and none is configured on this instance yet. An admin sets that up — your message was not lost.`
   }
-  if (/concurrency_cap/i.test(both)) return words.conversationCap
+  if (/concurrency_cap/i.test(both))
+    return opts.persisted ? words.conversationCapUndelivered : words.conversationCap
   if (/max_session_tokens/i.test(both)) {
     return (
       "This conversation has reached its token budget, so it can't take another turn. " +

@@ -142,6 +142,7 @@ export interface ChatNotice {
   retry?: boolean
   resendId?: string
   pluginsCheck?: { withoutPlugins: boolean }
+  askAgainId?: string
   action?: { label: string; run: () => void }
 }
 

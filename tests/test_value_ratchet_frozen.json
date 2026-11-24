@@ -122,7 +122,6 @@
     "tests/test_api_stack_views.py": 4,
     "tests/test_apps_runner.py": 1,
     "tests/test_apps_runner_sandboxes.py": 1,
-    "tests/test_artifacts_embed_codes.py": 1,
     "tests/test_artifacts_reader_pages.py": 1,
     "tests/test_artifacts_review_comment_selection.py": 1,
     "tests/test_artifacts_review_mobile.py": 5,

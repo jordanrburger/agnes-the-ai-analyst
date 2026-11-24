@@ -52,9 +52,11 @@ Open a package to see:
 - when it was last updated and how large it is
 - its **Availability**, which says whether the package is also copied to your computer (see below)
 
+If your organization measures how well its packages are kept with its own quality tool, the package page also shows that tool's report: its score and grade in the facts under the title (rest the pointer on it for a summary), a section named after the tool with what limits the score, what would raise it and the full breakdown, and each table's own score in the table list. {{ brand }} only shows the report; the tool computes it, usually once a week, and the section says when it was measured. A package without a report shows none of this.
+
 To find the package that holds a table you know, search the [Library](/library) for the table's name or id: search matches a data package by the names and ids of its tables as well as its own name and description.
 
-From the {{ brand }} CLI, `agnes library show data_package <id>` lists the same tables by name, each with its sync state and, where it differs from the name, the table's id. `agnes library list` gives the package's id.
+From the {{ brand }} CLI, `agnes library show data_package <id>` lists the same tables by name, each with its sync state and, where it differs from the name, the table's id. When the package has a quality report, it also prints the score, the grade and the most important notice. `agnes library list` gives the package's id.
 
 ### Required and optional packages
 
