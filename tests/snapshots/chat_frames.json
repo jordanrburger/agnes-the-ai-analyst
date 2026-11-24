@@ -264,6 +264,31 @@
         "title": "ApprovalDecisionFrame",
         "type": "object"
       },
+      "ApprovalDecisionRefusedFrame": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "approval_decision_refused",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "request_id",
+          "reason"
+        ],
+        "title": "ApprovalDecisionRefusedFrame",
+        "type": "object"
+      },
       "ApprovalRequestFrame": {
         "additionalProperties": false,
         "description": "A tool call held for a person's decision; ``preview`` is the artifact-write card when present.",
@@ -2401,6 +2426,7 @@
           "mapping": {
             "activity": "#/components/schemas/ActivityFrame",
             "admission_ready": "#/components/schemas/AdmissionReadyFrame",
+            "approval_decision_refused": "#/components/schemas/ApprovalDecisionRefusedFrame",
             "approval_request": "#/components/schemas/ApprovalRequestFrame",
             "approval_resolved": "#/components/schemas/ApprovalResolvedFrame",
             "assistant_message": "#/components/schemas/AssistantMessageFrame",
@@ -2514,6 +2540,9 @@
           },
           {
             "$ref": "#/components/schemas/QuestionAnswerRefusedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/ApprovalDecisionRefusedFrame"
           },
           {
             "$ref": "#/components/schemas/TurnStateFrame"

@@ -31,6 +31,7 @@ const SERVER_FRAME_TYPES = {
   question_request: true,
   question_resolved: true,
   question_answer_refused: true,
+  approval_decision_refused: true,
   turn_state: true,
   standing_instruction: true,
   context_cleared: true,

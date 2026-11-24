@@ -363,6 +363,12 @@ class QuestionAnswerRefusedFrame(_Frame):
     reason: str
 
 
+class ApprovalDecisionRefusedFrame(_Frame):
+    type: Literal["approval_decision_refused"]
+    request_id: str
+    reason: str
+
+
 class TurnStateFrame(_Stamped):
     """A durable turn's lifecycle moved: its outcome, execution state, completion evidence or stop."""
 
@@ -433,6 +439,7 @@ ServerFrame = Annotated[
     | QuestionRequestFrame
     | QuestionResolvedFrame
     | QuestionAnswerRefusedFrame
+    | ApprovalDecisionRefusedFrame
     | TurnStateFrame
     | StandingInstructionFrame
     | SteerResultFrame

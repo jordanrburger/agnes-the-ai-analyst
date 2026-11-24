@@ -1170,6 +1170,7 @@ const onFrame = (
           }),
         ],
       }
+    case 'approval_decision_refused':
     case 'question_answer_refused': {
       const reopened = settleDecision(state, frame.request_id, (card) => ({
         ...card,
