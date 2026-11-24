@@ -73,7 +73,7 @@ The most common use case for `remote`. Data stays in BQ; analysts query on deman
 - `roles/bigquery.jobUser` on the *billing* project (run jobs)
 - `roles/bigquery.readSessionUser` on the *billing* project (read results through the Storage Read API)
 - `roles/bigquery.dataViewer` on the dataset (read access)
-- `roles/serviceusage.serviceUsageConsumer` on the *billing* project when the SA lacks `serviceusage.services.use` there (typically an SA created in another Google Cloud project); without it BigQuery rejects every service-account request with `USER_PROJECT_DENIED` (Agnes: `cross_project_forbidden`, HTTP 502)
+- `roles/serviceusage.serviceUsageConsumer` on the *billing* project when the SA lacks `serviceusage.services.use` there (typically an SA created in another Google Cloud project); without it BigQuery rejects every query the SA runs there with `USER_PROJECT_DENIED` (Agnes usually reports `cross_project_forbidden`, HTTP 502)
 
 Where each role goes, common errors and a `gcloud` example: [DATA_SOURCES.md → Service account roles](../DATA_SOURCES.md#service-account-roles).
 

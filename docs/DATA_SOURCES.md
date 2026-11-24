@@ -285,9 +285,9 @@ otherwise register another remote BigQuery table without `defer_rebuild`), and
 run `agnes admin sync <table>` to fill a materialized table.
 
 Without `serviceusage.services.use` on the billing project, BigQuery rejects
-every request made as the service account with 403 `USER_PROJECT_DENIED`
-("Caller does not have required permission to use project"); Agnes reports it
-as `cross_project_forbidden` with HTTP 502. In testing, a service account created in the billing project
+every query the service account runs there with 403 `USER_PROJECT_DENIED`
+("Caller does not have required permission to use project"); Agnes usually
+reports it as `cross_project_forbidden` with HTTP 502. In testing, a service account created in the billing project
 had that permission without an extra grant, and one created in another project
 did not.
 
