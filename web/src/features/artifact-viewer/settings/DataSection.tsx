@@ -112,7 +112,7 @@ export function DataSection({
     if (error || !response.ok)
       throw new Error(errorText(error, 'The version lock couldn’t be saved.'))
     await queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
-    if (!lock && savedMode === 'shared') [2000, 6000, 15000].forEach(reloadDataAfter)
+    if (!lock && savedMode === 'shared') [2000, 6000, 15000, 35000, 70000].forEach(reloadDataAfter)
   }
   const data = useQuery({
     queryKey: ['artifact-viewer', id, 'data'],
