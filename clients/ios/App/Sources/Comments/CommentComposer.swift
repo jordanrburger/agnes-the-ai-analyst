@@ -311,6 +311,7 @@ final class CommentComposer {
     guard Set(joined.map(\.id)).count == joined.count, Set(joined.map(\.name)).count == joined.count,
       Set(MentionToken.named(joined, in: merged).map(\.id)).subtracting(silent) == recipients
     else { return .mentionsConflict }
+    cancelSuggestions()
     text = merged
     chosen = joined
     removed = silent
@@ -320,6 +321,7 @@ final class CommentComposer {
 
   func discard() {
     guard phase == .editing else { return }
+    cancelSuggestions()
     text = ""
     mentions = []
     chosen = []

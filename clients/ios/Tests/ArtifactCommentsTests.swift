@@ -968,6 +968,8 @@ final class ArtifactCommentsTests: XCTestCase {
     composer.restore()
     XCTAssertEqual(composer.suggestions.map(\.id), ["u1"])
     XCTAssertEqual(composer.text, "Hi @Ja")
+    XCTAssertEqual(composer.receive(quote: "Ask @someone"), .merged)
+    XCTAssertEqual(composer.suggestions, [])
   }
 
   func testAMentionIsTheTypedNameAtTheEndAndBecomesAChip() {
