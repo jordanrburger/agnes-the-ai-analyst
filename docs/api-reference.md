@@ -648,12 +648,30 @@ guardrail bullets, example questions, icon, color, and a cover image.
 | `PUT` | `/api/admin/data-packages/{pkg_id}` | see §4.3 | Update (idempotent partial) |
 | `DELETE` | `/api/admin/data-packages/{pkg_id}` | — | Soft-delete (reversible via /restore) |
 | `POST` | `/api/admin/data-packages/{pkg_id}/restore` | — | Undo a soft-delete |
+| `PUT` | `/api/admin/data-packages/{pkg_id}/quality-report` | a `quality-report/v1` document | Store an externally computed quality report (Postgres only). The newest `measured_at` wins: an older document answers 409 and the stored one stays. Invalid fields answer 422 naming the field; table entries outside the package and links that are not `https` are dropped; over 256 KB answers 413. The package detail (`GET /api/admin/data-packages/{pkg_id}`, `GET /api/data-packages/{slug}/detail`) returns it as `quality_report`, and the Library detail as a `quality` summary |
+| `DELETE` | `/api/admin/data-packages/{pkg_id}/quality-report` | — | Remove the stored quality report (idempotent) |
 | `POST` | `/api/admin/data-packages/{pkg_id}/tables` | `{"table_id": "..."}` | Attach table to package |
 | `DELETE` | `/api/admin/data-packages/{pkg_id}/tables/{table_id}` | — | Detach table |
 | `POST` | `/api/admin/data-packages/{pkg_id}/tools` | `{"tool_id": "..."}` | Attach MCP tool to package |
 | `DELETE` | `/api/admin/data-packages/{pkg_id}/tools/{tool_id}` | — | Detach MCP tool |
 | `GET` | `/api/data-packages/{slug}` | — | Public-facing view (no admin) |
 | `POST` | `/api/admin/uploads/cover-image` | multipart `file` | Upload a cover image → `{"url": "/uploads/covers/<sha256>.<ext>", "content_type": "...", "size": <bytes>}`. Extension mirrors the uploaded file type (not always `.png`). Storage is content-addressed — identical bytes always produce the same path. Set the returned `url` on a package's `cover_image_url`. |
+
+The `quality-report/v1` document (unknown fields are ignored; numbers must be finite):
+
+| Field | Required | Meaning |
+|---|---|---|
+| `schema` | yes | `"quality-report/v1"` |
+| `source` | yes | `{name, url}`: the tool's name, shown as the section and fact title; `url` is the "How the score works" link |
+| `grade` | yes | `{label, tone}`: the producer's grade; `tone` is `good`, `ok`, `warn`, `bad` or `neutral` |
+| `score` | no | `{value, max}` |
+| `measured_at` | yes | ISO time with a time zone; the newest one wins |
+| `published_at`, `version`, `provisional`, `summary` | no | shown as given |
+| `notices[]` | no | `{severity: info\|warning\|critical, label, text, link}`; the most severe is shown |
+| `components[]` | no | `{label, share, value, max, note, items[]}`, each item `{label, value, max, weight, tag, measured}` |
+| `recommendations[]` | no | ranked `{text, impact, where, link, tables}` |
+| `tables[]` | no | `{table_id, score, grade, provisional}`; `table_id` is the registry id of a table in the package |
+| `facts[]`, `findings[]` | no | `{label, value}`; `{text, link}` |
 
 ### 4.2 Editable fields
 

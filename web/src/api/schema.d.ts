@@ -1743,6 +1743,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/data-packages/{pkg_id}/quality-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_quality_report_api_admin_data_packages__pkg_id__quality_report_put"];
+        post?: never;
+        delete: operations["delete_quality_report_api_admin_data_packages__pkg_id__quality_report_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/data-packages/{pkg_id}/restore": {
         parameters: {
             query?: never;
@@ -36153,6 +36169,7 @@ export interface components {
             owner_name?: string | null;
             owner_team?: string | null;
             publisher_kind?: string | null;
+            quality_report?: components["schemas"]["QualityReport"] | null;
             slug: string;
             tables: components["schemas"]["DataPackageDetailTable"][];
             tags: string[];
@@ -45922,6 +45939,82 @@ export interface components {
         };
         PushSecretsStatus: {
             secrets: components["schemas"]["PushSecretStatus"][];
+        };
+        QualityComponent: {
+            items?: components["schemas"]["QualityItem"][];
+            label: string;
+            max?: number | null;
+            note?: string | null;
+            share?: number | null;
+            value?: number | null;
+        };
+        QualityFact: {
+            label: string;
+            value: string;
+        };
+        QualityFinding: {
+            link?: string | null;
+            text: string;
+        };
+        QualityGrade: {
+            label: string;
+            tone: "good" | "ok" | "warn" | "bad" | "neutral";
+        };
+        QualityItem: {
+            label: string;
+            max?: number | null;
+            measured: boolean;
+            tag?: string | null;
+            value?: number | null;
+            weight?: number | null;
+        };
+        QualityNotice: {
+            label: string;
+            link?: string | null;
+            severity: "info" | "warning" | "critical";
+            text?: string | null;
+        };
+        QualityRecommendation: {
+            impact?: string | null;
+            link?: string | null;
+            tables?: string[];
+            text: string;
+            where?: string | null;
+        };
+        QualityReport: {
+            components?: components["schemas"]["QualityComponent"][];
+            facts?: components["schemas"]["QualityFact"][];
+            findings?: components["schemas"]["QualityFinding"][];
+            grade: components["schemas"]["QualityGrade"];
+            measured_at: string;
+            notices?: components["schemas"]["QualityNotice"][];
+            provisional: boolean;
+            published_at?: string | null;
+            recommendations?: components["schemas"]["QualityRecommendation"][];
+            schema: "quality-report/v1";
+            score?: components["schemas"]["QualityScore"] | null;
+            source: components["schemas"]["QualitySource"];
+            summary?: string | null;
+            tables?: components["schemas"]["QualityTable"][];
+            version?: string | null;
+        };
+        QualityReportStored: {
+            package_id: string;
+            quality_report: components["schemas"]["QualityReport"];
+        };
+        QualityScore: {
+            max: number;
+            value: number;
+        };
+        QualitySource: {
+            name: string;
+            url?: string | null;
+        };
+        QualityTable: {
+            grade?: components["schemas"]["QualityGrade"] | null;
+            provisional: boolean;
+            score?: components["schemas"]["QualityScore"] | null;
+            table_id: string;
         };
         QueryDryRunResponse: {
             dry_run: true;
@@ -60020,6 +60113,94 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PackageOverview"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_quality_report_api_admin_data_packages__pkg_id__quality_report_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                pkg_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QualityReport"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QualityReportStored"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_quality_report_api_admin_data_packages__pkg_id__quality_report_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                pkg_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
