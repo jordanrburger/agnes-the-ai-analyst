@@ -307,9 +307,6 @@ graph search|neighbors|edges|claims` on the CLI; both mirror `POST
 `GET /api/graph/{id}/claims`). To list one relationship type across entities
 ("which <type> relate to which <other type>"), read the relationship names from `graph_type_map` and call `graph_edges`
 ONCE with `include_claims=1` — not `graph_neighbors` once per entity.
-{% if graph.types %}
-Entity types in this instance: {{ graph.types | join(", ") }}.
-{% endif %}
 
 ```
 agnes graph search <type> [query] [--filter key=value]   # find subjects by type, an optional name, and/or attrs

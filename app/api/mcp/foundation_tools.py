@@ -7863,13 +7863,15 @@ def register_foundation_tools(
 
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
-        wanted = list(types) if types else default_facet_types()
+        wanted = list(types) if types else await asyncio.to_thread(default_facet_types)
         try:
             facets = await _graph_marked(
                 headers_fn, scope, graph_repo().facet_values, types=wanted, limit_per_type=limit_per_type
             )
         except (GraphQueryTimeout, LibraryReadTimeoutMisconfigured) as exc:
             raise ValueError(str(exc)) from None
+        if not types:
+            facets = {t: values for t, values in facets.items() if values}
         return compact_nested_lists(
             protect_graph_content({"facets": facets}),
             "graph_facets",

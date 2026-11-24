@@ -135,7 +135,13 @@ def _seed_client_ontology() -> None:
     document = {
         "version": "0.1.0",
         "semantic_model": [
-            {"name": "o", "datasets": [{"name": "client", "source": "ontology_node_type:client", "fields": []}]}
+            {
+                "name": "o",
+                "datasets": [
+                    {"name": "client", "source": "ontology_node_type:client", "fields": []},
+                    {"name": "industry", "source": "ontology_node_type:industry", "fields": []},
+                ],
+            }
         ],
     }
     semantic_model_repo().upsert(
@@ -237,7 +243,7 @@ def test_default_facets_follow_the_ontology_and_the_config_override(seeded_app_b
         "get_value",
         lambda *keys, default=None: ["industry"] if keys == ("graph", "facet_types") else real(*keys, default=default),
     )
-    assert list(s["client"].get("/api/graph/facets", headers=_admin_headers(s)).json()["facets"]) == ["industry"]
+    assert s["client"].get("/api/graph/facets", headers=_admin_headers(s)).json()["facets"] == {}
     clear_identity_cache()
 
 

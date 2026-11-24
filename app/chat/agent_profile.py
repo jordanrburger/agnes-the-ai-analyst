@@ -43,7 +43,6 @@ from uuid import uuid4
 from app.chat.profiles import ChatProfile
 from app.chat.types import Surface
 from src.chat_upload_types import accepted_extensions
-from src.graph_vocabulary import guidance_types_line
 
 logger = logging.getLogger(__name__)
 
@@ -1164,7 +1163,7 @@ def build_profile(
     claude_md += _agent_creation_rails()
     claude_md += PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
-        claude_md += FACTS_ACCESS_RAILS + guidance_types_line()
+        claude_md += FACTS_ACCESS_RAILS
     claude_md += DOCUMENT_SEARCH_RAILS
     claude_md += GENERAL_QUESTION_RAILS
     claude_md += _cant_answer_rails()
@@ -1229,7 +1228,7 @@ def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
     prompt = persona + _tone_and_greeting(agent_row, Surface.API) + TOOL_RUNTIME_RAILS
     prompt += WRITING_LOCALE_RAILS + CHECKED_FACTS_RAILS + PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
-        prompt += FACTS_ACCESS_RAILS + guidance_types_line()
+        prompt += FACTS_ACCESS_RAILS
     prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + _cant_answer_rails()
     prompt += ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS
     prompt += _semantic_layer_section(user_email)

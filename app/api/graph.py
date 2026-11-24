@@ -291,7 +291,11 @@ def configured_facet_types() -> list[str]:
 def ontology_facet_types() -> list[str]:
     from src.repositories.graph_resolution_pg import ontology_vocabulary
 
-    vocabulary = ontology_vocabulary()
+    try:
+        vocabulary = ontology_vocabulary()
+    except Exception:
+        logger.warning("graph facets: ontology types unavailable, no default facets", exc_info=True)
+        return []
     return [t for t in vocabulary.node_types if t not in vocabulary.person_types]
 
 
@@ -338,6 +342,8 @@ def facts_facets(
         raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
     except LibraryReadTimeoutMisconfigured as exc:
         raise HTTPException(status_code=503, detail={"reason": exc.reason, "hint": str(exc)}) from None
+    if not requested:
+        facets = {t: values for t, values in facets.items() if values}
     turn_marks.note_graph_result(scope, facets)
     return {"facets": facets}
 

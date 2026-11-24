@@ -58,14 +58,11 @@ def _seed_ontology(types: list[tuple[str, dict]]) -> None:
     )
 
 
-def test_default_facets_and_guidance_follow_the_instances_own_ontology(pg_env, monkeypatch):
+def test_default_facets_follow_the_instances_own_ontology(pg_env):
     from app.api.graph import default_facet_types
-    from src.claude_md import _graph_types
-    from src.graph_vocabulary import guidance_types_line
     from src.repositories.graph_resolution_pg import clear_identity_cache
 
     assert default_facet_types() == []
-    assert guidance_types_line() == ""
 
     plain = {"name": "name"}
     _seed_ontology(
@@ -81,9 +78,3 @@ def test_default_facets_and_guidance_follow_the_instances_own_ontology(pg_env, m
 
     clear_identity_cache()
     assert default_facet_types() == ["ticket", "product", "patent", "release"]
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    assert _graph_types(True) == ["person", "ticket", "product", "patent", "release", "team"]
-    assert _graph_types(False) == []
-    line = guidance_types_line()
-    assert "person, ticket, product, patent, release, team" in line
-    assert "client" not in line and "industry" not in line

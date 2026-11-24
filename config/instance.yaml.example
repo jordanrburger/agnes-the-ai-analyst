@@ -1639,7 +1639,7 @@ graph:
   # A second distinct dst becomes a `single_valued_conflict` review item on
   # the collection detail page instead of silently picking one.
   single_valued_edges: ["owned_by", "for_client"]
-  # facet_types: ["ticket", "product"]  # default: the first four non-person types of the ontology
+  facet_types: []
   library_read_timeout_s: 20
   exact_answers: false
   typed_values: false

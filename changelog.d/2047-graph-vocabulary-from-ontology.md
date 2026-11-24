@@ -5,6 +5,6 @@
   instead of the fixed client, industry, service offering and document type. Set
   `graph.facet_types` in `instance.yaml` to pin the list; an instance that relied on the old
   four and keeps those types in its ontology sets it to `["client", "industry",
-  "service_offering", "doc_type"]`. The knowledge-graph guidance in the workspace prompt and
-  in agent profiles no longer names clients, industries or example customers, and lists the
-  instance's own entity types.
+  "service_offering", "doc_type"]`. A default facet list leaves out a type with nothing the
+  caller can see. The knowledge-graph guidance in the workspace prompt, in agent profiles and
+  in the MCP tool descriptions no longer names clients, industries or example customers.
