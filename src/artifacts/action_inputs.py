@@ -31,6 +31,7 @@ class ResolvedInput:
     verification: dict[str, Any] | None = None
     serialized: str = field(default="")
     bindings: dict[str, Any] | None = None
+    certified: dict[str, Any] | None = None
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -196,6 +197,10 @@ def resolve_input(
         raise _unavailable(alias, str(found.get("reason") or state))
     piece = found.get("result_id") or f"g{found.get('generation') or 0}:{found.get('computed_at') or ''}"
     resolved = _freeze(alias, query_name, found, str(piece))
+    try:
+        resolved.certified = live.certified_binding(artifact, query_name, found, reader)
+    except Exception as exc:
+        raise _unavailable(alias, "the certification behind this data could not be verified") from exc
     if mode == "viewer":
         try:
             resolved.bindings = live.entitlement_bindings(artifact, query_name, found, reader, runs=filtered_runs())

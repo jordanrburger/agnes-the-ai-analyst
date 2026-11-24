@@ -260,7 +260,7 @@ def _artifact_withheld(
     if artifact.get("data_mode") == "viewer" and not principal.personal_user_id:
         return True
     viewer = _people(principal)[0] if artifact.get("data_mode") == "viewer" else None
-    snapshot = live.snapshot(artifact, query_name, viewer=viewer)
+    snapshot = live.snapshot(artifact, query_name, viewer=viewer, include_rows=False)
     if not snapshot or snapshot.get("last_error") or snapshot.get("row_count") is None:
         return True
     verification = snapshot.get("verification")
