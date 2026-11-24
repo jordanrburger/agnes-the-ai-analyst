@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Callable
 from typing import Any
 
 from app.resource_types import ResourceType
@@ -53,16 +52,19 @@ def agent_candidates(agents: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"id": a.get("id"), "slug": a.get("slug"), "name": a.get("name")} for a in agents][:CANDIDATES_LIMIT]
 
 
-def match_agent(
-    ref: str, pool: list[dict[str, Any]], *, offered: Callable[[dict[str, Any]], bool] = lambda a: True
-) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+def _ranked_matches(ref: str, pool: list[dict[str, Any]]) -> list[dict[str, Any]]:
     wanted = fold_agent_ref(ref)
     matches = [a for a in pool if wanted in (fold_agent_ref(a.get("name") or ""), fold_agent_ref(a.get("slug") or ""))]
     if not matches:
         matches = [a for a in pool if wanted and wanted in fold_agent_ref(a.get("name") or "")]
+    return matches
+
+
+def match_agent(ref: str, pool: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    matches = _ranked_matches(ref, pool)
     if len(matches) == 1:
         return matches[0], []
-    return None, agent_candidates([a for a in (matches or pool) if offered(a)])
+    return None, agent_candidates(matches or pool)
 
 
 def resolve_runnable_agent(
@@ -76,10 +78,15 @@ def resolve_runnable_agent(
         if agent is not None:
             return agent, []
     pool = [a for a in usable_agents(person_id) if str(a["id"]) != str(exclude_id or "")]
-
-    def offered(agent: dict[str, Any]) -> bool:
-        return not owned_only or str(agent.get("owner_user_id")) == str(person_id)
-
-    if not value:
-        return None, agent_candidates([a for a in pool if offered(a)])
-    return match_agent(value, pool, offered=offered)
+    if not owned_only:
+        return match_agent(value, pool) if value else (None, agent_candidates(pool))
+    owned = [a for a in pool if str(a.get("owner_user_id")) == str(person_id)]
+    owned_matches = _ranked_matches(value, owned) if value else []
+    if len(owned_matches) == 1:
+        return owned_matches[0], []
+    if owned_matches:
+        return None, agent_candidates(owned_matches)
+    shared_matches = _ranked_matches(value, [a for a in pool if a not in owned]) if value else []
+    if len(shared_matches) == 1:
+        return shared_matches[0], []
+    return None, agent_candidates(owned)
