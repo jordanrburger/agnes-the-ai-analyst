@@ -43213,6 +43213,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             detail: string;
+            hint?: string | null;
             model?: string | null;
             ms?: number | null;
             returned_dimensions?: number | null;

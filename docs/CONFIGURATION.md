@@ -534,8 +534,9 @@ To check the saved settings before the switch goes on, run `agnes admin search-m
 re-ranking model when set, once with a fixed sample text, using the stored key. Each part
 answers `ok`, `slow` (slower than its `timeout_ms`, so a search would skip it), `failed` with
 the reason (host not allowlisted, no answer, a malformed answer, a vector length other than
-`search.embeddings.dimensions`, a re-ranker that puts an unrelated text first) or `off`. The
-command exits 1 when the models are not ready.
+`search.embeddings.dimensions`, a re-ranker that puts an unrelated text first) or `off`. A
+failed call also prints a hint with the setting or step that fixes it (allowlist, key, wrong
+route, unreachable server, wrong answer shape). The command exits 1 when the models are not ready.
 
 The optional API key both servers receive as `Authorization: Bearer` is the
 vault row `search/api_key`, set with `agnes admin search-key set` (or

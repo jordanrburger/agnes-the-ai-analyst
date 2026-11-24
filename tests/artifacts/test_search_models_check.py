@@ -70,3 +70,25 @@ def test_a_slow_embedding_model_is_not_ready(monkeypatch):
     result = search_models_check.check()
 
     assert (result["embeddings"]["state"], result["ready"]) == ("slow", False)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "search model host is not allowlisted",
+        "search model answered 401",
+        "search model answered 403",
+        "search model answered 404",
+        "search model answered 503",
+        "search model call failed: ConnectError",
+        "search model answered with invalid JSON",
+        "embeddings answer is malformed",
+        "rerank answer is malformed",
+    ],
+)
+def test_a_failed_call_with_a_known_cause_carries_a_hint(error):
+    assert search_models_check._hint(error)
+
+
+def test_an_error_without_a_known_cause_has_no_hint():
+    assert search_models_check._hint("something else") is None
