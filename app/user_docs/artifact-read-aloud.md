@@ -13,14 +13,14 @@ title.
 
 Agnes prepares the audio of each version when it is published, so a document
 usually starts playing at once. When it is not ready yet, for example right
-after an edit, the button says **Preparing audio** and playback starts by
-itself as soon as the first part is ready. A long document is read while the
+after an edit, the button is dimmed while the audio is prepared and playback
+starts by itself as soon as the first part is ready. A long document is read while the
 rest is still being prepared.
 
 While it reads, the same place shows:
 
 - **Pause reading** and **Resume reading**.
-- **Reading settings**, marked with the reading language, such as **CS**:
+- **Reading settings**, the sliders icon; its tooltip names the reading language:
   - **Language**: Agnes picks the language the document is written in and
     marks it **Detected from the text**; choose another one to hear the
     document in that voice.

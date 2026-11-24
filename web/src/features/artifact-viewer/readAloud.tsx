@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AudioLines, CheckIcon, Pause, Play, Square, Volume2 } from 'lucide-react'
+import {
+  AudioLinesIcon,
+  PauseIcon,
+  PlayIcon,
+  SlidersHorizontalIcon,
+  SquareIcon,
+  Volume2Icon,
+} from '@keboola/design/icons'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import { ApiError, errorCode, unwrap } from '../../api/errors'
@@ -287,7 +294,9 @@ export function useReadAloud(
       void begin(query, at.current, state === 'paused')
     },
     pickVoice: (voice: string) => {
-      const language = plan?.languages.find((l) => (l.voices ?? []).some((v) => v.id === voice))?.code
+      const language = plan?.languages.find((l) =>
+        (l.voices ?? []).some((v) => v.id === voice),
+      )?.code
       if (language) store(VOICE_KEY + language, voice)
       if (state === 'idle') {
         void fetchPlan({ voice }).then(setPlan, (err: unknown) => toast.error(readAloudError(err)))
@@ -312,7 +321,6 @@ function languageLabel(plan: Plan | null): string {
 function settingsItems(reader: ReadAloud): OverflowMenuItem[] {
   const { plan, rate } = reader
   if (!plan) return []
-  const check = (on: boolean) => (on ? <CheckIcon aria-hidden size={16} /> : <span aria-hidden />)
   const items: OverflowMenuItem[] = []
   if (plan.languages.length > 1)
     plan.languages.forEach((l, i) =>
@@ -320,7 +328,7 @@ function settingsItems(reader: ReadAloud): OverflowMenuItem[] {
         heading: i === 0 ? 'Language' : undefined,
         label: l.label,
         description: l.code === plan.detected_language ? 'Detected from the text' : undefined,
-        icon: check(l.code === plan.language),
+        checked: l.code === plan.language,
         onSelect: () => reader.pickLanguage(l.code),
         keepFocus: true,
       }),
@@ -331,7 +339,7 @@ function settingsItems(reader: ReadAloud): OverflowMenuItem[] {
       items.push({
         heading: i === 0 ? 'Voice' : undefined,
         label: v.name,
-        icon: check(v.id === plan.voice),
+        checked: v.id === plan.voice,
         onSelect: () => reader.pickVoice(v.id),
         keepFocus: true,
       }),
@@ -340,7 +348,7 @@ function settingsItems(reader: ReadAloud): OverflowMenuItem[] {
     items.push({
       heading: i === 0 ? 'Speed' : undefined,
       label: `${r}×`,
-      icon: check(r === rate),
+      checked: r === rate,
       onSelect: () => reader.pickRate(r),
       keepFocus: true,
     }),
@@ -362,7 +370,7 @@ export function ReadAloudTools({ reader }: { reader: ReadAloud }) {
           size="icon-sm"
           onClick={reader.pause}
         >
-          <Pause aria-hidden size={16} />
+          <PauseIcon aria-hidden size={16} />
         </IconButton>
       ) : state === 'paused' ? (
         <IconButton
@@ -372,7 +380,7 @@ export function ReadAloudTools({ reader }: { reader: ReadAloud }) {
           size="icon-sm"
           onClick={reader.resume}
         >
-          <Play aria-hidden size={16} />
+          <PlayIcon aria-hidden size={16} />
         </IconButton>
       ) : state === 'preparing' ? (
         <IconButton
@@ -381,7 +389,7 @@ export function ReadAloudTools({ reader }: { reader: ReadAloud }) {
           size="icon-sm"
           disabledReason={PREPARING_REASON}
         >
-          <AudioLines aria-hidden size={16} />
+          <AudioLinesIcon aria-hidden size={16} />
         </IconButton>
       ) : (
         <IconButton
@@ -391,7 +399,7 @@ export function ReadAloudTools({ reader }: { reader: ReadAloud }) {
           size="icon-sm"
           onClick={reader.start}
         >
-          <Volume2 aria-hidden size={16} />
+          <Volume2Icon aria-hidden size={16} />
         </IconButton>
       )}
       {active && (
@@ -403,12 +411,12 @@ export function ReadAloudTools({ reader }: { reader: ReadAloud }) {
               trigger={
                 <IconButton
                   label={`Reading settings: ${languageLabel(plan)}`}
-                  tooltip="Language, voice and speed"
+                  tooltip={`Language, voice and speed · ${languageLabel(plan)}`}
                   tooltipPlacement="bottom"
                   variant="invisible"
                   size="icon-sm"
                 >
-                  <span aria-hidden>{(plan?.language ?? '').toUpperCase()}</span>
+                  <SlidersHorizontalIcon aria-hidden size={16} />
                 </IconButton>
               }
             />
@@ -420,7 +428,7 @@ export function ReadAloudTools({ reader }: { reader: ReadAloud }) {
             size="icon-sm"
             onClick={reader.stop}
           >
-            <Square aria-hidden size={16} />
+            <SquareIcon aria-hidden size={16} />
           </IconButton>
         </>
       )}

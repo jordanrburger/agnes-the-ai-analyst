@@ -892,6 +892,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
     from src.artifacts import spaces
 
     monkeypatch.setattr(spaces, "reader_enabled", lambda: reader_on)
+    monkeypatch.setattr("src.artifacts.read_aloud_engine.available", lambda: True)
     monkeypatch.setitem(shared_app.dependency_overrides, get_current_user, lambda: PLAIN_USER)
 
     monkeypatch.setattr(
