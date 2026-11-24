@@ -47,7 +47,7 @@ final class ReaderLinkGateTests: XCTestCase {
   func testAStaleTouchAuthorisesNothing() {
     var gate = makeGate()
     gate.tapped()
-    uptime += 1.1
+    uptime += 2.1
     XCTAssertEqual(click(&gate), .proceed(.cancel))
   }
 

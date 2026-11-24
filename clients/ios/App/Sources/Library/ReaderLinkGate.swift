@@ -6,7 +6,7 @@ enum ReaderVerdict: Equatable {
 }
 
 struct ReaderLinkGate {
-  static let touchLifetime: TimeInterval = 1
+  static let touchLifetime: TimeInterval = 2
   static let menuLifetime: TimeInterval = 30
 
   private let now: () -> TimeInterval
