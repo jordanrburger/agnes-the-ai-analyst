@@ -181,9 +181,14 @@
      This is the preferred path: a quote captured from a real browser selection
      is a slice of the very string searched here, so it always lands exactly. */
   function inMeta(parts, start, end) {
+    var low = 0;
+    var high = parts.length;
+    while (low < high) {
+      var middle = (low + high) >> 1;
+      if (parts[middle].end <= start) { low = middle + 1; } else { high = middle; }
+    }
     var hit = false;
-    for (var i = 0; i < parts.length; i++) {
-      if (parts[i].end <= start || parts[i].start >= end) { continue; }
+    for (var i = low; i < parts.length && parts[i].start < end; i++) {
       if (!parts[i].meta) { return false; }
       hit = true;
     }
