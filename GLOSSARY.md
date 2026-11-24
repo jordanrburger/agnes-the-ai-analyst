@@ -1220,7 +1220,7 @@ _Avoid_: Decision permission, curation (a different grant)
 How a package of tables is described to the people who use it.
 
 **Data Package**:
-A named, described set of tables that is shared as one unit: a Group receives tables by being granted a Data Package that holds them, never one table at a time, and its members and their agents can then query them. A table can be in several packages, and a package may also list the tools that fit its work. Readers find packages in their Library and on the package page.
+A named, described set of tables that is shared as one unit: a Group reaches tables through a Grant of a Data Package that holds them, never one table at a time. A table can be in several packages, and a package may also list the tools that fit its work.
 _Avoid_: Dataset (a semantic model's word for one modelled table), data product, table bundle
 
 **Quality Report**:
