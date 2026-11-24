@@ -1868,6 +1868,12 @@ switch on:
    Approval follows the instance's policy unchanged. With session sensitivity on, the early analysis waits
    for the rating (one minute, up to fifteen times) and then leaves the conversation to the sweep.
 
+Two things keep the steps after analysis fast. The improvement agent keeps candidate vectors in the worker
+process (`_cached_builtin_embed` in `retrieval.py`), so only the first run after a restart embeds every item;
+and a requested check run that finds another run in progress tries again every 30 seconds instead of waiting
+for the 10-minute tick (`kinds_memory_checks.py`). A check that waits for the daily check budget still waits
+for the budget's reset.
+
 The sweep keeps running. A chat conversation that ends right after the early analysis is not analysed
 again (its facets are cached on `conversation_end`); a conversation that goes on is analysed again at its
 end, and so is a telemetry session.
