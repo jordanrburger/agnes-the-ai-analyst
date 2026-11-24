@@ -104,7 +104,9 @@ describe('runTarget', () => {
   const run = { agent_id: 'ag-default', id: 'r1', url: '/chat?session=s1' }
   it('opens a default agent run in its conversation when the page has no row for it', () => {
     expect(runTarget(run, { is_default: true }, false)).toBe('/chat?session=s1')
-    expect(runTarget({ ...run, url: null }, { is_default: true }, false)).toBeUndefined()
+    expect(runTarget({ ...run, url: null }, { is_default: true }, false)).toBe(
+      '/agents?open=ag-default&run=r1',
+    )
   })
   it('keeps the agents page link otherwise', () => {
     expect(runTarget(run, { is_default: true }, true)).toBe('/agents?open=ag-default&run=r1')

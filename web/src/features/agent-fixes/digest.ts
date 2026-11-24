@@ -19,7 +19,7 @@ export interface DigestLine {
   bucket: DigestBucket
   tone: StatusTone
   detail: string
-  href: string | undefined
+  href: string
   fix: AgentFix | null
 }
 
@@ -114,8 +114,8 @@ export function runTarget(
   run: Pick<RecentRun, 'agent_id' | 'id' | 'url'>,
   agent: Pick<AgentIndexRow, 'is_default'> | undefined,
   defaultOpensHere: boolean,
-): string | undefined {
-  if (agent?.is_default && !defaultOpensHere) return run.url ?? undefined
+): string {
+  if (agent?.is_default && !defaultOpensHere && run.url) return run.url
   return runHref(run)
 }
 

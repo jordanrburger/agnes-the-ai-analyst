@@ -35,6 +35,7 @@ import {
   type TemplateDraft,
 } from '../../features/agents-list/templateModel'
 import { AgentDetail } from '../../features/agents-list/AgentDetail'
+import { DefaultRunDrawer } from '../../features/agents-list/DefaultRunDrawer'
 import { stopOffText } from '../../features/agents-list/runStop'
 import { ConversationPane, preloadAgentChat } from '../../features/agents-list/ConversationPane'
 import { canChangeLook, useAgentLook } from '../../features/agents-list/AgentLookDialog'
@@ -110,7 +111,7 @@ import { ShareDialog } from '../../features/share-dialog/ShareDialog'
 import { Note } from '../../patterns/Note'
 import { dialogOpener } from '../../patterns/DialogShell'
 import { SplitView } from '../../patterns/SplitView'
-import { AgentsToday, useRecentRuns } from '../../features/agent-fixes/AgentsToday'
+import { AgentsToday, RECENT_RUNS_KEY, useRecentRuns } from '../../features/agent-fixes/AgentsToday'
 import { StateView } from '../../patterns/StateView'
 import { PickAgent, PickTemplate } from '../../features/agents-list/paneStates'
 import {
@@ -458,7 +459,7 @@ function AgentsRoute() {
       defaultAgent &&
       (search.open === defaultAgent.id || search.open === defaultAgent.slug)
     ) {
-      window.location.replace('/chat')
+      if (!search.run) window.location.replace('/chat')
       return
     }
     const target =
@@ -498,6 +499,7 @@ function AgentsRoute() {
     refetchIndex,
     paintGate,
     search.open,
+    search.run,
     search.section,
     search.share,
     navigate,
@@ -829,6 +831,14 @@ function AgentsRoute() {
     openAgent ? byAgent.get(openAgent.id) : undefined,
     markRead,
   )
+  const defaultRunId =
+    !agnesHere &&
+    !agnesPending &&
+    defaultAgent &&
+    search.run &&
+    (search.open === defaultAgent.id || search.open === defaultAgent.slug)
+      ? search.run
+      : null
   const close = () => {
     const from = search.open
     landingHeld.current = true
@@ -1666,6 +1676,22 @@ function AgentsRoute() {
       )}
       {conversationOpen && openAgent && !agentPanel.docked ? panel('overlay') : null}
       {lookDialog}
+      {defaultAgent ? (
+        <DefaultRunDrawer
+          agent={defaultAgent}
+          runId={defaultRunId}
+          brand={brand}
+          client={client}
+          scheduleClient={scheduleClient}
+          schedules={schedulesByAgent.get(defaultAgent.id) ?? []}
+          isAdmin={Boolean(index.data?.is_admin)}
+          onChanged={() => {
+            void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
+            void queryClient.invalidateQueries({ queryKey: [RECENT_RUNS_KEY] })
+          }}
+          onClose={close}
+        />
+      ) : null}
       <SaveTemplateDialog
         open={templating !== null}
         agentName={templating?.name ?? ''}
