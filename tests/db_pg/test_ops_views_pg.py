@@ -128,13 +128,12 @@ def test_no_ops_view_has_a_per_user_or_text_column(seeded_app_both):
         ).all()
     views = {name for name, _ in rows}
     assert views
-    assert not {(name, column) for name, column in rows if column in FORBIDDEN_COLUMNS and name not in ACCOUNT_VIEWS}
-    assert {name for name, column in rows if column == "account_id"} == ACCOUNT_VIEWS
     assert not {
         (name, column)
         for name, column in rows
-        if name in ACCOUNT_VIEWS and column in FORBIDDEN_COLUMNS - {"account_id"}
+        if column in (FORBIDDEN_COLUMNS - {"account_id"} if name in ACCOUNT_VIEWS else FORBIDDEN_COLUMNS)
     }
+    assert {name for name, column in rows if column == "account_id"} == ACCOUNT_VIEWS
 
 
 def test_per_row_views_never_carry_free_text_or_personal_calls(seeded_app_both):
@@ -369,7 +368,7 @@ def test_memory_views_show_organisation_memory_only(seeded_app_both):
     assert delivered["rows"] == [[1]]
 
 
-def test_account_id_leaves_for_people_and_cap_refusals_are_recorded(seeded_app_both):
+def test_account_id_reaches_the_views_for_people_only(seeded_app_both):
     from app.chat.manager import ChatManager, enforce_sender_limits
     from app.chat.tool_runtime import chat_config
     from app.coordination.factory import reset_coordination_for_tests
@@ -377,7 +376,14 @@ def test_account_id_leaves_for_people_and_cap_refusals_are_recorded(seeded_app_b
     users_repo().create_service_account(id="ops-bot", email="ops-bot@service.local", name="Ops bot")
     person = "analyst1"
     llm_calls_repo().insert_batch(
-        [_call(user_id=person), _call(user_id=person), _call(user_id="ops-bot"), _call(user_id=None)]
+        [
+            _call(user_id=person),
+            _call(user_id=person),
+            _call(user_id="ops-bot"),
+            _call(user_id=None),
+            _call(user_id=person, purpose=min(PERSONAL_PURPOSES)),
+            _call(user_id=person, purpose="standing_instruction_capture"),
+        ]
     )
 
     calls = _query("SELECT account_id FROM ops_llm_calls_recent")["rows"]
@@ -389,10 +395,30 @@ def test_account_id_leaves_for_people_and_cap_refusals_are_recorded(seeded_app_b
     sessions.create_session(user_email="analyst@test.com", surface=Surface.WEB, session_id="s-cap")
     reset_coordination_for_tests()
     config = dataclasses.replace(chat_config(), daily_anthropic_spend_usd=5.0)
-    for email in ("analyst@test.com", "ops-bot@service.local"):
+    for email in ("analyst@test.com", "ops-bot@service.local", "nobody@example.com"):
         ChatManager._record_daily_spend(email, 5.2)
         with pytest.raises(RuntimeError, match="daily_budget_exhausted"):
             asyncio.run(enforce_sender_limits(sessions, config, email, "s-cap"))
     reset_coordination_for_tests()
     refusals = _query("SELECT account_id, cap_usd, spent_usd, surface, harness FROM ops_cap_refusals_recent")["rows"]
     assert refusals == [[person, 5.0, 5.2, "web", config.harness]]
+
+
+def test_cap_refusals_follow_the_llm_calls_retention_and_the_account_purge(seeded_app_both):
+    from src.audit_retention import prune_trail
+    from src.repositories import chat_cap_refusals_repo
+
+    refusals = chat_cap_refusals_repo()
+    refusals.record("analyst1", 5.0, 5.2, "web", "claude")
+    refusals.record("other-user", 5.0, 5.2, "web", "claude")
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_cap_refusals (id, created_at, user_id, cap_usd, spent_usd) "
+                "VALUES ('old', now() - interval '40 days', 'analyst1', 5, 5)"
+            )
+        )
+
+    assert prune_trail("llm_calls", retention_days=30)["pruned"] == 1
+    assert refusals.delete_for_user("analyst1") == 1
+    assert _query("SELECT user_id FROM chat_cap_refusals")["rows"] == [["other-user"]]

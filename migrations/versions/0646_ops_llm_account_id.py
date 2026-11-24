@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from types import ModuleType
 
 import sqlalchemy as sa
 from alembic import op
+from alembic.script import ScriptDirectory
 
 revision: str = "0646_ops_llm_account_id"
 down_revision: str | Sequence[str] | None = "0645_session_facets_brain_use"
@@ -25,7 +27,15 @@ REFUSALS_VIEW = "ops_cap_refusals_recent"
 CALL_TAIL = r"b\.multiplier < 1::numeric AS batch"
 ACCOUNT_COLUMN = ",\n    ( SELECT u.id FROM users u WHERE u.id = llm_calls.user_id AND u.kind = 'human') AS account_id"
 
-USER_DAILY = """
+
+def _module(revision_id: str) -> ModuleType:
+    return ScriptDirectory.from_config(op.get_context().config).get_revision(revision_id).module
+
+
+def _user_daily() -> str:
+    not_personal = _module("0379_agnes_ops_views").NOT_PERSONAL
+    not_capture = _module("0451_standing_capture_telemetry").NOT_CAPTURE
+    return f"""
 SELECT CAST((c.created_at AT TIME ZONE 'UTC') AS date) AS day,
        u.id AS account_id,
        agnes_ops_label(c.workload) AS workload,
@@ -36,11 +46,14 @@ SELECT CAST((c.created_at AT TIME ZONE 'UTC') AS date) AS day,
        CAST(sum(c.cache_read_tokens) AS bigint) AS cache_read_tokens,
        CAST(sum(c.cache_creation_tokens) AS bigint) AS cache_creation_tokens,
        CAST(sum(c.cost_usd) AS double precision) AS cost_usd
-FROM llm_calls c
+FROM (
+    SELECT * FROM llm_calls
+    WHERE created_at >= agnes_ops_window_start() AND {not_personal} AND {not_capture}
+) c
 JOIN users u ON u.id = c.user_id AND u.kind = 'human'
-WHERE c.created_at >= agnes_ops_window_start()
 GROUP BY 1, 2, 3, 4
 """
+
 
 REFUSALS = """
 SELECT r.id,
@@ -81,7 +94,7 @@ def upgrade() -> None:
     rewritten, count = re.subn(CALL_TAIL, lambda m: m.group(0) + ACCOUNT_COLUMN, definition, count=1)
     assert count == 1, CALLS_VIEW
     op.execute(f"CREATE OR REPLACE VIEW {CALLS_VIEW} AS {rewritten.rstrip(';')}")
-    op.execute(f"CREATE VIEW {USER_DAILY_VIEW} AS {USER_DAILY}")
+    op.execute(f"CREATE VIEW {USER_DAILY_VIEW} AS {_user_daily()}")
     op.execute(f"CREATE VIEW {REFUSALS_VIEW} AS {REFUSALS}")
 
 

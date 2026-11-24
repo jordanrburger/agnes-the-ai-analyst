@@ -13,6 +13,7 @@ from src import session_purge
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import build_record
 from src.repositories import (
+    chat_cap_refusals_repo,
     agent_run_shadows_repo,
     agent_runs_repo,
     agents_repo,
@@ -534,6 +535,9 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
         ]
     )
 
+    chat_cap_refusals_repo().record(OWNER, 5.0, 5.2, "web", "claude")
+    chat_cap_refusals_repo().record(OTHER, 5.0, 5.2, "web", "claude")
+
     from src.repositories.client_sessions_pg import Owner
     from src.session_telemetry.events import make_event
 
@@ -636,6 +640,9 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
     assert agent_runs_repo().get("own") is None
     assert _count(pg_engine_with_schema, "llm_usage", "user_id IS NULL AND input_tokens = 100") == 1
     assert _count(pg_engine_with_schema, "llm_calls", "user_id IS NULL AND input_tokens = 7") == 1
+    assert report.cap_refusals == 1
+    assert _count(pg_engine_with_schema, "chat_cap_refusals", "user_id = :u", u=OTHER) == 1
+    assert _count(pg_engine_with_schema, "chat_cap_refusals") == 1
 
 
 def test_a_legacy_directory_another_account_still_resolves_to_is_left_alone(store):
