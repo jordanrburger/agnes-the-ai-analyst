@@ -136,6 +136,15 @@ App/
       CommentComposer.swift         one comment or reply being written: draft, send, the check after an unknown outcome
       CommentDrafts.swift           drafts on disk per server, account, artifact, Page and thread
       CommentsPanel.swift           what the comments show and where: the sheet, or the list column of the two-column layout
+    Offline/
+      OfflinePolicy.swift           the strict decoder of what may be saved, refusals and failures
+      OfflineReferences.swift       stripping tokens, the canonical resources a document may download
+      OfflineFetcher.swift          the reader-host session without credentials, cookies, cache or redirects
+      OfflineCapture.swift          one capture: documents, resources, replay, the policy re-read before the commit
+      OfflineStore.swift            files per server and person, manifest written last, purge, sweep, lock rule
+      OfflineLibrary.swift          saved copies of the signed-in accounts: save, check, remove
+      OfflineOpening.swift          the state machine of one open: online, saved, locked, closed
+      OfflineReader.swift           the locked-down reader: scheme handler, layers, link gate, replay
     Passages/
       PassageText.swift             quotes, anchors and their places in the rendered text (the rules of review-helper.js and passage.js)
       PassageScript.swift           the script in its own content world and the checks of everything it returns
@@ -637,6 +646,10 @@ stored binding does not undo a tombstone while a registration does, the
 foreground repair of a lost tombstone, the fallback without the App Group
 container, and sign-out tombstoning the binding before it is removed. Everything else is verified by running the app.
 
+`OfflineArtifactTests` covers saved copies: unknown policy values, tokens and paths, partial and failed captures, a
+policy that changes, sign-out during a capture, accounts and servers apart, a crash before the manifest, an unreadable
+Keychain, the handler, the lock rule, checks and denials, the opening, links, and the layers failing closed.
+
 `ArtifactCommentsTests` covers comments: rights and scope never widened by an unknown answer, form answers
 left out, inert rendering, the captured version, a lost answer never posted twice, the check after the app was
 killed, refusals keeping the draft, and drafts bound to one account and removed on sign-out.
@@ -644,6 +657,38 @@ killed, refusals keeping the draft, and drafts bound to one account and removed 
 `PassageTests` covers passages: the anchor the web would make, uncertain places never marked, the shape of every value
 the script returns, a page that changes while it is read, nothing of an earlier document acting on a new one, and, in a
 real web view, no handler or name in the page world and a link winning over a mark.
+
+## Saved copies
+
+A saved copy is a manifest and content-addressed files under `Application
+Support/offline-artifacts/<origin digest>/<owner digest>/` (`blobs/`, `copies/<id>/manifest.json`,
+`tmp/`, `clock.json`; the digests are those of `CommentDraftStore`), Data Protection *complete*, excluded
+from backups. Every write goes through `OfflineScope`, which refuses it once the account was closed.
+`AppModel.removeLocally` and a replaced sign-in purge first: the closing generation is raised, the folder
+is renamed into `trash/`, then deleted. The launch sweep removes `trash`, `tmp`, unreferenced files and
+folders without an account, only when the Keychain answered (`AccountStoring.answered`).
+
+**Capture** is native: `POST …/embed-codes {purpose:"embed"}` just before each document, then a `GET`
+through `ReaderFetcher` (no bearer token, cookies, cache, redirects). It needs `200`, `text/html` and a CSP with
+`sandbox` without `allow-same-origin`. `?t=` asset tokens are stripped and kept in memory for that one asset; a
+remaining signed token or the code refuses the copy. Only `/_static/<name>`, `/_static/fonts/…`,
+`/ds/<ref>/css` and `/p/<this share>/assets/<sha256>` found by the static scan are downloaded, with no query but
+that token. A 404, media, attachment, pinned `/ds/…/css?v=`, absolute reader URL or a replay miss makes the copy
+partial; a 5xx, 429 or lost connection fails it and stores nothing. The replay runs the copy in the locked-down
+reader (8 seconds at most, one at a time) and only reports. `GET /api/artifacts/{id}` and `…/pages` are read again
+before the commit and must be identical.
+
+**The reader** (`OfflineLockdown`) needs all of: the handler's CSP, a rule list blocking everything but
+`agnes-saved:`, `data:` and `blob:`, a default-deny navigation delegate, a non-persistent store behind a dead SOCKS
+proxy without failover, WebRTC and WebTransport removed in the page world, no media capture and no message
+handler in the page world. A rule list or proxy that cannot be set up, or a document whose origin is not
+opaque, keeps it closed. The handler serves one document and its own resources by exact path.
+
+**Checks** run on foreground and on reconnect, one after another, a copy at most hourly, and on every open of a saved
+artifact. Only a readable answer counts. `403`, `404`, trash, password, live data, a sheet or an expiry remove the
+copy; a changed share or a lower version removes it and captures again; Pages are compared one by one.
+`429` backs off. `401` ends the account as everywhere, which also removes its copies, as does a stored sign-in
+that has expired at launch.
 
 ## Passages in the reader
 
