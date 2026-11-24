@@ -336,7 +336,7 @@ class _Walk:
     def warn(self, code: str, path: str, message: str) -> None:
         self.warnings.append(Issue(code, path, message))
 
-    def reference_ok(self, ref: Reference, scope: set[str], path: str) -> bool:
+    def reference_ok(self, ref: Reference, scope: set[str], path: str, fields: bool = True) -> bool:
         if ref.root == "bindings":
             if not ref.path or ref.path[0] not in self.bindings:
                 name = ref.path[0] if ref.path else ""
@@ -356,7 +356,7 @@ class _Walk:
                 self.reads_run_input = True
             return True
         if ref.root in scope:
-            return self.output_field_ok(ref, path)
+            return self.output_field_ok(ref, path) if fields else True
         self.error(
             "unknown_reference",
             path,
@@ -395,9 +395,9 @@ class _Walk:
             return True
         return True
 
-    def check_references(self, value: Any, scope: set[str], path: str) -> None:
+    def check_references(self, value: Any, scope: set[str], path: str, fields: bool = True) -> None:
         for ref in references_in(value):
-            self.reference_ok(ref, scope, path)
+            self.reference_ok(ref, scope, path, fields)
 
     def check_expression(self, value: Any, scope: set[str], path: str) -> None:
         try:
@@ -790,11 +790,22 @@ class _Walk:
             except ShorthandError as exc:
                 self.error("invalid_output_schema", f"{path}.output_schema", str(exc))
         if "checks" in body:
+            own = out.get("output_schema")
+            if own is not None:
+                self.step_schemas[name] = compile_shorthand(own)
             for index, check in enumerate(body["checks"]):
                 where = f"{path}.checks[{index}]"
-                self.check_references(check["validate"], scope | {name}, where)
+                try:
+                    refs = parse_expression(check["validate"])
+                except ExpressionError:
+                    self.check_references(check["validate"], scope | {name}, where, fields=False)
+                else:
+                    for ref in refs:
+                        self.reference_ok(ref, scope | {name}, where)
                 if nests_too_deeply(check["validate"]):
                     self.error("invalid_expression", where, TOO_DEEP)
+            if own is not None:
+                self.step_schemas.pop(name, None)
             out["checks"] = copy.deepcopy(body["checks"])
 
     def agent_ref(self, value: str, path: str) -> str | None:

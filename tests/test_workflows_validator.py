@@ -110,7 +110,10 @@ def test_each_rejection_class_is_reported_with_its_code(mutate, code):
 def test_a_check_may_test_its_own_steps_output():
     raw = _base()
     raw["do"][1]["assess"]["checks"].append({"validate": "$assess.output.problem == true"})
+    raw["do"][1]["assess"]["checks"].append({"validate": "$assess.output.severity == '$assess.output.nope'"})
     assert _codes(raw) == []
+    raw["do"][1]["assess"]["checks"].append({"validate": "$assess.output.problme == true"})
+    assert _codes(raw) == ["unknown_output_field"]
 
 
 def test_a_step_profile_may_only_narrow_its_agent():
@@ -679,8 +682,9 @@ def test_a_stored_definition_validates_and_updates_unchanged():
     assert (again.normalized, again.digest) == (first.normalized, first.digest)
 
     multi = _base()
-    _notify(multi)["approval"] = ["agent", "person"]
+    _notify(multi)["approval"] = ["agent($bindings.reviewer)", "person"]
     stored = validate_definition(multi).normalized
+    assert stored is not None
     assert validate_definition(stored).normalized == stored
 
 

@@ -898,7 +898,8 @@ class Walk:
                     if feedback is not None:
                         rejected["rework"] = feedback
                     self.finish(sr, "failed", rejected)
-                    return S.rejected(f"approval {gate.status} for step {sr['step_path']}{because}", feedback)
+                    shown = "" if self.run["parent_run_id"] is not None else because
+                    return S.rejected(f"approval {gate.status} for step {sr['step_path']}{shown}", feedback)
                 approval_ids = gate.approval_ids
             stopped = self.guard()
             if stopped is not None:

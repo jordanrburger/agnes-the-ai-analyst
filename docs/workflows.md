@@ -114,7 +114,9 @@ Rules the validator enforces beyond the schema:
   stage may also read `agent($bindings.x) or person($bindings.y)`. An agent
   stage always names the agent that decides: a bare `agent` or `agent or person`
   is refused (`invalid_approval`). When a stage is denied, the step's and the
-  run's error carry the reason ("approval denied for step mail: …").
+  run's error carry the reason ("approval denied for step mail: …"); a nested
+  run hands its parent only "approval denied for step mail", because the reason
+  can quote the nested workflow's action and the parent's readers may not see it.
 - An agent step may only declare `read` tools; writes go through `call` steps.
 - A step `profile` narrows only. The template and the egress hosts must be ones
   the admin allows (`agents.execution`); when the agent's own profile is known,
