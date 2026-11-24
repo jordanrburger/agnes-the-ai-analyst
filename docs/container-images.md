@@ -126,17 +126,19 @@ replaces steps 1-3 above:
   (`git ls-remote https://github.com/pgvector/pgvector refs/tags/<tag> 'refs/tags/<tag>^{}'`;
   the `^{}` line, when present, is the commit of an annotated tag).
 - Pass both as `POSTGRES_IMAGE` and `PGVECTOR_COMMIT` rather than relying on
-  the recipe's defaults, build for `linux/amd64`, the fleet VMs' only platform,
-  and push under an explicit tag that does not exist yet. A tag already
-  registered is never moved; stop before pushing when it exists, since the
-  fleet accepts only `<postgres version>-alpine-pgvector<pgvector version>`.
-- Verify that `crane digest <registry>/<name>:<tag>` returns the top-level
-  digest the push reported (an index's digest when the push publishes an
-  index), then run that digest in a throwaway container with `--platform linux/amd64`,
-  `--network none`, a fresh data directory and `POSTGRES_HOST_AUTH_METHOD=trust`,
-  wait for `pg_isready -h 127.0.0.1` inside it (the final server, not the
-  initialization one), and check `postgres --version` and the extension's `extversion`
-  after `CREATE EXTENSION vector` against the tag.
+  the recipe's defaults and build for `linux/amd64`, the fleet VMs' only
+  platform, loading the result locally without pushing.
+- Before pushing, run the built image in a throwaway container with
+  `--platform linux/amd64`, `--network none`, a fresh data directory and
+  `POSTGRES_HOST_AUTH_METHOD=trust`, wait for `pg_isready -h 127.0.0.1` inside
+  it (the final server, not the initialization one), and check
+  `postgres --version` and the extension's `extversion` after
+  `CREATE EXTENSION vector` against the tag.
+- Push under the tag `<postgres version>-alpine-pgvector<pgvector version>`,
+  the only form the fleet accepts, and only when it does not exist yet: a
+  registered tag is never moved. Verify that
+  `crane digest <registry>/<name>:<tag>` returns the top-level digest the push
+  reported (an index's digest when the push publishes an index).
 
 For a pgvector build the register's Source column names the base, the
 pgvector commit and the recipe's revision; the build toolchain the recipe installs is not pinned.
