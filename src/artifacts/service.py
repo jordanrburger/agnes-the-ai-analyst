@@ -4125,7 +4125,7 @@ class ArtifactsService:
     # ------------------------------------------------------------------
     # reads
     # ------------------------------------------------------------------
-    def read_html(self, artifact_id: str, number: int | None = None) -> Iterator[bytes]:
+    def read_html(self, artifact_id: str, number: int | None = None, *, version: dict | None = None) -> Iterator[bytes]:
         """Stream one version's built HTML. ``number=None`` means the head.
 
         The version row is resolved EAGERLY (so a bad id is a clean
@@ -4135,7 +4135,10 @@ class ArtifactsService:
         the reconcile job reports ``artifact.blob_missing`` rather than
         leaving it to be discovered by a reader.
         """
-        version = self._require_version(artifact_id, number, servable=True)
+        if version is None:
+            version = self._require_version(artifact_id, number, servable=True)
+        elif version["artifact_id"] != artifact_id or version["number"] != number or version["state"] == "reserved":
+            raise NotFound(f"v{number} is not published")
         return self.store.iter_bytes(version["html_key"], STREAM_CHUNK_BYTES)
 
     def read_html_text(self, artifact_id: str, number: int | None = None) -> str:
@@ -4341,8 +4344,10 @@ class ArtifactsService:
         anonymous: bool = False,
         source: str = "page",
         guest_id: str | None = None,
+        artifact: dict | None = None,
     ) -> bool:
-        artifact = self.repo.get(artifact_id)
+        if artifact is None:
+            artifact = self.repo.get(artifact_id)
         if artifact is None:
             return False
         named = bool(artifact.get("readership_enabled"))
