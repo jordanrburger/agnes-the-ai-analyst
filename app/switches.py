@@ -2296,7 +2296,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="memory_decision_offers",
         purpose="rollout",
-        issue=0,
+        issue=8176,
         introduced="2026-11-24",
         config_keys=("corporate_memory_v2", "decision_offers"),
         env_var="",
@@ -2320,7 +2320,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="memory_decision_offers_claude_code",
         purpose="rollout",
-        issue=0,
+        issue=8176,
         introduced="2026-11-24",
         config_keys=("corporate_memory_v2", "decision_offers_claude_code"),
         env_var="",
