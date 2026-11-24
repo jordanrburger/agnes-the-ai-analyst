@@ -132,7 +132,7 @@ enum PushTeardown {
       return TeardownResult(deviceRemoved: removed, revoked: true)
     } catch let error as APIError {
       let hint = [waitHint(error), retryAfter].compactMap { $0 }.max()
-      return TeardownResult(deviceRemoved: removed, revoked: error == .unauthorized, retryAfter: hint)
+      return TeardownResult(deviceRemoved: removed, revoked: endsRevocation(error), retryAfter: hint)
     } catch {
       return TeardownResult(deviceRemoved: removed, revoked: false, retryAfter: retryAfter)
     }
@@ -141,6 +141,14 @@ enum PushTeardown {
   static func waitHint(_ error: APIError) -> TimeInterval? {
     guard case .rateLimited(let seconds) = error else { return nil }
     return seconds.map(TimeInterval.init) ?? 60
+  }
+
+  static func endsRevocation(_ error: APIError) -> Bool {
+    switch error {
+    case .unauthorized: true
+    case .server(404, let code, _): code == "Token not found"
+    default: false
+    }
   }
 
   static func settles(_ error: APIError) -> Bool {

@@ -67,16 +67,25 @@ final class ReaderLinkGateTests: XCTestCase {
     XCTAssertEqual(click(&gate), .proceed(.cancel))
   }
 
-  func testAssistiveActivationAsksOnceAndPausesAfterARefusal() {
+  func testARefusedConfirmationIsNotRepeatedUntilATouchOrANewDocument() {
     var gate = makeGate()
     XCTAssertEqual(click(&gate, assistive: true), .confirm(.openOutside(outside)))
     XCTAssertEqual(click(&gate, assistive: true), .proceed(.cancel))
-    gate.confirmationEnded(accepted: false)
-    uptime += 1
-    XCTAssertEqual(click(&gate, assistive: true), .proceed(.cancel))
-    uptime += 3
+    gate.confirmationEnded(declined: true)
+    for _ in 0..<50 {
+      uptime += 4
+      XCTAssertEqual(click(&gate, assistive: true), .proceed(.cancel))
+    }
+    gate.tapped()
+    uptime += 2
     XCTAssertEqual(click(&gate, assistive: true), .confirm(.openOutside(outside)))
-    gate.confirmationEnded(accepted: true)
+    gate.confirmationEnded(declined: true)
+    gate.reset()
+    XCTAssertEqual(click(&gate, assistive: true), .confirm(.openOutside(outside)))
+    gate.confirmationEnded(declined: true)
+    gate.held()
+    XCTAssertEqual(click(&gate), .confirm(.openOutside(outside)))
+    gate.confirmationEnded(declined: false)
     XCTAssertEqual(click(&gate, link: false, assistive: true), .proceed(.cancel))
   }
 
@@ -85,7 +94,7 @@ final class ReaderLinkGateTests: XCTestCase {
     gate.held()
     uptime += 5
     XCTAssertEqual(click(&gate), .confirm(.openOutside(outside)))
-    gate.confirmationEnded(accepted: true)
+    gate.confirmationEnded(declined: false)
     XCTAssertEqual(click(&gate), .proceed(.cancel))
   }
 

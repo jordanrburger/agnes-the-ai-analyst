@@ -237,8 +237,9 @@ or version you cannot open, and a link that leads to another site, opens in
 Safari, and the artifact you were reading stays on screen. Links open only
 when you tap them: an artifact cannot open one by itself. With VoiceOver,
 Switch Control or a hardware keyboard, and from the menu of a long press, the
-app may first ask, for example **Open example.com?**. If a link does nothing,
-tap it on the screen. Links that start with `http` instead of `https` do not open. If an
+app may first ask, for example **Open example.com?**. After **Cancel** it does not ask again until
+you touch the artifact or open it again. If a link does nothing, tap it on
+the screen. Links that start with `http` instead of `https` do not open. If an
 artifact does not load, press **Try again**. An artifact protected with a
 password opens in the app only for its owner and its Editors; anyone else sees a
 note with **Open in Safari**, where they unlock it with the password.

@@ -8,13 +8,12 @@ enum ReaderVerdict: Equatable {
 struct ReaderLinkGate {
   static let touchLifetime: TimeInterval = 1
   static let menuLifetime: TimeInterval = 30
-  static let confirmationPause: TimeInterval = 3
 
   private let now: () -> TimeInterval
   private var touchedAt: TimeInterval?
   private var heldAt: TimeInterval?
   private var confirming = false
-  private var declinedAt: TimeInterval?
+  private var declined = false
 
   init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
     self.now = now
@@ -23,22 +22,25 @@ struct ReaderLinkGate {
   mutating func tapped() {
     touchedAt = now()
     heldAt = nil
+    declined = false
   }
 
   mutating func held() {
     heldAt = now()
     touchedAt = nil
+    declined = false
   }
 
   mutating func reset() {
     touchedAt = nil
     heldAt = nil
     confirming = false
+    declined = false
   }
 
-  mutating func confirmationEnded(accepted: Bool) {
+  mutating func confirmationEnded(declined: Bool) {
     confirming = false
-    declinedAt = accepted ? nil : now()
+    self.declined = declined
   }
 
   mutating func decide(
@@ -50,15 +52,11 @@ struct ReaderLinkGate {
     let touched = Self.take(&touchedAt, within: Self.touchLifetime, now: now())
     guard navigation.opens else { return .proceed(navigation) }
     if touched { return .proceed(navigation) }
-    guard !confirming, !recentlyDeclined else { return .proceed(.cancel) }
+    guard !confirming, !declined else { return .proceed(.cancel) }
     let fromMenu = Self.take(&heldAt, within: Self.menuLifetime, now: now())
     guard fromMenu || assistive else { return .proceed(.cancel) }
     confirming = true
     return .confirm(navigation)
-  }
-
-  private var recentlyDeclined: Bool {
-    declinedAt.map { now() - $0 < Self.confirmationPause } ?? false
   }
 
   private static func take(_ stamp: inout TimeInterval?, within lifetime: TimeInterval, now: TimeInterval) -> Bool {

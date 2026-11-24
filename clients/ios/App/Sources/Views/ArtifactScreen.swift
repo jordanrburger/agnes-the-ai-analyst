@@ -451,17 +451,17 @@ struct ReaderWebView: UIViewRepresentable {
         title: PhoneText.openDestination(ArtifactReading.destination(url)), message: nil, preferredStyle: .alert)
       alert.addAction(
         UIAlertAction(title: PhoneText.cancel, style: .cancel) { [weak self] _ in
-          self?.gate.confirmationEnded(accepted: false)
+          self?.gate.confirmationEnded(declined: true)
         })
       alert.addAction(
         UIAlertAction(title: PhoneText.open, style: .default) { [weak self] _ in
-          self?.gate.confirmationEnded(accepted: true)
+          self?.gate.confirmationEnded(declined: false)
           self?.perform(navigation, url: url)
         })
       var presenter = webView.window?.rootViewController
       while let presented = presenter?.presentedViewController, !presented.isBeingDismissed { presenter = presented }
       presenter?.present(alert, animated: true)
-      if alert.presentingViewController == nil { gate.confirmationEnded(accepted: false) }
+      if alert.presentingViewController == nil { gate.confirmationEnded(declined: false) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
