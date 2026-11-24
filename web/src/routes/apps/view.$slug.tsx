@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
 import { ViewerPage } from '../../patterns'
 import { KindTile } from '../../patterns/KindTile'
@@ -22,6 +22,7 @@ import {
   type AskChat,
 } from '../../features/data-app-view/askHistory'
 import { chatApi } from '../../features/chat/api'
+import { chatsApi } from '../../features/chats/api'
 import { askAvailability, followUpSuggestion } from '../../features/data-app-view/askModel'
 import {
   ROOT_TAB,
@@ -136,7 +137,16 @@ function DataAppViewRoute() {
     retry: false,
   })
   const modelFollowUp = followUp.data ?? null
-  const [chats, setChats] = useState<AskChat[]>(() => readAskChats(slug))
+  const viewer = bootstrap.user.email ?? ''
+  const [chats, setChats] = useState<AskChat[]>(() => readAskChats(slug, viewer))
+  const forget = useMutation({
+    mutationFn: (id: string) => chatsApi(api).setArchived(id, true),
+    onSuccess: (_done, id) => {
+      setChats((known) => forgetAskChat(slug, viewer, known, id))
+      if (id === ask.chatId) ask.openChat(null)
+    },
+    meta: { success: { inPlace: true } },
+  })
   const lastQuestion = useRef('')
   const [share, setShare] = useState(readShare)
   const splitArea = useRef<HTMLDivElement | null>(null)
@@ -144,9 +154,9 @@ function DataAppViewRoute() {
   useEffect(() => {
     if (askChatId)
       setChats((known) =>
-        rememberAskChat(slug, known, askChatId, lastQuestion.current, ask.agentId),
+        rememberAskChat(slug, viewer, known, askChatId, lastQuestion.current, ask.agentId),
       )
-  }, [askChatId, slug, ask.agentId])
+  }, [askChatId, slug, viewer, ask.agentId])
   const submit = (text: string) => {
     lastQuestion.current = text
     ask.ask(text)
@@ -271,7 +281,7 @@ function DataAppViewRoute() {
                 style={{ flex: panel === ASK_PANEL ? `${100 - share} 1 0%` : '1 1 0%' }}
               >
                 {content}
-                {panel !== ASK_PANEL && ask.started && (
+                {panel !== ASK_PANEL && (ask.started || chats.length > 0) && (
                   <ShowConversationButton onClick={() => setPanel(ASK_PANEL)} />
                 )}
               </div>
@@ -284,10 +294,7 @@ function DataAppViewRoute() {
                     chatId={ask.chatId}
                     chats={chats}
                     onSelect={ask.openChat}
-                    onForget={(id) => {
-                      setChats((known) => forgetAskChat(slug, known, id))
-                      if (id === ask.chatId) ask.openChat(null)
-                    }}
+                    onForget={(id) => forget.mutate(id)}
                     onClose={() => setPanel(null)}
                     share={share}
                     footer={askBar}

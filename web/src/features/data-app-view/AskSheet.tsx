@@ -47,7 +47,7 @@ export function AskSheet({
               aria-selected
               aria-label="New conversation"
               title="New conversation"
-              className="tw:inline-flex tw:size-7 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-primary/10 tw:text-primary"
+              className="tw:inline-flex tw:h-7 tw:w-7 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-primary/10 tw:text-primary"
             >
               <MessageSquare aria-hidden size={14} />
             </span>

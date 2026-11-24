@@ -389,8 +389,8 @@ function KnowledgeDialog({
   )
 }
 
-const WARN_INK = 'tw:text-[var(--ds-accent-warn-ink)]'
-const READY_INK = 'tw:text-[var(--ds-accent-success-ink)]'
+const WARN_INK = 'tw:text-warning'
+const READY_INK = 'tw:text-success'
 
 function statusLines(
   access: AgentAccess,

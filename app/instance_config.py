@@ -1340,7 +1340,11 @@ def get_agent_data_app_access_enabled() -> bool:
     from app.switches import switch_value
     from src.repositories import use_pg
 
-    return bool(switch_value("agent_data_app_access")) and bool(use_pg())
+    return (
+        bool(switch_value("agent_data_app_access"))
+        and bool(use_pg())
+        and feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False)
+    )
 
 
 def get_unsaved_changes_guard_enabled() -> bool:

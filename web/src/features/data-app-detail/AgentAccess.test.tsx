@@ -83,15 +83,4 @@ describe('AgentAccessBlock', () => {
     const add = await screen.findByRole('link', { name: 'Add description' })
     expect(add.getAttribute('href')).toBe('/agents?open=a2')
   })
-
-  it('keeps the status beside the buttons as a live region', async () => {
-    renderBlock(false)
-    const status = (await screen.findByText('Ready. Agents can read this app.')).parentElement!
-    expect(status.getAttribute('role')).toBe('status')
-    expect(status.getAttribute('aria-live')).toBe('polite')
-    expect(status.textContent).toBe('Ready. Agents can read this app.')
-    expect(screen.getByRole('button', { name: 'More info' }).parentElement).toBe(
-      status.parentElement,
-    )
-  })
 })

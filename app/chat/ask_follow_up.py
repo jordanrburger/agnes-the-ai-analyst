@@ -57,7 +57,6 @@ def suggest_follow_up(answer: str, user_id: str | None) -> str | None:
                 schema_name="ask_follow_up",
                 system=FOLLOW_UP_SYSTEM,
                 timeout_s=8.0,
-                disable_thinking=True,
             )
     except Exception:
         logger.info("ask follow-up suggestion failed", exc_info=True)

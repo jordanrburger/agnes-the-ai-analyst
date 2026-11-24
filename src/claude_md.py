@@ -291,9 +291,9 @@ def _texting_style_enabled() -> bool:
 
 
 def _data_app_agent_access_enabled() -> bool:
-    from app.switches import switch_value
+    from app.instance_config import get_agent_data_app_access_enabled
 
-    return bool(switch_value("agent_data_app_access"))
+    return get_agent_data_app_access_enabled()
 
 
 def _short_answers_enabled() -> bool:

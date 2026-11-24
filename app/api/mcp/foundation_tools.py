@@ -96,7 +96,6 @@ def _self_call_client() -> httpx.AsyncClient:
     )
 
 
-
 def _with_unmatched_reasons(fn):
     from src.directory.unmatched import REASONS, words
 
@@ -648,7 +647,9 @@ def server_instructions() -> str:
     except Exception:
         logger.warning("monitoring instructions could not be resolved", exc_info=True)
     try:
-        if switch_value("agent_data_app_access"):
+        from app.instance_config import get_agent_data_app_access_enabled
+
+        if get_agent_data_app_access_enabled():
             base = (
                 f"{base} Data apps with agent access are a data source too: `data_apps_list`, then "
                 "`data_app_agent_info` (only a `ready` app can be read) and `data_app_view_read` give rows to "
@@ -21780,9 +21781,7 @@ def register_foundation_tools(
         return await _artifact_call(
             "post",
             f"/api/sharing/artifact/{_path_segment(artifact_id)}/outcome",
-            json=_artifact_share_body(
-                state, group, users, stored, end_value=end_value if end_given else _NO_END_ARG
-            ),
+            json=_artifact_share_body(state, group, users, stored, end_value=end_value if end_given else _NO_END_ARG),
         )
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Remove Artifact Sharing")

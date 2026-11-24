@@ -699,7 +699,7 @@ async def create_session(
         agent_slug = str(action_run["agent_id"])
     if body.profile == DATA_APP_ASK_SLUG and not agent_slug and body.profile_context:
         agent_slug = await asyncio.to_thread(_routed_ask_agent, body.profile_context, user)
-    agent_id = _resolve_agent_id(agent_slug, user)
+    agent_id = await asyncio.to_thread(_resolve_agent_id, agent_slug, user)
     wanted = body.model.strip() if body.model else ""
     chosen = (
         await asyncio.to_thread(_checked_model_choice, wanted, agent_id=agent_id, surface=body.surface)
