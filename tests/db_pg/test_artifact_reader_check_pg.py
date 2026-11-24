@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import types
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -45,7 +46,8 @@ def _switch(on: bool) -> None:
     config = (yaml.safe_load(overlay.read_text()) if overlay.exists() else None) or {}
     features = config.setdefault("features", {})
     features["artifact_data_approvals"] = on
-    features["artifact_knowledge_spaces"] = True
+    for name in ("artifact_knowledge_spaces", "artifact_viewer", "monitored_indicators", "report_actions"):
+        features[name] = True
     overlay.parent.mkdir(parents=True, exist_ok=True)
     overlay.write_text(yaml.safe_dump(config))
     reset_cache()
@@ -191,6 +193,7 @@ def test_the_reader_host_decides_per_person_and_renewal_too(world):
 
 
 def test_a_cached_filtered_run_is_refused_to_the_uncovered_person(world):
+    from src.artifacts import certification_prefill
     from src.artifacts.filtered_runs import JOB_KIND, filtered_runs
     from src.repositories import jobs_repo
 
@@ -212,11 +215,50 @@ def test_a_cached_filtered_run_is_refused_to_the_uncovered_person(world):
         world.c.post(url, json={"params": {"n": 5}}, headers=_bearer(CAROL)),
     ):
         assert refused.status_code == 409 and refused.json()["detail"]["reason"] == "reader"
+    result_id = world.c.get(f"{url}/{key}", headers=_bearer(BOB)).json()["result_id"]
+    found = {
+        uid: certification_prefill.resolve(
+            _artifact(world), {"id": uid}, version=None, query_name="asked", result_id=result_id
+        )["result_id"]
+        for uid in (BOB, CAROL)
+    }
+    assert found == {BOB: result_id, CAROL: None}
+    _switch(False)
+    for path in (f"{url}/{key}", f"/api/artifacts/{world.id}/data"):
+        assert world.c.get(path, headers=_bearer(BOB)).json()["detail"] == TODAY
 
 
-def _agent(caller: str | None, owner: str) -> AgentPrincipal:
+def _agent_row(owner: str, slug: str | None = None) -> str:
+    from src.repositories import agents_repo
+
+    agent_id = slug or f"agent-{uuid.uuid4().hex[:8]}"
+    agents_repo().create(
+        id=agent_id, owner_user_id=owner, name=agent_id, slug=agent_id, system_prompt="x", status="ready"
+    )
+    return agent_id
+
+
+def _session(person: str, agent_id: str | None = None, parent: str | None = None) -> str:
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    email = f"{person}@example.com"
+    return (
+        chat_session_repo()
+        .create_session(user_email=email, surface=Surface.API, agent_id=agent_id, delegated_from=parent)
+        .id
+    )
+
+
+def _agent(caller: str | None, owner: str, session_id: str | None = None, **scope) -> AgentPrincipal:
+    agent_id = _agent_row(owner)
     return AgentPrincipal(
-        session_id="s", agent_id="a", owner_user_id=owner, owner_email="", intersection={}, caller_user_id=caller
+        session_id=_session(caller or owner, agent_id) if session_id is None else session_id,
+        agent_id=agent_id,
+        owner_user_id=owner,
+        owner_email="",
+        intersection=scope,
+        caller_user_id=caller,
     )
 
 
@@ -288,6 +330,311 @@ def test_every_person_behind_a_principal_must_be_covered(world):
         (ANYONE, "artifact"),
     ]
     assert [(reader, _refusal(world, reader)) for reader, _ in expected] == expected
+
+
+def _handed_off(person: str, from_agent: str, parent: str) -> str:
+    from src.repositories import agent_handoffs_repo
+
+    to_agent = _agent_row(person)
+    child = _session(person, to_agent)
+    with agent_handoffs_repo()._engine.begin() as conn:
+        row = agent_handoffs_repo().insert_on(
+            conn,
+            owner_user_id=person,
+            from_agent_id=from_agent,
+            to_agent_id=to_agent,
+            origin="chat",
+            goal="g",
+            parent_session_id=parent,
+            topic_session_id=parent,
+            chain_agent_ids=[from_agent, to_agent],
+        )
+        task, run = f"t-{row['id']}", f"r-{row['id']}"
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_tasks (id, agent_id, owner_user_id, subject_id, subject_label, topic_session_id, "
+                "origin_prompt) VALUES (:t, :a, :o, :s, 'l', :c, 'p')"
+            ),
+            {"t": task, "a": to_agent, "o": person, "s": f"handoff:{row['id']}", "c": child},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_runs (id, agent_id, owner_user_id, trigger_kind, prompt, session_id, status, "
+                "started_at) VALUES (:r, :a, :o, 'task', 'p', :c, 'running', now())"
+            ),
+            {"r": run, "a": to_agent, "o": person, "c": child},
+        )
+        conn.execute(
+            sa.text("INSERT INTO agent_task_runs (run_id, task_id, generation) VALUES (:r, :t, 1)"),
+            {"r": run, "t": task},
+        )
+    return child
+
+
+def test_everyone_behind_the_conversation_must_be_covered(world):
+    carols, daves, bobs = _agent_row(CAROL), _agent_row(DAVE), _agent_row(BOB)
+    via_carol = _session(BOB, daves, _session(BOB, carols))
+    via_dave = _session(BOB, bobs, _session(BOB, daves))
+    long_chain = _session(BOB)
+    for _ in range(13):
+        long_chain = _session(BOB, None, long_chain)
+
+    def chat(session_id: str) -> dict:
+        return {"id": BOB, "reader_session_id": session_id}
+
+    expected = [
+        (_agent(BOB, DAVE, via_dave), None),
+        (_agent(BOB, DAVE, via_carol), "reader"),
+        (_agent(BOB, DAVE, "gone"), "reader"),
+        (_agent(BOB, DAVE, ""), "reader"),
+        (chat(via_dave), None),
+        (chat(_session(BOB)), None),
+        (chat(via_carol), "reader"),
+        (chat(_session(BOB, carols)), "reader"),
+        (chat(_session(CAROL)), "reader"),
+        (chat(_session(BOB, "no-such-agent")), "reader"),
+        (chat(_session(BOB, daves, "no-such-parent")), "reader"),
+        (chat("gone"), "reader"),
+        (chat(long_chain), "reader"),
+        (chat(_handed_off(BOB, daves, _session(BOB, daves))), None),
+        (chat(_handed_off(BOB, carols, _session(BOB, carols))), "reader"),
+        (chat(_handed_off(BOB, daves, _session(BOB, daves, _session(BOB, carols)))), "reader"),
+    ]
+    assert [_refusal(world, reader) for reader, _ in expected] == [reason for _, reason in expected]
+    _switch(False)
+    assert {_refusal(world, reader) for reader, _ in expected} == {None}
+    from src.artifacts.audience import readers_of
+
+    assert readers_of(chat(via_dave)) == {BOB, DAVE}
+
+
+def test_a_chat_credential_carries_its_conversation_to_the_data_routes(world):
+    from app.auth.access import mint_session_jwt
+
+    daves, carols = _agent_row(DAVE), _agent_row(CAROL)
+    for session_id, status in (
+        (_session(BOB, daves), 200),
+        (_session(BOB, carols), 409),
+        (_session(BOB, daves, _session(BOB, carols)), 409),
+    ):
+        headers = {"Authorization": f"Bearer {mint_session_jwt(f'{BOB}@example.com', session_id)}"}
+        response = world.c.get(f"/api/artifacts/{world.id}/data/revenue", headers=headers)
+        assert response.status_code == status, response.text
+
+
+def test_a_delegated_child_agent_is_refused_over_its_own_token(world):
+    from app.auth.access import mint_agent_session_jwt
+    from src.repositories import agents_repo, resource_grants_repo
+
+    resource_grants_repo().ensure_grant(world.allowed, "artifact", world.id)
+    daves, carols = _agent_row(DAVE), _agent_row(CAROL)
+    agents_repo().set_scope(daves, [("artifact", world.id)], granted_by="admin1")
+    for session_id, status in ((_session(BOB, daves), 200), (_session(BOB, daves, _session(BOB, carols)), 409)):
+        headers = {"Authorization": f"Bearer {mint_agent_session_jwt(session_id)}"}
+        response = world.c.get(f"/api/artifacts/{world.id}/data/revenue", headers=headers)
+        assert response.status_code == status, response.text
+
+
+def test_stored_monitoring_numbers_are_withheld_from_an_agent_of_an_uncovered_owner(world):
+    from fastapi import HTTPException
+
+    from app.services import monitoring
+    from src.monitoring.authority import provision_default_evaluator, resolve_authority
+    from src.repositories import monitoring_repo, resource_grants_repo
+
+    resource_grants_repo().ensure_grant(world.allowed, "artifact", world.id)
+    provision_default_evaluator(BOB)
+    repo = monitoring_repo()
+    row = repo.save_set(BOB, {"name": "Numbers", "scope": "shared", "group_ids": [world.allowed]})
+    indicator = repo.save_indicator(
+        row["id"], {"name": "Revenue", "source": {"kind": "artifact", "artifact_id": world.id, "query_name": "revenue"}}
+    )
+    repo.select(BOB, set_id=row["id"])
+    row = repo.get_set(row["id"])
+    _principal, proof, _profile = resolve_authority(row)
+    run = repo.begin_evaluation(row["id"], row["config_revision"])
+    repo.claim_evaluation(run["id"], "lease")
+    repo.update_evaluation_context(run["id"], "lease", proof)
+    now = datetime.now(UTC).isoformat()
+    observation = {"indicator_id": indicator["id"], "status": "ready", "value": 7, "refreshed_at": now, "source": {}}
+    finding = {"indicator_id": indicator["id"], "status": "open", "headline": "Seven", "explanation": "e"}
+    assert repo.publish_evaluation(
+        run["id"],
+        "lease",
+        row["config_revision"],
+        proof,
+        {"summary": "s", "observations": [observation], "assessments": [], "evidence": [], "evaluated_at": now},
+        [finding],
+    )
+    scope = {"artifact": frozenset({world.id})}
+    allowed, refused = _agent(BOB, DAVE, **scope), _agent(BOB, CAROL, **scope)
+    behind = _agent(BOB, DAVE, _session(BOB, _agent_row(DAVE), _session(BOB, _agent_row(CAROL))), **scope)
+    chat = {"id": BOB, "email": f"{BOB}@example.com", "reader_session_id": _session(BOB, _agent_row(CAROL))}
+
+    assert monitoring.get_evaluation(run["id"], {"id": BOB})["result"]["observations"][0]["value"] == 7
+    assert monitoring.get_evaluation(run["id"], allowed)["result"]["observations"][0]["value"] == 7
+    assert [f["headline"] for f in monitoring.brief(allowed)["findings"]] == ["Seven"]
+    for principal in (refused, behind, chat):
+        for read in (
+            lambda p: monitoring.get_evaluation(run["id"], p),
+            lambda p: monitoring.get_set(row["id"], p),
+            lambda p: monitoring.list_findings(p, set_id=row["id"]),
+        ):
+            with pytest.raises(HTTPException) as gone:
+                read(principal)
+            assert gone.value.status_code == 404
+        assert monitoring.brief(principal)["data"] == [] and monitoring.list_sets(principal)["data"] == []
+        assert monitoring.list_findings(principal)["data"] == []
+
+
+def test_a_report_action_counts_the_owner_of_its_agent(world):
+    from src.artifacts import action_runs
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.live_data import live_data_service
+    from src.artifacts.service import service
+    from src.repositories import resource_grants_repo
+
+    actions = []
+    for owner in (DAVE, CAROL):
+        agent_id = _agent_row(owner, f"agent-{owner}")
+        resource_grants_repo().ensure_grant(world.allowed, "agent", agent_id)
+        actions.append(
+            {
+                "id": f"ask-{owner}",
+                "label": "Ask",
+                "agent_id": agent_id,
+                "task": "Look at {revenue}",
+                "inputs": {"revenue": "revenue"},
+            }
+        )
+    service().submit_version(
+        actor={"id": OWNER},
+        artifact_id=world.id,
+        content={"markdown": "# v2"},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+        actions=actions,
+    )
+    live_data_service().refresh_shared(_artifact(world), actor_user_id=OWNER)
+    assert "7" in action_runs.prepare(_artifact(world), {"id": BOB}, f"ask-{DAVE}", {})["task"]
+    with pytest.raises(ArtifactError) as refused:
+        action_runs.prepare(_artifact(world), {"id": BOB}, f"ask-{CAROL}", {})
+    assert refused.value.code == "action_input_unavailable"
+
+
+def test_a_grounded_selection_counts_the_chats_agent_owner(world):
+    from app.chat.artifact_selection import SelectionTarget
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
+    from src.repositories import users_repo
+
+    target = SelectionTarget(artifact=_artifact(world), ref=world.id, version=1)
+    pick = parse_rich_selection({"kind": "pick", "text": "Revenue", "query": "revenue"})
+    user = users_repo().get_by_id(BOB)
+
+    def names(owner: str) -> list[str]:
+        grounded = ground_rich(user, target, pick, session_id=_session(BOB, _agent_row(owner)))
+        return [d.name for d in grounded.data] + [d["reason"] for d in grounded.dropped]
+
+    assert (names(DAVE), names(CAROL)) == (["revenue"], ["audience_exceeded"])
+
+
+def test_pins_status_presence_and_engagement_follow_the_reader(world):
+    import time
+
+    from app.artifacts.presence import access_holds
+    from src.artifacts.engagement import _named_reader_holds
+    from src.repositories import artifact_visits_repo, home_pins_repo
+
+    seen: dict[str, tuple] = {}
+    for uid in (BOB, CAROL):
+        home_pins_repo().add(uid, world.id, "revenue", limit=8)
+        pins = world.c.get("/api/me/home/pins?with_values=true", headers=_bearer(uid)).json()["pins"]
+        status = _data(world, uid, "data-status?version=1")
+        binding = {"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": uid, "rsid": f"rs-{uid}"}
+        grant = {"usr": uid, "gen": _artifact(world)["share_generation"], "bnd": binding}
+        visit = str(uuid.uuid4())
+        artifact_visits_repo().admit_named(
+            visit_id=visit,
+            artifact_id=world.id,
+            user_id=uid,
+            reader_binding=binding,
+            page_id=None,
+            version_number=1,
+            utm={},
+        )
+        seen[uid] = (
+            [(p.get("last_value") or {}).get("rows") for p in pins],
+            (status.status_code, status.json().get("detail")),
+            access_holds(_artifact(world), grant) is not None,
+            _named_reader_holds(visit, _artifact(world)),
+        )
+    assert seen[BOB] == ([[[7]]], (200, None), True, True)
+    assert seen[CAROL] == ([None], (409, {"error": "audience_exceeded", "reason": "reader"}), False, False)
+    _switch(False)
+    assert _data(world, BOB, "data-status?version=1").json() == {"detail": {"error": "audience_exceeded"}}
+
+
+def test_the_numbers_page_is_refused_to_the_uncovered_person(world, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: True)
+    host = TestClient(world.c.app, base_url=f"https://{HOST}")
+    navigate = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "accept": "text/html"}
+    url = f"/p/{_artifact(world)['share_id']}/numbers"
+
+    def status(uid: str) -> int:
+        minted = world.c.post("/auth/tokens", json={"name": f"pat-{uid}"}, headers=_bearer(uid))
+        token = minted.json()["token"]
+        return host.get(url, headers={**navigate, "Authorization": f"Bearer {token}"}).status_code
+
+    assert (status(BOB), status(CAROL)) == (200, 409)
+
+
+def test_the_preview_renderer_and_the_anonymous_snapshot_stay_strict(world):
+    from app.artifacts.reader_auth import mint_data_token
+    from src.artifacts import previews
+    from src.artifacts.audience import everyone_group_id
+    from src.repositories import artifact_previews_repo, artifacts_repo, users_repo
+
+    artifact_previews_repo().enqueue(world.id, 1, "new_version")
+    lease = artifact_previews_repo().claim(lease_s=60, max_attempts=3)["lease_token"]
+    host = TestClient(world.c.app, base_url=f"https://{HOST}")
+
+    def preview():
+        pub = _artifact(world)
+        head = artifacts_repo().get_version(world.id, int(pub["head_version"]))
+        token = mint_data_token(
+            pub,
+            user_id=None,
+            version_number=1,
+            queries_hash=head["queries_hash"],
+            read_only=True,
+            binding={
+                "sb": "preview",
+                "art": world.id,
+                "ver": 1,
+                "lease": lease,
+                "auth": previews.authority_of(pub),
+            },
+        )
+        return host.get(f"/p/{pub['share_id']}/data/revenue", headers={"Authorization": f"Bearer {token}"})
+
+    refused = preview()
+    assert (refused.status_code, refused.json().get("reason")) == (403, "artifact")
+    with artifacts_repo().engine.begin() as conn:
+        artifacts_repo().replace_user_grants(conn, world.id, {BOB: "read"}, actor_id=OWNER)
+    assert preview().json()["rows"] == [[7]]
+
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifacts SET visibility = 'public', public_snapshot_allowed = TRUE WHERE id = :i"),
+            {"i": world.id},
+        )
+    url = f"/p/{_artifact(world)['share_id']}/data/revenue"
+    refused = host.get(url)
+    assert (refused.status_code, refused.json().get("reason")) == (403, "artifact")
+    users_repo().set_artifact_audience(world.account, [everyone_group_id()])
+    assert host.get(url).json()["rows"] == [[7]]
 
 
 def test_a_deactivated_reader_and_a_lost_membership_are_refused(world):

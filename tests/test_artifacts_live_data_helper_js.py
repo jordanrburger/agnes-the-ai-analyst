@@ -150,6 +150,41 @@ const scenarios = {
     return {kept, bySibling, after, offReads: count('GET /a') - reads};
   },
 
+  async followed_run_after_refusal() {
+    const ready = [200, {status: 'ready', run_key: 'k1', rows: [[99]]}];
+    routes = {'GET /': [MANIFEST], 'GET /b': [[403, {error: 'audience_exceeded', reason: 'reader'}]],
+      'POST /a/runs': [[202, {status: 'running', run_key: 'k1', max_wait_s: 600}]],
+      'GET /a/runs/k1': [ready]};
+    const Agnes = load();
+    await settle();
+    let first = null;
+    Agnes.run('a', {}).then(x => { first = x.rows; }, e => { first = e.code; });
+    await settle();
+    await Agnes.data('b').catch(() => null);
+    let guard = 0;
+    while (!first && guard++ < 20 && await runNext()) { }
+    const pollsForFirst = count('GET /a/runs/k1');
+    let second = null;
+    Agnes.run('a', {}).then(x => { second = x.rows; }, e => { second = e.code; });
+    await settle();
+    guard = 0;
+    while (!second && guard++ < 20 && await runNext()) { }
+    return {first, pollsForFirst, second};
+  },
+
+  async renewal_audience_refusal() {
+    routes = {'GET /': [MANIFEST], 'GET /a': [[200, {rows: [[1]], verification: {status: 'kept'}}]],
+      'POST /token': [[403, {error: 'audience_exceeded', reason: 'reader'}]]};
+    const Agnes = load();
+    await settle();
+    const kept = (await Agnes.data('a')).rows;
+    clock += 601000;
+    const pending = Agnes.data('a').then(x => x.rows, e => e.code);
+    const outcome = await pending;
+    const after = await Agnes.verification('a').then(() => 'cached', e => e.code);
+    return {kept, outcome, after, disconnected: Agnes.freshness().disconnected};
+  },
+
   async late_answer_after_refusal() {
     routes = {'GET /': [MANIFEST], 'GET /b': [[403, {error: 'audience_exceeded', reason: 'reader'}]],
       'POST /a/runs': [[200, {status: 'ready', rows: [[9]]}]], 'GET /a': [[200, {rows: [[1]]}]]};
@@ -486,6 +521,9 @@ def test_a_refusal_drops_rows_and_a_refused_renewal_disconnects_and_asks_for_a_r
     late = _run("late_answer_after_refusal")
     assert late["outcomes"] == ["audience_exceeded", "audience_exceeded", "audience_exceeded"]
     assert late["again"] == [[1]]
+    assert _run("followed_run_after_refusal") == {"first": "audience_exceeded", "pollsForFirst": 0, "second": [[99]]}
+    renewal = _run("renewal_audience_refusal")
+    assert renewal == {"kept": [[1]], "outcome": "disconnected", "after": "disconnected", "disconnected": True}
     result = _run("renewal_refused_disconnects")
     assert result["error"] == "invalid_data_token"
     assert result["disconnected"] is True
