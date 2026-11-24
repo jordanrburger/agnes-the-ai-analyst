@@ -134,15 +134,20 @@ def session_counts_toward_cap(chat_id: str, live: Any | None) -> bool:
     one — treating "no snapshot" as "does not count" silently broke that for
     every never-turned session, not just a rare coordination hiccup.
     """
+    state = session_cap_state(chat_id, live)
+    return state is None or counts_toward_cap(state)
+
+
+def session_cap_state(chat_id: str, live: Any | None) -> str | None:
     if live is not None:
-        if live.turn_id is None:
-            return True
-        return counts_toward_cap(derive_state(live))
+        return None if live.turn_id is None else derive_state(live)
     status = read_session_status(chat_id)
-    if not status:
-        return True
-    state = status.get("state")
-    return counts_toward_cap(state) if isinstance(state, str) else True
+    state = status.get("state") if status else None
+    return state if isinstance(state, str) else None
+
+
+def session_awaits_answer(chat_id: str, live: Any | None) -> bool:
+    return session_cap_state(chat_id, live) == "awaiting_answer"
 
 
 def build_status(live: Any, *, outcome: str | None, state: str | None = None) -> dict:

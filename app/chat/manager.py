@@ -133,6 +133,7 @@ from app.chat.session_status import (
     publish_executing_turn,
     publish_session_status,
     read_executing_turn,
+    session_awaits_answer,
     session_counts_toward_cap,
 )
 from app.chat.sources import RECORD_KINDS
@@ -4003,6 +4004,14 @@ class ChatManager:
     def cap_counted_session_ids(self, user_email: str) -> set[str]:
         open_ids, _ = self._open_session_ids(user_email)
         return self._cap_counted_ids(open_ids)
+
+    def cap_session_ids(self, user_email: str) -> tuple[set[str], set[str]]:
+        open_ids, _ = self._open_session_ids(user_email)
+        counted = self._cap_counted_ids(open_ids)
+        awaiting = {
+            chat_id for chat_id in open_ids - counted if session_awaits_answer(chat_id, self._live.get(chat_id))
+        }
+        return counted, awaiting
 
     def cap_lock(self, user_email: str) -> asyncio.Lock:
         return self._get_cap_lock(user_email)
@@ -13351,7 +13360,7 @@ class ChatManager:
     ) -> Any:
         self._refuse_if_shutting_down("save a message")
         early_admission.mark_admission("cap_read_begin")
-        active = await asyncio.to_thread(self.cap_counted_session_ids, sender_email)
+        active, awaiting = await asyncio.to_thread(self.cap_session_ids, sender_email)
         early_admission.mark_admission("cap_read_done")
         return await early_admission.admit_user_message(
             self._repo,
@@ -13363,6 +13372,7 @@ class ChatManager:
             request_digest=request_digest,
             dispatch_options=dispatch_options,
             other_active_chat_ids=tuple(sorted(active)),
+            awaiting_answer_chat_ids=tuple(sorted(awaiting)),
         )
 
     async def publish_admitted_turn_state(self, chat_id: str, turn_id: str) -> None:
