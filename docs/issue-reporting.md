@@ -1100,7 +1100,8 @@ Every call this instance makes to the support intake, the `changes` pull
 included, carries `X-Agnes-Build: <build_tag>`, the value `/api/version`
 reports as `build_tag`, so the support intake knows which build an instance it
 cannot reach runs. The header is left out when the tag is empty, `unknown` or
-not a plain tag (letters, digits, `.`, `_`, `-`). It is a header rather than a
+not a plain tag (up to 100 letters, digits, `.`, `_` or `-`, starting with a
+letter or digit). It is a header rather than a
 field so that a support intake that does not read it ignores it, and
 `contract_version` stays 1.
 
