@@ -59,3 +59,24 @@ def test_report_counts_only_this_apps_queries_per_person(seeded_app):
     assert [(p["user_id"], p["queries"]) for p in report["by_user"]] == [("alice", 2), ("bob", 1)]
     assert report["by_user"][0]["share"] == pytest.approx(2 / 3, abs=1e-4)
     assert len(report["daily"]) == 1
+
+
+def test_report_ignores_queries_logged_before_the_app_was_created(seeded_app):
+    from datetime import UTC, datetime, timedelta
+
+    from src.data_apps import query_cost
+    from src.db import get_system_db
+    from src.repositories.audit import AuditRepository
+
+    conn = get_system_db()
+    AuditRepository(conn).log(
+        user_id="alice",
+        action="query.remote",
+        result="success",
+        params={"data_app_slug": "reused", "bytes_scanned": 1, "bytes_billed": 1, "duration_ms": 10},
+    )
+    conn.close()
+
+    later = datetime.now(UTC) + timedelta(hours=1)
+    assert query_cost.build_report({"slug": "reused"}, "today")["summary"]["queries"] == 1
+    assert query_cost.build_report({"slug": "reused", "created_at": later}, "today")["summary"]["queries"] == 0

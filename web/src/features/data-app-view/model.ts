@@ -37,6 +37,7 @@ export function isIsolatedOrigin(url: string): boolean {
 
 export const FRAME_ASK_TYPE = 'agnes:ask'
 export const MAX_FRAME_ASK_CHARS = 4000
+export const FRAME_ASK_MIN_GAP_MS = 5000
 export const FRAME_READY_TYPE = 'agnes:ready'
 export const FRAME_THEME_TYPE = 'agnes:theme'
 
@@ -58,6 +59,10 @@ export function isReadyFromFrame(data: unknown): boolean {
 
 export function frameOrigin(url: string, pageOrigin: string): string {
   return isIsolatedOrigin(url) ? new URL(url).origin : pageOrigin
+}
+
+export function frameAskAllowed(now: number, last: number, busy: boolean): boolean {
+  return !busy && now - last >= FRAME_ASK_MIN_GAP_MS
 }
 
 export function askFromFrame(data: unknown): string | null {

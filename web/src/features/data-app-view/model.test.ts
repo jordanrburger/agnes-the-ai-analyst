@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   askFromFrame,
   currentScheme,
+  frameAskAllowed,
   frameOrigin,
   frameTarget,
   isReadyFromFrame,
@@ -107,5 +108,13 @@ describe('frame theme', () => {
     expect(isReadyFromFrame({ type: 'agnes:ready' })).toBe(true)
     expect(isReadyFromFrame({ type: 'agnes:ask' })).toBe(false)
     expect(isReadyFromFrame(null)).toBe(false)
+  })
+})
+
+describe('frameAskAllowed', () => {
+  it('lets one question through at a time and spaces them out', () => {
+    expect(frameAskAllowed(10_000, 0, false)).toBe(true)
+    expect(frameAskAllowed(10_000, 6_000, false)).toBe(false)
+    expect(frameAskAllowed(10_000, 0, true)).toBe(false)
   })
 })

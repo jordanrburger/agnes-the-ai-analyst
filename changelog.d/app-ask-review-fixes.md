@@ -1,0 +1,1 @@
+- A data app's query-cost report no longer counts queries logged under the same name before the app was created, and an app can no longer fire an Ask question more than once every five seconds or while an answer is still being written.

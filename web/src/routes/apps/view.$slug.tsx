@@ -27,6 +27,7 @@ import { askAvailability, followUpSuggestion } from '../../features/data-app-vie
 import {
   ROOT_TAB,
   FRAME_THEME_TYPE,
+  frameAskAllowed,
   askFromFrame,
   currentScheme,
   frameOrigin,
@@ -169,8 +170,11 @@ function DataAppViewRoute() {
     setPanel(ASK_PANEL)
   }
   const sendAsk = useRef(submit)
+  const askBusy = useRef(false)
+  const lastFrameAsk = useRef(0)
   useEffect(() => {
     sendAsk.current = submit
+    askBusy.current = ask.session.state.turnInFlight
   })
   const appUrl = app?.url
   useEffect(() => {
@@ -196,6 +200,9 @@ function DataAppViewRoute() {
       if (question === null || !canAsk) return
       if (event.source !== frameWindow()) return
       if (navigator.userActivation && !navigator.userActivation.isActive) return
+      const now = Date.now()
+      if (!frameAskAllowed(now, lastFrameAsk.current, askBusy.current)) return
+      lastFrameAsk.current = now
       sendAsk.current(question)
     }
     const watcher = new MutationObserver(() => sendTheme(frameWindow()))
