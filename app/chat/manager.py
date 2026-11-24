@@ -8240,25 +8240,29 @@ class ChatManager:
         self._known_protocol_sessions.add(live.chat_id)
 
     @staticmethod
-    def _mint_native_ticket_frame(live: LiveSession, *, fixed: bool) -> dict[str, str]:
+    def _native_ticket_scopes(live: LiveSession, *, fixed: bool) -> dict[str, str]:
         from app.chat.copilot_policy import FAST_CONVERSATION_SCOPE
 
-        repo = ticket_repo()
-        frame = {"type": "ticket_push", "main": repo.mint(live.chat_id, "main")}
+        scopes = {"main": "main"}
         if getattr(live, "channel_seat", False):
-            return frame
-        frame["mcp"] = repo.mint(live.chat_id, "mcp")
+            return scopes
+        scopes["mcp"] = "mcp"
         if is_action_mode_session(live):
-            return frame
-        frame["data_apps"] = repo.mint(live.chat_id, "data_apps")
+            return scopes
+        scopes["data_apps"] = "data_apps"
         if fixed:
-            frame["model"] = repo.mint(live.chat_id, FAST_CONVERSATION_SCOPE)
+            scopes["model"] = FAST_CONVERSATION_SCOPE
         if foundation_mcp_enabled():
-            frame["foundation_mcp"] = repo.mint(live.chat_id, "foundation_mcp")
+            scopes["foundation_mcp"] = "foundation_mcp"
         agent_id = getattr(live, "agent_id", None)
         if agent_id and _agent_uses_git_broker(agent_id):
-            frame["git"] = repo.mint(live.chat_id, "git")
-        return frame
+            scopes["git"] = "git"
+        return scopes
+
+    def _mint_native_ticket_frame(self, live: LiveSession, *, fixed: bool) -> dict[str, str]:
+        scopes = self._native_ticket_scopes(live, fixed=fixed)
+        repo = ticket_repo()
+        return {"type": "ticket_push", **{key: repo.mint(live.chat_id, scope) for key, scope in scopes.items()}}
 
     def _can_refresh_copilot_tickets(self, live: LiveSession) -> bool:
         return (
@@ -8300,34 +8304,28 @@ class ChatManager:
         )
 
         generation = live.owner_generation
-        if generation is None:
+        if generation is None or not fast_conversation_allowed(
+            self._repo.get_session(live.chat_id), config=self._config
+        ):
             return None
+        scopes = {"model": FAST_CONVERSATION_SCOPE} if pending else self._native_ticket_scopes(live, fixed=True)
+        expected = (handle.sandbox_id, handle.pid, 0 if pending else FAST_CONVERSATION_PROTOCOL_VERSION)
         claim = self._repo.hold_runner_owner(
             live.chat_id,
             owner_gateway=routing.this_gateway_id(),
             owner_generation=generation,
-            lock_ref=(handle.sandbox_id, handle.pid, 0 if pending else FAST_CONVERSATION_PROTOCOL_VERSION),
         )
         if claim is None:
             return None
         try:
-            owner = chat_turns_repo().get_owner(live.chat_id)
-            if owner is None or owner["quiesce_generation"] is not None or not owner["lease_live"]:
-                return None
-            if not fast_conversation_allowed(self._repo.get_session(live.chat_id), config=self._config):
-                return None
-            if pending:
-                repo = ticket_repo()
-                repo.revoke_session(live.chat_id)
-                return {
-                    "type": "ticket_push",
-                    "main": "",
-                    "mcp": "",
-                    "model": repo.mint(live.chat_id, FAST_CONVERSATION_SCOPE),
-                }
-            return self._mint_native_ticket_frame(live, fixed=True)
+            tickets = claim.issue_tickets(live.chat_id, expected, scopes, replace=pending)
         finally:
             claim.release()
+        if tickets is None:
+            return None
+        if pending:
+            return {"type": "ticket_push", "main": "", "mcp": "", **tickets}
+        return {"type": "ticket_push", **tickets}
 
     async def _refresh_copilot_tickets(self, live: LiveSession) -> None:
         from app.chat.critical_threads import critical_thread

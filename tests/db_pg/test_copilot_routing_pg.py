@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -3179,10 +3180,25 @@ def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(fi
     asyncio.run(run())
 
 
-def test_active_fixed_copilot_keeps_its_model_authority_past_ticket_expiry(fixed_app, monkeypatch, tmp_path):
+@pytest.fixture
+def fixed_app_with_one_pg_connection(fixed_app, monkeypatch):
+    with ExitStack() as stack:
+        config = stack.enter_context(monkeypatch.context())
+        config.setenv("AGNES_PG_POOL_SIZE", "1")
+        config.setenv("AGNES_PG_MAX_OVERFLOW", "0")
+        config.setenv("AGNES_PG_POOL_TIMEOUT_S", "1")
+        db_pg.dispose()
+        stack.callback(db_pg.dispose)
+        yield fixed_app, stack.close
+
+
+def test_active_fixed_copilot_keeps_its_model_authority_past_ticket_expiry(
+    fixed_app_with_one_pg_connection, monkeypatch, tmp_path
+):
     import time
     from unittest.mock import Mock
 
+    from app.auth.jwt import create_access_token
     from app.chat import manager as manager_mod
     from app.chat import routing, runner
     from app.chat.config import ChatConfig
@@ -3192,7 +3208,7 @@ def test_active_fixed_copilot_keeps_its_model_authority_past_ticket_expiry(fixed
     from tests.chat_fakes import FakeProvider
     from tests.test_chat_manager import _make_workdir_mgr
 
-    app, session, _, _ = fixed_app
+    (app, session, _, _), restore_pg_pool = fixed_app_with_one_pg_connection
     elapsed = timedelta()
 
     wall_clock = SimpleNamespace(now=lambda tz: datetime.now(tz) + elapsed)
@@ -3248,12 +3264,23 @@ def test_active_fixed_copilot_keeps_its_model_authority_past_ticket_expiry(fixed
             assert chat_turns_repo().get_owner(other.id)["lease_expires_at"] > other_expiry
         await asyncio.wait_for(renewal_writing.wait(), timeout=3)
         try:
-            await asyncio.wait_for(asyncio.to_thread(repo.set_pinned, session.id, True), timeout=2)
+            token = create_access_token("route-owner", session.user_email)
+            with monkeypatch.context() as pin_state:
+                pin_state.setattr(app.state, "chat_repo", repo, raising=False)
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                    pinned = await client.put(
+                        f"/api/chat/sessions/{session.id}/pin",
+                        json={"pinned": True},
+                        headers={"Authorization": f"Bearer {token}"},
+                    )
+            assert pinned.status_code == 200, pinned.text
+            assert pinned.json()["pinned"]
         finally:
             release_write.set()
         await asyncio.gather(*live.tasks)
         elapsed = timedelta(minutes=61)
         current = frames[-1]
+        restore_pg_pool()
         body = _body()
         body["messages"][0]["content"] = body["messages"][0]["content"][1:]
 
@@ -3291,12 +3318,14 @@ def test_active_fixed_copilot_keeps_its_model_authority_past_ticket_expiry(fixed
     asyncio.run(run())
 
 
-def test_fixed_ticket_rotation_and_cold_reconstruction_keep_the_confirmed_role(fixed_app, monkeypatch):
+def test_fixed_ticket_rotation_and_cold_reconstruction_keep_the_confirmed_role(
+    fixed_app_with_one_pg_connection, monkeypatch
+):
     from app.chat import manager as manager_mod
     from app.chat import routing
     from app.chat.copilot_policy import FAST_CONVERSATION_SCOPE
 
-    _, session, _, _ = fixed_app
+    (_, session, _, _), _ = fixed_app_with_one_pg_connection
     frames = []
     monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
     monkeypatch.setattr(
