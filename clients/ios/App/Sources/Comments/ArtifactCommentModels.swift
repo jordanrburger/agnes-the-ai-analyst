@@ -226,12 +226,10 @@ enum MentionToken {
     return String(text.dropLast(query.count + 1)) + "@" + label + " "
   }
 
-  static func named(
-    _ people: [CommentPerson], in text: String, chosen: [String] = []
-  ) -> [CommentPerson] {
+  static func named(_ people: [CommentPerson], in text: String) -> [CommentPerson] {
     var rest = text
     var left: [String: Int] = [:]
-    for label in Set(people.map(\.name) + chosen).sorted(by: { $0.count > $1.count }) {
+    for label in Set(people.map(\.name)).sorted(by: { $0.count > $1.count }) {
       left[label] = takeAll("@" + label, from: &rest)
     }
     return people.filter { person in

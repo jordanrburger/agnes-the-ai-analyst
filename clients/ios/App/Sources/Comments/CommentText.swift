@@ -43,13 +43,16 @@ enum CommentText {
   static let notSavedNotPosted = "Not posted: this iPhone could not save what it needs to post it safely. Try again."
   static let unreachableNotPosted = "Not posted: could not reach the server. Your text is kept; try again."
   static let earlierPosted = "Your earlier text was already posted. Post to add what is in the box as another comment."
+  static let tooManyMentions = "You can mention at most \(CommentLimits.mentions) people in one comment."
   static let savedText = "Your unsent text"
   static let done = "Done"
   static let passageRefused = "The quoted passage is not in this version's text. Your text is kept."
   static let replyInstead = "Reply instead"
   static let useDocument = "Comment on the whole document with the quote"
   static let documentBusy = "Your comment on the whole document is still being posted. Try again in a moment."
-  static let tooManyMentions =
+  static let mentionsConflict =
+    "The two comments mention people under the same name, so they were not joined. Both are kept; remove those mentions from one."
+  static let tooManyToJoin =
     "Together the two comments mention more than 20 people, so they were not joined. Both are kept; remove some mentions."
   static let comment = "Comment"
   static let commentOnPassage = "Comment on this passage"

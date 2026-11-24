@@ -387,17 +387,25 @@ private struct CommentComposeView: View {
           Button(CommentText.useVersion(composer.shown.version)) { composer.useShownVersion() }
             .font(.footnote)
         }
-        if model.mayComment {
-          CommentComposerView(composer: composer, placeholder: CommentText.commentPlaceholder, lines: 5...12, focusesOnOpen: true)
-        } else {
-          ClosedComposerView(composer: composer, explain: model.listing?.mayComment == false)
-        }
       }
       .padding(16)
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
     .background(Paper.canvas)
     .navigationTitle(CommentText.commentOnDocument)
     .navigationBarTitleDisplayMode(.inline)
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      Group {
+        if model.mayComment {
+          CommentComposerView(
+            composer: composer, placeholder: CommentText.commentPlaceholder, focusesOnOpen: true)
+        } else {
+          ClosedComposerView(composer: composer, explain: model.listing?.mayComment == false)
+        }
+      }
+      .padding(12)
+      .background(Paper.surface)
+    }
     .onChange(of: composer.postedCount) { _, _ in onPosted() }
   }
 }
@@ -444,18 +452,20 @@ struct CommentComposerView: View {
     VStack(alignment: .leading, spacing: 8) {
       if !composer.suggestions.isEmpty { suggestions }
       if !composer.mentions.isEmpty, !tight { chips }
-      TextField(
-        placeholder, text: Binding(get: { composer.text }, set: { composer.edit($0) }), axis: .vertical
-      )
-      .lineLimit(tight ? 1...1 : lines)
-      .focused($focused)
-      .padding(10)
-      .background(RoundedRectangle(cornerRadius: 10).fill(Paper.surfaceSunken))
-      .overlay(RoundedRectangle(cornerRadius: 10).stroke(Paper.border))
-      .disabled(composer.phase != .editing)
-      if !tight {
-        notes
-        controls
+      let layout =
+        tight ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+      layout {
+        TextField(
+          placeholder, text: Binding(get: { composer.text }, set: { composer.edit($0) }), axis: .vertical
+        )
+        .lineLimit(tight ? 1...1 : lines)
+        .focused($focused)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Paper.surfaceSunken))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Paper.border))
+        .disabled(composer.phase != .editing)
+        if !tight { notes }
+        controls.fixedSize(horizontal: tight, vertical: false)
       }
     }
     .task {
@@ -467,7 +477,7 @@ struct CommentComposerView: View {
     .onChange(of: composer.phase) { _, _ in if let text = phaseText { announce(text) } }
   }
 
-  private var tight: Bool { heightClass == .compact && !composer.suggestions.isEmpty }
+  private var tight: Bool { heightClass == .compact && focused && !composer.suggestions.isEmpty }
 
   private var suggestions: some View {
     ScrollView {
@@ -526,6 +536,9 @@ struct CommentComposerView: View {
     }
     if composer.tooLong {
       Text(CommentText.tooLong).font(.footnote).foregroundStyle(Paper.dangerInk)
+    }
+    if composer.tooManyMentions {
+      Text(CommentText.tooManyMentions).font(.footnote).foregroundStyle(Paper.dangerInk)
     }
     if composer.draftFailed {
       Text(CommentText.draftNotSaved).font(.footnote).foregroundStyle(Paper.warnInk)

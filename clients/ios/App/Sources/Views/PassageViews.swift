@@ -153,16 +153,26 @@ struct PassageComposeView: View {
           Button(CommentText.useVersion(composer.shown.version)) { composer.useShownVersion() }
             .font(.footnote)
         }
+      }
+      .padding(16)
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .background(Paper.canvas)
+    .navigationTitle(CommentText.commentOnPassage)
+    .navigationBarTitleDisplayMode(.inline)
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      VStack(alignment: .leading, spacing: 8) {
         if model.mayComment {
           CommentComposerView(
-            composer: composer, placeholder: CommentText.commentPlaceholder, lines: 3...12,
+            composer: composer, placeholder: CommentText.commentPlaceholder,
             focusesOnOpen: true)
           if composer.passageRefused {
             Button(CommentText.useDocument) {
               switch model.moveToDocument(composer) {
               case .merged: onDocument()
               case .busy: refusal = CommentText.documentBusy
-              case .tooManyMentions: refusal = CommentText.tooManyMentions
+              case .tooManyMentions: refusal = CommentText.tooManyToJoin
+              case .mentionsConflict: refusal = CommentText.mentionsConflict
               }
             }
             .buttonStyle(.bordered)
@@ -172,11 +182,9 @@ struct PassageComposeView: View {
           ClosedComposerView(composer: composer, explain: model.listing?.mayComment == false)
         }
       }
-      .padding(16)
+      .padding(12)
+      .background(Paper.surface)
     }
-    .background(Paper.canvas)
-    .navigationTitle(CommentText.commentOnPassage)
-    .navigationBarTitleDisplayMode(.inline)
     .onChange(of: composer.postedCount) { _, _ in onPosted() }
   }
 
