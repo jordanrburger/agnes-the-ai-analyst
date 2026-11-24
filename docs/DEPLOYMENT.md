@@ -1535,8 +1535,10 @@ to spare. Separate replicas let Caddy choose a process per request.
   (one line) on the `caddy` service. Every request to the MCP transport then
   goes to the replica with the fewest MCP requests open, and every other
   request routed to `AGNES_API_UPSTREAM` to the replica with the fewest
-  requests open on those addresses. A replica that has just restarted draws the MCP requests, a
-  small share of the traffic, until the MCP counts even out. Unset or empty,
+  requests open on those addresses. A replica that has just restarted then
+  draws the MCP requests, long streams and short tool calls alike, until the
+  MCP counts even out, so how much load still lands on it depends on how many
+  MCP tool calls the deployment serves. Unset or empty,
   `AGNES_API_STREAM_UPSTREAM` turns this off and the MCP transport stays on
   `AGNES_API_UPSTREAM`, sharing its count as before.
 - **Keep the internal addresses reachable.** Give every replica the network
