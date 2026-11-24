@@ -61,9 +61,23 @@ def _load(index, queued, *aids: str) -> None:
     queued.clear()
 
 
+def _semantic_searches() -> float:
+    from app.observability.metrics import REGISTRY
+
+    return sum(
+        sample.value
+        for family in REGISTRY.collect()
+        if family.name == "agnes_artifact_searches"
+        for sample in family.samples
+        if sample.name == "agnes_artifact_searches_total" and sample.labels["mode"] == "semantic"
+    )
+
+
 def _api_best(c, tok, aid: str) -> dict | None:
+    before = _semantic_searches()
     body = c.get("/api/artifacts", params={"q": "capybara river", "sort": "relevance"}, headers=tok).json()
     assert body["search_mode"] == "semantic", body
+    assert _semantic_searches() - before == 1
     return next(row for row in body["data"] if row["id"] == aid).get("best_section")
 
 
@@ -315,7 +329,7 @@ def test_the_reranker_picks_the_best_section_unless_the_deadline_leaves_no_time(
     config = RerankerConfig(url="http://127.0.0.1:9/rerank", model="r", prompt_template="", timeout_ms=5000, top_n=20)
     calls: list[list[str]] = []
 
-    def post(url, body, until, mode, allowance, parse):
+    def post(url, body, until, mode, allowance, endpoint, parse):
         calls.append(body["documents"])
         return parse(
             {
@@ -474,7 +488,7 @@ def test_the_section_rerank_sends_at_most_top_n_windows_from_the_first_results_i
     config = RerankerConfig(url="http://127.0.0.1:9/rerank", model="r", prompt_template="", timeout_ms=5000, top_n=3)
     calls: list[list[str]] = []
 
-    def post(url, body, until, mode, allowance, parse):
+    def post(url, body, until, mode, allowance, endpoint, parse):
         calls.append(body["documents"])
         return parse({"results": [{"index": i, "relevance_score": 0.5} for i in range(len(body["documents"]))]})
 
