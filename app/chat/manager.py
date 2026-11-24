@@ -92,7 +92,10 @@ from app.chat.card_answers import BUSY as ANSWER_BUSY
 from app.chat.card_answers import CONFLICT as ANSWER_CONFLICT
 from app.chat.card_answers import TAKEN as ANSWER_TAKEN
 from app.chat.card_answers import Answered, CardAnswers, mark_sending
+from app.chat.card_facts import ChatCardFacts
+from app.chat.card_inbox import ENDED as CARD_ENDED
 from app.chat.card_inbox import ChatCardInbox
+from app.chat.client_surface import UNKNOWN_SURFACE, client_surface
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
 from app.chat.config import (
     ChatConfig,
@@ -2073,6 +2076,7 @@ class ChatManager:
         self._harvest_tasks: dict[str, asyncio.Task] = {}
         self._push = ChatPushNotifier()
         self._card_inbox = ChatCardInbox()
+        self._card_facts = ChatCardFacts()
         self._card_answers = CardAnswers()
         self._harvest_rerun_turn_ids: dict[str, str | None] = {}
         # Sessions whose turn ended while their previous harvest was still
@@ -4217,6 +4221,7 @@ class ChatManager:
             await self._durable.release_all(5.0 if _remaining() is None else max(min(_remaining() or 0.0, 5.0), 0.1))
             await self._settle_bound_outcomes(_remaining())
             await self._settle_audit_writes(_remaining())
+            await self._card_facts.close(2.0 if _remaining() is None else min(_remaining() or 0.0, 2.0))
 
     async def _settle_audit_writes(self, remaining: float | None) -> None:
         writes = list(self._audit_writes)
@@ -8792,11 +8797,13 @@ class ChatManager:
             # fan-out, where it belongs: a card must not stop being answerable
             # before its resolution has been published.
             ftype = frame.get("type")
+            card_raised_at = datetime.now(UTC)
             if ftype in ("approval_request", "question_request"):
                 rid = frame.get("request_id")
                 if rid:
                     pending = live.pending_approvals if ftype == "approval_request" else live.pending_questions
                     pending[rid] = frame
+                    self._card_facts.card_opening(live.chat_id, frame, card_raised_at)
             if ftype == "tool_call" and live.unpaired_approvals:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
                 apply_held_action(live.unpaired_timeout_actions, frame)
@@ -8954,6 +8961,7 @@ class ChatManager:
                 card_recipient = self._turn_actor_email(live, live.turn_sender_email)
                 self._push.card_pending(live, frame, card_recipient)
                 self._card_inbox.card_pending(live, frame, card_recipient)
+                self._card_facts.card_raised(live.chat_id, frame, card_raised_at)
             if ftype == "assistant_message":
                 interrupted_reason = frame.get("interrupted_reason")
                 if isinstance(interrupted_reason, str) and interrupted_reason:
@@ -9654,6 +9662,8 @@ class ChatManager:
         ``app.coordination.memory``/``app.coordination.redis_backend``).
         """
         dead: list[SinkEntry] = []
+        if frame.get("type") in ("approval_resolved", "question_resolved"):
+            self._card_facts.card_resolved(live.chat_id, frame, self._card_answers.winning_surface)
         async with live._broadcast_lock:
             # The turn's id rides the same envelope as its seq (spec 3.2), so
             # a client can group a turn's frames and name the turn it is
@@ -10810,6 +10820,7 @@ class ChatManager:
         by_agent: bool = False,
         change: str = "",
         idempotency_key: str | None = None,
+        answered_from: str = UNKNOWN_SURFACE,
     ) -> Delivery:
         """Route a user's approval decision to ``chat_id``'s runner.
 
@@ -10851,6 +10862,7 @@ class ChatManager:
                 change=change,
                 idempotency_key=idempotency_key,
                 fingerprint=fingerprint,
+                answered_from=answered_from,
             )
 
         card = (chat_id, "approval", request_id)
@@ -10867,6 +10879,7 @@ class ChatManager:
             key=idempotency_key,
             fingerprint=fingerprint,
             deliver=route,
+            surface=answered_from,
         )
         return self._answered_delivery(chat_id, request_id, "approval", answered)
 
@@ -10877,6 +10890,11 @@ class ChatManager:
         for frame_type, request_id in cards:
             self._push.card_resolved(live, {"type": frame_type, "request_id": request_id})
             self._card_inbox.card_retired(live, frame_type, str(request_id))
+            self._card_facts.card_resolved(
+                live.chat_id,
+                {"type": frame_type, "request_id": request_id, "decision": CARD_ENDED},
+                self._card_answers.winning_surface,
+            )
             self._card_answers.card_closed(live.chat_id, str(request_id))
 
     def _runs_here(self, chat_id: str) -> bool:
@@ -10904,6 +10922,7 @@ class ChatManager:
             key=key if isinstance(key, str) and key else None,
             fingerprint=forwarded if isinstance(forwarded, str) and forwarded else fingerprint,
             deliver=deliver,
+            surface=client_surface(entry.get("answered_from")),
         )
 
     async def _route_approval_decision(
@@ -10919,6 +10938,7 @@ class ChatManager:
         change: str = "",
         idempotency_key: str | None = None,
         fingerprint: str = "",
+        answered_from: str = UNKNOWN_SURFACE,
     ) -> Delivery:
         if decision not in APPROVAL_DECISIONS:
             decision = "deny"
@@ -10991,6 +11011,7 @@ class ChatManager:
                         "change": change,
                         "idempotency_key": idempotency_key,
                         "fingerprint": fingerprint,
+                        "answered_from": answered_from,
                     },
                 )
             except inbound.InboundPublishFailed:
@@ -11422,6 +11443,8 @@ class ChatManager:
         ):
             return
         request_id = str(frame.get("request_id", ""))
+        if request_id:
+            self._card_facts.card_unattended(live.chat_id, request_id)
         if not request_id or live.handle is None:
             return
         is_question = frame.get("type") == "question_request"
@@ -12160,6 +12183,7 @@ class ChatManager:
         dismissed: bool = False,
         sender_email: str | None = None,
         idempotency_key: str | None = None,
+        answered_from: str = UNKNOWN_SURFACE,
     ) -> Delivery:
         """Route a user's answer to a pending AskUserQuestion card to
         ``chat_id``'s runner.
@@ -12201,6 +12225,7 @@ class ChatManager:
                 sender_email=sender_email,
                 idempotency_key=idempotency_key,
                 fingerprint=fingerprint,
+                answered_from=answered_from,
             )
 
         card = (chat_id, "question", request_id)
@@ -12217,6 +12242,7 @@ class ChatManager:
             key=idempotency_key,
             fingerprint=fingerprint,
             deliver=route,
+            surface=answered_from,
         )
         return self._answered_delivery(chat_id, request_id, "question", answered)
 
@@ -12230,6 +12256,7 @@ class ChatManager:
         sender_email: str | None,
         idempotency_key: str | None = None,
         fingerprint: str = "",
+        answered_from: str = UNKNOWN_SURFACE,
     ) -> Delivery:
         if clean is None:
             dismissed = True
@@ -12293,6 +12320,7 @@ class ChatManager:
                         "sender": sender_email or "",
                         "idempotency_key": idempotency_key,
                         "fingerprint": fingerprint,
+                        "answered_from": answered_from,
                     },
                 )
             except inbound.InboundPublishFailed:

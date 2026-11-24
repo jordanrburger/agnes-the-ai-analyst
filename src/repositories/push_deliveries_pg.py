@@ -253,6 +253,20 @@ class PushDeliveriesPgRepository:
             {"ids": list(later)},
         )
 
+    def mark_opened(self, delivery_id: str, *, user_id: str, token_jti: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE push_deliveries d SET first_opened_at = COALESCE(d.first_opened_at, :now) "
+                    "FROM push_devices v WHERE d.id = :id AND d.user_id = :u AND d.kind <> 'retract' "
+                    "AND d.claimed_at IS NOT NULL AND v.id = d.device_id AND v.user_id = :u "
+                    "AND v.token_jti = :jti AND v.binding_generation = d.binding_generation "
+                    "AND v.disabled_at IS NULL"
+                ),
+                {"id": delivery_id, "u": user_id, "jti": token_jti, "now": datetime.now(UTC)},
+            )
+        return result.rowcount == 1
+
     def list_stranded(self, *, limit: int, queued_after_s: int) -> list[dict[str, Any]]:
         now = datetime.now(UTC)
         with self._engine.connect() as conn:

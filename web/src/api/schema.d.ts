@@ -1247,6 +1247,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/cards/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["cards_report_api_admin_cards_report_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/certification-requests": {
         parameters: {
             query?: never;
@@ -18879,6 +18895,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/push/opened": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["report_push_opened_api_push_opened_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/query": {
         parameters: {
             query?: never;
@@ -32626,6 +32658,37 @@ export interface components {
             origin?: string | null;
             text: string;
         };
+        CardKindSummary: {
+            answered_by_people: number;
+            kind: string;
+            median_seconds: number | null;
+            p90_seconds: number | null;
+            pending: number;
+            raised: number;
+            unknown: number;
+        };
+        CardOutcome: {
+            cards: number;
+            kind: string;
+            median_seconds: number | null;
+            outcome: string;
+            p90_seconds: number | null;
+            surface: string | null;
+        };
+        CardPushes: {
+            kind: string;
+            opened: number;
+            sent: number;
+        };
+        CardsReport: {
+            days: number;
+            generated_at: string;
+            kinds: components["schemas"]["CardKindSummary"][];
+            outcomes: components["schemas"]["CardOutcome"][];
+            pushes: components["schemas"]["CardPushes"][];
+            pushes_since: string;
+            since: string;
+        };
         CatalogParentPackage: {
             name: string;
             slug: string;
@@ -45828,6 +45891,9 @@ export interface components {
             device_token: string;
             environment: "sandbox" | "production";
         };
+        PushOpened: {
+            delivery_id: string;
+        };
         PushSecretBody: {
             value: string;
         };
@@ -58315,6 +58381,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cards_report_api_admin_cards_report_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardsReport"];
                 };
             };
             401: {
@@ -118115,6 +118224,55 @@ export interface operations {
                 content?: never;
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_push_opened_api_push_opened_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushOpened"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

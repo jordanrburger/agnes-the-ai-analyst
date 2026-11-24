@@ -599,6 +599,7 @@ def _send_claimed(
             relevance_score=alert.relevance_score,
             deadline=alert.deadline,
             notification_id=alert.notification_id,
+            delivery_id=claimed["id"],
         ),
         collapse_id=apns.collapse_id_for("card", thread_id)
         if card

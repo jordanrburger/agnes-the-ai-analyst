@@ -851,6 +851,7 @@ class _AnsweringManager(FakeManager):
         self.approvals: list[tuple] = []
         self.questions: list[tuple] = []
         self.keys: list[str | None] = []
+        self.surfaces: list[str] = []
 
     async def deliver_approval_decision(
         self,
@@ -862,6 +863,7 @@ class _AnsweringManager(FakeManager):
         by_person=False,
         by_agent=False,
         idempotency_key=None,
+        answered_from="unknown",
     ):
         from app.chat.manager import Delivery, DeliveryOutcome
 
@@ -869,13 +871,23 @@ class _AnsweringManager(FakeManager):
             return Delivery(DeliveryOutcome.FAILED, "person_required")
         self.approvals.append((chat_id, request_id, decision, sender_email))
         self.keys.append(idempotency_key)
+        self.surfaces.append(answered_from)
         return self.delivery
 
     async def deliver_question_answer(
-        self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None, idempotency_key=None
+        self,
+        chat_id,
+        request_id,
+        *,
+        answers=None,
+        dismissed=False,
+        sender_email=None,
+        idempotency_key=None,
+        answered_from="unknown",
     ):
         self.questions.append((chat_id, request_id, answers, dismissed, sender_email))
         self.keys.append(idempotency_key)
+        self.surfaces.append(answered_from)
         return self.delivery
 
 
@@ -992,12 +1004,13 @@ def test_answer_routes_thread_the_idempotency_key_and_refuse_a_reused_one_with_4
     session_id = _create_session(env, monkeypatch)
     manager = _AnsweringManager()
     _patch_manager(monkeypatch, manager)
-    headers = {**_auth(env["owner_token"]), "Idempotency-Key": "k-1"}
+    headers = {**_auth(env["owner_token"]), "Idempotency-Key": "k-1", "X-Agnes-Client": "iPhone"}
     r = env["client"].post(
         f"/api/v1/sessions/{session_id}/approvals/appr-1", json={"decision": "allow"}, headers=headers
     )
     assert r.status_code == 202
     assert manager.keys == ["k-1"]
+    assert manager.surfaces == ["iphone"]
 
     manager.delivery = Delivery(DeliveryOutcome.FAILED, "idempotency_key_reused")
     for path, body in (("approvals/appr-1", {"decision": "deny"}), ("questions/ques-1", {"dismissed": True})):

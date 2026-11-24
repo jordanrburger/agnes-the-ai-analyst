@@ -85,3 +85,7 @@ The key has several lines, so the command reads it only from the file through `-
 The Apple App ID of the build needs only the Push Notifications capability; Broadcast Capability is not needed. Turning the capability on invalidates the app's existing provisioning profiles, and the next build with automatic signing creates new ones.
 
 The switch, the team ID, the key IDs and the keys are read on every push notification, so a change to them applies at once. How old an Inbox item may be and still be pushed is `push.inbox_max_age_minutes` (30 minutes by default). The bundle ID is stored with each phone when it registers, so a changed bundle ID reaches a phone only once it registers again. A phone that signs in while push is off, or while the key of its environment is missing, is simply not registered, and the app does not try again until it is restarted or someone signs in again; after you finish the setup, quit and reopen the app.
+
+### Do they help?
+
+`agnes admin cards report` shows, for the last 7 days (`--days` changes it), how many approvals and questions waited on a person, how they ended, how long people took to answer, which client the answer came from (iPhone, macOS, web, the command line or unknown), and how many push notifications were sent and opened. The `admin_cards_report` tool returns the same numbers. {{ brand }} keeps only times, outcomes and the client for this, never what was asked or answered, for as long as it keeps the audit log. It needs a Postgres-backed instance.

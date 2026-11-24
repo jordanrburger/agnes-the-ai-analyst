@@ -1392,6 +1392,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_telemetry_quiet",
     "admin_telemetry_health",
     "admin_telemetry_worker_load",
+    "admin_cards_report",
     "telemetry_status",
     "admin_telemetry_identity_assign",
     "admin_telemetry_identity_unassign",
@@ -11586,6 +11587,19 @@ def register_foundation_tools(
                 headers=headers_fn(),
                 params={"window": window, "limit": limit},
                 timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {**r.json(), "origin": "server"}
+
+    @tool(read_only=True, title="Read Chat Card Report")
+    async def admin_cards_report(days: int = 7) -> dict:
+        """How chat approvals and questions that waited on a person were answered (admin only): per kind the cards raised, answered by people, pending and unknown with median and 90th percentile seconds, the same by outcome and answering client, and push notifications sent and opened. `days` is 1 to 365; push counts cover at most 30 days. A client names itself, so it is analytics, not proof.
+
+        Mirrors ``GET /api/admin/cards/report`` and ``agnes admin cards report``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/cards/report", headers=headers_fn(), params={"days": days}, timeout=30
             )
             _raise_for_status_with_detail(r)
             return {**r.json(), "origin": "server"}

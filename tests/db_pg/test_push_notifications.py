@@ -361,7 +361,7 @@ def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, 
     assert body["aps"]["thread-id"] == f"{session}:appr-1"
     assert body["request_id"] == "appr-1" and body["chat_id"] == session
     assert body["session_id"] == session and body["kind"] == "approval" and body["registration_id"] == device_id
-    assert body["registration_generation"] == 1
+    assert body["registration_generation"] == 1 and body["delivery_id"] == _one_delivery()["id"]
     assert set(body["aps"]["alert"]) == {"title", "body"}
     assert body["aps"]["badge"] == needs_you_new and body["aps"]["mutable-content"] == 1
     as_of = body["agnes_badge_as_of"]
@@ -745,6 +745,58 @@ def test_an_interactive_attachment_of_the_recipient_skips_the_enqueue(pg_only, s
 
     asyncio.run(run())
     assert [r["event_key"] for r in _deliveries()] == ["answer:turn-1"]
+
+
+def test_only_the_registered_phone_marks_its_own_notification_opened_once(pg_only, store_key, apns_calls):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    other_pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    admin_pat, _ = _mint_pat("admin1", "admin@test.com")
+    _register(client, pat)
+    enqueue("analyst1", PushIntent(KIND_APPROVAL, _session_for("analyst@test.com"), "appr-1", 120))
+    delivery = _one_delivery()
+
+    def opened(token: str, delivery_id: str = delivery["id"]) -> int:
+        return client.post("/api/push/opened", json={"delivery_id": delivery_id}, headers=_bearer(token)).status_code
+
+    assert opened(pat) == 404, "a notification that was never sent cannot be opened"
+    assert _run(delivery)["status"] == "sent"
+    assert [opened(other_pat), opened(admin_pat), opened(pat, "no-such")] == [404, 404, 404]
+    assert opened(pg_only["analyst_token"]) == 403
+    assert _one_delivery()["first_opened_at"] is None
+    assert opened(pat) == 204
+    first = _one_delivery()["first_opened_at"]
+    assert first is not None and opened(pat) == 204
+    assert _one_delivery()["first_opened_at"] == first
+    _register(client, admin_pat)
+    assert [opened(pat), opened(admin_pat)] == [404, 404]
+
+
+def test_an_opened_inbox_push_is_counted_and_a_retract_never_is(pg_only, store_key, apns_calls):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(client, pat)
+    _inbox_overlay(inbox_burst_limit=1)
+    notification_id = _inbox_item()
+    _inbox_item("second")
+    _drain()
+    for delivery in [d for d in _deliveries() if d["status"] == "queued"]:
+        assert _run(delivery)["status"] == "sent"
+        shown = json.loads(apns_calls.calls[-1].content)["delivery_id"]
+        assert shown == delivery["id"]
+        opened = client.post("/api/push/opened", json={"delivery_id": shown}, headers=_bearer(pat))
+        assert opened.status_code == 204
+    client.post(f"/api/notifications/{notification_id}/read", headers=_bearer(pat))
+    _drain()
+    [retract] = _inbox_deliveries("retract")
+    assert _run(retract)["status"] == "sent"
+    refused = client.post("/api/push/opened", json={"delivery_id": retract["id"]}, headers=_bearer(pat))
+    assert refused.status_code == 404
+    report = client.get("/api/admin/cards/report", headers=_bearer(pg_only["admin_token"])).json()
+    assert report["pushes"] == [
+        {"kind": "inbox", "sent": 1, "opened": 1},
+        {"kind": "inbox_summary", "sent": 1, "opened": 1},
+    ]
 
 
 def test_push_signing_keys_are_write_only_validated_and_admin_only(push_env):
@@ -1441,11 +1493,12 @@ def test_the_chat_payload_of_an_older_app_is_unchanged_to_the_byte():
         request_id="appr-1",
         badge=3,
         badge_as_of=1700000000000,
+        delivery_id="del-1",
     )
     assert json.dumps(payload, separators=(",", ":")) == (
         '{"aps":{"alert":{"title":"Agnes","body":"Needs your approval \\u00b7 Q3"},"sound":"default",'
         '"thread-id":"chat_1:appr-1","mutable-content":1,"badge":3},"session_id":"chat_1","kind":"approval",'
-        '"registration_id":"dev-1","registration_generation":2,"agnes_badge":3,"agnes_badge_as_of":1700000000000,'
+        '"registration_id":"dev-1","registration_generation":2,"delivery_id":"del-1","agnes_badge":3,"agnes_badge_as_of":1700000000000,'
         '"request_id":"appr-1","chat_id":"chat_1"}'
     )
 
@@ -1895,7 +1948,7 @@ def test_a_bulk_write_marks_only_people_with_a_phone_that_can_show_it(pg_only, s
 def test_the_indexes_are_built_at_startup_only_on_small_tables(monkeypatch, caplog, large):
     import importlib
 
-    migration = importlib.import_module("migrations.versions.0641_inbox_push")
+    migration = importlib.import_module("migrations.versions.0642_inbox_push")
     built: list[str] = []
     monkeypatch.setattr(migration, "op", SimpleNamespace(create_index=lambda name, *_a, **_k: built.append(name)))
     with caplog.at_level("WARNING"):

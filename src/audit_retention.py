@@ -69,6 +69,20 @@ def prune_audit_log(*, retention_days: int, repo: Optional[Any] = None) -> Dict[
     return {"pruned": pruned, "skipped": False}
 
 
+def prune_card_facts(retention_days: int) -> int:
+    if retention_days <= 0:
+        return 0
+    from src.repositories import RequiresPostgresBackend, chat_card_facts_repo
+
+    try:
+        return int(chat_card_facts_repo().prune_older_than(retention_days))
+    except RequiresPostgresBackend:
+        return 0
+    except Exception:
+        logger.warning("audit-prune: chat card facts were not pruned", exc_info=True)
+        return 0
+
+
 # ---------------------------------------------------------------------------
 # Track E3 Slice 1 — generalized per-trail dispatch
 # ---------------------------------------------------------------------------

@@ -537,7 +537,7 @@ apiIssues -> stateDisk "Attachments and screenshots" "File"
 apiIssues -> appState "issue_reports and comments, issue_triage, issue_responder_moves and issue_triage_rubric, and the Issue Connector links, messages and feed events, which Postgres triggers write for linked reports" "SQL"
 apiIssues -> wkProductJobs "Queues an issue-triage job with each new report while a rubric is on" "job queue"
 
-apiPushDevices -> appState "Device bindings, delivery ledger and signing keys in the vault" "SQL"
+apiPushDevices -> appState "Device bindings, delivery ledger with first opens, the chat card report and signing keys in the vault" "SQL"
 apiPushDevices -> apiConfig "push.apns settings and the push_notifications switch" "in-process"
 apiPushDevices -> coordination "Pending-card markers and the registration rate limit" "in-process or Redis"
 apiPushDevices -> wkPush "Queues a push-deliver job per device" "job queue"
