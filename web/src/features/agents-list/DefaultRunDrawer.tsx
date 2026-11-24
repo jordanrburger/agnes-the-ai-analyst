@@ -1,17 +1,20 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { humanError } from '../../api/errorMessages'
-import { ConfirmAction } from '../../patterns'
+import { ConfirmAction, SidePanel, StateView } from '../../patterns'
 import { DialogHost } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from './api'
 import type { AgentIndexRow } from './model'
+import { agentDisplayName } from './model'
 import { RunDrawer } from './RunDrawer'
 import { stopFailure } from './runStop'
 
 const RUN_GONE = "We couldn't open that run. It may have been removed."
+const LIVE_REFRESH_MS = 5_000
+const isLive = (status: string | undefined) => status === 'queued' || status === 'running'
 
 export function DefaultRunDrawer({
   agent,
@@ -40,6 +43,7 @@ export function DefaultRunDrawer({
     queryFn: () => client.run(slug, runId ?? ''),
     enabled: Boolean(runId && slug),
     retry: false,
+    refetchInterval: (query) => (isLive(query.state.data?.status) ? LIVE_REFRESH_MS : false),
   })
   const failed = Boolean(runId) && (run.isError || !slug)
   useEffect(() => {
@@ -71,6 +75,18 @@ export function DefaultRunDrawer({
     },
   })
   const shown = runId && run.data ? run.data : null
+  if (runId && slug && run.isPending)
+    return (
+      <SidePanel
+        open
+        size="wide"
+        onOpenChange={(open) => !open && onClose()}
+        title="Run"
+        subtitle={agentDisplayName(agent, brand)}
+      >
+        <StateView state="loading" message="Loading run…" />
+      </SidePanel>
+    )
   return (
     <>
       <RunDrawer
