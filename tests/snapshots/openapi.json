@@ -43811,6 +43811,7 @@
             "enum": [
               "open_question",
               "decision_request",
+              "decision_offer",
               "memory_item",
               "memory_proposal",
               "artifact_decision",

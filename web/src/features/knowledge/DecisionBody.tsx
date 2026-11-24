@@ -47,6 +47,7 @@ const day = (value: string) => formatAbsolute(value, { dateOnly: true })
 const SOURCE_LABELS: Record<string, string> = {
   open_question: 'An open knowledge question',
   decision_request: 'A decision request',
+  decision_offer: 'A decision card in a conversation',
   memory_item: 'A memory item',
   memory_proposal: 'A memory proposal',
   artifact_decision: 'A decision in an artifact',

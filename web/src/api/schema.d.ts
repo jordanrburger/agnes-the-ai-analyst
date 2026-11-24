@@ -34435,7 +34435,7 @@ export interface components {
         };
         CompanyDecisionSourceRef: {
             id: string;
-            type: "open_question" | "decision_request" | "memory_item" | "memory_proposal" | "artifact_decision" | "conversation" | "url";
+            type: "open_question" | "decision_request" | "decision_offer" | "memory_item" | "memory_proposal" | "artifact_decision" | "conversation" | "url";
         };
         ComposedEditParts: {
             behaviour: components["schemas"]["PartChange"];
