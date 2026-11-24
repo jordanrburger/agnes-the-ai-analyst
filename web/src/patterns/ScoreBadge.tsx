@@ -28,6 +28,15 @@ function shortValue(value: number): string {
   return formatNumber(value, { digits: value >= 100 ? 0 : 1 })
 }
 
+function dashedArc(length: number, stroke: number, circumference: number): string {
+  const dash = stroke * 1.2
+  const gap = stroke * 1.4
+  const count = Math.max(1, Math.floor((length + gap) / (dash + gap)))
+  const parts: number[] = []
+  for (let i = 0; i < count; i += 1) parts.push(dash, i === count - 1 ? circumference : gap)
+  return parts.join(' ')
+}
+
 export function ScoreRing({ score, tone, provisional = false, size = 'md' }: ScoreRingProps) {
   const { box, stroke } = RING[size]
   const r = (box - stroke) / 2
@@ -55,7 +64,7 @@ export function ScoreRing({ score, tone, provisional = false, size = 'md' }: Sco
           cy={box / 2}
           r={r}
           strokeWidth={stroke}
-          strokeDasharray={provisional ? `${stroke * 1.2} ${stroke * 1.4}` : `${c * share} ${c}`}
+          strokeDasharray={provisional ? dashedArc(c * share, stroke, c) : `${c * share} ${c}`}
           transform={`rotate(-90 ${box / 2} ${box / 2})`}
         />
       </svg>

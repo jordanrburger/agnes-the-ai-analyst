@@ -112,6 +112,7 @@ function Components({ report }: { report: QualityReport }) {
     <CollapsibleList
       label={`${report.source.name} parts`}
       initialCount={parts.length}
+      wrap
       items={parts.map((c, i) => ({
         id: `component-${i}`,
         summary: (

@@ -442,7 +442,7 @@ export function headerFacts(pkg: DataPackageDetail): PageHeaderFact[] {
   const lastUpdated = latestSync(pkg.tables)
   const modes = queryModes(pkg.tables)
   const quality = qualityFact(pkg)
-  return [
+  const facts: PageHeaderFact[] = [
     ...(pkg.tables.length > 0 ? [{ label: 'Tables', value: String(pkg.tables.length) }] : []),
     ...(totalSize ? [{ label: 'Size', value: totalSize }] : []),
     ...(lastUpdated
@@ -461,4 +461,8 @@ export function headerFacts(pkg: DataPackageDetail): PageHeaderFact[] {
     ...(pkg.category ? [{ label: 'Category', value: pkg.category }] : []),
     ...(modes.length > 0 ? [{ label: 'Query modes', value: modes.join(' · ') }] : []),
   ]
+  if (quality && facts.length === 1) {
+    return [{ label: 'Tables', value: formatNumber(pkg.tables.length) }, ...facts]
+  }
+  return facts
 }

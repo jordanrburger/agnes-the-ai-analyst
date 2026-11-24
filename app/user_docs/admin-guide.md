@@ -233,8 +233,9 @@ when they start with `https://`, and table entries count only for tables that
 are in the package. `agnes admin data-package quality-report-delete <package>`
 removes a report. Readers see reports only while **Quality reports on data
 packages** is on in [Instance settings](/admin/server-config) (off by
-default): you can send reports first, check them in the admin package detail,
-and turn the setting on when you are ready. The document's fields are listed in the
+default): you can send reports first, check what was stored with
+`GET /api/admin/data-packages/{id}` (its `quality_report`), and turn the
+setting on when you are ready. The document's fields are listed in the
 [API reference](/documentation/api). Reports are stored in Postgres, so an
 instance on the DuckDB app-state backend answers these calls with 501.
 
