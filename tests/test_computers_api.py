@@ -509,7 +509,9 @@ def test_login_token_reads_but_cannot_change_a_computer(world):
 
     row = make(world)
     token_id = str(uuid.uuid4())
-    token = create_access_token(user_id=OWNER, email=f"{OWNER}@test.com", token_id=token_id, typ="pat")
+    token = create_access_token(
+        user_id=OWNER, email=f"{OWNER}@test.com", token_id=token_id, typ="pat", extra_claims={"scope": "cli-login"}
+    )
     access_token_repo().create(
         id=token_id,
         user_id=OWNER,
@@ -519,11 +521,41 @@ def test_login_token_reads_but_cannot_change_a_computer(world):
         surface="stack",
     )
     headers = {"Authorization": f"Bearer {token}"}
-    assert world.http.get("/api/v1/computers", headers=headers).status_code == 200
+    listed = world.http.get("/api/v1/computers", headers=headers)
+    assert listed.status_code == 200
+    assert [c["id"] for c in listed.json()] == [row["id"]]
+    assert world.repo.get_default(OWNER) is None
     assert world.http.get(f"/api/v1/computers/{row['id']}", headers=headers).status_code == 200
     refused = world.http.post(f"/api/v1/computers/{row['id']}/start", headers=headers)
     assert refused.status_code == 403
     assert refused.json()["detail"]["code"] == "stack_surface_credential"
+
+
+@pytest.mark.parametrize("claims", [{}, {"scope": "general"}])
+def test_a_stack_surface_token_that_is_not_the_login_token_cannot_read_a_computer(world, claims):
+    import hashlib
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    row = make(world)
+    token_id = str(uuid.uuid4())
+    token = create_access_token(
+        user_id=OWNER, email=f"{OWNER}@test.com", token_id=token_id, typ="pat", extra_claims=claims
+    )
+    access_token_repo().create(
+        id=token_id,
+        user_id=OWNER,
+        name="Agnes Cowork Setup (auto-generated)",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id[:8],
+        surface="stack",
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    for path in ("/api/v1/computers", f"/api/v1/computers/{row['id']}/files"):
+        refused = world.http.get(path, headers=headers)
+        assert refused.status_code == 403, (path, refused.text)
+        assert refused.json()["detail"]["code"] == "stack_surface_credential"
 
 
 @pytest.mark.parametrize("kind", ["chat-sandbox", "mcp-oauth"])

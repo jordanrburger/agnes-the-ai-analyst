@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["computers"])
 
 _caller = require_session_or_user_pat()
-_reader = require_session_or_user_pat(allow_stack_surface=True, stack_surface_pat_only=True)
+_reader = require_session_or_user_pat(allow_stack_surface=True, stack_surface_login_token_only=True)
 
 ACTIVE_STATUSES = ("starting", "running")
 DEFAULT_FILES_PATH = "/home/agent"
@@ -321,13 +321,14 @@ def _audit_admin_read(user: dict, what: str, computer: dict | None = None) -> No
 
 @router.get("/api/v1/computers", response_model=list[ComputerOut], dependencies=[Depends(require_computers_enabled)])
 def list_computers(user: dict = Depends(_reader)) -> list[ComputerOut]:
-    try:
-        with _mapped():
-            service.ensure_default(user["id"])
-    except HTTPException as exc:
-        if exc.status_code < 500:
-            raise
-        logger.warning("ensure_default for %s failed: %s", user["id"], exc.detail)
+    if user.get("credential_surface") in (None, "all"):
+        try:
+            with _mapped():
+                service.ensure_default(user["id"])
+        except HTTPException as exc:
+            if exc.status_code < 500:
+                raise
+            logger.warning("ensure_default for %s failed: %s", user["id"], exc.detail)
     return [_out(row) for row in computers_repo().list_for_owner(user["id"])]
 
 
