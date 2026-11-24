@@ -5669,8 +5669,14 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         supported = await asyncio.to_thread(steering_supported, mgr, ws.app.state.chat_repo, chat_id_v, user_email)
         await _send_answer_frame(ws, chat_id_v, {"type": "ready", "steering_supported": supported})
 
+    from src.computers import config as computers_config
+
     computer_stop = asyncio.Event()
-    computer_heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, computer_stop))
+    computer_heartbeat = (
+        asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, computer_stop))
+        if await asyncio.to_thread(computers_config.enabled)
+        else None
+    )
     try:
         if admission_advertised:
             await _send_answer_frame(ws, chat_id_v, {"type": "admission_ready", "protocol": 1})
@@ -5709,5 +5715,6 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await ws.close(code=1013, reason="takeover_deferred")
     finally:
         computer_stop.set()
-        await computer_heartbeat
+        if computer_heartbeat is not None:
+            await computer_heartbeat
         await mgr.detach_sink(chat_id_v, gate)

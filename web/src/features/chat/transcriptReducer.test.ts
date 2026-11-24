@@ -529,7 +529,7 @@ describe('transcript reducer', () => {
     expect(state.turnInFlight).toBe(false)
   })
 
-  it.each(['session_plugins_changed', 'session_awaiting_import'])(
+  it.each(['session_plugins_changed', 'session_awaiting_import', 'computers_disabled'])(
     'goes read-only on %s without a second notice from the close',
     (kind) => {
       const state = run([

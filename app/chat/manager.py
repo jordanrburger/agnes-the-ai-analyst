@@ -1052,6 +1052,17 @@ class SessionAwaitingImport(SessionRuntimeUnavailable):
         )
 
 
+class SessionComputersDisabled(SessionRuntimeUnavailable):
+    code = "computers_disabled"
+
+    def __init__(self, chat_id: str) -> None:
+        self.chat_id = chat_id
+        super().__init__(
+            "Computers are turned off on this instance, so this conversation, which ran in a computer, "
+            "cannot continue. Start a new conversation."
+        )
+
+
 def _workspace_transfer_refusal(chat_id: str, exc: Exception) -> SessionRuntimeUnavailable:
     from app.chat.runtime_workspace import WorkspaceTransferError, prepared
 
@@ -3481,10 +3492,28 @@ class ChatManager:
     def purge_channel_workdir(self, chat_id: str) -> None:
         self._workdir_mgr.purge_channel_session_dir(chat_id)
 
+    def _leaving_computer(self, live: LiveSession | None, session: Any) -> bool:
+        from src.computers import config as computers_config
+
+        return not computers_config.enabled() and self._is_computer_session(live, session)
+
+    async def _refuse_if_computers_off(self, chat_id: str, live: LiveSession | None) -> None:
+        from src.computers import config as computers_config
+
+        if computers_config.enabled():
+            return
+        if live is not None:
+            leaving = self._leaving_computer(live, None)
+        else:
+            session = await asyncio.to_thread(self._repo.get_session, chat_id)
+            leaving = session is not None and self._leaving_computer(None, session)
+        if leaving:
+            raise SessionComputersDisabled(chat_id)
+
     def _is_computer_session(self, live: LiveSession | None, session: Any) -> bool:
         if live is not None and (
-            live.provider_kind == "computer"
-            or str(getattr(live.handle, "sandbox_id", "")).startswith(COMPUTER_SANDBOX_PREFIX)
+            getattr(live, "provider_kind", None) == "computer"
+            or str(getattr(getattr(live, "handle", None), "sandbox_id", "")).startswith(COMPUTER_SANDBOX_PREFIX)
         ):
             return True
         return str(getattr(session, "sandbox_id", None) or "").startswith(COMPUTER_SANDBOX_PREFIX)
@@ -4778,6 +4807,7 @@ class ChatManager:
         self._refuse_if_shutting_down("attach to a session")
 
         live = self._live.get(chat_id)
+        await self._refuse_if_computers_off(chat_id, live)
         if live is not None and _turn_gated(live) and live.state != SessionState.DEAD:
             # A reconnect to a live companion re-checks the binding (B6):
             # revoked access, a moved pin or a flipped switch must not be
@@ -6570,6 +6600,8 @@ class ChatManager:
                 # Another caller already resumed this session while we were
                 # waiting for the lock — nothing left to do.
                 return
+            if self._leaving_computer(live, None):
+                return
             session = self._repo.get_session(live.chat_id)
             if session is not None and session.relay_protocol_version in (4, 5):
                 live.expected_runner_protocol = session.relay_protocol_version
@@ -6952,6 +6984,8 @@ class ChatManager:
         return True
 
     async def _resume_from_row(self, session: ChatSession) -> LiveSession | None:
+        if self._leaving_computer(None, session):
+            return None
         # Post-restart companion: validated BEFORE any reconnect (B6). On
         # refusal nothing is resumed, nothing is registered. The validated
         # profile is kept to re-materialize the overlay into the resumed
@@ -7964,16 +7998,20 @@ class ChatManager:
             spawn_extra["step_network"] = step_net
             self.__dict__.setdefault("_confined_step_chats", set()).add(session.id)
         early_admission.mark_startup("provider_spawn_begin")
-        spawns = self.__dict__.setdefault("_computer_spawns", set())
-        spawns.add(session.id)
-        try:
-            handle = (
-                None
-                if step_net is not None
-                else await self._spawn_in_computer(session, session_dir, env, argv, sandbox_template)
-            )
-        finally:
-            spawns.discard(session.id)
+        from src.computers import config as computers_config
+
+        handle = None
+        if getattr(self, "_computer_provider", None) is not None and computers_config.enabled():
+            spawns = self.__dict__.setdefault("_computer_spawns", set())
+            spawns.add(session.id)
+            try:
+                handle = (
+                    None
+                    if step_net is not None
+                    else await self._spawn_in_computer(session, session_dir, env, argv, sandbox_template)
+                )
+            finally:
+                spawns.discard(session.id)
         if handle is None:
             handle = await self._spawn_with_capacity_reclaim(
                 workdir=session_dir, env=env, argv=argv, sandbox_template=sandbox_template, **spawn_extra
@@ -13346,6 +13384,7 @@ class ChatManager:
                             # (the cursor is not advanced) for the successor.
                             return
                         try:
+                            await self._refuse_if_computers_off(chat_id, live)
                             await self._resume_live(live)
                         except SessionRuntimeUnavailable as exc:
                             await self._ensure_forwarded_reply_sink(live, entry)
@@ -13798,6 +13837,7 @@ class ChatManager:
             return
         await self._refuse_if_job_session_busy(chat_id, turn_id)
         await self._refuse_revoked_main_conversation(chat_id)
+        await self._refuse_if_computers_off(chat_id, self._live.get(chat_id))
         channel_seat = await self._guard_channel_delivery(chat_id, turn_id, sender_email)
         if turn_id is None and not channel_seat and is_clear_command(text):
             return await self.clear_context(chat_id, sender_email=sender_email, client_msg_id=client_msg_id)
@@ -16475,7 +16515,6 @@ async def produce_inbound_user_message(
     session = repo.get_session(chat_id)
     if session is None:
         raise SessionNotFound(chat_id)
-
     if client_msg_id and repo.get_message_by_client_msg_id(chat_id, client_msg_id) is not None:
         logger.info(
             "dropping duplicate inbound user_msg for %s (client_msg_id=%s already persisted)",
@@ -16483,6 +16522,11 @@ async def produce_inbound_user_message(
             client_msg_id,
         )
         return
+    from src.computers import config as computers_config
+
+    if not computers_config.enabled() and str(session.sandbox_id or "").startswith(COMPUTER_SANDBOX_PREFIX):
+        raise SessionComputersDisabled(chat_id)
+
     sender = sender_email or session.user_email
     await refuse_revoked_main_conversation(repo, chat_id)
     await enforce_sender_limits(repo, config, sender, chat_id, text=text)

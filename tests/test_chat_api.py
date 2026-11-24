@@ -19,6 +19,7 @@ from app.auth.dependencies import get_current_user
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
+from app.switches import switch_value
 from tests._system_db import migrated_system_db
 from tests._wait import wait_until
 
@@ -655,7 +656,8 @@ def test_ws_disconnect_detaches_but_does_not_kill(fake_provider_client: TestClie
         loop.close()
 
 
-def test_ws_stream_tells_a_computer_start_while_the_socket_is_open(fake_provider_client: TestClient):
+def test_ws_stream_tells_a_computer_start_while_the_socket_is_open(fake_provider_client: TestClient, monkeypatch):
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers" or switch_value(name))
     mgr = fake_provider_client.app.state.chat_manager
     chat_id = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
     ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]

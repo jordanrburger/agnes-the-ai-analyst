@@ -78,6 +78,8 @@ const READ_ONLY_COPY: Readonly<Record<string, string>> = {
   session_plugins_changed: SESSION_READ_ONLY_COPY,
   session_awaiting_import:
     'This conversation was started before chat on this instance was upgraded, and its files have not been moved over yet. Its history stays readable; start a new conversation to keep working.',
+  computers_disabled:
+    'Computers are turned off on this instance, so this conversation, which ran on a computer, cannot continue. Its history stays readable; start a new conversation to keep working.',
 }
 
 export const readOnlyCopy = (kind: string | null | undefined): string =>
@@ -126,7 +128,7 @@ export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
 }
 
 const NOT_RETRYABLE =
-  /human_input_timeout|turn_paused|delivery_failed|context_exhausted|message_too_long|message_empty|agent_access|companion_access|session_plugins_changed|session_plugins_unverifiable|session_awaiting_import|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
+  /human_input_timeout|turn_paused|delivery_failed|context_exhausted|message_too_long|message_empty|agent_access|companion_access|session_plugins_changed|session_plugins_unverifiable|session_awaiting_import|computers_disabled|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
 
 export const RESTARTING_NOTICE_ID = 'restarting'
 

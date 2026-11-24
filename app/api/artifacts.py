@@ -97,6 +97,7 @@ from app.auth.critical_actions import MAKE_PUBLIC, SHARE_WITH_EVERYONE, require_
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_INT4, MAX_OFFSET, decode_cursor, encode_cursor, raise_invalid_cursor
+from app.observability.metrics import record_artifact_search
 from app import instance_config
 from src.artifacts import covers, page_tree, previews, semantic_search
 from src.artifacts.access_ends import UNSET
@@ -862,6 +863,7 @@ def list_artifacts(
     if outcome is not None:
         body["search_mode"] = outcome.mode
         body["partial"] = outcome.partial
+        record_artifact_search(outcome.mode, outcome.partial)
         if outcome.mode == semantic_search.SEMANTIC:
             body["reranked"] = outcome.reranked
             body["search_stats"] = outcome.stats
