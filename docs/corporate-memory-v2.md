@@ -1862,9 +1862,11 @@ switch on:
 3. **Analyse now.** A flagged conversation is analysed at once (`analyse_chat_now` for chat, the analyst
    `FacetsProcessor` for telemetry), with the same extraction and capture as the sweep. Session analysis still
    decides whether there is a fact.
-4. **Propose and check now.** `improve_conversation` runs the improvement agent on that conversation's
-   signals only, and the new proposals are sent to checks at once. Approval follows the instance's policy
-   unchanged.
+4. **Propose and check now.** A `corporate-memory-improve` job with payload `only: conversation` (priority 10,
+   its own budget) runs `improve_conversation` on that conversation's signals only, and the new proposals are
+   sent to checks at once. When the capture is not complete yet, it waits 30 seconds, up to ten times.
+   Approval follows the instance's policy unchanged. With session sensitivity on, the early analysis waits
+   for the rating (one minute, up to fifteen times) and then leaves the conversation to the sweep.
 
 The sweep keeps running. A chat conversation that ends right after the early analysis is not analysed
 again (its facets are cached on `conversation_end`); a conversation that goes on is analysed again at its
