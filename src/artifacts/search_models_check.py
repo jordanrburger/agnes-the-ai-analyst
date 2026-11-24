@@ -149,7 +149,7 @@ def check_index() -> dict[str, Any] | None:
     if config is None:
         return None
     try:
-        pending = links._sections_repo().stale_ids(config.fingerprint, PENDING_CAP + 1, pages=links._pages_on())
+        pending = links.pending_index_ids(config, PENDING_CAP + 1)
     except sa.exc.SQLAlchemyError:
         log.exception("artifacts: counting the artifacts waiting for the search index failed")
         return None
