@@ -414,7 +414,8 @@ Both are stamped in `SessionFacetsPgRepository` on `upsert` and
 `update_reconciliation`, and travel with the verdict when `upsert` keeps a
 stored verdict. The correct-refusal pass (`mark_correct_refusal`) adds a label
 and leaves the verdict alone, so it leaves both columns as they are. Rows written before the columns existed
-(migration `0635`) hold NULL; they are not backfilled.
+(migration `0635`) hold NULL; they are not backfilled. Both are returned on each row of
+`GET /api/admin/session-analysis/facets`.
 
 ## Probe and test conversations
 
