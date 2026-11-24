@@ -2040,7 +2040,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="brain_fast_path",
         purpose="rollout",
-        issue=0,
+        issue=8166,
         introduced="2026-11-24",
         config_keys=("features", "brain_fast_path"),
         env_var="",
