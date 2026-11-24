@@ -1550,6 +1550,7 @@ def _agent_picker_rows(user: dict) -> list[dict[str, Any]]:
                 "slug": r.get("slug"),
                 "name": r.get("name"),
                 "role": r.get("role"),
+                "description": r.get("description"),
                 "greeting": r.get("greeting"),
                 "status": r.get("status"),
                 "is_default": bool(r.get("is_default")),

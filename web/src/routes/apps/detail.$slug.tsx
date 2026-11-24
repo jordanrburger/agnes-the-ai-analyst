@@ -149,6 +149,7 @@ function DataAppDetailRoute() {
                 bootstrap.user.is_admin && bootstrap.switches?.data_app_service_identity === true,
               form,
               canChat: bootstrap.user.can_chat === true,
+              agentAccess: bootstrap.switches?.agent_data_app_access === true,
               openShare: actions?.openShare,
               codeOpen,
               onCodeOpenChange: setCodeOpen,

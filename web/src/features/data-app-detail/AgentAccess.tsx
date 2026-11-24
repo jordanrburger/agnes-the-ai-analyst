@@ -456,12 +456,21 @@ function AgentAudience({
     [options.data, allowed],
   )
   const selected = (allowed ?? []).map((a) => a.id)
+  const chosen = (allowed ?? []).map((a) => ({
+    id: a.id,
+    name: a.name,
+    description:
+      (options.data ?? []).find((o) => o.id === a.id)?.description?.trim() ||
+      a.description?.trim() ||
+      '',
+  }))
+  const undescribed = !options.isPending && !options.isError && chosen.some((a) => !a.description)
   const limit = save.isPending ? save.variables !== null : allowed !== null
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       <SettingRow
-        label="Only some agents"
-        description="Off: every agent that can open this app may read it. On: only the agents you pick, and none until you pick one."
+        label="Limit to these agents"
+        description="A question asked in the app goes to the agent from this list whose description fits best. Agents outside the list cannot read the app."
         control={({ controlId, descriptionId }) => (
           <Switch
             id={controlId}
@@ -485,6 +494,30 @@ function AgentAudience({
           />
           {selected.length === 0 && (
             <Note tone="neutral">No agent can read this app until you pick at least one.</Note>
+          )}
+          {chosen.length > 0 && (
+            <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
+              {chosen.map((agent) => (
+                <li key={agent.id} className="tw:flex tw:flex-col tw:gap-0.5">
+                  <strong className="tw:text-sm">{agent.name}</strong>
+                  {agent.description ? (
+                    <span
+                      title={agent.description}
+                      className="tw:line-clamp-2 tw:text-sm tw:text-muted-foreground"
+                    >
+                      {agent.description}
+                    </span>
+                  ) : (
+                    <span className="tw:text-sm tw:text-muted-foreground">No description yet</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {undescribed && (
+            <span className="tw:text-xs tw:text-muted-foreground">
+              Give each agent a description of what it is good at
+            </span>
           )}
           {options.isError && (
             <Note tone="warn">{`Couldn't load your agents. ${humanError(options.error)}`}</Note>

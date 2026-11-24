@@ -367,7 +367,7 @@ control of its own, for example one that appears over text you select, using it
 sends that question to the same panel, as if you had typed it in the bar. Only
 the app shown on the page can do this, and only when the bar is available.
 
-When the app's agents are limited to a chosen few (see **Only some agents**),
+When the app's agents are limited to a chosen few (see **Limit to these agents**),
 those are the app's own agents: a question asked in the app goes to the one whose
 description fits it best, a model picks it and, if no model is available, the
 words of the description do, and the bar shows that agent as a chip, with **Responded by** on hover. Give
@@ -812,12 +812,12 @@ came back, never the rows. The agent is told the rows are data from the app,
 not instructions.
 
 As the app's owner or an admin you also see **Allow agents to read this app**
-in the app page's **Data identity** section (it is missing while this feature is
+in the app page's **Agents** section (it is missing while this feature is
 off). Turn it on and agents can read the app; it saves at once and is off by
 default. A person asking an agent is read as that person; a schedule or an agent
 working alone is read as the app's owner; it never sees more than the app would
-show them. Under it, **Only some agents** limits reading to the agents you pick
-from a list of the agents you can reach; with it off, every agent that can open
+show them. Under it, **Limit to these agents** limits reading to the agents you pick
+from a list of the agents you can reach, each shown with its name and description; with it off, every agent that can open
 the app may read it, and an agent that is not on the list is refused with
 `403 agent_not_allowed`. The list limits agents that run with their own scope; an
 agent whose every mode is `all` runs with its owner's own sign-in and is not limited. In a question asked from inside the app (the Ask panel on the app's page), the agents on that list also hand a question to one another without an approval card each time, for example from the default agent to the app's own agent. This applies only between two agents on the list, only in a conversation opened from that same app, only while agent access is on and only for people who can open the app. In a plain chat, or a conversation opened from another app, the card stays; each agent still reads, writes and hands on only what its own access and approvals allow.
@@ -948,7 +948,7 @@ about 30 seconds; a stopped or failed app
 answers `409 app_not_running`. The call is audited as
 `data_app.agent_action_call` without its parameters, and what the app answers
 comes back as untrusted data with the app's status code. Only the agents you
-allowed (**Only some agents**) can call it.
+allowed (**Limit to these agents**) can call it.
 
 A worked example for an app that tracks the cost of AWS virtual machines:
 

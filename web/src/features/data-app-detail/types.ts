@@ -180,6 +180,7 @@ export interface AgentRef {
   id: string
   slug: string | null
   name: string
+  description?: string | null
 }
 
 export interface AgentAccess {
