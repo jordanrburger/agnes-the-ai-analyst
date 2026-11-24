@@ -10,7 +10,7 @@ requires: computers
 
 A Computer is a machine that belongs to you and stays yours between conversations. It has its own files, a desktop with a browser, and Docker, so an agent can install a tool, start a database or keep a long job running and find it again the next day. Agents have administrator rights (`sudo`) on the computer itself and nowhere else, so they can install system packages; packages installed that way stay until you **Reset** the computer, which keeps your files but starts the system fresh. {{ brand }} keeps your files and logins on the computer's own disk, so they survive sleep and Reset.
 
-Open [Computers](/computers) to see yours. Nothing runs there until it is started, and a computer that nobody uses goes to sleep on its own after about an hour.
+Open [Computers](/computers) to see yours. You find it in your **Settings**, under **Computers**; it also opens from an agent's **Computer** tab and from **Full page** beside a conversation. Nothing runs there until it is started, and a computer that nobody uses goes to sleep on its own after about an hour.
 
 ## Your first computer
 
@@ -20,7 +20,7 @@ Where an admin has limited how many computers can run at once, **Start** says so
 
 ## Watching the screen
 
-A running computer shows its screen on the page, the same desktop the agent sees: its browser, its terminal, whatever it has open. The screen is view-only, so scrolling or clicking over it does nothing, until you **Take control**. A line beside it says who is driving. You see it only from your own signed-in browser session, and nobody else sees your computer's screen. Right after a start the page keeps showing **Starting** until the desktop answers, which can take a little longer than the computer itself; if it has not appeared after about two minutes the page says so and offers **Try again**.
+A running computer shows its screen on the page, the same desktop the agent sees: its browser, its terminal, whatever it has open. The screen is view-only, so scrolling or clicking over it does nothing, until you **Take control**. A line beside it says who is driving. The button with two arrows pointing apart, above the screen, makes it fill the browser window, which helps when you work on it yourself; the same button, now with the arrows pointing together, brings the page back. You see it only from your own signed-in browser session, and nobody else sees your computer's screen. Right after a start the page keeps showing **Starting** until the desktop answers, which can take a little longer than the computer itself; if it has not appeared after about two minutes the page says so and offers **Try again**.
 
 ## The computer in the conversation
 

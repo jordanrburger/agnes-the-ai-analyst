@@ -5488,6 +5488,16 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
+    "features.chat_schedule_browser_timezone": {
+        "label": "Schedules set from chat use the browser's time zone",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A schedule an agent sets from the web chat for a person who has not chosen a time zone uses the "
+        "time zone of their browser instead of the instance default, without saving it to their profile. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.settings_follow_approval_level": {
         "label": "Agent settings changes follow the approval level",
         "area": "ai",
@@ -6708,6 +6718,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An artifact's owner and Editors can get Read and Expiry events through one of their saved watch "
         "channels instead of adding a webhook to every artifact. Readers never get them.",
+        "control": "toggle",
+    },
+    "features.artifact_data_approvals": {
+        "label": "Live data decided per person",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Someone the live-data service account may not serve does not get an artifact's numbers, and "
+        "everyone else keeps them. Off: one such person stops the numbers for everyone.",
         "control": "toggle",
     },
     "features.artifact_settings_redesign": {

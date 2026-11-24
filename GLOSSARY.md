@@ -1215,6 +1215,14 @@ _Avoid_: Approver, steward, decider, Memory Curator (curates knowledge, does not
 The grant that makes a group's members Decision Owners for one Memory Domain.
 _Avoid_: Decision permission, curation (a different grant)
 
+## Data Packages
+
+How a package of tables is described to the people who use it.
+
+**Quality Report**:
+One document an operator's own quality tool sends for a data package, in the `quality-report/v1` shape: a score or a grade, its parts, notices, what would raise it and each table's own score. Agnes stores the newest one and shows it on the package page and in `library_show`; it never computes, weights or interprets the score, and every label and sentence in it is the tool's. The page names it after the tool (its `source.name`, such as "Hygiene Score").
+_Avoid_: Quality score (that is one number in it), health, data quality check, certification
+
 ## Source Access
 
 Whose identity a data source sees when Agnes reads it for someone.
@@ -1496,6 +1504,10 @@ _Avoid_: Tag, label, annotation (a Semantic Annotation), metadata
 **Facet Extraction Failure**:
 The latest Session Analysis run of one corpus that the AI provider refused for every conversation, because it does not serve the model asked for, rejects the credentials or reports the budget spent. It names the corpus, the model and when it happened, and clears once a later run of that corpus succeeds. A conversation that fails on its own is not one.
 _Avoid_: error (alone), outage, provider error (it is the provider's answer, not a fault in it)
+
+**Verdict Provenance**:
+The two stamps on a conversation's success-or-failure verdict that say what decided it: the version of the rules that turn the AI's reading and the person's feedback into a verdict (`reconcile_version`), and the Agnes release that ran them (`agnes_release`). A verdict kept from an earlier run keeps its stamps; a Correct Refusal label leaves them as they are. Conversations analysed before the stamps existed have none.
+_Avoid_: version (alone), build, model version (the AI model is recorded separately)
 
 **User Sentiment**:
 The Conversation Facet for how the person reacted to the answers, judged only from what they wrote after their first request: no reaction, positive, neutral, negative or frustrated. **No reaction** means they wrote nothing after the request, or nothing that shows how they took it; it is the default and is never counted as neutral. Sentiment is reported over conversations with more than one turn, and no reaction is one of the levels counted there.

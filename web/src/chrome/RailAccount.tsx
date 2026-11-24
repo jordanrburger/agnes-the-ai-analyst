@@ -232,7 +232,7 @@ export function RailAccount({
             className="app-user-menu-item"
             icon="user"
             href="/settings/profile"
-            active={path.startsWith('/settings')}
+            active={path.startsWith('/settings') || path.startsWith('/computers')}
           >
             Settings
           </MenuLink>
