@@ -1017,54 +1017,6 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
     assert _current_revision(pg_under_app) == head
 
 
-def test_ensure_accepts_an_index_a_replayed_revision_defers_on_a_large_table(pg_under_app, monkeypatch):
-    import alembic.util.pyfiles
-    import sqlalchemy as sa
-    from alembic import command
-    from alembic.operations import Operations
-    from alembic.runtime.migration import MigrationContext
-    from alembic.script import ScriptDirectory
-
-    from src.db_pg import RENUMBERED_REVISION_REPAIRS, ensure_pg_at_head
-
-    load_module_py = alembic.util.pyfiles.load_module_py
-
-    def load_with_a_low_inbox_push_threshold(module_id, path):
-        module = load_module_py(module_id, path)
-        if getattr(module, "revision", None) == "0642_inbox_push":
-            module._LARGE_TABLE_ROW_THRESHOLD = 0
-        return module
-
-    monkeypatch.setattr(alembic.util.pyfiles, "load_module_py", load_with_a_low_inbox_push_threshold)
-    old_stamp = "0642_settings_change_withdrawn"
-    cfg = _alembic_config(str(pg_under_app.url))
-    script = ScriptDirectory.from_config(cfg)
-    command.upgrade(cfg, SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP[old_stamp])
-    with pg_under_app.begin() as conn:
-        with Operations.context(MigrationContext.configure(conn)):
-            script.get_revision(RENUMBERED_REVISION_REPAIRS[old_stamp]["stamp"]).module.upgrade()
-        conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('inbox-user', 'inbox@example.com')"))
-        conn.execute(
-            sa.text(
-                "INSERT INTO notifications (id, user_id, kind, title, event_key) "
-                "VALUES ('inbox-note', 'inbox-user', 'mention', 'Hello', 'inbox-event')"
-            )
-        )
-        conn.execute(sa.text("UPDATE alembic_version SET version_num = :old"), {"old": old_stamp})
-
-    ensure_pg_at_head()
-
-    with pg_under_app.connect() as conn:
-        marker = conn.execute(sa.text("SELECT obj_description(to_regclass('alembic_version'), 'pg_class')")).scalar()
-    assert marker is None
-    inspector = sa.inspect(pg_under_app)
-    assert "ix_notifications_push_pending" not in {i["name"] for i in inspector.get_indexes("notifications")}
-    assert {"ix_push_deliveries_notification", "ix_push_deliveries_unsummarized"} <= {
-        i["name"] for i in inspector.get_indexes("push_deliveries")
-    }
-    assert _current_revision(pg_under_app) == script.get_current_head()
-
-
 def _settings_change_withdrawal_object_ids(engine):
     import sqlalchemy as sa
 

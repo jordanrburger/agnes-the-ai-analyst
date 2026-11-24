@@ -45,22 +45,17 @@ $$ LANGUAGE plpgsql
 _OPEN_BEFORE = "OLD.push_generation > 0 AND OLD.read_at IS NULL AND OLD.resolved_at IS NULL"
 
 
-def _is_large(bind: sa.Connection, table: str) -> bool:
+def _is_large(table: str) -> bool:
     return bool(
-        bind.execute(
-            sa.text(f"SELECT EXISTS (SELECT 1 FROM {table} OFFSET :n)"), {"n": _LARGE_TABLE_ROW_THRESHOLD}
-        ).scalar()
+        op.get_bind()
+        .execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM {table} OFFSET :n)"), {"n": _LARGE_TABLE_ROW_THRESHOLD})
+        .scalar()
     )
 
 
-def deferred_indexes(bind: sa.Connection) -> set[str]:
-    large = {table: _is_large(bind, table) for table in {index[1] for index in _INDEXES}}
-    return {name for name, table, _columns, _predicate in _INDEXES if large[table]}
-
-
-def build_indexes(deferred: set[str]) -> None:
+def build_indexes(large: dict[str, bool]) -> None:
     for name, table, columns, predicate in _INDEXES:
-        if name not in deferred:
+        if not large[table]:
             op.create_index(name, table, list(columns), postgresql_where=sa.text(predicate), if_not_exists=True)
             continue
         logger.warning(
@@ -77,7 +72,7 @@ def build_indexes(deferred: set[str]) -> None:
 
 
 def upgrade() -> None:
-    deferred = deferred_indexes(op.get_bind())
+    large = {table: _is_large(table) for table in ("notifications", "push_deliveries")}
     op.create_table(
         "push_inbox_closures",
         sa.Column("id", sa.BigInteger(), sa.Identity(), primary_key=True),
@@ -114,7 +109,7 @@ def upgrade() -> None:
         "CREATE TRIGGER push_inbox_deleted AFTER DELETE ON notifications FOR EACH ROW "
         f"WHEN ({_OPEN_BEFORE}) EXECUTE FUNCTION push_inbox_note_closure()"
     )
-    build_indexes(deferred)
+    build_indexes(large)
 
 
 def downgrade() -> None:
