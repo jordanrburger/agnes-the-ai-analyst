@@ -234,7 +234,11 @@ pull down to refresh. Tap an artifact to read it; **Back** returns to the
 list. An artifact you do not have access to shows a lock; if you may ask for
 access, tapping it opens the request in Safari. A link to an artifact, Page
 or version you cannot open, and a link that leads to another site, opens in
-Safari, and the artifact you were reading stays on screen. If an
+Safari, and the artifact you were reading stays on screen. Links open only
+when you tap them: an artifact cannot open one by itself. With VoiceOver,
+Switch Control or a hardware keyboard, and from the menu of a long press, the
+app may first ask, for example **Open example.com?**. If a link does nothing,
+tap it on the screen. Links that start with `http` instead of `https` do not open. If an
 artifact does not load, press **Try again**. An artifact protected with a
 password opens in the app only for its owner and its Editors; anyone else sees a
 note with **Open in Safari**, where they unlock it with the password.
@@ -295,16 +299,17 @@ the first sign-in screen. If the app cannot save what it needs to finish
 signing out, it says **Could not sign out** and stays signed in to that server;
 try again. If you sign out of a server while the phone is
 offline, or the server cannot be reached, that server may keep sending
-notifications for a while. The app asks it again to stop each time you open
-it or bring it back to the foreground, waiting longer between attempts, until
-the server confirms; while you have the app open it
+notifications for a while. The app asks it again to revoke the token and stop
+each time you open it or bring it back to the foreground, waiting longer
+between attempts, until the server confirms the revocation, no longer accepts
+the token, or the token expires; while you have the app open it
 does not show those notifications and it clears the ones from that server when
 it next tries. This is best effort: if notifications from a server you signed
 out of keep arriving, revoke the app's token on that server's
 [Settings › API & CLI](/settings/api) page or remove the phone as described in
 [Push notifications on your iPhone](/documentation/push-notifications).
-If the server could not confirm the revocation, the app tells you; revoke the
-token yourself on [Settings › API & CLI](/settings/api), under **Personal
+If the server could not confirm the revocation, the app tells you and keeps
+trying; to revoke it at once, do it yourself on [Settings › API & CLI](/settings/api), under **Personal
 access tokens**.
 
 ## If something does not work

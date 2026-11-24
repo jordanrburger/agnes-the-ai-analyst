@@ -242,6 +242,18 @@ final class PushRegistrarTests: XCTestCase {
     XCTAssertEqual(order, ["delete", "revoke"])
   }
 
+  func testOnlyConfirmationOrARefusedTokenEndsTheRevocation() async {
+    func revoked(_ error: APIError) async -> Bool {
+      await PushTeardown.run(deviceID: nil, deleteDevice: { _ in }, revoke: { throw error }).revoked
+    }
+    let refused = await revoked(.unauthorized)
+    let missing = await revoked(.server(status: 404, code: nil, message: nil))
+    let offline = await revoked(.transport("offline"))
+    XCTAssertTrue(refused)
+    XCTAssertFalse(missing)
+    XCTAssertFalse(offline)
+  }
+
   func testAuthorizationIsRequestedOnlyWhenNotDetermined() async {
     let fresh = FakePushSystem(status: .notDetermined)
     let registrar = makeRegistrar(system: fresh)

@@ -267,10 +267,133 @@ final class MultiServerTests: XCTestCase {
     clock.date += 121
     await harness.model.retryPendingUnregisters()
     await harness.model.waitForSweeps()
+    XCTAssertEqual(harness.pending.records.values.first?.pushesStopped, true)
+
+    clock.date += 3600
+    await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
 
     XCTAssertTrue(harness.pending.records.isEmpty)
     let calls = await script.calls
+    XCTAssertEqual(calls, ["tok-a:dev-a", "tok-a:dev-a", "tok-a:-"])
+  }
+
+  func testRemovingTheDeviceRetiresItsCardsButKeepsTheRevocationUntilConfirmed() async {
+    let script = TeardownScript([TeardownResult(deviceRemoved: true, revoked: false)])
+    let clock = TestClock()
+    let harness = await makeHarness(scripted: { session, binding in await script.run(session, binding) }, clock: clock)
+    harness.tray.cards = [
+      DeliveredCard(
+        identifier: "a1", sessionID: "s1", requestID: "r1", kind: "approval", registrationID: "dev-a", generation: 1),
+      DeliveredCard(
+        identifier: "b1", sessionID: "s2", requestID: "r2", kind: "approval", registrationID: "dev-b", generation: 5),
+    ]
+
+    await harness.model.signOut()
+    await harness.model.teardownTask?.value
+    await harness.model.waitForSweeps()
+
+    XCTAssertEqual(harness.tray.cards.map(\.identifier), ["b1"])
+    XCTAssertEqual(harness.pending.records.count, 1)
+    XCTAssertEqual(harness.model.notice, PhoneText.signOutNotConfirmed)
+
+    clock.date += 31
+    await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
+    XCTAssertTrue(harness.pending.records.isEmpty)
+  }
+
+  func testASignOutWithoutAPushBindingRetriesTheRevocationAfterALaterLaunch() async {
+    let script = TeardownScript([TeardownResult(deviceRemoved: true, revoked: false)])
+    let clock = TestClock()
+    let harness = await makeHarness(
+      register: false, scripted: { session, binding in await script.run(session, binding) }, clock: clock)
+
+    await harness.model.signOut()
+    await harness.model.teardownTask?.value
+    await harness.model.waitForSweeps()
+    XCTAssertEqual(harness.pending.loadAll().map(\.session.tokenID), ["tok-a"])
+
+    clock.date += 31
+    let relaunched = AppModel(
+      push: PushRegistrar(
+        system: harness.system, makeBackend: { _ in FakePushBackend() }, store: FakePushStore(),
+        environment: "sandbox", defaults: UserDefaults(suiteName: "MultiServerTests-\(UUID().uuidString)")!),
+      reconciler: NotificationReconciler(tray: harness.tray), accounts: harness.store,
+      teardown: { session, binding in await script.run(session, binding) }, readerOrigin: { _ in .found(nil) },
+      pendingUnregisters: harness.pending, now: { clock.date })
+    await relaunched.retryPendingUnregisters()
+    await relaunched.waitForSweeps()
+
+    XCTAssertTrue(harness.pending.records.isEmpty)
+    let calls = await script.calls
+    XCTAssertEqual(calls, ["tok-a:-", "tok-a:-"])
+  }
+
+  func testPendingRevocationStopsWhenTheTokenExpires() async {
+    let script = TeardownScript([])
+    let clock = TestClock()
+    let harness = await makeHarness(scripted: { session, binding in await script.run(session, binding) }, clock: clock)
+    let stale = AuthSession(
+      origin: originA, token: "secret-old", tokenID: "tok-old", email: "a@example.com",
+      expiresAt: "2020-01-01T00:00:00Z")
+    _ = harness.pending.save(PendingUnregister(session: stale, binding: nil))
+
+    await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
+
+    XCTAssertTrue(harness.pending.records.isEmpty)
+    let calls = await script.calls
+    XCTAssertEqual(calls, [])
+  }
+
+  func testSigningInAgainKeepsTheNewTokenWhileTheOldOneIsStillRevoked() async {
+    let failed = TeardownResult(deviceRemoved: false, revoked: false)
+    let script = TeardownScript([failed])
+    let clock = TestClock()
+    let harness = await makeHarness(scripted: { session, binding in await script.run(session, binding) }, clock: clock)
+    await harness.model.signOut()
+    await harness.model.teardownTask?.value
+
+    harness.backends[originA]?.results = [.success(PushRegistration(id: "dev-a", generation: 2))]
+    harness.model.adopt(session(originA, tokenID: "tok-a2"))
+    await harness.model.push.waitForRegistration()
+    clock.date += 31
+    await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
+
+    XCTAssertTrue(harness.pending.records.isEmpty)
+    XCTAssertEqual(harness.model.session?.tokenID, "tok-a2")
+    XCTAssertEqual(harness.model.push.bindings[originA]?.generation, 2)
+    let calls = await script.calls
     XCTAssertEqual(calls, ["tok-a:dev-a", "tok-a:dev-a"])
+  }
+
+  func testAReplacedSignInKeepsRetryingToRevokeItsOldToken() async {
+    let script = TeardownScript([TeardownResult(deviceRemoved: true, revoked: false)])
+    let harness = await makeHarness(scripted: { session, binding in await script.run(session, binding) })
+
+    harness.model.adopt(session(originA, tokenID: "tok-a2"))
+    while harness.pending.loadAll().first?.attempts != 1 { await Task.yield() }
+
+    XCTAssertEqual(harness.pending.loadAll().map(\.session.tokenID), ["tok-a"])
+    XCTAssertEqual(harness.model.session?.tokenID, "tok-a2")
+    let calls = await script.calls
+    XCTAssertEqual(calls, ["tok-a:dev-a"])
+  }
+
+  func testARecordStoredBeforeTheRevocationWasTrackedStillDecodes() throws {
+    let old = """
+      {"session":{"origin":"https://a.invalid","token":"secret","tokenID":"tok-a","email":"a@example.com"},
+       "binding":{"id":"dev-a","generation":1,"origin":"https://a.invalid","tokenID":"tok-a","environment":"sandbox"},
+       "attempts":2}
+      """
+    let pending = try JSONDecoder().decode(PendingUnregister.self, from: Data(old.utf8))
+
+    XCTAssertEqual(pending.key, "https://a.invalid|dev-a|tok-a")
+    XCTAssertEqual(pending.attempts, 2)
+    XCTAssertEqual(pending.liveBinding?.id, "dev-a")
+    XCTAssertNil(pending.pushesStopped)
   }
 
   func testSignOutRefusesWhenItsUnregisterRecordCannotBeSaved() async {

@@ -297,12 +297,13 @@ struct PendingUnregister: Codable, Equatable, Sendable {
   static let maxDelay: TimeInterval = 3600
 
   let session: AuthSession
-  let binding: PushBinding
+  let binding: PushBinding?
   var attempts = 0
   var nextAttempt: Date?
+  var pushesStopped: Bool?
 
   var origin: String { session.origin }
-  var key: String { Self.key(origin: session.origin, registrationID: binding.id, tokenID: session.tokenID) }
+  var key: String { Self.key(origin: session.origin, registrationID: binding?.id ?? "", tokenID: session.tokenID) }
 
   static func key(origin: String, registrationID: String, tokenID: String) -> String {
     "\(origin)|\(registrationID)|\(tokenID)"
@@ -312,9 +313,12 @@ struct PendingUnregister: Codable, Equatable, Sendable {
     nextAttempt.map { $0 <= now } ?? true
   }
 
+  var liveBinding: PushBinding? { pushesStopped == true ? nil : binding }
+
   func retried(after result: TeardownResult, at now: Date) -> PendingUnregister {
     var next = self
     next.attempts += 1
+    if result.stopsPushes { next.pushesStopped = true }
     next.nextAttempt = now.addingTimeInterval(Self.delay(attempt: next.attempts, retryAfter: result.retryAfter))
     return next
   }

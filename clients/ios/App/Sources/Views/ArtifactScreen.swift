@@ -336,6 +336,9 @@ struct ReaderWebView: UIViewRepresentable {
     view.allowsLinkPreview = false
     view.isOpaque = false
     view.backgroundColor = .clear
+    let touches = ReaderTouchRecognizer()
+    touches.onTouch = { [weak coordinator = context.coordinator] in coordinator?.touched($0) }
+    view.addGestureRecognizer(touches)
     return view
   }
 
@@ -350,6 +353,7 @@ struct ReaderWebView: UIViewRepresentable {
     guard context.coordinator.loaded != url else { return }
     context.coordinator.loaded = url
     context.coordinator.refusing = false
+    context.coordinator.gate.reset()
     view.load(URLRequest(url: url))
   }
 
@@ -369,6 +373,7 @@ struct ReaderWebView: UIViewRepresentable {
     var routesInApp: (URL) -> ArtifactLink?
     var loaded: URL?
     var refusing = false
+    var gate = ReaderLinkGate()
 
     init(
       policy: ReaderPolicy, onFinish: @escaping () -> Void, onFail: @escaping () -> Void,
@@ -399,29 +404,64 @@ struct ReaderWebView: UIViewRepresentable {
       _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction
     ) async -> WKNavigationActionPolicy {
       guard let url = navigationAction.request.url else { return .cancel }
-      let request = ReaderNavigationRequest(
+      let verdict = gate.decide(
         url: url,
         mainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
-        userActivated: navigationAction.navigationType == .linkActivated)
-      switch policy.decide(request) {
-      case .allow:
+        linkActivated: navigationAction.navigationType == .linkActivated,
+        assistive: ReaderAssistance.active,
+        policy: policy)
+      switch verdict {
+      case .proceed(.allow):
         return .allow
-      case .cancel:
-        return .cancel
+      case .proceed(let navigation):
+        perform(navigation, url: url)
+      case .confirm(let navigation):
+        confirm(navigation, url: url, in: webView)
+      }
+      return .cancel
+    }
+
+    func touched(_ outcome: ReaderTouchTracker.Outcome) {
+      switch outcome {
+      case .tap: gate.tapped()
+      case .hold: gate.held()
+      case .none: break
+      }
+    }
+
+    private func perform(_ navigation: ReaderNavigation, url: URL) {
+      switch navigation {
+      case .allow, .cancel:
+        break
       case .showPage(let id, let fragment, let version):
         onPage(id, fragment, version, url)
-        return .cancel
       case .openArtifact(let link):
         onArtifact(link, url)
-        return .cancel
       case .openOutside(let target):
-        if request.userActivated, let link = routesInApp(target) {
+        if let link = routesInApp(target) {
           onArtifact(link, target)
         } else {
           UIApplication.shared.open(target, options: [:], completionHandler: nil)
         }
-        return .cancel
       }
+    }
+
+    private func confirm(_ navigation: ReaderNavigation, url: URL, in webView: WKWebView) {
+      let alert = UIAlertController(
+        title: PhoneText.openDestination(ArtifactReading.destination(url)), message: nil, preferredStyle: .alert)
+      alert.addAction(
+        UIAlertAction(title: PhoneText.cancel, style: .cancel) { [weak self] _ in
+          self?.gate.confirmationEnded(accepted: false)
+        })
+      alert.addAction(
+        UIAlertAction(title: PhoneText.open, style: .default) { [weak self] _ in
+          self?.gate.confirmationEnded(accepted: true)
+          self?.perform(navigation, url: url)
+        })
+      var presenter = webView.window?.rootViewController
+      while let presented = presenter?.presentedViewController, !presented.isBeingDismissed { presenter = presented }
+      presenter?.present(alert, animated: true)
+      if alert.presentingViewController == nil { gate.confirmationEnded(accepted: false) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

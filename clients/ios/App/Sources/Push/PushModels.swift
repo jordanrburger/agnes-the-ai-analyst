@@ -132,7 +132,7 @@ enum PushTeardown {
       return TeardownResult(deviceRemoved: removed, revoked: true)
     } catch let error as APIError {
       let hint = [waitHint(error), retryAfter].compactMap { $0 }.max()
-      return TeardownResult(deviceRemoved: removed, revoked: settles(error), retryAfter: hint)
+      return TeardownResult(deviceRemoved: removed, revoked: error == .unauthorized, retryAfter: hint)
     } catch {
       return TeardownResult(deviceRemoved: removed, revoked: false, retryAfter: retryAfter)
     }
