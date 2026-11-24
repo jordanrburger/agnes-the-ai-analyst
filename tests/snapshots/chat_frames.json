@@ -308,6 +308,18 @@
             "default": null,
             "title": "Command Cut"
           },
+          "durable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Durable"
+          },
           "id": {
             "anyOf": [
               {
@@ -319,6 +331,18 @@
             ],
             "default": null,
             "title": "Id"
+          },
+          "parked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Parked"
           },
           "plan": {
             "anyOf": [
@@ -368,8 +392,16 @@
             "title": "Seq"
           },
           "timeout_seconds": {
-            "title": "Timeout Seconds",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timeout Seconds"
           },
           "tool": {
             "title": "Tool",
@@ -410,8 +442,7 @@
           "request_id",
           "tool",
           "command",
-          "reason",
-          "timeout_seconds"
+          "reason"
         ],
         "title": "ApprovalRequestFrame",
         "type": "object"
@@ -426,7 +457,8 @@
               "deny",
               "timeout",
               "cancelled",
-              "unattended"
+              "unattended",
+              "superseded"
             ],
             "title": "Decision",
             "type": "string"
@@ -3193,7 +3225,8 @@
                   "deny",
                   "timeout",
                   "cancelled",
-                  "unattended"
+                  "unattended",
+                  "superseded"
                 ],
                 "type": "string"
               },

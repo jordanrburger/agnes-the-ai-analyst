@@ -40,7 +40,8 @@ import sys
 import time
 import traceback
 import uuid
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import asdict, astuple, dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -207,6 +208,7 @@ APPROVAL_DECISIONS = ("allow", "allow_session", "deny")
 #: Denies like a timeout but carries an actionable message instead of
 #: "the user denied this action".
 UNATTENDED = "unattended"
+SUPERSEDED = "superseded"
 
 #: Total budget for winding the stream down after the idle watchdog
 #: interrupts a wedged turn. Bounds how long the user waits before their
@@ -1736,6 +1738,21 @@ class _ApprovalRequest:
     arguments: dict | None = None
 
 
+def _approval_copies() -> dict[str, _ApprovalCopy]:
+    return {"command": _COMMAND_COPY, "mcp": _MCP_COPY, "unknown": _UNKNOWN_COPY, "plan": _PLAN_COPY}
+
+
+def approval_record(req: _ApprovalRequest) -> dict:
+    copy = next((name for name, value in _approval_copies().items() if astuple(value) == astuple(req.copy)), "unknown")
+    return {**asdict(req), "copy": copy}
+
+
+def approval_from_record(record: dict) -> _ApprovalRequest:
+    copies = _approval_copies()
+    fields = {key: record[key] for key in _ApprovalRequest.__dataclass_fields__ if key in record and key != "copy"}
+    return _ApprovalRequest(**fields, copy=copies.get(str(record.get("copy")), _UNKNOWN_COPY))
+
+
 class ApprovalGate:
     """In-process PreToolUse gate that makes the workspace hook's ``ask``
     verdicts real in cloud chat.
@@ -1804,6 +1821,7 @@ class ApprovalGate:
         self._changes: dict[str, str] = {}
         self._session_approved: set[str] = set()
         self._counter = 0
+        self.defer: Callable[[_ApprovalRequest, dict], None] | None = None
 
     def run_file_hook(self, payload: dict) -> dict:
         """Run the workspace PreToolUse hook; ``{}`` (no opinion) on any
@@ -2173,12 +2191,7 @@ class ApprovalGate:
             return _hook_output("allow", "approved by user for this session")
         # Every outcome template sees the same fields, so a new class
         # cannot find one of them missing.
-        fields = {
-            "reason": req.reason,
-            "prefix": f"{req.reason} — " if req.reason else "",
-            "seconds": int(self.timeout_seconds),
-            "disabled_reason": self._disabled_reason or _APPROVALS_OFF_REASON,
-        }
+        fields = self._fields(req)
         if not self._enabled:
             # No longer reachable via the surface: the gate is armed
             # everywhere and "nobody can answer this" is decided per
@@ -2227,6 +2240,11 @@ class ApprovalGate:
         for optional in ("command_cut", "plan", "tool_use_id", "arguments", "shadowed"):
             if not frame[optional]:
                 del frame[optional]
+        if self.defer is not None:
+            del frame["timeout_seconds"]
+            frame["durable"] = True
+            self.defer(req, frame)
+            return _hook_output("ask", req.reason)
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is
         # what makes the request answerable: once it leaves this process the
         # answer can come back at any moment, and `resolve()` drops a decision
@@ -2266,6 +2284,24 @@ class ApprovalGate:
             # fires again, so a genuinely stuck tool hangs the session for
             # good (review finding on #1145).
             self._pending.pop(request_id, None)
+        return self._settle(req, request_id, outcome)
+
+    def _fields(self, req: _ApprovalRequest) -> dict:
+        return {
+            "reason": req.reason,
+            "prefix": f"{req.reason} — " if req.reason else "",
+            "seconds": int(self.timeout_seconds),
+            "disabled_reason": self._disabled_reason or _APPROVALS_OFF_REASON,
+        }
+
+    def settle(self, req: _ApprovalRequest, request_id: str, decision: str, change: str = "") -> dict:
+        outcome = decision if decision in APPROVAL_DECISIONS + (UNATTENDED,) else "deny"
+        if outcome == "deny" and change.strip():
+            self._changes[request_id] = change.strip()[:PLAN_CHANGE_MAX_CHARS]
+        return self._settle(req, request_id, outcome)
+
+    def _settle(self, req: _ApprovalRequest, request_id: str, outcome: str) -> dict:
+        fields = self._fields(req)
         if outcome == "allow_session" and not req.session_key:
             # This class remembers nothing (a plan sets no key), so
             # "allowed for session" would be a promise about the next call

@@ -28,6 +28,7 @@ const STATUS: Readonly<Record<ApprovalDecision, Status>> = {
   timeout: 'cancelled',
   cancelled: 'cancelled',
   unattended: 'unattended',
+  superseded: 'cancelled',
 }
 
 const SESSION_LABEL = 'Allow for this chat'

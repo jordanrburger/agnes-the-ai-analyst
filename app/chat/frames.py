@@ -26,7 +26,7 @@ class _TurnStamped(_Stamped):
 
 
 ApprovalDecision = Literal["allow", "allow_session", "deny"]
-ApprovalResolution = Literal["allow", "allow_session", "deny", "timeout", "cancelled", "unattended"]
+ApprovalResolution = Literal["allow", "allow_session", "deny", "timeout", "cancelled", "unattended", "superseded"]
 QuestionResolution = Literal["answered", "dismissed", "timeout", "unattended", "cancelled"]
 ToolPartState = Literal["input-available", "output-available", "output-error"]
 
@@ -310,7 +310,9 @@ class ApprovalRequestFrame(_TurnStamped):
     command: str
     command_cut: bool | None = None
     reason: str
-    timeout_seconds: int
+    timeout_seconds: int | None = None
+    durable: bool | None = None
+    parked: bool | None = None
     plan: str | None = None
     tool_use_id: str | None = None
     attended: bool | None = None

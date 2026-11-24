@@ -528,6 +528,33 @@ alike, can neither enter or leave plan mode nor start or change a background
 run: the gate refuses those calls from a child, and the plan tools' handlers
 act only for the conversation's own session.
 
+Approvals on Copilot do not expire (TEAG-2774). Outside action mode the
+gate does not wait inside the pre-tool hook: `ApprovalGate.defer` turns a
+card into the hook's `ask`, the SDK raises a permission request of kind
+`hook`, and `CopilotBridge.permission` answers it with `PermissionNoResult`,
+so the request stays pending in the SDK session. Its card carries the SDK
+request id as `request_id` and `durable: true`, and `Bash` is gated in the
+hook too (its handler no longer asks). The bridge keeps each pending card in
+`.agnes-runtime/copilot/parked-approvals.json`, and the session is resumed
+with `continue_pending_work=True`, so the request survives a runner restart:
+on resume the bridge reconciles that file with
+`session.rpc.permissions.pending_requests()` and fails any external tool call
+left mid-run. When a person could answer (a web session, attended or not),
+the manager sends `approval_park`, the runner ends the turn (`local_cause`
+`awaiting_approval`) and the card is stored in `chat_card_facts.parked_frame`.
+Every new runner reloads the open ones into `pending_approvals`, so a handle
+swap, a pause or a kill no longer retires them, and the Inbox row lives 30
+days. An answer to a parked card starts a resume turn: `user_msg` with
+`approval_resume` and no visible message, for which the runner calls
+`handle_pending_permission_request` instead of sending text; a sharing grant
+for a critical card is given to that new turn. Any other new message
+supersedes the parked cards: the manager resolves them as `superseded`, and
+the runner aborts the pending work and prefixes the message with a note that
+names the action and asks the agent to request it again at the end of its
+answer if it is still needed. The agent API, channel seats and action mode
+keep the immediate unattended deny and the timeout. The Claude harness keeps
+`chat.approval_timeout_seconds`.
+
 Copilot has no Read tool, so its sessions get a custom `view_image` tool
 (`app/chat/copilot_view_image.py`, audited as `Read`) that returns a workspace
 image as a binary tool result: the path must resolve, after symlinks, to a

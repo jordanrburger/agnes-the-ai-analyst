@@ -41,7 +41,9 @@ export interface components {
             attended?: boolean | null;
             command: string;
             command_cut?: boolean | null;
+            durable?: boolean | null;
             id?: string | null;
+            parked?: boolean | null;
             plan?: string | null;
             preview?: {
                 [key: string]: components["schemas"]["JsonValue"];
@@ -49,14 +51,14 @@ export interface components {
             reason: string;
             request_id: string;
             seq?: number | null;
-            timeout_seconds: number;
+            timeout_seconds?: number | null;
             tool: string;
             tool_use_id?: string | null;
             turn_id?: string | null;
             type: "approval_request";
         };
         ApprovalResolvedFrame: {
-            decision: "allow" | "allow_session" | "deny" | "timeout" | "cancelled" | "unattended";
+            decision: "allow" | "allow_session" | "deny" | "timeout" | "cancelled" | "unattended" | "superseded";
             id?: string | null;
             reason?: string | null;
             remembered?: boolean | null;
@@ -387,7 +389,7 @@ export interface components {
             type: "token";
         };
         ToolCallFrame: {
-            approval?: ("allow" | "allow_session" | "deny" | "timeout" | "cancelled" | "unattended") | null;
+            approval?: ("allow" | "allow_session" | "deny" | "timeout" | "cancelled" | "unattended" | "superseded") | null;
             approval_action?: string | null;
             args: {
                 [key: string]: components["schemas"]["JsonValue"];
