@@ -43,6 +43,8 @@ them (built-in groups excepted, see below).
 Other commands: `agnes admin group-source okta status`, `disable`, `bindings`
 and `unlink`.
 
+Groups from Okta are keyed `okta:<id>` in Agnes (the display label is the Okta group name). A table access policy that compares `$user_groups` must use that key, for example `list_contains($user_groups, 'okta:00g1abc')`; a literal that matches no group key gives that audience no rows, and Admin → Tables warns about it.
+
 ## Reading per group instead of per user
 
 Some Okta admins will not grant `okta.users.read`. They grant `okta.groups.read`,

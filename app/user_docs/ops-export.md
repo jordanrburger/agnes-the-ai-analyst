@@ -44,7 +44,10 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   format-check failures and of successful calls on the current cascade model.
 - **The size of the knowledge graph**, one row per day: the totals of nodes, edges and
   claims, the number of documents that gave a claim, and whether the graph is on (the
-  counts are zero while it is off). No type names.
+  counts are zero while it is off), and whether the instance has an ontology: the number
+  of ontology models, of entity types and of relationship types, and a 16-character
+  fingerprint of the rendered ontology with the extraction prompt, which changes when
+  either changes. No name, type name or description.
 - **Graph search outcome**, one row per day for the last 90 days: how many searches ran,
   how many found nothing, the median and the 95th percentile of the number of results,
   and the number of people who searched, as a count. It covers searches made through the

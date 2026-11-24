@@ -459,6 +459,7 @@ def read_query(
     schedule_review: bool = True,
     http_request: Any = None,
     compute: bool = True,
+    reader: Any = None,
 ) -> dict:
     """One published query's current result, as ``viewer`` would see it.
 
@@ -511,7 +512,7 @@ def read_query(
     if mode == "shared":
         from src.artifacts.audience import require_audience
 
-        require_audience(artifact)
+        require_audience(artifact, reader=reader if reader is not None else viewer)
         snapshot = live.snapshot(artifact, name)
     elif mode == "viewer":
         from app.auth.session_principal import PRINCIPAL_TYPES
@@ -542,8 +543,11 @@ def read_query(
         snapshot = live.snapshot(artifact, name, viewer=viewer)
         parsed = live.manifest(artifact)
         fetched = parsed.get(name) if parsed is not None else None
-        if snapshot is None and compute and not getattr(fetched, "over_fetches", False):
-            if getattr(parsed, "fetches", None):
+        from src.artifacts import certified_entries
+
+        own_sign_in = getattr(fetched, "over_fetches", False) or certified_entries.reads_inputs(fetched)
+        if snapshot is None and compute and not own_sign_in:
+            if getattr(parsed, "fetches", None) or certified_entries.manifest_reads_inputs(parsed):
                 refreshed = live.refresh_viewer(
                     artifact, viewer=viewer, http_request=http_request, include_fetches=False
                 )
@@ -593,7 +597,7 @@ def read_query(
         )
     if "stale_seconds" in snapshot:
         result["stale_seconds"] = snapshot["stale_seconds"]
-    if snapshot.get("over") == "fetches":
+    if snapshot.get("over") == "fetches" or "completeness" in snapshot:
         for key in ("complete", "completeness", "stale", "run_date", "refusal"):
             if key in snapshot:
                 result[key] = snapshot[key]
