@@ -137,11 +137,13 @@ export async function applySpCredentialChoice(
       id: string,
       body: { config: Record<string, unknown> },
     ) => Promise<SourceConnection>
+    removeSecret: (id: string, kind: 'storage' | 'master' | 'passphrase') => Promise<void>
   },
   id: string,
   form: Pick<SpForm, 'credential' | 'envName'>,
 ): Promise<void> {
   try {
+    if (form.credential === 'env') await client.removeSecret(id, 'storage')
     const row = (await client.connections('sharepoint')).find((c) => c.id === id)
     if (!row) throw new Error('That connection no longer exists')
     const saved = configOf(row)

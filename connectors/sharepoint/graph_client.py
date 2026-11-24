@@ -194,7 +194,10 @@ def validate_certificate_material(pem_text: str, valid_at: Optional[datetime] = 
         return "PRIVATE KEY block could not be parsed — an unencrypted PKCS#8 or PKCS#1 key is expected"
     if not isinstance(private_key, rsa.RSAPrivateKey):
         return "the private key is not an RSA key — Entra's certificate credential is signed with RS256"
-    cert_key = cert.public_key()
+    try:
+        cert_key = cert.public_key()
+    except Exception:  # noqa: BLE001 — unsupported key algorithm; message names no secret material
+        return "the certificate's public key is not supported — an RSA certificate is expected"
     if (
         not isinstance(cert_key, rsa.RSAPublicKey)
         or cert_key.public_numbers() != private_key.public_key().public_numbers()

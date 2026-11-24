@@ -372,12 +372,10 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     refetchOnWindowFocus: false,
   })
   const serverCredentialsSettled =
-    (serverCredentials.isSuccess || serverCredentials.isError) &&
-    serverCredentials.fetchStatus === 'idle'
-  const serverCertificateEnvs =
-    serverCredentialsSettled && serverCredentials.isSuccess
-      ? serverCredentials.data.certificateEnvs
-      : NO_SERVER_CERTIFICATE
+    serverCredentials.isSuccess && serverCredentials.fetchStatus === 'idle'
+  const serverCertificateEnvs = serverCredentialsSettled
+    ? serverCredentials.data.certificateEnvs
+    : NO_SERVER_CERTIFICATE
   const envUnavailable =
     form.credential === 'env' && !serverCertificateEnvs.includes(form.envName.trim())
   useEffect(() => {
@@ -426,7 +424,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     }
     if (form.credential === 'env') {
       const fresh = await serverCredentials.refetch()
-      if (!fresh.data?.certificateEnvs.includes(form.envName.trim()))
+      if (!fresh.isSuccess || !fresh.data.certificateEnvs.includes(form.envName.trim()))
         return 'The server certificate is not available right now. Pick it again or use another credential.'
     }
     const invalid = checkSpForm(form)

@@ -462,8 +462,8 @@ def _config_credential_present(config: Any) -> bool:
     never that it authenticates.
 
     WHAT IT STILL MISSES, deliberately. A connector may apply a DEFAULT env
-    name when its config omits the key — SharePoint's wizard saves no
-    `cert_private_key_env` when the admin accepts the displayed default, and
+    name when its config omits the key — SharePoint rows saved before the
+    wizard named the variable carry no `cert_private_key_env`, and
     `resolve_sharepoint_settings` then reads `SHAREPOINT_CERT_PRIVATE_KEY`
     anyway. Only keys physically present in `config` are seen here, so such a
     connection reads as unreadable and its packages' questions are withheld
