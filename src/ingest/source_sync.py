@@ -57,11 +57,25 @@ class CollectionUnavailable(RuntimeError):
     pass
 
 
-class IngestRejected(Exception):
-    def __init__(self, filename: str, detail: Any) -> None:
-        super().__init__(f"{filename} was rejected by the index: {detail}")
+class EmptyDocument(ValueError):
+    pass
+
+
+class PathTaken(RuntimeError):
+    pass
+
+
+class IngestIncomplete(Exception):
+    def __init__(self, filename: str, status: str, detail: Any = None) -> None:
+        super().__init__(f"{filename} ended as {status} in the index: {detail}")
         self.filename = filename
+        self.status = status
         self.detail = detail
+
+
+class IngestRejected(IngestIncomplete):
+    def __init__(self, filename: str, detail: Any = None) -> None:
+        super().__init__(filename, "rejected", detail)
 
 
 @dataclass(frozen=True)
@@ -99,16 +113,19 @@ class CollectionSink:
         from src.file_storage import store_corpus_bytes
 
         self._require_collection(collection_id)
+        if not document.markdown.strip():
+            raise EmptyDocument(f"{document.stable_id} has no text")
         content_hash = document.content_hash
         with self._sources.document_write_lock(collection_id, document.stable_id, fenced=False) as stored_modified_at:
             current_id = self._sources.resolve(collection_id, document.stable_id)
             if current_id is not None and is_older_revision(document.modified_at, stored_modified_at):
                 return IngestOutcome(current_id, "stale")
             filename = document.markdown_filename
+            path, moved_aside = self._free_path(collection_id, document, current_id)
             stored = store_corpus_bytes(collection_id, filename, document.markdown.encode("utf-8"))
             file_id, needs_processing, _claims_purged = _upsert_corpus_file(
                 collection_id,
-                path=document.path,
+                path=path,
                 stable_id=document.stable_id,
                 source_doc_id=content_hash[:16],
                 source_sha256_meta=content_hash,
@@ -129,14 +146,30 @@ class CollectionSink:
             from src.ingest.runner import ingest_file
 
             status = ingest_file(file_id, preloaded_text=document.markdown, image_count=document.image_count)
-            if status == "rejected":
+            if status != "indexed":
                 from src.repositories import corpus_files_repo
 
                 row = corpus_files_repo().get(file_id)
-                raise IngestRejected(filename, (row or {}).get("processing_detail"))
+                detail = (row or {}).get("processing_detail")
+                raise (
+                    IngestRejected(filename, detail)
+                    if status == "rejected"
+                    else IngestIncomplete(filename, status, detail)
+                )
+        if moved_aside:
+            raise PathTaken(f"{document.stable_id}: its path is held by another document, stored under {path}")
         if current_id is None:
             return IngestOutcome(file_id, "added")
         return IngestOutcome(file_id, "updated" if needs_processing else "unchanged")
+
+    @staticmethod
+    def _free_path(collection_id: str, document: IncomingDocument, current_id: str | None) -> tuple[str, bool]:
+        from src.repositories import corpus_files_repo
+
+        holder = corpus_files_repo().get_by_path(collection_id, document.path)
+        if holder is None or holder["id"] == current_id:
+            return document.path, False
+        return f"{document.path}~{document.stable_id}", True
 
     def delete(self, collection_id: str, stable_id: str) -> bool:
         from app.api.collections import _purge_file_row_with_event, _sweep_facts_orphans_after_delete
@@ -180,6 +213,7 @@ def sync_documents(
             logger.warning("document source: %s failed (%s)", change.stable_id, type(exc).__name__)
             result.failed[change.stable_id] = f"{type(exc).__name__}: {exc}"[:MAX_ERROR_CHARS]
             continue
+        result.failed.pop(change.stable_id, None)
         if change.cursor is not None:
             last_cursor = change.cursor
     if not result.failed:

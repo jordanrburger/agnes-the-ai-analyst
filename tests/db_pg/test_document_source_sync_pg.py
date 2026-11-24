@@ -5,7 +5,13 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from src.ingest.source_sync import IncomingDocument, IngestRejected, SourceChange, sync_documents
+from src.ingest.source_sync import (
+    IncomingDocument,
+    IngestIncomplete,
+    IngestRejected,
+    SourceChange,
+    sync_documents,
+)
 
 pytestmark = pytest.mark.pg_only
 
@@ -42,14 +48,6 @@ def indexed(repos, monkeypatch):
 
     monkeypatch.setattr("src.ingest.runner.ingest_file", fake_ingest_file)
     return seen
-
-
-@pytest.fixture(autouse=True)
-def _collection_accepts_pipeline_writes():
-    from unittest import mock
-
-    with mock.patch("app.api.collections.source_managing_connection", return_value=None):
-        yield
 
 
 def _doc(stable_id: str, markdown: str, **extra) -> IncomingDocument:
@@ -149,16 +147,90 @@ def test_an_older_revision_never_replaces_a_newer_one_and_a_foreign_filename_is_
     assert stored["filename"] == "page.html.md"
 
 
-def test_a_document_the_index_rejects_is_a_failure_of_that_document(repos, monkeypatch):
-    def rejecting(file_id, *, preloaded_text=None, image_count=0):
-        repos.corpus_files_repo().set_status(file_id, status="rejected", detail={"reason": "bad text"})
-        return "rejected"
+@pytest.mark.parametrize(("status", "error"), [("rejected", IngestRejected), ("needs_review", IngestIncomplete)])
+def test_a_document_the_index_does_not_finish_is_a_failure_of_that_document(repos, monkeypatch, status, error):
+    def unfinished(file_id, *, preloaded_text=None, image_count=0):
+        repos.corpus_files_repo().set_status(file_id, status=status, detail={"reason": "no chunks"})
+        return status
 
-    monkeypatch.setattr("src.ingest.runner.ingest_file", rejecting)
+    monkeypatch.setattr("src.ingest.runner.ingest_file", unfinished)
     wiki = Wiki()
     wiki.edit(_doc("p1", "# Page\n\nText."))
 
     result = sync_documents(wiki, CORPUS_ID)
 
-    assert result.added == 0 and list(result.failed) == ["p1"]
-    assert result.failed["p1"].startswith(IngestRejected.__name__)
+    assert result.added == 0 and result.cursor is None
+    assert result.failed["p1"].startswith(error.__name__)
+
+
+def test_a_document_without_text_is_refused(repos, indexed):
+    wiki = Wiki()
+    wiki.edit(_doc("blank", "  \n\t "))
+
+    result = sync_documents(wiki, CORPUS_ID)
+
+    assert result.added == 0 and result.failed["blank"].startswith("EmptyDocument")
+
+
+def test_a_delete_that_follows_an_edit_of_the_same_document_clears_the_failed_download(repos, indexed):
+    wiki = Wiki()
+    wiki.edit(_doc("p1", "# Page\n\nText."))
+    wiki.remove("p1")
+
+    result = sync_documents(wiki, CORPUS_ID)
+
+    assert (result.failed, result.cursor) == ({}, "2")
+
+
+def test_two_documents_that_swap_paths_converge_in_two_runs_and_lose_nothing(repos, indexed):
+    wiki = Wiki()
+    wiki.edit(_doc("a", "# A\n\nFirst."))
+    wiki.edit(_doc("b", "# B\n\nSecond."))
+    sync_documents(wiki, CORPUS_ID)
+    files = repos.corpus_files_repo()
+    sources = repos.corpus_file_sources_repo()
+    id_a, id_b = sources.resolve(CORPUS_ID, "a"), sources.resolve(CORPUS_ID, "b")
+
+    wiki.edit(IncomingDocument("a", "ENG/b", "a.md", "# A\n\nFirst, moved."))
+    wiki.edit(IncomingDocument("b", "ENG/a", "b.md", "# B\n\nSecond, moved."))
+    first = sync_documents(wiki, CORPUS_ID, "2")
+
+    assert list(first.failed) == ["a"] and first.failed["a"].startswith("PathTaken")
+    assert first.cursor == "2"
+    assert files.get(id_b)["path"] == "ENG/a"
+    assert files.get(id_a)["path"] == "ENG/b~a"
+
+    second = sync_documents(wiki, CORPUS_ID, "2")
+
+    assert (second.failed, second.cursor) == ({}, "4")
+    assert files.get(id_a)["path"] == "ENG/b" and files.get(id_b)["path"] == "ENG/a"
+    assert sources.resolve(CORPUS_ID, "a") == id_a and sources.resolve(CORPUS_ID, "b") == id_b
+
+
+def test_a_new_document_on_a_path_held_by_another_document_never_takes_its_row(repos, indexed):
+    wiki = Wiki()
+    wiki.edit(_doc("a", "# A\n\nFirst."))
+    sync_documents(wiki, CORPUS_ID)
+    sources = repos.corpus_file_sources_repo()
+    id_a = sources.resolve(CORPUS_ID, "a")
+
+    wiki.edit(IncomingDocument("c", "ENG/a", "c.md", "# C\n\nNew page on the old path."))
+    result = sync_documents(wiki, CORPUS_ID, "1")
+
+    assert result.failed["c"].startswith("PathTaken")
+    assert sources.resolve(CORPUS_ID, "a") == id_a
+    assert sources.resolve(CORPUS_ID, "c") != id_a
+
+
+def test_a_synced_document_is_chunked_and_searchable_through_the_real_index(repos, monkeypatch):
+    monkeypatch.setattr("src.ingest.document.embed_texts", lambda texts: None)
+    wiki = Wiki()
+    wiki.edit(_doc("p1", "# Search design\n\nOne embedding model per instance.\n\n## Goals\n\nFind pages by words."))
+
+    result = sync_documents(wiki, CORPUS_ID)
+
+    file_id = repos.corpus_file_sources_repo().resolve(CORPUS_ID, "p1")
+    assert (result.added, result.failed) == (1, {})
+    assert repos.corpus_files_repo().get(file_id)["processing_status"] == "indexed"
+    texts = repos.corpus_chunks_repo().list_text_for_file(file_id)
+    assert texts and "embedding model per instance" in " ".join(texts)

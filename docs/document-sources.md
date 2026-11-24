@@ -48,11 +48,22 @@ rows, orphaned graph subjects).
 
 - Idempotent: a document is matched by `(collection, stable_id)` first and by `(collection, path)`
   second, keeps its row id, and an unchanged indexed document is left alone, so a rerun is safe.
+- A document counts as synced only when the index finishes it (`indexed`). A `rejected` or
+  `needs_review` document, and one with no text, is a failure of that document.
+- A path belongs to one document. When another document holds the path a document now has, the
+  document is stored under `<path>~<stable_id>` and reported as `PathTaken`, so no row is taken
+  over and nothing is lost; the next run moves it to its real path once the holder has moved. Two
+  documents that swap paths converge in two runs.
+- A later change that succeeds for the same `stable_id` (a delete after an edit, a second edit)
+  clears an earlier failure of that id.
 - A failing document is reported in `result.failed` (`stable_id` to a short error) and does not
   stop the others. The error is the exception's class and its first 200 characters.
 - `result.cursor` is the cursor of the last change when every change succeeded. When any failed it
   is the cursor you passed in, so the next run replays the whole window and retries the failures.
 - Counts: `added`, `updated`, `unchanged` (an older revision counts here), `deleted`.
+
+Requires the Postgres app-state backend: `corpus_file_sources` exists only there, so on a DuckDB
+instance `sync_documents` stops when it builds its sink, before it reads a change.
 
 ## What the connector still owns
 
