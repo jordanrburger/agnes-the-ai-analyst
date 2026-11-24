@@ -57,7 +57,7 @@
     "--pub-radius:999px;--pub-hl-edge:212,114,6;--pub-edit:37,99,235}" +
     "[data-pub-chip] button:focus-visible{outline:2px solid rgb(var(--pub-ink))!important;" +
     "outline-offset:2px!important}" +
-    "tspan[" + ATTR + "]{font:inherit!important;fill:inherit!important;cursor:pointer;paint-order:stroke;" +
+    "tspan[" + ATTR + "]{display:inline!important;visibility:inherit!important;font:inherit!important;fill:inherit!important;cursor:pointer;paint-order:stroke;" +
     "stroke:rgba(var(--pub-hl),.45);stroke-width:.4em;stroke-linejoin:round}" +
     "tspan[" + ATTR + "]:hover,tspan[" + ATTR + "]:focus-visible{stroke:rgba(var(--pub-hl),.65);outline:none}" +
     "tspan[" + ATTR + "].pub-active,tspan[" + ATTR + "].pub-revealed{stroke:rgba(var(--pub-hl),.85)}" +
@@ -116,7 +116,10 @@
       if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") { continue; }
       var value = node.nodeValue || "";
       if (!value) { continue; }
-      parts.push({ node: node, start: text.length, end: text.length + value.length });
+      parts.push({
+        node: node, start: text.length, end: text.length + value.length,
+        meta: inSvg(node.parentNode) && !svgTextHolder(node.parentNode)
+      });
       text += value;
     }
     return { text: text, parts: parts };
@@ -177,7 +180,17 @@
 
      This is the preferred path: a quote captured from a real browser selection
      is a slice of the very string searched here, so it always lands exactly. */
-  function locateExact(text, spec) {
+  function inMeta(parts, start, end) {
+    var hit = false;
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].end <= start || parts[i].start >= end) { continue; }
+      if (!parts[i].meta) { return false; }
+      hit = true;
+    }
+    return hit;
+  }
+
+  function locateExact(text, spec, parts) {
     var exact = String(spec.exact || "");
     if (!exact) { return -1; }
     var best = -1;
@@ -190,7 +203,7 @@
       var after = text.slice(at + exact.length, at + exact.length + CTX);
       var score = overlap(before, String(spec.prefix || ""), true) +
         overlap(after, String(spec.suffix || ""), false);
-      if (score > bestScore) { bestScore = score; best = at; }
+      if (score > bestScore && !inMeta(parts, at, at + exact.length)) { bestScore = score; best = at; }
       from = at + 1;
     }
     return best;
@@ -242,7 +255,7 @@
      winning normalized span mapped back to raw offsets. Returns null when the
      quote is empty once trimmed, when it is longer than we ever anchor, or
      when nothing matches — never a guess. */
-  function locateNormalized(text, spec) {
+  function locateNormalized(text, spec, parts) {
     var needle = collapseText(spec.exact).replace(/^ +/, "").replace(/ +$/, "");
     if (!needle || needle.length > MAX_EXACT) { return null; }
     var flat = collapseFlat(text);
@@ -258,7 +271,10 @@
       var before = hay.slice(Math.max(0, at - CTX), at);
       var after = hay.slice(at + needle.length, at + needle.length + CTX);
       var score = overlap(before, prefix, true) + overlap(after, suffix, false);
-      if (score > bestScore) { bestScore = score; best = at; }
+      if (score > bestScore && !inMeta(parts, flat.starts[at], flat.ends[at + needle.length - 1])) {
+        bestScore = score;
+        best = at;
+      }
       from = at + 1;
     }
     if (best < 0) { return null; }
@@ -272,13 +288,13 @@
   /* The raw [start, end) span of the best occurrence of spec.exact, or null.
      An exact match always wins, at the same offset it has always had; the
      whitespace-tolerant pass only runs when the exact scan finds nothing. */
-  function locate(text, spec) {
+  function locate(text, spec, parts) {
     var exact = String(spec.exact || "");
     if (!exact) { return null; }
-    var at = locateExact(text, spec);
+    var at = locateExact(text, spec, parts);
     if (at >= 0) { return { start: at, end: at + exact.length }; }
     try {
-      return locateNormalized(text, spec);
+      return locateNormalized(text, spec, parts);
     } catch (err) {
       return null;
     }
@@ -423,7 +439,7 @@
       var spec = list[i];
       if (!spec || !spec.tid || !spec.exact) { continue; }
       var flat = flatten();
-      var span = locate(flat.text, spec);
+      var span = locate(flat.text, spec, flat.parts);
       if (!span || span.end <= span.start) { continue; }
       if (wrap(flat, span.start, span.end, String(spec.tid))) {
         done.push(String(spec.tid));
@@ -655,11 +671,11 @@
   var LINE_TAGS = { br: true, hr: true, img: true };
   var POSITIONED = ["x", "y", "dy"];
 
-  function breaksText(el) {
+  function breaksText(el, leaving) {
     var name = String(el.localName || "");
     if (LINE_TAGS[name]) { return true; }
     if (inSvg(el)) {
-      if (name === "tspan") { return POSITIONED.some(function (key) { return el.hasAttribute(key); }); }
+      if (name === "tspan") { return !leaving && POSITIONED.some(function (key) { return el.hasAttribute(key); }); }
       return name !== "a" && name !== "textPath";
     }
     var display = "";
@@ -669,14 +685,14 @@
 
   function brokenBetween(before, after) {
     for (var up = before.parentNode; up && up.nodeType === 1 && !up.contains(after); up = up.parentNode) {
-      if (breaksText(up)) { return true; }
+      if (breaksText(up, true)) { return true; }
     }
     var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_ELEMENT, null);
     walker.currentNode = before;
     var el;
     while ((el = walker.nextNode())) {
       if (!(el.compareDocumentPosition(after) & 4)) { return false; }
-      if (breaksText(el)) { return true; }
+      if (breaksText(el, false)) { return true; }
     }
     return false;
   }
@@ -1199,7 +1215,7 @@
     var range = null;
     if (spec.exact.replace(/\s+/g, "")) {
       var flat = flatten();
-      var span = locate(flat.text, spec);
+      var span = locate(flat.text, spec, flat.parts);
       range = span && span.end > span.start ? rangeFor(flat, span.start, span.end) : null;
       if (range && tiedBest(flat.text, spec)) {
         post({ type: "pub-preselect-ambiguous" });
@@ -2055,11 +2071,13 @@
     if (!exact) { return null; }
     var flat = flatten();
     var at = offsetOf(flat, node, start + lead);
-    if (at < 0) { return { exact: exact, prefix: "", suffix: "" }; }
+    if (at < 0) { return { exact: exact, prefix: "", suffix: "", before: 0, after: 0 }; }
     return {
       exact: exact,
       prefix: flat.text.slice(Math.max(0, at - CTX), at),
-      suffix: flat.text.slice(at + exact.length, at + exact.length + CTX)
+      suffix: flat.text.slice(at + exact.length, at + exact.length + CTX),
+      before: joined(flat, at, false),
+      after: joined(flat, at + exact.length, true)
     };
   }
 

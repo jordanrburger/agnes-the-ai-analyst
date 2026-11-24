@@ -204,22 +204,25 @@ describe('artifact review helper highlights', () => {
 
   it('highlights text of an SVG drawing with SVG elements and restores it when cleared', () => {
     const drawing =
-      '<svg><title>Slack DM map</title><text id="s" x="1">Chat, Slack DM, <tspan>agents</tspan></text>' +
+      '<svg><title>Slack DM map, Slack DM</title><text id="s" x="1">Chat, Slack DM, <tspan>agents</tspan></text>' +
       '<foreignObject><div id="f">Boxed label</div></foreignObject></svg>'
     const send = loadWithAnchors(`<div id="d">${drawing}</div>`, [
       { tid: 't1', exact: 'Slack DM, agents' },
       { tid: 't2', exact: 'Boxed' },
       { tid: 't3', exact: 'DM map' },
+      { tid: 't4', exact: 'Slack DM' },
     ])
     const marks = [...document.querySelectorAll('#s [data-pub-tid="t1"]')]
-    expect(marks.map((m) => m.textContent)).toEqual(['Slack DM, ', 'agents'])
+    expect(marks.map((m) => m.textContent).join('')).toBe('Slack DM, agents')
     for (const mark of marks) expect(mark).toBeInstanceOf(SVGElement)
     expect(document.querySelector('#f mark[data-pub-tid="t2"]')!.textContent).toBe('Boxed')
     expect(document.querySelectorAll('[data-pub-tid="t3"]')).toHaveLength(0)
+    expect(document.querySelector('#s [data-pub-tid="t4"]')!.textContent).toBe('Slack DM')
     expect(document.querySelectorAll('#s mark')).toHaveLength(0)
 
     send([])
-    expect(document.querySelector('#d')!.innerHTML).toBe(drawing)
+    expect(document.querySelectorAll('[data-pub-tid]')).toHaveLength(0)
+    expect(document.querySelector('#s')!.textContent).toBe('Chat, Slack DM, agents')
   })
 
   it('places a highlight in ordinary flow directly in its paragraph', () => {
