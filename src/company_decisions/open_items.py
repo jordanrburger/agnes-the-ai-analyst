@@ -22,8 +22,10 @@ STATEMENT_MAX = 600
 _DEFINING = (
     r"(?:compute|computes|computed|calculate|calculates|calculated|count|counts|counted|define|defines|defined|"
     r"measure|measures|measured|derive|derives|derived)\s+(?:the\s+)?{t}\b",
-    r"\b{t}\s+(?:is|=|means|equals|should be|must be|is computed|is calculated|is defined)\b",
-    r"\b{t}\s+(?:source|definition|formula|calculation)\b",
+    r"\b{t}(?:\s*\([^)]{{0,80}}\))?\s+(?:=|means|equals|"
+    r"(?:is|are|should be|must be)\s+(?:computed|calculated|defined|measured|counted|derived|taken|based|"
+    r"the sum|the total|equal))",
+    r"\b{t}(?:\s*\([^)]{{0,80}}\))?\s+(?:source|definition|formula|calculation)\b",
     r"\b(?:definition|formula|source|calculation)\s+(?:of|for)\s+(?:the\s+)?{t}\b",
 )
 
@@ -83,10 +85,24 @@ def names_term(text: str, term: str) -> bool:
     return bool(term) and term_pattern(term).search(_fold(text)) is not None
 
 
+_CALCULATION = re.compile(
+    r"(?:multipl\w*|times|×|\*|divided|minus|plus|sum of|average of|comput\w*|calculat\w*|derived|"
+    r"taken from|based on|(?<![<>!])=|formula|definition|defined as|counted as|count only|excluding|including)"
+)
+
+
 def defines_term(text: str, term: str) -> bool:
     folded = _fold(text)
     escaped = re.escape(_fold(term))
-    return any(re.search(pattern.format(t=escaped), folded) for pattern in _DEFINING)
+    if any(re.search(pattern.format(t=escaped), folded) for pattern in _DEFINING):
+        return True
+    named = term_pattern(term)
+    for part in re.split(r"(?<=[.;!?])\s+", folded):
+        hit = named.search(part)
+        cue = _CALCULATION.search(part, hit.end()) if hit else None
+        if cue is not None:
+            return True
+    return False
 
 
 def load_definitions() -> list[Definition]:
