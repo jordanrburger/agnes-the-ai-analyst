@@ -452,8 +452,9 @@ the `/agents` builder as clients, and run one-shot with
   another agent the caller can run: the in-sandbox `delegate_to_agent` tool calls
   `POST /api/v1/agents/{slug}/delegate` (the body's `agent`, when given, overrides `{slug}` so a
   name with a `/` still arrives), naming the agent by slug, id or name (the same matching as a
-  handoff, over the agents the caller owns or was granted; only their own agents once the
-  conversation is private). No match or several answer `agent_not_runnable` with `candidates`
+  handoff, over the agents the caller owns or was granted; once the conversation is private,
+  candidates list only the caller's own agents and a match on a shared agent is refused as
+  `session_private`). No match or several answer `agent_not_runnable` with `candidates`
   (`id`, `slug`, `name`) and do not use up the turn's delegation; an Agent Exchange answering
   run's consult rules are checked against the resolved agent. `ChatManager.handle_delegation` spawns the
   delegate as a fresh child session under the original caller's identity, never either
