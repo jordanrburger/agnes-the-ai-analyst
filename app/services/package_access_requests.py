@@ -322,7 +322,7 @@ def package_card(user: Any, conn: Any, *, package_slug: str, table_ids: list[str
         table_access,
     )
     from app.services.package_overview import named_package_tables
-    from src.repositories import data_packages_repo, package_access_requests_repo, table_registry_repo
+    from src.repositories import data_packages_repo, table_registry_repo
 
     if not access_requests_enabled():
         raise RequestRefused(404, "access_requests_off", "Requesting access is not set up on this instance.")

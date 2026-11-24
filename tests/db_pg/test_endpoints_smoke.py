@@ -304,7 +304,7 @@ class TestPackageAccessRequestsSmoke:
         c, h, pkg, table_id = self._setup(seeded_app_both, registered_table_both, "url", monkeypatch)
         a = _analyst_headers(seeded_app_both)
         assert self._detail(c, seeded_app_both)["tables"][0]["access"]["state"] == "no_access"
-        url = f"/api/data-packages/orders-pkg/access-requests"
+        url = "/api/data-packages/orders-pkg/access-requests"
         assert c.post(url, json={"tables": ["not-a-table"]}, headers=a).status_code == 422
         made = c.post(url, json={"tables": [table_id], "reason": "need it & more"}, headers=a)
         assert made.status_code == 200, made.text
@@ -326,7 +326,9 @@ class TestPackageAccessRequestsSmoke:
         c, h, pkg, table_id = self._setup(seeded_app_both, registered_table_both, "webhook", monkeypatch)
         a = _analyst_headers(seeded_app_both)
         url = "/api/data-packages/orders-pkg/access-requests"
-        assert c.put("/api/admin/access-requests/webhook-secret", json={"value": "s" * 24}, headers=h).status_code == 204
+        assert (
+            c.put("/api/admin/access-requests/webhook-secret", json={"value": "s" * 24}, headers=h).status_code == 204
+        )
         sent = []
 
         def fake_post(target, secret, payload, timeout_s=None):
@@ -352,7 +354,10 @@ class TestPackageAccessRequestsSmoke:
         assert done.status_code == 200, done.text
         detail = self._detail(c, seeded_app_both)["tables"][0]
         assert detail["access"]["state"] == "no_access"
-        assert detail["access_request"]["status"] == "declined" and detail["access_request"]["decision_note"] == "Ask finance"
+        assert (
+            detail["access_request"]["status"] == "declined"
+            and detail["access_request"]["decision_note"] == "Ask finance"
+        )
         assert c.post(decision, json={"request_id": "REQ-7", "decision": "approved"}, headers=h).status_code == 409
 
     def test_failed_delivery_is_readable_and_access_clears_the_request(
@@ -399,7 +404,10 @@ class TestPackageAccessRequestsSmoke:
         assert c.post("/api/admin/grants", json=grant, headers=h).status_code == 422
         own = c.post("/api/admin/groups", json={"name": "approvers"}, headers=h).json()["id"]
         assert c.post("/api/admin/grants", json={**grant, "group_id": own}, headers=h).status_code == 201
-        assert c.post("/api/admin/grants", json={**grant, "group_id": own, "scope": "everyone"}, headers=h).status_code == 422
+        assert (
+            c.post("/api/admin/grants", json={**grant, "group_id": own, "scope": "everyone"}, headers=h).status_code
+            == 422
+        )
 
 
 @pytest.mark.pg_only
