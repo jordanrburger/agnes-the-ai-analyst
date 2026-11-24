@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ConfirmAction, SidePanel, StateView } from '../../patterns'
 import { DialogHost } from '../../patterns/DialogShell'
@@ -46,11 +46,15 @@ export function DefaultRunDrawer({
     refetchInterval: (query) => (isLive(query.state.data?.status) ? LIVE_REFRESH_MS : false),
   })
   const queryClient = useQueryClient()
-  const refreshedAt = run.dataUpdatedAt
+  const status = run.data?.status
+  const seen = useRef<{ runId: string; status: string } | null>(null)
   useEffect(() => {
-    if (!runId || !refreshedAt) return
+    if (!runId || !status) return
+    const before = seen.current
+    seen.current = { runId, status }
+    if (before?.runId !== runId || before.status === status) return
     void queryClient.invalidateQueries({ queryKey: ['agent-run-transcript', slug, runId] })
-  }, [queryClient, slug, runId, refreshedAt])
+  }, [queryClient, slug, runId, status])
   const failed = Boolean(runId) && (run.isLoadingError || !slug)
   useEffect(() => {
     if (!failed) return
