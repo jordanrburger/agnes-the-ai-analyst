@@ -947,9 +947,11 @@ def test_a_refused_viewer_filtered_result_stays_for_the_credential_that_ran_it(s
         "data_generation": int(pub.get("data_generation") or 0),
         "tables": ["orders"],
         "policies": {"orders": "another-scope"},
+        "expires_at": "2999-01-01T00:00:00+00:00",
         "rows": [[1]],
     }
     live.cache.kv_set(_entry_key("run-1"), json.dumps(entry))
     refused = FilteredRuns(live)._body(pub, "run-1", entry, {"id": READER}, {"id": READER})
     assert refused["status"] == "failed" and "rows" not in refused
+    assert "access policy" in refused["error"]
     assert live.cache.kv_get(_entry_key("run-1")) is not None
