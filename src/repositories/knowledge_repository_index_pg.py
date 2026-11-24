@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -13,6 +12,7 @@ from sqlalchemy.engine import Engine
 from src.ingest.embeddings import builtin_dimension
 from src.knowledge_repository.privacy import scope_text
 from src.knowledge_repository.reader import SHARED, RepositoryReader
+from src.search.words import words
 
 _FTS_CONFIG = "simple"
 _MAX_TERMS = 8
@@ -21,7 +21,7 @@ DAILY_ACTION_ITEMS_PATTERN = r"(^|/)action-items(/|-[0-9]{4}-[0-9]{2}-[0-9]{2}[^
 
 
 def _terms(query: str) -> list[str]:
-    return list(dict.fromkeys(re.findall(r"[a-z0-9]+", (query or "").lower())))[:_MAX_TERMS]
+    return list(dict.fromkeys(words(query)))[:_MAX_TERMS]
 
 
 def _like_prefix(prefix: str) -> str:

@@ -8,11 +8,12 @@ Template: src/repositories/corpus_files.py.
 
 from __future__ import annotations
 
-import re
 import secrets
 from typing import TYPE_CHECKING, Any
 
 import duckdb
+
+from src.search.words import words
 
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
@@ -51,7 +52,6 @@ _SELECT_NO_EMBED = ", ".join(_COLS_NO_EMBED)
 # ambiguous.
 _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _COLS_NO_EMBED)
 
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
 # Bounds the OR'd ILIKE clause below — a pathologically long query must not
 # turn into a pathologically long WHERE clause.
 #
@@ -83,7 +83,7 @@ def _ilike_terms(text: str) -> list[str]:
     below (the filename path receives pre-tokenized terms from the
     caller)."""
     seen: list[str] = []
-    for t in _TOKEN_RE.findall((text or "").lower()):
+    for t in words(text):
         if t not in seen:
             seen.append(t)
         if len(seen) >= _MAX_ILIKE_TERMS:
