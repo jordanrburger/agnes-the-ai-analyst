@@ -467,7 +467,9 @@ The account menu shows each server's count in its title (`host (3)`; a menu does
 not render a second line). Other servers with new items are rows at the top of
 Needs you, with the number the icon uses; a tap switches to that server. Rows the
 number meant have a dot: those that arrived (`created_at`, or `visible_after` when
-later) after the last seen time, at most as many as the count. The API gives no
+later) after the last seen time, at most as many as the count, and not admin queues
+when the server counts without them. `POST /api/notifications/seen` still follows
+`needs_you_new`, so opening the tab clears the web bell too. The API gives no
 seen time, so the app keeps it per server and person, from the count's `as_of`
 (the phone's clock without one); the first time, the newest rows up to the count
 are marked. Dots stay after the number clears, until the person leaves the tab.

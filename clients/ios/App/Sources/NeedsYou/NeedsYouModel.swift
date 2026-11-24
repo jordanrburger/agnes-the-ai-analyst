@@ -73,6 +73,10 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
 struct NeedsYouCountReading: Equatable, Sendable {
   let count: Int
   var asOf: Int64? = nil
+  var unseen: Int? = nil
+  var withoutQueues = false
+
+  var hasUnseen: Bool { max(count, unseen ?? 0) > 0 }
 }
 
 enum NeedsYouCount {
@@ -83,7 +87,9 @@ enum NeedsYouCount {
   static func reading(_ value: JSONValue) -> NeedsYouCountReading? {
     guard let count = newItems(value) else { return nil }
     let asOf = value["needs_you_new_as_of"]?.intValue.flatMap { $0 > 0 ? Int64($0) : nil }
-    return NeedsYouCountReading(count: count, asOf: asOf)
+    return NeedsYouCountReading(
+      count: count, asOf: asOf, unseen: value["needs_you_new"]?.intValue,
+      withoutQueues: value["needs_you_badge"]?.intValue != nil)
   }
 }
 
@@ -105,9 +111,13 @@ struct NeedsYouPage: Equatable, Sendable {
 }
 
 enum NeedsYouMarks {
-  static func cutoff(_ items: [NeedsYouItem], count: Int, lastSeen: Date?) -> Date? {
+  static let queueKind = "admin_queue"
+
+  static func cutoff(
+    _ items: [NeedsYouItem], count: Int, lastSeen: Date?, withoutQueues: Bool = false
+  ) -> Date? {
     guard count > 0 else { return nil }
-    let arrivals = items.compactMap(\.arrivedAt).sorted(by: >)
+    let arrivals = items.filter { !withoutQueues || $0.kind != queueKind }.compactMap(\.arrivedAt).sorted(by: >)
     let beyond = arrivals.count > count ? arrivals[count] : .distantPast
     return max(lastSeen ?? .distantPast, beyond)
   }
@@ -175,6 +185,7 @@ final class NeedsYouModel {
   private(set) var loadingMore = false
   private(set) var newSince: Date?
   @ObservationIgnored private var marksSeen = false
+  @ObservationIgnored private var marksSkipQueues = false
   @ObservationIgnored private var nextCursor: String?
   @ObservationIgnored private var pagesLoaded = 1
   @ObservationIgnored private var generation = 0
@@ -185,12 +196,16 @@ final class NeedsYouModel {
   }
 
   func isNew(_ item: NeedsYouItem) -> Bool {
-    guard let newSince, let arrived = item.arrivedAt else { return false }
+    guard !marksSkipQueues || item.kind != NeedsYouMarks.queueKind, let newSince, let arrived = item.arrivedAt else { return false }
     return arrived > newSince
   }
 
-  func mark(count: Int, lastSeen: Date?) {
-    guard let cutoff = NeedsYouMarks.cutoff(items, count: count, lastSeen: lastSeen) else { return }
+  func mark(_ reading: NeedsYouCountReading, lastSeen: Date?) {
+    guard
+      let cutoff = NeedsYouMarks.cutoff(
+        items, count: reading.count, lastSeen: lastSeen, withoutQueues: reading.withoutQueues)
+    else { return }
+    marksSkipQueues = reading.withoutQueues
     newSince = cutoff
     marksSeen = false
   }

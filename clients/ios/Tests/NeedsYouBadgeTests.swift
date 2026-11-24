@@ -16,6 +16,9 @@ actor FakeNeedsYouBackend: NeedsYouBackend {
 
   private var arrivals: [String: String] = [:]
   private var asOf: Int64?
+  private var unseen: Int?
+
+  func setUnseen(_ value: Int) { unseen = value }
 
   func set(count: Int, asOf: Int64?) {
     newCount = count
@@ -29,7 +32,8 @@ actor FakeNeedsYouBackend: NeedsYouBackend {
 
   func needsYouNewCountReading() async throws -> NeedsYouCountReading? {
     let stamp = asOf
-    return try await needsYouNewCount().map { NeedsYouCountReading(count: $0, asOf: stamp) }
+    let unseen = unseen
+    return try await needsYouNewCount().map { NeedsYouCountReading(count: $0, asOf: stamp, unseen: unseen) }
   }
 
   init(newCount: Int, seenFails: Bool = false, listFails: Bool = false, holdsCount: Bool = false,
@@ -439,5 +443,31 @@ final class NeedsYouBadgeTests: XCTestCase {
     let other = AuthSession(
       origin: session.origin, token: "t", tokenID: "tok-9", email: "b@example.com", expiresAt: nil)
     XCTAssertNil(store.load(other))
+  }
+
+  func testAnAdminQueueTheNumberLeavesOutGetsNoDotButIsStillMarkedSeen() async {
+    let reading = NeedsYouCount.reading(
+      .object(["needs_you_new": .number(2), "needs_you_badge": .number(1), "needs_you_new_as_of": .number(5)]))!
+    XCTAssertTrue(reading.withoutQueues)
+    let queue = NeedsYouItem(
+      id: "q", kind: "admin_queue", title: "q", body: nil, url: nil, reason: nil, createdAt: "2026-11-24T11:00:00Z",
+      waiting: true)
+    let items = [queue, item("a", "2026-11-24T10:00:00Z"), item("b", "2026-11-24T09:00:00Z")]
+    XCTAssertEqual(
+      NeedsYouMarks.cutoff(items, count: 1, lastSeen: nil, withoutQueues: true),
+      RelativeStamp.parse("2026-11-24T09:00:00Z"))
+    XCTAssertEqual(
+      NeedsYouMarks.cutoff(items, count: 1, lastSeen: nil), RelativeStamp.parse("2026-11-24T10:00:00Z"))
+    let onlyQueue = NeedsYouCount.reading(.object(["needs_you_new": .number(1), "needs_you_badge": .number(0)]))!
+    XCTAssertEqual(onlyQueue.count, 0)
+    XCTAssertTrue(onlyQueue.hasUnseen)
+
+    let backend = FakeNeedsYouBackend(newCount: 0)
+    await backend.setUnseen(1)
+    let model = makeModel(backend: backend, tray: FakeTray())
+    await model.refreshNeedsYou()
+    let calls = await backend.calls
+    XCTAssertEqual(calls, ["list", "count", "seen", "count"])
+    XCTAssertTrue(model.needsYou.items.filter(model.needsYou.isNew).isEmpty)
   }
 }
