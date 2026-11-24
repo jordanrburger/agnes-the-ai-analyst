@@ -1,6 +1,6 @@
 ---
 name: agnes-search-setup
-description: Walk an operator or agent through setting up the search models of one Agnes instance: pick the variant (built-in bge-m3 or bge-small, a GPU model server, the customer's own server, a vendor API), prepare the host and key, check, apply, verify and roll back. Use when someone asks to set up, change, check or switch off embeddings, semantic search or the re-ranker on an instance.
+description: Walk an operator or agent through setting up the search models of one Agnes instance, from picking the variant (built-in bge-m3 or bge-small, a GPU model server, the customer's own server, a vendor API), prepare the host and key, check, apply, verify and roll back. Use when someone asks to set up, change, check or switch off embeddings, semantic search or the re-ranker on an instance.
 ---
 
 # Set up the search models of an instance
