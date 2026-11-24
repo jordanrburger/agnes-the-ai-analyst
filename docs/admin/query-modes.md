@@ -89,13 +89,13 @@ agnes admin register-table sales_2024 \
     --query-mode remote
 ```
 
-After registration, smoke-test the SA's access:
+After registration, smoke-test the SA's access on a table whose enforcement mode is `service` (a `passthrough` table reads as the person asking):
 
 ```bash
 agnes query --remote "SELECT COUNT(*) FROM sales_2024"
 ```
 
-Two common BigQuery permission errors here: `Storage Read API permission denied` (missing `readSessionUser`) and `USER_PROJECT_DENIED` (missing `serviceUsageConsumer`). Any other denial names the permission and resource in the BigQuery error; policy-tagged columns and views over other datasets need the extra grants described in DATA_SOURCES.md. Fix in IAM and re-test.
+Two common BigQuery permission errors here: `Storage Read API permission denied` (missing `readSessionUser`) and `USER_PROJECT_DENIED` (missing `serviceUsageConsumer`). For any other denial, read the BigQuery error (and, when it is generic, the Google Cloud audit log); policy-tagged columns and views over other datasets need the extra grants described in DATA_SOURCES.md. Fix in IAM and re-test.
 
 **Cost guardrail:** `bq_max_scan_bytes` (default 5 GiB) refuses queries whose pre-execution scan estimate exceeds the cap. Configurable in `/admin/server-config`. When an analyst hits the cap, the response includes a hint to use `agnes snapshot create --where '<predicate>'` to materialise a scoped subset locally.
 
