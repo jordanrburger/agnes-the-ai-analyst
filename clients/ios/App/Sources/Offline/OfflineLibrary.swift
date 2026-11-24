@@ -262,6 +262,7 @@ final class OfflineLibrary {
   func remove(_ artifactID: String, origin: String) {
     stopSaving(artifactID, origin: origin)
     guard let shelf = shelves[origin] else { return }
+    shelf.scope.advancePolicy(artifactID)
     shelf.scope.remove(artifactID: artifactID)
     drop(artifactID, origin: origin)
   }
@@ -319,7 +320,7 @@ final class OfflineLibrary {
     let capture = OfflineCapture(
       artifactID: artifactID, origin: origin, kind: base?.kind == .manual ? .manual : kind, base: base, reuse: reuse,
       scope: shelf.scope, backend: backend(shelf.api), fetcher: fetcher, device: device, replay: replay,
-      total: total)
+      total: total, policy: shelf.scope.policy(artifactID))
     let outcome: Result<OfflineManifest, Error>
     do {
       outcome = .success(try await Task.detached { [capture] in try await capture.run() }.cancellable())
@@ -355,6 +356,7 @@ final class OfflineLibrary {
       onUnauthorized(shelf.account)
     case .denied, .refused(.password), .refused(.liveData), .refused(.sheet), .refused(.trashed), .refused(.expired),
       .refused(.noVersion):
+      shelf.scope.advancePolicy(artifactID)
       shelf.scope.remove(artifactID: artifactID)
       drop(artifactID, origin: origin)
     case .rateLimited(let seconds):
@@ -428,6 +430,7 @@ final class OfflineLibrary {
     guard let shelf = shelves[origin], let before = shelf.manifests[artifactID] else { return .none }
     if backedOff(shelf) { return .rateLimited }
     if let until = shelf.unreadableUntil[artifactID], device.now() < until { return .unreadable }
+    let generation = shelf.scope.policy(artifactID)
     let outcome: Result<OfflineCapture.Policy, Error>
     do {
       outcome = .success(try await OfflineCapture.policy(artifactID, backend: backend(shelf.api)))
@@ -437,6 +440,11 @@ final class OfflineLibrary {
     guard current(shelf) else { return .closed }
     guard let saved = shelves[origin]?.manifests[artifactID] else { return .none }
     guard saved.copyID == before.copyID else { return .current }
+    let stricter = switch outcome {
+    case .success(let found): found.facts.refusal(now: device.now()) != nil
+    case .failure(let error): OfflineFailure.of(error) == .denied
+    }
+    guard stricter || shelf.scope.policy(artifactID) == generation else { return .none }
     let policy: OfflineCapture.Policy
     switch outcome {
     case .success(let found): policy = found
@@ -476,14 +484,16 @@ final class OfflineLibrary {
     if kept.count == saved.documents.count, saved.facts == policy.facts { checked = saved }
     checked.checkedAt = device.now()
     checked.suspended = false
-    switch await write(checked, shelf: shelf) {
+    switch await write(checked, shelf: shelf, policy: generation) {
     case .written: break
     case .closed: return .closed
-    case .changed: return .current
+    case .changed: return .none
     case .failed:
       forget(artifactID, shelf: shelf)
       return .removed
     }
+    guard shelf.scope.policy(artifactID) == generation, shelves[origin]?.manifests[artifactID]?.copyID == checked.copyID
+    else { return .none }
     shelves[origin]?.manifests[artifactID] = checked
     mark(checked.copyID, at: checked.checkedAt, origin: origin)
     let savedPages = Dictionary(
@@ -500,10 +510,12 @@ final class OfflineLibrary {
   }
 
   func suspend(_ artifactID: String, origin: String) async {
-    guard let shelf = shelves[origin], var manifest = shelf.manifests[artifactID], !manifest.suspended else { return }
+    guard let shelf = shelves[origin], var manifest = shelf.manifests[artifactID] else { return }
+    shelf.scope.advancePolicy(artifactID)
+    guard !manifest.suspended else { return }
     manifest.suspended = true
     shelves[origin]?.manifests[artifactID] = manifest
-    switch await write(manifest, shelf: shelf) {
+    switch await write(manifest, shelf: shelf, policy: shelf.scope.policy(artifactID)) {
     case .written, .closed, .changed: break
     case .failed: forget(artifactID, shelf: shelf)
     }
@@ -516,11 +528,11 @@ final class OfflineLibrary {
     case failed
   }
 
-  private func write(_ manifest: OfflineManifest, shelf: Shelf) async -> Written {
+  private func write(_ manifest: OfflineManifest, shelf: Shelf, policy: Int) async -> Written {
     let scope = shelf.scope
     let written = await Task.detached { () -> Written in
       do {
-        try scope.update(manifest)
+        try scope.update(manifest, policy: policy)
         return .written
       } catch OfflineStoreError.closed {
         return .closed
@@ -536,6 +548,7 @@ final class OfflineLibrary {
   private var mayRefresh: Bool { network.allowsRefresh && !lowPower() }
 
   private func forget(_ artifactID: String, shelf: Shelf) {
+    shelf.scope.advancePolicy(artifactID)
     shelf.scope.remove(artifactID: artifactID)
     drop(artifactID, origin: shelf.account.origin)
   }

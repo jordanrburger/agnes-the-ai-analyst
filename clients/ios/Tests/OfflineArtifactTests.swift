@@ -282,13 +282,25 @@ final class OfflineArtifactTests: XCTestCase {
     let scan = OfflineBytes.scan(Data(html.utf8), share: "s1", readerHost: "reader.example.com")
     XCTAssertEqual(
       Set(scan.resources.map(\.path)), ["/_static/chart.umd.min.js", "/ds/brand/css", "/p/s1/assets/\(sha)"])
-    XCTAssertEqual(scan.unsupported, 2)
-    let script = #"const a = "\/p\/s1\/assets\/\#(sha)", b = "\u002f_static\u002fd3.min.js";"#
-    XCTAssertEqual(
-      Set(OfflineBytes.scan(Data(script.utf8), share: "s1", readerHost: "reader.example.com").resources.map(\.path)),
-      ["/p/s1/assets/\(sha)", "/_static/d3.min.js"])
-    XCTAssertEqual(
-      OfflineBytes.scan(Data("load('/_static/' + name)".utf8), share: "s1", readerHost: "r").unsupported, 1)
+    XCTAssertEqual(scan.unsupported, 7)
+    let escaped = [
+      #""\/p\/s1\/assets\/\#(sha)""#, #""\u002fp\x2fs1\u{2f}assets\57\#(sha.dropLast())\u0062""#,
+      #"<img src="&#47;p&#x2F;s1&sol;assets&#x2f;\#(sha.dropLast())&#98;">"#,
+      #"<a onclick="load('&sol;p\/s1\/assets\/\#(sha)')">"#,
+      #"url(\2f p\2f s1\2f assets\2f \#(sha.dropLast())\62 )"#, #"url("\/p/s1/assets/\#(sha)")"#,
+    ]
+    for text in escaped {
+      XCTAssertEqual(
+        OfflineBytes.scan(Data(text.utf8), share: "s1", readerHost: "r").resources.map(\.path), ["/p/s1/assets/\(sha)"], text)
+    }
+    for text in [
+      "load('/_static/' + name)", "load(`/p/s1/assets/${hash}`)", "src='/_static/%63hart.js'",
+      #"src="/p/s1/assets/\#(sha.dropLast())\q""#,
+    ] {
+      let found = OfflineBytes.scan(Data(text.utf8), share: "s1", readerHost: "r")
+      XCTAssertEqual(found.unsupported, 1, text)
+      XCTAssertEqual(found.resources, [], text)
+    }
     let css = "@import 'base.css'; a{background:url(inter/inter-400.woff2)} b{src:url(https://evil.example.com/x.woff2)}"
     XCTAssertEqual(
       OfflineBytes.scan(
@@ -702,43 +714,18 @@ final class OfflineArtifactTests: XCTestCase {
     XCTAssertTrue(files().filter { $0.lastPathComponent == entry.sha256 }.isEmpty)
   }
 
-  func testALateDenialClosesTheSavedCopyAndALateSuccessOnlyOffersTheUpdate() async throws {
+  func testALockedCopyIsNeverShownAsTheFallback() async throws {
     let library = await saved()
     let copy = try XCTUnwrap(library.copy("art_1", origin: origin))
-    let opening = OfflineOpening()
-    let first = opening.start()
-    opening.timedOut(first, copy: copy)
-    XCTAssertEqual(opening.phase, .saved(copy.manifest.copyID))
-    opening.loaded(first)
-    XCTAssertEqual(opening.phase, .saved(copy.manifest.copyID))
-    XCTAssertTrue(opening.updateOffered)
-    opening.checked(first, .unavailable)
-    XCTAssertEqual(opening.phase, .saved(copy.manifest.copyID))
-    opening.checked(first, .removed)
-    XCTAssertEqual(opening.phase, .closed)
-
-    let second = opening.start()
-    opening.denied(first)
-    opening.timedOut(first, copy: copy)
-    XCTAssertEqual(opening.phase, .waiting)
-    opening.loaded(second)
-    opening.timedOut(second, copy: copy)
-    XCTAssertEqual(opening.phase, .online)
-
-    let third = opening.start()
-    opening.denied(third)
-    opening.timedOut(third, copy: copy)
-    opening.unavailable(third, copy: copy)
-    XCTAssertEqual(opening.phase, .closed)
-
-    let fourth = opening.start()
-    opening.unavailable(fourth, copy: OfflineCopy(manifest: copy.manifest, access: .unchecked))
-    XCTAssertEqual(opening.phase, .locked(.unchecked))
-
-    let fifth = opening.start()
-    opening.unavailable(fifth, copy: copy)
-    opening.copyChanged(to: nil, showing: nil)
-    XCTAssertEqual(opening.phase, .closed)
+    for access in [OfflineAccess.unchecked, .expired, .clock, .suspended] {
+      let opening = OfflineOpening()
+      let attempt = opening.start()
+      let locked = OfflineCopy(manifest: copy.manifest, access: access)
+      opening.timedOut(attempt, copy: locked)
+      XCTAssertEqual(opening.phase, .waiting)
+      opening.unavailable(attempt, copy: locked)
+      XCTAssertEqual(opening.phase, .locked(access))
+    }
   }
 
   func testSavedLinksStayInTheCopy() async throws {
@@ -948,24 +935,20 @@ final class OfflineArtifactTests: XCTestCase {
     XCTAssertNotEqual(endless, .complete)
   }
 
-  private func offlineAnswer(_ status: Int, _ body: String, sameOrigin: Bool = true) -> OfflineFailure {
-    OfflineFailure.of(status: status, body: Data(body.utf8), retryAfter: "90", sameOrigin: sameOrigin)
-  }
-
   func testOnlyTheServersOwnErrorShapeIsADenial() {
     let typed = #"{"detail":{"error":"artifact_not_found"}}"#
-    XCTAssertEqual(offlineAnswer(404, typed), .denied)
-    XCTAssertEqual(offlineAnswer(403, typed), .denied)
-    XCTAssertEqual(offlineAnswer(404, typed, sameOrigin: false), .unreadable)
-    for body in ["<html>404</html>", "", "{}", #"{"detail":"Not Found"}"#, #"{"detail":{"error":""}}"#] {
-      XCTAssertEqual(offlineAnswer(404, body), .unreadable, body)
-      XCTAssertEqual(offlineAnswer(403, body), .unreadable, body)
+    let answers: [(Int, String, Bool, OfflineFailure)] = [
+      (404, typed, true, .denied), (403, typed, true, .denied), (404, typed, false, .unreadable),
+      (404, "<html>404</html>", true, .unreadable), (403, "", true, .unreadable),
+      (404, #"{"detail":"Not Found"}"#, true, .unreadable), (403, #"{"detail":{"error":""}}"#, true, .unreadable),
+      (401, "<html>", true, .unreadable), (401, #"{"detail":"Not authenticated"}"#, true, .unauthorized),
+      (429, "", true, .rateLimited(90)), (503, typed, true, .unavailable), (302, "", true, .unreadable),
+    ]
+    for (status, body, sameOrigin, expected) in answers {
+      XCTAssertEqual(
+        OfflineFailure.of(status: status, body: Data(body.utf8), retryAfter: "90", sameOrigin: sameOrigin), expected,
+        "\(status) \(body)")
     }
-    XCTAssertEqual(offlineAnswer(401, "<html>"), .unreadable)
-    XCTAssertEqual(offlineAnswer(401, #"{"detail":"Not authenticated"}"#), .unauthorized)
-    XCTAssertEqual(offlineAnswer(429, ""), .rateLimited(90))
-    XCTAssertEqual(offlineAnswer(503, typed), .unavailable)
-    XCTAssertEqual(offlineAnswer(302, ""), .unreadable)
     XCTAssertThrowsError(
       try OfflinePageRef.decodeList(
         .object([
@@ -1050,6 +1033,162 @@ final class OfflineArtifactTests: XCTestCase {
       XCTAssertEqual(fallback.answered(attempt), .stale)
       XCTAssertTrue(fallback.opening.isWaiting(stale))
     }
+  }
+
+  func testSwitchingSavedPagesKeepsTheRunningOpenUntilItIsAnswered() async throws {
+    backend.setPages([("pg_1", 1)])
+    servePage("pg_1", version: 1)
+    for denies in [true, false] {
+      let library = await saved()
+      let fallback = OfflineFallback(sleep: { _ in })
+      let attempt = await fallback.begin(
+        library, artifactID: "art_1", origin: origin, pageID: nil, pinned: nil, patient: false)
+      let url = URL(string: "https://reader.example.com/p/share1/v/3/embed?c=1")!
+      fallback.ask(url, attempt: attempt)
+      var finished = false
+      let work = fallback.run {
+        try? await Task.sleep(for: .milliseconds(150))
+        finished = !Task.isCancelled
+      }
+      for _ in 0..<200 where !fallback.showsSaved { await Task.yield() }
+      fallback.leave()
+      XCTAssertTrue(fallback.showPage("pg_1"))
+      XCTAssertEqual(fallback.online, OfflineFallback.Online(url: url, attempt: attempt))
+      await work.value
+      XCTAssertTrue(finished)
+      if denies {
+        backend.fail(OfflineFailure.denied)
+        XCTAssertFalse(fallback.readerAnswered(attempt, status: 403, signIn: false))
+        await fallback.check?.value
+        XCTAssertNil(library.copy("art_1", origin: origin))
+        XCTAssertFalse(fallback.showsSaved)
+        backend.fail(nil)
+      } else {
+        XCTAssertEqual(fallback.answered(attempt), .keepSaved)
+        XCTAssertEqual(fallback.content?.document.pageID, "pg_1")
+      }
+      XCTAssertNil(fallback.online)
+      fallback.close()
+    }
+  }
+
+  func testLeavingTheScreenEndsItsReaderAndItsRunningOpen() async throws {
+    let library = await saved()
+    let system = OfflineLockdown.system
+    let slow = OfflineLockdown(
+      compile: {
+        try? await Task.sleep(for: .milliseconds(150))
+        return try await system.compile()
+      }, proxies: system.proxies)
+    let fallback = OfflineFallback(sleep: { _ in }, makeReader: { OfflineReader(lockdown: slow) })
+    fallback.hold()
+    let attempt = await fallback.begin(
+      library, artifactID: "art_1", origin: origin, pageID: nil, pinned: nil, patient: true)
+    fallback.fallBack(attempt)
+    fallback.openReader(fragment: nil, instance: URL(string: origin)!, onLink: { _ in })
+    let reader = try XCTUnwrap(fallback.reader)
+    fallback.release()
+    fallback.hold()
+    try await Task.sleep(for: .milliseconds(20))
+    XCTAssertTrue(fallback.showsSaved)
+    fallback.release()
+    try await Task.sleep(for: .milliseconds(400))
+    XCTAssertFalse(fallback.showsSaved)
+    XCTAssertEqual(reader.phase, .closed)
+    XCTAssertNil(reader.webView)
+    XCTAssertEqual(reader.handler?.requests, 0)
+    XCTAssertEqual(fallback.answered(attempt), .stale)
+    XCTAssertFalse(fallback.readerAnswered(attempt, status: 403, signIn: false))
+    fallback.reassess()
+    XCTAssertFalse(fallback.showsSaved)
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .open)
+  }
+
+  func testACancelledSetupNeverLoadsTheDocument() async throws {
+    let library = await saved()
+    let content = try XCTUnwrap(library.content("art_1", pageID: nil, origin: origin))
+    let reader = OfflineReader()
+    let opening = Task { await reader.open(content, fragment: nil) }
+    for _ in 0..<200 where reader.webView == nil { try await Task.sleep(for: .milliseconds(5)) }
+    opening.cancel()
+    await opening.value
+    XCTAssertEqual(reader.phase, .closed)
+    XCTAssertEqual(reader.handler?.requests, 1)
+  }
+
+  private final class Latch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<Void, Never>?
+    private var opened = false
+    func wait() async {
+      await withCheckedContinuation { continuation in
+        let resume = lock.withLock { () -> Bool in
+          if !opened { waiting = continuation }
+          return opened
+        }
+        if resume { continuation.resume() }
+      }
+    }
+    func open() {
+      let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+        opened = true
+        defer { waiting = nil }
+        return waiting
+      }
+      continuation?.resume()
+    }
+  }
+
+  func testAnOlderCheckOrCaptureNeverClearsANewerSuspension() async throws {
+    let library = await saved()
+    let latch = Latch()
+    let reads = backend.reads
+    backend.onRead { if $0 == reads + 1 { await latch.wait() } }
+    async let older = library.verify("art_1", origin: origin)
+    while backend.reads == reads { await Task.yield() }
+    await library.suspend("art_1", origin: origin)
+    backend.fail(OfflineFailure.unavailable)
+    let confirming = await library.verify("art_1", origin: origin)
+    XCTAssertEqual(confirming, .unavailable)
+    backend.fail(nil)
+    latch.open()
+    let late = await older
+    XCTAssertEqual(late, .none)
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .suspended)
+    let relaunched = makeLibrary()
+    stores.forEach { $0.flush() }
+    await begin(relaunched)
+    XCTAssertEqual(relaunched.copy("art_1", origin: origin)?.access, .suspended)
+
+    let cleared = await library.verify("art_1", origin: origin)
+    XCTAssertEqual(cleared, .current)
+    let hold = Latch()
+    let before = backend.reads
+    backend.onRead { if $0 == before + 2 { await hold.wait() } }
+    library.save("art_1", origin: origin)
+    while backend.reads < before + 2 { await Task.yield() }
+    await library.suspend("art_1", origin: origin)
+    hold.open()
+    await library.waitForCaptures()
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .suspended)
+  }
+
+  func testAnUnchangedBlobIsNeverReplacedAndADamagedOneIsRepaired() async throws {
+    let library = await saved()
+    let entry = try XCTUnwrap(library.copy("art_1", origin: origin)).manifest.documents[0].html
+    let blob = try XCTUnwrap(files().first { $0.lastPathComponent == entry.sha256 })
+    func identity() throws -> Int {
+      try XCTUnwrap(FileManager.default.attributesOfItem(atPath: blob.path)[.systemFileNumber] as? Int)
+    }
+    let first = try identity()
+    library.save("art_1", origin: origin)
+    await library.waitForCaptures()
+    XCTAssertEqual(try identity(), first)
+    try Data("damaged".utf8).write(to: blob)
+    XCTAssertNil(library.content("art_1", pageID: nil, origin: origin)?.data(entry))
+    library.save("art_1", origin: origin)
+    await library.waitForCaptures()
+    XCTAssertNotNil(library.content("art_1", pageID: nil, origin: origin)?.data(entry))
   }
 
   func testAnAnsweredOpenNeverFallsBackAndASpentCodeRevokesNothing() async throws {
@@ -1176,6 +1315,14 @@ final class OfflineArtifactTests: XCTestCase {
     XCTAssertEqual(same.map(\.ended), (0..<20).map { $0 == 3 ? 0 : 1 })
     XCTAssertEqual(others.map(\.ended), [1, 1, 0])
     XCTAssertNotNil(others[0].response)
+    let many = (0..<(OfflineSchemeHandler.waiting + 40)).map {
+      FakeSchemeTask(base + "/_static/chart.umd.min.js?n=\($0)", main: main)
+    }
+    for task in many { handler.webView(view, start: task) }
+    XCTAssertEqual(handler.outstanding, OfflineSchemeHandler.waiting)
+    XCTAssertEqual(many.filter { $0.failure != nil }.count, 40)
+    for task in many where task.failure == nil { handler.webView(view, stop: task) }
+    XCTAssertEqual(handler.outstanding, 0)
     let late = FakeSchemeTask(base + "/_static/chart.umd.min.js", main: main)
     handler.webView(view, start: late)
     handler.close()
@@ -1187,19 +1334,20 @@ final class OfflineArtifactTests: XCTestCase {
     XCTAssertTrue(late.data.isEmpty)
   }
 
-  func testThePageCannotNavigateOrReadAnotherPageAndMediaIsReplaced() async throws {
+  func testThePageCannotNavigateReadAnotherPageOrPlayMedia() async throws {
     backend.setPages([("pg_1", 1)])
     servePage("pg_1", version: 1)
     serveHome(
       extra: """
-        <video src="data:video/mp4;base64,AAAA"></video>
         <script>
         window.errors = 0;
+        window.refused = [];
+        document.addEventListener('securitypolicyviolation', (event) => { window.refused.push(event.effectiveDirective) });
+        new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=').load();
         const other = document.createElement('script');
         other.src = '/p/share1/pages/pg_1/v/1/embed';
         other.onerror = () => { window.errors += 1 };
         document.head.append(other);
-        setTimeout(() => { document.body.append(document.createElement('audio')) }, 10);
         setTimeout(() => { location.href = 'https://evil.invalid/?d=1' }, 20);
         setTimeout(() => { const a = document.createElement('a'); a.href = 'https://evil.invalid/a'; document.body.append(a); a.click() }, 40);
         setTimeout(() => { window.open('https://evil.invalid/o') }, 60);
@@ -1217,9 +1365,9 @@ final class OfflineArtifactTests: XCTestCase {
     XCTAssertEqual(view.url.map(OfflineScheme.withoutFragment), OfflineScheme.url(content)?.absoluteString)
     XCTAssertEqual(links, [])
     let seen = try await view.callAsyncJavaScript(
-      "return [window.errors, [...document.querySelectorAll('video, audio')].filter((media) => getComputedStyle(media).display !== 'none').length, document.querySelectorAll('[role=img]').length];",
+      "return [String(window.errors), window.refused.includes('media-src') ? 'refused' : 'allowed'];",
       arguments: [:], in: nil, contentWorld: .page)
-    XCTAssertEqual(seen as? [Int], [1, 0, 2])
+    XCTAssertEqual(seen as? [String], ["1", "refused"])
     reader.close()
   }
 

@@ -86,8 +86,8 @@ enum OfflineBytes {
     pattern: #"(?<![A-Za-z0-9_.~%/:&?>-])(/(?:_static|ds|p)/[A-Za-z0-9_.~/-]+)(\?[^"'`)\s,<>\\]*)?"#)
   private static let sheetLink = try! NSRegularExpression(
     pattern: #"url\(\s*["']?([^"')\s]+)|@import\s+["']([^"']+)"#, options: .caseInsensitive)
-  private static let escapedSlash = try! NSRegularExpression(
-    pattern: #"\\/|\\u002f|\\u\{0*2f\}|\\x2f|\\0{0,4}2f ?|\\57|&#0*47;|&#x0*2f;|&sol;"#, options: .caseInsensitive)
+  private static let reserved = try! NSRegularExpression(
+    pattern: #"(?<![A-Za-z0-9_.~%/:&?>-])/(?:_static|p/[A-Za-z0-9_-]{1,128}/assets)/[^"'`)\s,<>?#]*"#)
 
   static func cleaned(_ data: Data, code: String?, owner: OfflineOwner) throws -> Cleaned {
     guard let text = String(data: data, encoding: .isoLatin1) else { throw OfflineRefusal.credential }
@@ -137,26 +137,29 @@ enum OfflineBytes {
 
   static func scan(_ data: Data, share: String, readerHost: String, sheetAt path: String? = nil) -> OfflineScan {
     guard let text = String(data: data, encoding: .isoLatin1) else { return OfflineScan(unsupported: 1) }
-    let plain = escapedSlash.stringByReplacingMatches(
-      in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "/")
-    let source = plain as NSString
-    let whole = NSRange(location: 0, length: source.length)
     var scan = OfflineScan()
     var seen: Set<OfflineResource> = []
+    var pinnedSheets: Set<String> = []
     func take(_ candidate: String, query: String?) {
       guard let resource = OfflineResource.parse(candidate, share: share) else { return }
-      if case .designSheet = resource, query != nil {
-        scan.unsupported += 1
+      if case .designSheet = resource, let query {
+        if pinnedSheets.insert(candidate + query).inserted { scan.unsupported += 1 }
         return
       }
       if seen.insert(resource).inserted { scan.resources.append(resource) }
     }
-    for match in reference.matches(in: plain, range: whole) {
-      var candidate = source.substring(with: match.range(at: 1))
-      let query = match.range(at: 2)
-      if query.location == NSNotFound { while let last = candidate.last, last == "." { candidate.removeLast() } }
-      take(candidate, query: query.location == NSNotFound ? nil : source.substring(with: query))
+    for variant in OfflineEscapes.variants(text) {
+      let source = variant as NSString
+      for match in reference.matches(in: variant, range: NSRange(location: 0, length: source.length)) {
+        var candidate = source.substring(with: match.range(at: 1))
+        let query = match.range(at: 2)
+        if query.location == NSNotFound { while let last = candidate.last, last == "." { candidate.removeLast() } }
+        take(candidate, query: query.location == NSNotFound ? nil : source.substring(with: query))
+      }
     }
+    let plain = OfflineEscapes.full(text)
+    let source = plain as NSString
+    let whole = NSRange(location: 0, length: source.length)
     for prefix in ["/_static/", "/ds/", "/p/\(share)/assets/"] {
       var start = 0
       let needle = "https://\(readerHost)\(prefix)"
@@ -169,8 +172,10 @@ enum OfflineBytes {
       }
     }
     if path == nil {
-      for prefix in ["/_static/", "/p/\(share)/assets/"] {
-        for quote in ["\"", "'", "`", "${"] where plain.contains(prefix + quote) { scan.unsupported += 1 }
+      for match in reserved.matches(in: plain, range: whole) {
+        var candidate = source.substring(with: match.range)
+        while let last = candidate.last, last == "." || last == ";" || last == "&" { candidate.removeLast() }
+        if OfflineResource.parse(candidate, share: share) == nil { scan.unsupported += 1 }
       }
     }
     guard let path, !path.isEmpty, let base = URL(string: "https://reader.invalid\(path)") else { return scan }
@@ -184,5 +189,89 @@ enum OfflineBytes {
       take(components.percentEncodedPath, query: components.percentEncodedQuery)
     }
     return scan
+  }
+}
+
+enum OfflineEscapes {
+  private static let script = try! NSRegularExpression(
+    pattern: #"\\(?:u\{([0-9A-Fa-f]{1,6})\}|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|([0-3]?[0-7]{1,2})|(\r\n|[\r\n])|(.))"#)
+  private static let sheet = try! NSRegularExpression(
+    pattern: #"\\(?:([0-9A-Fa-f]{1,6})(?:\r\n|[ \t\r\n\f])?|(\r\n|[\r\n\f])|(.))"#)
+  private static let markup = try! NSRegularExpression(
+    pattern: #"&(?:#[xX]([0-9A-Fa-f]{1,6})|#([0-9]{1,7})|(sol|lowbar|UnderBar|period|hyphen|dash|quot|apos|amp|lpar|rpar|equals|Tab|NewLine|colon|commat|num|quest));?"#)
+  private static let names: [String: String] = [
+    "sol": "/", "lowbar": "_", "UnderBar": "_", "period": ".", "hyphen": "-", "dash": "-", "quot": "\"", "apos": "'",
+    "amp": "&", "lpar": "(", "rpar": ")", "equals": "=", "Tab": "\t", "NewLine": "\n", "colon": ":", "commat": "@",
+    "num": "#", "quest": "?",
+  ]
+
+  static func variants(_ text: String) -> [String] {
+    let plain = inMarkup(text)
+    var variants = [text]
+    if plain != text { variants.append(plain) }
+    for base in variants where base.contains("\\") {
+      variants.append(inScript(base))
+      variants.append(inSheet(base))
+    }
+    return variants
+  }
+
+  static func full(_ text: String) -> String { inScript(inMarkup(text)) }
+
+  private static func inMarkup(_ text: String) -> String {
+    guard text.contains("&") else { return text }
+    return replace(text, markup) { source, match in
+      scalar(source, match, 1, radix: 16) ?? scalar(source, match, 2, radix: 10)
+        ?? group(source, match, 3).flatMap { names[$0] }
+    }
+  }
+
+  private static func inScript(_ text: String) -> String {
+    guard text.contains("\\") else { return text }
+    return replace(text, script) { source, match in
+      scalar(source, match, 1, radix: 16) ?? scalar(source, match, 2, radix: 16)
+        ?? scalar(source, match, 3, radix: 16) ?? scalar(source, match, 4, radix: 8)
+        ?? (group(source, match, 5) == nil ? group(source, match, 6).map(literal) : "")
+    }
+  }
+
+  private static func inSheet(_ text: String) -> String {
+    replace(text, sheet) { source, match in
+      scalar(source, match, 1, radix: 16) ?? (group(source, match, 2) == nil ? group(source, match, 3) : "")
+    }
+  }
+
+  private static func literal(_ character: String) -> String {
+    switch character {
+    case "n": "\n"
+    case "r": "\r"
+    case "t": "\t"
+    case "b", "f", "v": " "
+    default: character
+    }
+  }
+
+  private static func group(_ source: NSString, _ match: NSTextCheckingResult, _ index: Int) -> String? {
+    let range = match.range(at: index)
+    return range.location == NSNotFound ? nil : source.substring(with: range)
+  }
+
+  private static func scalar(_ source: NSString, _ match: NSTextCheckingResult, _ index: Int, radix: Int) -> String? {
+    group(source, match, index).flatMap { UInt32($0, radix: radix) }
+      .map { Unicode.Scalar($0).map { String(Character($0)) } ?? "\u{FFFD}" }
+  }
+
+  private static func replace(
+    _ text: String, _ pattern: NSRegularExpression, _ value: (NSString, NSTextCheckingResult) -> String?
+  ) -> String {
+    let source = text as NSString
+    var out = ""
+    var position = 0
+    for match in pattern.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+      out += source.substring(with: NSRange(location: position, length: match.range.location - position))
+      out += value(source, match) ?? source.substring(with: match.range)
+      position = match.range.location + match.range.length
+    }
+    return out + source.substring(from: position)
   }
 }

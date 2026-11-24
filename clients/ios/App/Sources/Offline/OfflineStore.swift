@@ -119,6 +119,7 @@ final class OfflineStore: @unchecked Sendable {
   private var closings: [String: Int] = [:]
   private var scopes: [String: Set<String>] = [:]
   private var pins: [String: [String: Int]] = [:]
+  private var policies: [String: Int] = [:]
 
   init(root: URL? = nil, readData: @escaping @Sendable (URL) -> Data? = { try? Data(contentsOf: $0) }) {
     self.readData = readData
@@ -219,6 +220,14 @@ final class OfflineStore: @unchecked Sendable {
     }
   }
 
+  fileprivate func policy(_ artifactID: String, _ path: String) -> Int {
+    state.withLock { policies["\(path)/\(artifactID)", default: 0] }
+  }
+
+  fileprivate func advancePolicy(_ artifactID: String, _ path: String) {
+    state.withLock { policies["\(path)/\(artifactID)", default: 0] += 1 }
+  }
+
   fileprivate func later(_ scope: OfflineScope, _ body: @escaping @Sendable () -> Void) {
     io.async { [self] in
       if isOpen(scope) { body() }
@@ -256,12 +265,9 @@ final class OfflineStore: @unchecked Sendable {
       guard OfflineResource.isSHA256(sha256) else { throw OfflineStoreError.invalid }
       let blob = blobs.appendingPathComponent(sha256)
       let source = staged.appendingPathComponent(sha256)
-      if files.fileExists(atPath: source.path) {
-        try? files.removeItem(at: blob)
-        try files.moveItem(at: source, to: blob)
-      } else if read(sha256, capture: nil, path) == nil {
-        throw OfflineStoreError.missingBlob
-      }
+      if read(sha256, capture: nil, path) != nil { continue }
+      guard files.fileExists(atPath: source.path) else { throw OfflineStoreError.missingBlob }
+      guard rename(source.path, blob.path) == 0 else { throw OfflineStoreError.unavailable }
     }
     try saveManifest(manifest, path)
     for old in existing where old.copyID != manifest.copyID { try? files.removeItem(at: copy(old.copyID, path)) }
@@ -418,12 +424,20 @@ struct OfflineScope: Sendable {
     return data
   }
 
-  func commit(_ manifest: OfflineManifest, capture: String, replacing base: String?) throws {
-    try store.write(self) { try store.commit(manifest, capture: capture, replacing: base, path) }
+  func policy(_ artifactID: String) -> Int { store.policy(artifactID, path) }
+
+  func advancePolicy(_ artifactID: String) { store.advancePolicy(artifactID, path) }
+
+  func commit(_ manifest: OfflineManifest, capture: String, replacing base: String?, policy: Int) throws {
+    try store.write(self) {
+      guard store.policy(manifest.artifactID, path) == policy else { throw OfflineStoreError.changed }
+      try store.commit(manifest, capture: capture, replacing: base, path)
+    }
   }
 
-  func update(_ manifest: OfflineManifest) throws {
+  func update(_ manifest: OfflineManifest, policy: Int) throws {
     try store.write(self) {
+      guard store.policy(manifest.artifactID, path) == policy else { throw OfflineStoreError.changed }
       let shelf = store.loadAll(path)
       guard shelf.manifests.contains(where: { $0.copyID == manifest.copyID }) else {
         throw shelf.complete ? OfflineStoreError.changed : OfflineStoreError.unavailable

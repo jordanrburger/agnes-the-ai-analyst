@@ -10,9 +10,18 @@ final class OfflineFallback {
     case stale
   }
 
+  struct Online: Equatable {
+    let url: URL
+    let attempt: Int
+  }
+
   let opening = OfflineOpening()
   private(set) var content: OfflineContent?
   private(set) var reader: OfflineReader?
+  private(set) var online: Online?
+  @ObservationIgnored private var openTask: Task<Void, Never>?
+  @ObservationIgnored private var work: Task<Void, Never>?
+  @ObservationIgnored private var holders = 0
   @ObservationIgnored private var library: OfflineLibrary?
   @ObservationIgnored private var artifactID = ""
   @ObservationIgnored private var origin = ""
@@ -39,6 +48,8 @@ final class OfflineFallback {
     _ library: OfflineLibrary?, artifactID: String, origin: String?, pageID: String?, pinned: Int?, patient: Bool
   ) async -> Int {
     timer?.cancel()
+    work?.cancel()
+    online = nil
     drop()
     confirming = false
     let attempt = opening.start()
@@ -61,6 +72,39 @@ final class OfflineFallback {
     return attempt
   }
 
+  func ask(_ url: URL, attempt: Int) {
+    if attempt == opening.attempt { online = Online(url: url, attempt: attempt) }
+  }
+
+  func forgetOnline() { online = nil }
+
+  func run(_ body: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    let task = Task { await body() }
+    work = task
+    return task
+  }
+
+  func leave() {
+    if !showsSaved { work?.cancel() }
+  }
+
+  func hold() { holders += 1 }
+
+  func release() {
+    holders -= 1
+    DispatchQueue.main.async { [self] in
+      if holders <= 0 { close() }
+    }
+  }
+
+  func openReader(fragment: String?, instance: URL, onLink: @escaping (OfflineLink) -> Void) {
+    guard let reader, let content else { return }
+    reader.instance = instance
+    reader.onLink = onLink
+    guard openTask == nil else { return }
+    openTask = Task { await reader.open(content, fragment: fragment) }
+  }
+
   private var copy: OfflineCopy? {
     guard let library, let copy = library.copy(artifactID, origin: origin),
       let document = copy.manifest.document(pageID: pageID), pinned == nil || pinned == document.version
@@ -74,7 +118,7 @@ final class OfflineFallback {
     let origin = origin
     check = Task { [weak self] in
       let outcome = await library.verify(artifactID, origin: origin)
-      guard let self else { return }
+      guard let self, !Task.isCancelled, self.opening.attempt == attempt else { return }
       self.opening.checked(attempt, outcome)
       self.settle()
     }
@@ -85,6 +129,7 @@ final class OfflineFallback {
     let waiting = opening.isWaiting(attempt)
     opening.loaded(attempt)
     if waiting || opening.phase == .online { return .show }
+    online = nil
     return .keepSaved
   }
 
@@ -103,6 +148,7 @@ final class OfflineFallback {
 
   func readerAnswered(_ attempt: Int, status: Int, signIn: Bool) -> Bool {
     guard attempt == opening.attempt else { return showsSaved }
+    online = nil
     if status >= 500 || status == 429 || status == 408 {
       fallBack(attempt)
       return showsSaved
@@ -128,7 +174,7 @@ final class OfflineFallback {
     check = Task { [weak self] in
       if definitive { await library.suspend(artifactID, origin: origin) }
       let outcome = await library.verify(artifactID, origin: origin)
-      guard let self, self.opening.attempt == attempt else { return }
+      guard let self, !Task.isCancelled, self.opening.attempt == attempt else { return }
       self.confirming = false
       self.opening.checked(attempt, outcome)
       self.reassess()
@@ -166,6 +212,11 @@ final class OfflineFallback {
   func close() {
     timer?.cancel()
     check?.cancel()
+    work?.cancel()
+    online = nil
+    confirming = false
+    onSaved = {}
+    opening.stop()
     drop()
   }
 
@@ -180,7 +231,7 @@ final class OfflineFallback {
   }
 
   private func replace(_ next: OfflineContent) {
-    reader?.close()
+    closeReader()
     reader = makeReader()
     content = next
   }
@@ -190,8 +241,14 @@ final class OfflineFallback {
   }
 
   private func drop() {
-    reader?.close()
+    closeReader()
     reader = nil
     content = nil
+  }
+
+  private func closeReader() {
+    openTask?.cancel()
+    openTask = nil
+    reader?.close()
   }
 }

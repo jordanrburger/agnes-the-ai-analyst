@@ -13,7 +13,6 @@ struct ArtifactScreen: View {
   @State private var info: ArtifactInfo?
   @State private var pages: [ArtifactPageInfo] = []
   @State private var pageID: String?
-  @State private var embedURL: URL?
   @State private var webLoaded = false
   @State private var failure: String?
   @State private var protected = false
@@ -36,7 +35,6 @@ struct ArtifactScreen: View {
   @State private var passageNotice: String?
   @State private var offline = OfflineFallback()
   @State private var patient = false
-  @State private var embedAttempt = 0
 
   init(route: ArtifactRoute, api: AgnesAPI) {
     self.route = route
@@ -51,8 +49,9 @@ struct ArtifactScreen: View {
   var body: some View {
     ZStack {
       Paper.canvas.ignoresSafeArea()
-      if let embedURL {
-        reader(embedURL)
+      OfflineOwnerView(fallback: offline).frame(width: 0, height: 0).accessibilityHidden(true)
+      if let online = offline.online {
+        reader(online)
           .opacity(showsLive && webLoaded ? 1 : 0)
           .allowsHitTesting(showsLive)
           .accessibilityHidden(!showsLive)
@@ -65,7 +64,8 @@ struct ArtifactScreen: View {
             pageID: pageID,
             offersUpdate: opening.updateOffered || app.offline.network.reachable, onUpdate: updateSaved)
           OfflineReaderPane(
-            content: savedContent, reader: reader, fragment: fragment, instance: api.origin, onLink: openSavedLink,
+            reader: reader, fragment: fragment,
+            onOpen: { offline.openReader(fragment: fragment, instance: api.origin, onLink: openSavedLink) },
             onRetry: { offline.retryReader() }
           )
           .id(ObjectIdentifier(reader))
@@ -122,7 +122,6 @@ struct ArtifactScreen: View {
       let key = loadKey
       guard shown != key else { return }
       if pinnedVersion == nil, offline.showPage(pageID) {
-        embedURL = nil
         shown = key
         return
       }
@@ -132,7 +131,12 @@ struct ArtifactScreen: View {
       let running = await offline.begin(
         app.offline, artifactID: route.id, origin: offlineOrigin, pageID: pageID, pinned: pinnedVersion, patient: eager)
       guard !Task.isCancelled else { return }
-      if await load(running) { shown = key }
+      let online = offline.run { if await load(running) { shown = key } }
+      await withTaskCancellationHandler {
+        await online.value
+      } onCancel: {
+        Task { @MainActor in offline.leave() }
+      }
       if !Task.isCancelled, comments == nil { closeComments() }
     }
     .task(id: comments?.id) {
@@ -214,7 +218,6 @@ struct ArtifactScreen: View {
     stopPendingTaps()
     patient = true
     info = nil
-    embedURL = nil
     offline.close()
     attempt += 1
   }
@@ -223,34 +226,30 @@ struct ArtifactScreen: View {
     if (200..<300).contains(status) {
       switch offline.answered(bound) {
       case .show: return true
-      case .keepSaved:
-        embedURL = nil
-        return false
-      case .stale: return false
+      case .keepSaved, .stale: return false
       }
     }
     let keeps = offline.readerAnswered(bound, status: status, signIn: signIn)
     guard bound == opening.attempt else { return false }
-    embedURL = nil
     if !keeps { refused(status: status, signIn: signIn) }
     return false
   }
 
   private func readerFailed(_ bound: Int) {
     guard bound == opening.attempt else { return }
-    embedURL = nil
+    offline.forgetOnline()
     if opening.isWaiting(bound) { offline.fallBack(bound) }
     guard !offline.showsSaved else { return }
     webLoaded = false
     failure = PhoneText.artifactFailed
   }
 
-  private func reader(_ url: URL) -> some View {
-    let bound = embedAttempt
+  private func reader(_ online: OfflineFallback.Online) -> some View {
+    let url = online.url
     return ReaderWebView(
       url: url,
       policy: ReaderPolicy(readerURL: info?.readerURL, initial: url, origin: api.origin),
-      attempt: bound,
+      attempt: online.attempt,
       onFinish: { if $0 == opening.attempt, !offline.showsSaved { webLoaded = true } },
       onFail: readerFailed,
       onAnswer: readerAnswered,
@@ -592,7 +591,7 @@ struct ArtifactScreen: View {
     failure = nil
     protected = false
     webLoaded = false
-    embedURL = nil
+    offline.forgetOnline()
     shown = nil
     panel.documentReplaced()
     commentLink = nil
@@ -649,8 +648,7 @@ struct ArtifactScreen: View {
         return false
       }
       self.fragment = nil
-      embedAttempt = running
-      embedURL = url
+      offline.ask(url, attempt: running)
       return true
     } catch APIError.unauthorized {
       app.expire(rejecting: api)

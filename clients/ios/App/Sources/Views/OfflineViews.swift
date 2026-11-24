@@ -3,11 +3,9 @@ import UIKit
 import WebKit
 
 struct OfflineReaderPane: View {
-  let content: OfflineContent
   let reader: OfflineReader
   let fragment: String?
-  let instance: URL
-  let onLink: (OfflineLink) -> Void
+  let onOpen: () -> Void
   let onRetry: () -> Void
 
   var body: some View {
@@ -22,15 +20,27 @@ struct OfflineReaderPane: View {
       }
       if reader.phase == .preparing || reader.phase == .loading { ReaderSkeleton() }
     }
-    .task { await start() }
+    .onAppear(perform: onOpen)
     .onChange(of: fragment) { _, fragment in reader.show(fragment: fragment) }
   }
 
-  private func start() async {
-    reader.instance = instance
-    reader.onLink = onLink
-    await reader.open(content, fragment: fragment)
+}
+
+struct OfflineOwnerView: UIViewRepresentable {
+  let fallback: OfflineFallback
+
+  func makeCoordinator() -> OfflineFallback { fallback }
+
+  func makeUIView(context: Context) -> UIView {
+    context.coordinator.hold()
+    let view = UIView()
+    view.isUserInteractionEnabled = false
+    return view
   }
+
+  func updateUIView(_ view: UIView, context: Context) {}
+
+  static func dismantleUIView(_ view: UIView, coordinator: OfflineFallback) { coordinator.release() }
 }
 
 private struct OfflineWebView: UIViewRepresentable {

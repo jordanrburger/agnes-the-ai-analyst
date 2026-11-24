@@ -38,6 +38,7 @@ struct OfflineCapture {
   let device: OfflineDevice
   let replay: OfflineReplay
   var total = OfflineLimits.total
+  let policy: Int
   let id = UUID().uuidString
 
   struct Policy: Equatable {
@@ -133,7 +134,7 @@ struct OfflineCapture {
     try Task.checkCancellation()
     let final = manifest(diagnosed, checkedAt: device.now(), facts: confirmed.facts)
     guard final.size <= total else { throw OfflineRefusal.tooLarge }
-    try scope.commit(final, capture: id, replacing: base?.copyID)
+    try scope.commit(final, capture: id, replacing: base?.copyID, policy: self.policy)
     return final
   }
 

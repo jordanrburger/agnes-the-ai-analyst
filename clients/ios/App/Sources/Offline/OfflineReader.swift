@@ -85,6 +85,8 @@ final class OfflineSchemeHandler: NSObject, WKURLSchemeHandler {
   private(set) var misses: Set<String> = []
   private(set) var requests = 0
 
+  var outstanding: Int { queue.count + running.values.reduce(0) { $0 + $1.count } }
+
   init(
     content: OfflineContent, read: @escaping @Sendable (OfflineContent, OfflineEntry) -> Data? = { $0.data($1) }
   ) {
@@ -116,7 +118,7 @@ final class OfflineSchemeHandler: NSObject, WKURLSchemeHandler {
     case .preflight:
       deliver(Data("<!doctype html><title></title>".utf8), type: "text/html", answer: answer, to: task)
     case .document(let entry), .resource(let entry):
-      guard queue.count < Self.waiting else {
+      guard outstanding < Self.waiting else {
         misses.insert(entry.path)
         task.didFailWithError(URLError(.resourceUnavailable))
         return
@@ -453,7 +455,7 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
   private var isLive: Bool { phase != .closed && phase != .unsafe && content?.isOpen == true }
 
   func open(_ content: OfflineContent, fragment: String?) async {
-    guard !started, phase == .preparing else { return }
+    guard !started, phase == .preparing, !Task.isCancelled else { return }
     started = true
     self.content = content
     let handler = OfflineSchemeHandler(content: content)
@@ -469,7 +471,7 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
       if isLive { end(.unsafe) }
       return
     }
-    guard isLive else {
+    guard isLive, !Task.isCancelled else {
       close()
       return
     }
@@ -478,13 +480,18 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
     let view = makeView(configuration)
     webView = view
     view.load(URLRequest(url: blank))
-    guard await finishesPreflight() else {
-      if isLive { end(.failed) }
+    let finished = await finishesPreflight()
+    guard isLive, !Task.isCancelled else {
+      close()
+      return
+    }
+    guard finished else {
+      end(.failed)
       return
     }
     let answer = try? await view.callAsyncJavaScript(
       OfflineLockdown.preflight, arguments: [:], in: nil, contentWorld: .page)
-    guard isLive, webView === view else {
+    guard isLive, !Task.isCancelled, webView === view else {
       close()
       return
     }
@@ -552,6 +559,7 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
     phase = last
     settlePreflight(false)
     handler?.close()
+    onLink = { _ in }
     webView?.stopLoading()
     webView?.navigationDelegate = nil
     webView?.uiDelegate = nil

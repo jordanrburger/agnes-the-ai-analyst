@@ -677,7 +677,7 @@ through `ReaderFetcher` (no bearer token, cookies, cache, redirects). It needs `
 `artasset`, this artifact and this hash; any other token, a signed token left in any stored bytes, images included, or the
 code refuses the copy. Only `/_static/<name>`, `/_static/fonts/…`,
 `/ds/<ref>/css` and `/p/<this share>/assets/<sha256>` found by the static scan are downloaded, with no query but
-that token. A 404, media, attachment, pinned `/ds/…/css?v=`, absolute reader URL or a replay miss or a reference built by a script makes the copy
+that token. A 404, media, attachment, pinned `/ds/…/css?v=`, absolute reader URL or a replay miss or a reference that cannot be decoded or is built by a script makes the copy
 partial; a 5xx, 429 or lost connection fails it and stores nothing. Assets, and libraries and fonts fetched for this account in the last day, are reused from the store; an artifact is
 at most 200 MB. The replay runs the copy in the locked-down
 reader (8 seconds at most, one at a time) and only reports. `GET /api/artifacts/{id}` and `…/pages` are read again
@@ -691,7 +691,7 @@ bridges are absent; a layer that fails is *unsafe* and refuses the save, a timeo
 and hidden behind a note; there is no Range support. A link to a saved Page or artifact is followed natively without a touch; an external one needs a recent touch or an
 assistive technology, always asks, and not again while asking or within 2 seconds of Cancel. After a definitive refusal the screen returns to
 the saved copy by itself once a check clears it. The handler serves one document and its own resources by exact path, two
-blob reads at a time, shared and bounded. A displayed copy closes at its deadline, on a clock change and on sign-out.
+blob reads at a time, shared, at most 300 requests outstanding. Leaving the screen (`OfflineOwnerView`) closes the reader and ends the attempt; switching saved Pages does not. A displayed copy closes at its deadline, on a clock change and on sign-out.
 
 **Checks** run on foreground and on reconnect, one after another, a copy at most hourly, and on every open of a saved
 artifact. Opening checks only when the last check is over 5 minutes old. Only a readable answer counts; an unreadable one rests the copy for an hour. A `403` or `404` is a denial only from the instance origin with

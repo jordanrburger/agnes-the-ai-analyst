@@ -32,6 +32,12 @@ final class OfflineOpening {
     return attempt
   }
 
+  func stop() {
+    attempt += 1
+    phase = .idle
+    updateOffered = false
+  }
+
   func isWaiting(_ attempt: Int) -> Bool { attempt == self.attempt && phase == .waiting }
 
   func loaded(_ attempt: Int) {
