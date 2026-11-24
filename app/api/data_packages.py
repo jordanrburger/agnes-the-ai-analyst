@@ -17,13 +17,15 @@ Every mutation writes an ``audit_log`` row (see Section 9.1 of the design).
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Any, Dict, List, Optional
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, field_validator
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 
@@ -49,10 +51,13 @@ from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
 from app.services.data_packages_overview import DataPackagesOverview, build_data_packages_overview
 from app.services.package_overview import PackageOverview, build_package_overview, named_package_tables
+from src.audit_helpers import log_safe
 from src.data_apps.tables_service import table_membership_guard
+from src.data_package_quality import MAX_DOCUMENT_BYTES, SCHEMA_V1, QualityReport, stored_report
 from src.rbac import hidden_from_admin
 from src.repositories import (
     audit_repo,
+    data_package_quality_reports_repo,
     data_packages_repo,
     table_registry_repo,
     tool_registry_repo,
@@ -537,6 +542,7 @@ async def get_data_package(
     out = _serialize(pkg, conn)
     out["tables"] = named_package_tables(pkg_id)
     out["related_tools"] = repo.list_tools(pkg_id)
+    out["quality_report"] = stored_report(pkg_id)
     return out
 
 
@@ -784,3 +790,75 @@ async def remove_tool_from_package(
             f"data_package:{pkg_id}",
             {"tool_id": tool_id},
         )
+
+
+class QualityReportStored(BaseModel):
+    package_id: str
+    quality_report: QualityReport
+
+
+@router.put("/{pkg_id}/quality-report", response_model=QualityReportStored)
+def put_quality_report(
+    pkg_id: str,
+    payload: Dict[str, Any] = Body(...),
+    user: dict = Depends(require_admin),
+):
+    """Store an externally computed `quality-report/v1` document for the package.
+
+    The product never computes or interprets the score: it validates the
+    document, drops table entries that are not in the package and links that
+    are not https, and keeps the newest one. A document measured before the
+    stored one answers 409.
+    """
+    repo = data_packages_repo()
+    if not repo.get(pkg_id):
+        raise HTTPException(status_code=404, detail="data_package_not_found")
+    if len(json.dumps(payload, default=str)) > MAX_DOCUMENT_BYTES:
+        raise HTTPException(status_code=413, detail=f"quality report is larger than {MAX_DOCUMENT_BYTES} bytes")
+    try:
+        report = QualityReport.model_validate(payload)
+    except ValidationError as exc:
+        raise RequestValidationError(
+            [{**err, "loc": ("body", *err["loc"])} for err in exc.errors(include_url=False, include_context=False)]
+        ) from exc
+    table_ids = {t["id"] for t in named_package_tables(pkg_id)}
+    document = report.stored(table_ids)
+    row = data_package_quality_reports_repo().put(
+        pkg_id,
+        document,
+        schema=SCHEMA_V1,
+        measured_at=report.measured_at,
+        published_at=report.published_at,
+        received_by=user.get("id"),
+    )
+    if row is None:
+        raise HTTPException(status_code=409, detail="a quality report measured later is already stored")
+    log_safe(
+        user_id=user["id"],
+        action="data_package.quality_report.set",
+        resource=f"data_package:{pkg_id}",
+        params={
+            "schema": SCHEMA_V1,
+            "measured_at": document["measured_at"],
+            "tables": len(document["tables"]),
+            "tables_dropped": len(report.tables) - len(document["tables"]),
+        },
+    )
+    return {"package_id": pkg_id, "quality_report": document}
+
+
+@router.delete("/{pkg_id}/quality-report", status_code=204)
+def delete_quality_report(
+    pkg_id: str,
+    user: dict = Depends(require_admin),
+):
+    """Remove the package's stored quality report. Idempotent."""
+    if not data_packages_repo().get(pkg_id):
+        raise HTTPException(status_code=404, detail="data_package_not_found")
+    removed = data_package_quality_reports_repo().delete(pkg_id)
+    log_safe(
+        user_id=user["id"],
+        action="data_package.quality_report.delete",
+        resource=f"data_package:{pkg_id}",
+        params={"removed": removed},
+    )

@@ -9,6 +9,8 @@ subcommand maps 1:1 to one HTTP endpoint:
   - ``delete``     → ``DELETE /api/admin/data-packages/{id}``
   - ``add-table``  → ``POST /api/admin/data-packages/{id}/tables``
   - ``remove-table`` → ``DELETE /api/admin/data-packages/{id}/tables/{table_id}``
+  - ``quality-report-set`` → ``PUT /api/admin/data-packages/{id}/quality-report``
+  - ``quality-report-delete`` → ``DELETE /api/admin/data-packages/{id}/quality-report``
 
 Destructive ops require ``--yes`` to skip the confirm prompt — same
 pattern as ``agnes admin store push``. ``<pkg>`` arguments accept either
@@ -206,3 +208,45 @@ def remove_table(
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo(f"Removed table {table_id} from data_package {pkg_id}")
+
+
+@admin_data_package_app.command("quality-report-set")
+def quality_report_set(
+    pkg_ref: str = typer.Argument(..., help="Package id or slug"),
+    file: str = typer.Option(..., "--file", "-f", help="Path to a quality-report/v1 JSON document, or - for stdin"),
+):
+    """Store a quality report from your own quality tool for the package."""
+    import sys
+    from pathlib import Path
+
+    pkg_id = _resolve_pkg_id(pkg_ref)
+    raw = sys.stdin.read() if file == "-" else Path(file).read_text(encoding="utf-8")
+    try:
+        document = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        typer.echo(f"Error: {file} is not valid JSON ({exc})", err=True)
+        raise typer.Exit(1)
+    resp = api_put(f"/api/admin/data-packages/{pkg_id}/quality-report", json=document)
+    if resp.status_code != 200:
+        _fail(resp)
+    stored = resp.json().get("quality_report") or {}
+    grade = (stored.get("grade") or {}).get("label") or "-"
+    typer.echo(
+        f"Stored quality report for data_package {pkg_id}: {grade}, measured {stored.get('measured_at')}, "
+        f"{len(stored.get('tables') or [])} table entries"
+    )
+
+
+@admin_data_package_app.command("quality-report-delete")
+def quality_report_delete(
+    pkg_ref: str = typer.Argument(..., help="Package id or slug"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+):
+    """Remove the package's quality report."""
+    pkg_id = _resolve_pkg_id(pkg_ref)
+    if not yes and not typer.confirm(f"Remove the quality report of data_package {pkg_id}?"):
+        raise typer.Abort()
+    resp = api_delete(f"/api/admin/data-packages/{pkg_id}/quality-report")
+    if resp.status_code not in (200, 204):
+        _fail(resp)
+    typer.echo(f"Removed the quality report of data_package {pkg_id}")

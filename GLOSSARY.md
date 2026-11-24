@@ -1215,6 +1215,14 @@ _Avoid_: Approver, steward, decider, Memory Curator (curates knowledge, does not
 The grant that makes a group's members Decision Owners for one Memory Domain.
 _Avoid_: Decision permission, curation (a different grant)
 
+## Data Packages
+
+How a package of tables is described to the people who use it.
+
+**Quality Report**:
+One document an operator's own quality tool sends for a data package, in the `quality-report/v1` shape: a score or a grade, its parts, notices, what would raise it and each table's own score. Agnes stores the newest one and shows it on the package page and in `library_show`; it never computes, weights or interprets the score, and every label and sentence in it is the tool's. The page names it after the tool (its `source.name`, such as "Hygiene Score").
+_Avoid_: Quality score (that is one number in it), health, data quality check, certification
+
 ## Source Access
 
 Whose identity a data source sees when Agnes reads it for someone.

@@ -307,6 +307,16 @@ def library_show(
         for column in detail.get("columns") or []:
             typer.echo(f"  {column.get('name')}  {column.get('type')}")
     if row.get("kind") == "data_package":
+        quality = detail.get("quality") or {}
+        if quality:
+            score = quality.get("score") or {}
+            number = f"{score['value']:g}/{score['max']:g} " if score.get("value") is not None else ""
+            grade = (quality.get("grade") or {}).get("label") or ""
+            provisional = " (provisional)" if quality.get("provisional") else ""
+            typer.echo(f"Quality : {quality.get('source') or '-'} {number}{grade}{provisional}".rstrip())
+            notice = quality.get("notice") or {}
+            if notice.get("label"):
+                typer.echo(f"          {notice['label']}: {notice.get('text') or ''}".rstrip())
         for table in detail.get("tables") or []:
             name = table.get("display_name") or table.get("name") or table["id"]
             label = name if name == table["id"] else f"{name}  {table['id']}"
