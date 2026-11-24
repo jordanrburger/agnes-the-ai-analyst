@@ -58,9 +58,12 @@ def _resolve_pkg_id(pkg_ref: str) -> str:
     resp = api_get(f"/api/admin/data-packages/{pkg_ref}")
     if resp.status_code == 200 and isinstance(resp.json(), dict) and resp.json().get("id") == pkg_ref:
         return pkg_ref
-    resp = api_get(f"/api/data-packages/{pkg_ref}")
-    if resp.status_code == 200 and isinstance(resp.json(), dict) and resp.json().get("slug") == pkg_ref:
-        return resp.json()["id"]
+    resp = api_get("/api/admin/data-packages", params={"limit": 5000})
+    if resp.status_code != 200:
+        _fail(resp)
+    for row in resp.json():
+        if row.get("slug") == pkg_ref:
+            return row["id"]
     typer.echo(f"Data package not found: {pkg_ref}", err=True)
     raise typer.Exit(1)
 

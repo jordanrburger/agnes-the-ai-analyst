@@ -112,12 +112,6 @@ class QualityFact(_Model):
     value: Short
 
 
-def _finding(value: Any) -> Any:
-    if isinstance(value, str):
-        return {"text": value}
-    return value
-
-
 class QualityFinding(_Model):
     text: Medium
     link: Link = None
@@ -135,7 +129,7 @@ class QualityReport(_Model):
     recommendations: list[QualityRecommendation] = Field(default_factory=list, max_length=100)
     tables: list[QualityTable] = Field(default_factory=list, max_length=1000)
     facts: list[QualityFact] = Field(default_factory=list, max_length=30)
-    findings: list[Annotated[QualityFinding, BeforeValidator(_finding)]] = Field(default_factory=list, max_length=100)
+    findings: list[QualityFinding] = Field(default_factory=list, max_length=100)
     measured_at: datetime
     published_at: datetime | None = None
     version: Short | None = None
