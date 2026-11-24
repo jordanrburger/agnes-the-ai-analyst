@@ -511,7 +511,7 @@ def read_query(
     if mode == "shared":
         from src.artifacts.audience import require_audience
 
-        require_audience(artifact)
+        require_audience(artifact, reader=viewer)
         snapshot = live.snapshot(artifact, name)
     elif mode == "viewer":
         from app.auth.session_principal import PRINCIPAL_TYPES

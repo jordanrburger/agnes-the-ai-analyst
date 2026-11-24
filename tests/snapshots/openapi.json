@@ -146869,7 +146869,7 @@
             "title": "Id"
           },
           "kind": {
-            "description": "What stops the live data for everyone who can open the artifact.",
+            "description": "What stops the live data for everyone who can open the artifact. person only while the artifact_data_approvals switch is off; with it on, such a person alone does not see the data.",
             "enum": [
               "account",
               "owner",
@@ -237725,7 +237725,7 @@
     },
     "/api/artifacts/{artifact_id}/data": {
       "get": {
-        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise).",
+        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise; with\n``artifact_data_approvals`` on, ``reason`` says ``reader`` or\n``artifact``).",
         "operationId": "get_data_api_artifacts__artifact_id__data_get",
         "parameters": [
           {

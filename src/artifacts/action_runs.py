@@ -87,7 +87,7 @@ def payload_allowed(artifact: dict, reader: dict, http_request: Any = None) -> b
         if mode == "viewer":
             return live.viewer_inspection_gate(artifact, reader, http_request) is None
         if mode == "shared":
-            live._require_audience(artifact)
+            live._require_audience(artifact, reader=reader)
     except (ArtifactError, SourceAccessRefusal):
         return False
     return True

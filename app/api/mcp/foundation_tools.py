@@ -18336,7 +18336,9 @@ def register_foundation_tools(
         signed-in reader's own refresh and has no single value here. With
         MCP tool fetches, ``fetches`` lists them and each query over fetches
         carries your own ``complete``, ``completeness``, ``stale``,
-        ``run_date`` and ``refusal``. Mirrors
+        ``run_date`` and ``refusal``. ``audience_exceeded`` with ``reason``
+        ``"reader"`` means only the people behind this call may not get the
+        numbers. Mirrors
         ``GET /api/artifacts/{id}/data`` and ``agnes artifact data``.
         """
         artifact_id = await _artifact_id(artifact_id)

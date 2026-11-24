@@ -216,7 +216,7 @@ def _version_item(row: dict) -> dict:
     }
 
 
-def _live_data_block(pub: dict, level: str) -> dict | None:
+def _live_data_block(pub: dict, level: str, user: Any) -> dict | None:
     from src.artifacts.audience import require_audience
     from src.artifacts.live_data import live_data_service
 
@@ -224,7 +224,7 @@ def _live_data_block(pub: dict, level: str) -> dict | None:
     if mode == "none":
         return None
     try:
-        require_audience(pub)
+        require_audience(pub, reader=user)
     except ArtifactError as exc:
         return {"mode": mode, "error": exc.code, "queries": []}
     live = live_data_service()
@@ -389,7 +389,7 @@ def build(
         for r in threads
         if isinstance(r.get("selector"), dict) and len(str(r["selector"].get("exact") or "")) > QUOTE_CHARS
     }
-    live = _live_data_block(pub, level)
+    live = _live_data_block(pub, level, user)
 
     page_items = (space or {}).get("pages", [])
     backlinks_complete = (space or {}).get("backlinks_complete", True)

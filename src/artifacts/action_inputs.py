@@ -173,7 +173,7 @@ def resolve_input(
             if held is not None:
                 raise _unavailable(alias, held)
         else:
-            live._require_audience(artifact)
+            live._require_audience(artifact, reader=reader)
         if result_id:
             found = _from_result_id(artifact, result_id, reader, http_request, live, filtered_runs())
         else:

@@ -146,7 +146,7 @@ def _contact(artifact: dict) -> dict[str, Any]:
     }
 
 
-def status_for(live: Any, artifact: dict, version: int, caller: Caller) -> dict[str, Any]:
+def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reader: Any) -> dict[str, Any]:
     from app.artifacts.access import at_least
     from src.artifacts.code_review import reader_view, readers_message
 
@@ -157,7 +157,7 @@ def status_for(live: Any, artifact: dict, version: int, caller: Caller) -> dict[
         return out
     from src.artifacts.audience import require_audience
 
-    require_audience(reader_pub)
+    require_audience(reader_pub, reader=reader)
     hold = _hold(reader_pub, version)
     own = caller.kind == READER_SELF and caller.person is not None
     if mode == "viewer":

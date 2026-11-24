@@ -131,6 +131,39 @@ async function followRun(Agnes) {
 }
 
 const scenarios = {
+  async audience_refusal_drops_rows() {
+    const refused = [403, {error: 'audience_exceeded', reason: 'reader'}];
+    routes = {'GET /': [MANIFEST], 'GET /a': [[200, {rows: [[1]], verification: {status: 'kept'}}]], 'GET /b': [refused]};
+    const Agnes = load();
+    await settle();
+    await Agnes.data('a');
+    const kept = await Agnes.verification('a');
+    routes['GET /a'] = [refused];
+    const bySibling = await Agnes.data('b').catch(e => e.code);
+    const after = await Agnes.verification('a').then(() => 'cached', e => e.code);
+    routes['GET /b'] = [[403, {error: 'audience_exceeded'}]];
+    routes['GET /a'] = [[200, {rows: [[2]], verification: {status: 'kept'}}]];
+    await Agnes.data('a');
+    const reads = count('GET /a');
+    await Agnes.data('b').catch(() => null);
+    await Agnes.verification('a');
+    return {kept, bySibling, after, offReads: count('GET /a') - reads};
+  },
+
+  async late_answer_after_refusal() {
+    routes = {'GET /': [MANIFEST], 'GET /b': [[403, {error: 'audience_exceeded', reason: 'reader'}]],
+      'POST /a/runs': [[200, {status: 'ready', rows: [[9]]}]], 'GET /a': [[200, {rows: [[1]]}]]};
+    const Agnes = load();
+    await settle();
+    const outcomes = await Promise.all([
+      Agnes.data('b').catch(e => e.code),
+      Agnes.data('a').then(r => r.rows, e => e.code),
+      Agnes.run('a', {}).then(r => r.rows, e => e.code),
+    ]);
+    const again = (await Agnes.data('a')).rows;
+    return {outcomes, again};
+  },
+
   async parallel_cold_panels() {
     let refreshed = false;
     routes = {'GET /': [MANIFEST], 'POST /refresh': [[200, {refreshed: true, generation: 1}]]};
@@ -417,6 +450,17 @@ def _run(scenario: str) -> dict:
     run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout.strip().splitlines()[-1])
+
+
+def test_an_audience_refusal_drops_cached_rows_and_late_answers():
+    dropped = _run("audience_refusal_drops_rows")
+    assert dropped["kept"] == {"status": "kept"}
+    assert dropped["bySibling"] == "audience_exceeded"
+    assert dropped["after"] == "audience_exceeded"
+    assert dropped["offReads"] == 0
+    late = _run("late_answer_after_refusal")
+    assert late["outcomes"] == ["audience_exceeded", "audience_exceeded", "audience_exceeded"]
+    assert late["again"] == [[1]]
 
 
 def test_parallel_cold_panels_share_one_refresh():

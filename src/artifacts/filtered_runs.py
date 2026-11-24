@@ -9,6 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from src.artifacts import provenance, reader_filters, reader_params, result_records, verified_metrics
+from src.artifacts.audience import COMPUTE
 from src.artifacts.errors import ArtifactError
 from src.artifacts.live_data import _LAPSE_TEXT, LiveDataService, _is_authorization_failure
 from src.artifacts.queries import Query
@@ -133,13 +134,13 @@ class FilteredRuns:
         generation = int(artifact.get("share_generation") or 0)
         return f"viewer:{viewer['id']}:g{generation}", str(viewer["id"])
 
-    def _gate(self, artifact: dict, viewer: dict | None, http_request: Any = None) -> None:
+    def _gate(self, artifact: dict, viewer: dict | None, http_request: Any = None, *, reader: Any) -> None:
         live = self.live
         mode = artifact.get("data_mode") or "none"
         if mode == "none":
             raise ArtifactError("data_disabled", 409, "this artifact does not have live data")
         if mode == "shared":
-            live._require_audience(artifact)
+            live._require_audience(artifact, reader=reader)
             live._refuse_shared_bigquery_in_passthrough(artifact)
             return
         if not isinstance(viewer, dict):
@@ -414,10 +415,11 @@ class FilteredRuns:
         requested_by: str | None,
         http_request: Any = None,
         raw_params: Any = None,
+        reader: Any = None,
     ) -> tuple[int, dict, Plan]:
         self._require_enabled(artifact, name)
         live = self.live
-        self._gate(artifact, viewer, http_request)
+        self._gate(artifact, viewer, http_request, reader=reader if reader is not None else viewer)
         plan = self.plan(artifact, name, raw_filters, raw_range, viewer, raw_params)
         hit = self._cached(artifact, plan, viewer)
         if hit is not None:
@@ -485,9 +487,18 @@ class FilteredRuns:
         body = self._body(artifact, plan.run_key, entry, viewer, viewer)
         return body if body["status"] == "ready" else None
 
-    def result(self, artifact: dict, name: str, run_key: str, *, viewer: dict | None, http_request: Any = None) -> dict:
+    def result(
+        self,
+        artifact: dict,
+        name: str,
+        run_key: str,
+        *,
+        viewer: dict | None,
+        http_request: Any = None,
+        reader: Any = None,
+    ) -> dict:
         self._require_enabled(artifact, name)
-        self._gate(artifact, viewer, http_request)
+        self._gate(artifact, viewer, http_request, reader=reader if reader is not None else viewer)
         entry = self._load(run_key)
         principal, _budget = self._principal(artifact, viewer)
         if (
@@ -733,7 +744,7 @@ class FilteredRuns:
             if artifact is None or artifact.get("status") == "trashed":
                 return {"skipped": "not_found"}
             try:
-                self._gate(artifact, None)
+                self._gate(artifact, None, reader=COMPUTE)
                 plan = self.plan(
                     artifact,
                     payload["query"],
@@ -872,7 +883,7 @@ class FilteredRuns:
         try:
             if entry.get("kind") != "params":
                 require_governance()
-            self._gate(artifact, reader)
+            self._gate(artifact, reader, reader=reader)
             principal, _budget = self._principal(artifact, reader)
         except ArtifactError:
             return None

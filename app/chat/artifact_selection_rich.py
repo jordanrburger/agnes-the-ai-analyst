@@ -437,7 +437,7 @@ def _data_parity(user: Any, pub: dict) -> None:
 
     if access.effective_level(user, pub) is not None:
         return
-    audience.require_audience(pub, status_code=403)
+    audience.require_audience(pub, reader=user, status_code=403)
 
 
 def _order_by_keys(rows: list[Any], keys: tuple[str, ...]) -> tuple[list[list[Any]], list[str]]:

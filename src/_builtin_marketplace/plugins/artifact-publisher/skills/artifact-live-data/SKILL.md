@@ -48,6 +48,11 @@ with `admin_artifacts_audience`.
 The artifact cannot be shared wider than that audience: a setting or
 sharing change that would exceed it is refused with `409
 audience_exceeded`, never silently narrowed.
+A data read can be refused with `audience_exceeded` too: with `reason:
+"reader"` only the people behind this call are outside the account's audience
+(the caller; through an agent also its owner) and other readers keep the
+numbers, so tell the user to ask the artifact's owner; with `reason:
+"artifact"`, or no `reason`, the data is stopped for everyone.
 The account must also be able to read every table the queries use: switching
 to `shared`, or publishing a version of a `shared` artifact whose queries read
 a table the account cannot, is refused with `409 identity_cannot_read` naming

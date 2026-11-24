@@ -59,6 +59,7 @@
   var manifest = null;           /* the last /data answer */
   var cache = {};                /* name -> snapshot */
   var fetchedAt = {};
+  var disclosureEpoch = 0;
   var VERIFICATION_TTL_MS = 60000;
   var timer = null;
   var pollSeconds = 0;
@@ -152,6 +153,21 @@
     }, Math.max(wait, 0));
   }
 
+  function dropRowsIfRefused(error) {
+    if (error.code !== "audience_exceeded" || !error.detail || !error.detail.reason) { return; }
+    disclosureEpoch += 1;
+    cache = {};
+    fetchedAt = {};
+  }
+
+  function refusedSince(epoch) {
+    if (epoch === disclosureEpoch) { return null; }
+    var error = helperError("audience_exceeded", "audience_exceeded");
+    error.status = 403;
+    error.detail = {};
+    return error;
+  }
+
   /* Trade the current, still-valid token for a fresh one. Single-flight: a
      second caller while one renewal is out gets the same promise. A refusal
      disconnects for good; a failure retries (retryRenewal). */
@@ -169,6 +185,8 @@
           var error = new Error((body && body.error) || ("http_" + response.status));
           error.status = response.status;
           error.code = (body && body.error) || null;
+          error.detail = body;
+          dropRowsIfRefused(error);
           if (REFUSED[response.status]) { disconnect(); } else { retryRenewal(); }
           throw error;
         }
@@ -305,6 +323,7 @@
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(payload);
     }
+    var epoch = disclosureEpoch;
     return fetch(url, init).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) {
@@ -312,8 +331,11 @@
           error.status = response.status;
           error.code = (body && body.error) || null;
           error.detail = body;
+          dropRowsIfRefused(error);
           throw error;
         }
+        var late = refusedSince(epoch);
+        if (late) { throw late; }
         return body;
       });
     });
@@ -655,6 +677,7 @@
        has not been run for this reader yet answers 409, which is a request to
        refresh rather than a failure, so that is what happens. */
     data: function (name) {
+      var epoch = disclosureEpoch;
       return call("/" + encodeURIComponent(name), { method: "GET" })
         .catch(function (error) {
           if (error.status === 409 && error.code === "refresh_required") {
@@ -666,6 +689,8 @@
           throw error;
         })
         .then(function (body) {
+          var late = refusedSince(epoch);
+          if (late) { throw late; }
           cache[name] = body;
           fetchedAt[name] = Date.now();
           return body;

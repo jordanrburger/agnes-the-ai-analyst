@@ -1467,7 +1467,7 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
 
     from src.artifacts.audience import require_audience
 
-    require_audience(artifact, status_code=403)
+    require_audience(artifact, reader=user, status_code=403)
     reader = dict(user)
     if claims.get("vas"):
         from src.source_access.principal import with_read_actor
@@ -1618,7 +1618,7 @@ def public_snapshot_allowed(artifact: dict) -> bool:
 
 def _preview_data_context(request: Request, share_id: str) -> DataContext | None:
     from app.render.grants import preview_binding_holds
-    from src.artifacts.audience import require_audience
+    from src.artifacts.audience import ANYONE, require_audience
     from src.artifacts.errors import ArtifactError
     from src.repositories import artifacts_repo
 
@@ -1643,7 +1643,7 @@ def _preview_data_context(request: Request, share_id: str) -> DataContext | None
         or not preview_binding_holds(binding, artifact)
     ):
         raise refused
-    require_audience(artifact, status_code=403)
+    require_audience(artifact, reader=ANYONE, status_code=403)
     return DataContext(
         artifact=artifact,
         user=None,  # type: ignore[arg-type]
@@ -1678,9 +1678,9 @@ def verify_data_token_or_public_snapshot(request: Request, share_id: str) -> Dat
             "live data is for signed-in readers",
             hint="open the artifact while signed in to this Agnes instance",
         )
-    from src.artifacts.audience import require_audience
+    from src.artifacts.audience import ANYONE, require_audience
 
-    require_audience(artifact, status_code=403)
+    require_audience(artifact, reader=ANYONE, status_code=403)
     return DataContext(artifact=artifact, user=None, level="public", claims={})  # type: ignore[arg-type]
 
 
