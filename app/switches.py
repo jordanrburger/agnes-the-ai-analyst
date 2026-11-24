@@ -1799,6 +1799,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="brain_use_metric",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-23",
+        config_keys=("session_analysis", "brain_use", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brain definitions used and accepted. On: session analysis records which Brain definitions each "
+            "conversation received (metrics and glossary entries the agent looked up, organisation memory items it "
+            "found, was cited or was given and that the conversation mentions), and the same facet call answers, "
+            "for each, whether it applied, whether the answer used it and whether the conversation showed a problem "
+            "with it. Admin › Session analysis shows the share of conversations with an applying definition where "
+            "one was used without a problem, the task succeeded and the user did not react negatively. Adds input "
+            "tokens to the facet call only for conversations with a definition; no extra call. Needs "
+            "`session_analysis` on and the Postgres backend. Off: the facet call is unchanged and no conversation "
+            "is judged; stored judgments stay."
+        ),
+    ),
+    Switch(
         name="session_sensitivity_http_gzip",
         purpose="config",
         config_keys=("session_analysis", "sensitivity", "http", "gzip"),

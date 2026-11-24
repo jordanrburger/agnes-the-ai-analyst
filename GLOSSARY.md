@@ -1011,6 +1011,10 @@ _Avoid_: Area, category, subject (as in a graph Entity)
 The Brain list of organizational Memory Items: what Agnes picked up and people reviewed. Each item says who it applies to: the company or one group. A person's own Memory Notes stay in Settings › Memory.
 _Avoid_: Memory (as the Brain list name), facts
 
+**Brain definitions used and accepted**:
+The share of analyzed conversations with a Brain definition that applied (a metric or glossary term the agent looked up, or an organizational Memory Item it found, was cited or was given) where the answer used one without a problem shown, the task succeeded and the user did not react negatively. Shown on Admin › Session analysis behind the `brain_use_metric` switch.
+_Avoid_: Fact use rate, memory hit rate, Brain accuracy
+
 **Ready Answer**:
 How Brain shows a certified query: a reviewed SQL answer an agent can reuse as is.
 _Avoid_: Saved query, snippet
@@ -1092,7 +1096,7 @@ The card the web chat shows under an answer the agent could not give: one senten
 _Avoid_: Can't-Answer Report (that is the filed report), refusal card
 
 **Data Request**:
-A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. A report may carry a **source hint**: where the person said the data lives (a system, a schema or table, a report or dashboard that already uses it) together with their own words saying so. An admin may mark an open request **in progress**, which its reporters see on their own reports, and resolves it as added, a duplicate of another request or declined; the people who reported it are told when it is added or declined.
+A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. Session analysis also adds a conversation the assistant could not answer for lack of data when no report was filed in it; such a report reads *Found by session analysis*, counts its person among the people without listing or telling them, and brings the request to the admins' Inbox only once a person reports it too or two conversations hold it. A report may carry a **source hint**: where the person said the data lives (a system, a schema or table, a report or dashboard that already uses it) together with their own words saying so. An admin may mark an open request **in progress**, which its reporters see on their own reports, and resolves it as added, a duplicate of another request or declined; the people who reported it are told when it is added or declined.
 _Avoid_: Source Gap (the data is there), data ticket
 
 **Open Knowledge Question**:
@@ -1218,6 +1222,10 @@ _Avoid_: Decision permission, curation (a different grant)
 ## Data Packages
 
 How a package of tables is described to the people who use it.
+
+**Data Package**:
+A named, described set of tables that is shared as one unit: a Group reaches tables through a Grant of a Data Package that holds them, never one table at a time. A table can be in several packages, and a package may also list the tools that fit its work.
+_Avoid_: Dataset (a semantic model's word for one modelled table), data product, table bundle
 
 **Quality Report**:
 One document an operator's own quality tool sends for a data package, in the `quality-report/v1` shape: a score or a grade, its parts, notices, what would raise it and each table's own score. Agnes stores the newest one and shows it on the package page and in `library_show`; it never computes, weights or interprets the score, and every label and sentence in it is the tool's. The page names it after the tool (its `source.name`, such as "Hygiene Score").

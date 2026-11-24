@@ -1085,6 +1085,12 @@ reaches it. Keep
 anything that must last — such as submitted answers or uploaded pictures — in
 app-owned tables or files (above), not inside the app itself.
 
+When the server that runs the apps is rebuilt or replaced, an app whose
+container is gone goes to sleep instead of failing, and its next visit starts it
+again the same way it wakes from sleep. A pause-mode app starts afresh then,
+so its in-memory state is lost. An app whose container is still there but has
+crashed is shown as failed, as before, and needs a redeploy.
+
 An always-on internal app, or an internal app using pause mode, restarts briefly
 about once a year to renew its credentials. A pause-mode app loses its in-memory
 state during that restart. A draft, an external-repo app, or an app whose live branch has a commit

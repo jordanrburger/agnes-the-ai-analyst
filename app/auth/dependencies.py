@@ -838,7 +838,10 @@ def _surface_refusal(surface: str, payload: dict) -> dict:
     return _credential_refusal("sandbox_credential_not_allowed", _SANDBOX_CREDENTIAL_MESSAGE)
 
 
-def require_session_or_user_pat(*, allow_stack_surface: bool = False):
+_OWN_SIGN_IN_PAT_SCOPES = frozenset({"cli-login", "general"})
+
+
+def require_session_or_user_pat(*, allow_stack_surface: bool = False, stack_surface_login_token_only: bool = False):
     """Factory for a dependency like ``require_session_token``, but ALSO
     accepting a user PAT (``typ="pat"``).
 
@@ -954,6 +957,8 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
             surface = user.get("credential_surface")
             if surface is not None and surface != "all":
                 qualifies = allow_stack_surface and surface == "stack"
+                if qualifies and stack_surface_login_token_only:
+                    qualifies = payload.get("typ") == "pat" and payload.get("scope") in _OWN_SIGN_IN_PAT_SCOPES
                 if not qualifies:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,

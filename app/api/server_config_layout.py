@@ -2253,6 +2253,13 @@ FIELDS: dict[str, _Field] = {
         "help": "Most conversations a report's admin panel lists, newest first. 1 to 200.",
         "hidden": "tuning",
     },
+    "session_analysis.brain_use.enabled": {
+        "label": "Measure Brain definitions used and accepted",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Records which Brain definitions each analysed conversation got and whether the answer used them, in the same analysis call. Shown on Session analysis. Off by default.",
+    },
     "session_analysis.sensitivity.enabled": {
         "label": "Rate sessions for sensitive content",
         "area": "knowledge",

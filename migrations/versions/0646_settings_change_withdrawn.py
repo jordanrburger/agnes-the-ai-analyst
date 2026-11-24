@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0645_settings_change_withdrawn"
-down_revision = "0644_computer_held_profile"
+revision = "0646_settings_change_withdrawn"
+down_revision = "0645_session_facets_brain_use"
 branch_labels = None
 depends_on = None
 

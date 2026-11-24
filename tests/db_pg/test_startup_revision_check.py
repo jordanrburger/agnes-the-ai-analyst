@@ -580,6 +580,83 @@ def test_repair_finishes_a_revision_with_an_existing_column_and_refuses_a_schema
     assert _current_revision(pg_under_app) == head
 
 
+@pytest.mark.parametrize("between", ["nothing", "pruned_before_the_check", "a_notification_before_each_count"])
+def test_repair_accepts_the_indexes_a_replayed_revision_deferred_on_a_large_table(pg_under_app, monkeypatch, between):
+    import alembic.util.pyfiles
+    import sqlalchemy as sa
+    from alembic import command
+
+    from src import db_pg
+
+    load_module_py = alembic.util.pyfiles.load_module_py
+    arrivals = iter(range(1, 100))
+
+    def load_with_a_low_inbox_push_threshold(module_id, path):
+        module = load_module_py(module_id, path)
+        if getattr(module, "revision", None) != "0642_inbox_push":
+            return module
+        if between != "a_notification_before_each_count":
+            module._LARGE_TABLE_ROW_THRESHOLD = 0
+            return module
+        module._LARGE_TABLE_ROW_THRESHOLD = 1
+        count = module._is_large
+
+        def count_after_a_notification_arrives(bind, table):
+            if table == "notifications":
+                bind.execute(
+                    sa.text(
+                        "INSERT INTO notifications (id, user_id, kind, title, event_key) "
+                        "VALUES (:id, 'inbox-user', 'mention', 'Hello', :id)"
+                    ),
+                    {"id": f"arrival-{next(arrivals)}"},
+                )
+            return count(bind, table)
+
+        module._is_large = count_after_a_notification_arrives
+        return module
+
+    monkeypatch.setattr(alembic.util.pyfiles, "load_module_py", load_with_a_low_inbox_push_threshold)
+    stranded = "0642_inbox_push_old"
+    monkeypatch.setitem(
+        db_pg.RENUMBERED_REVISION_REPAIRS,
+        stranded,
+        db_pg._RenumberedRevisionRepair(apply=("0642_inbox_push",), stamp="0642_inbox_push"),
+    )
+    command.upgrade(_alembic_config(str(pg_under_app.url)), "0641_chat_card_facts")
+    with pg_under_app.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('inbox-user', 'inbox@example.com')"))
+        if between != "a_notification_before_each_count":
+            conn.execute(
+                sa.text(
+                    "INSERT INTO notifications (id, user_id, kind, title, event_key) "
+                    "VALUES ('inbox-note', 'inbox-user', 'mention', 'Hello', 'inbox-event')"
+                )
+            )
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+    if between == "pruned_before_the_check":
+        apply_repair = db_pg._apply_renumbered_revision_repair
+
+        def apply_repair_then_prune_notifications(engine, current):
+            apply_repair(engine, current)
+            with engine.begin() as conn:
+                conn.execute(sa.text("DELETE FROM notifications"))
+
+        monkeypatch.setattr(db_pg, "_apply_renumbered_revision_repair", apply_repair_then_prune_notifications)
+
+    db_pg.ensure_pg_at_head()
+
+    head, _prev = _head_and_prev()
+    assert _current_revision(pg_under_app) == head
+    with pg_under_app.connect() as conn:
+        assert db_pg._repairs_awaiting_schema_check(conn) == []
+    inspector = sa.inspect(pg_under_app)
+    notification_indexes = {i["name"] for i in inspector.get_indexes("notifications")}
+    assert ("ix_notifications_push_pending" in notification_indexes) is (between == "a_notification_before_each_count")
+    assert {"ix_push_deliveries_notification", "ix_push_deliveries_unsummarized"} <= {
+        i["name"] for i in inspector.get_indexes("push_deliveries")
+    }
+
+
 def test_ensure_repairs_a_dev_database_stranded_by_a_renumber_through_its_repair_file(
     pg_under_app, tmp_path, monkeypatch
 ):
@@ -955,6 +1032,7 @@ SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP = {
     "0642_settings_change_withdrawn": "0641_chat_card_facts",
     "0643_settings_change_withdrawn": "0642_inbox_push",
     "0644_settings_change_withdrawn": "0643_pkg_quality_reports",
+    "0645_settings_change_withdrawn": "0644_computer_held_profile",
 }
 
 
@@ -994,7 +1072,7 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
     skipped_by_old_stamp = [r.revision for r in script.iterate_revisions(stamp, base_revision) if r.revision != stamp]
     monkeypatch.setitem(db_pg.RENUMBERED_REVISION_REPAIRS, old_stamp, {"apply": skipped_by_old_stamp, "stamp": stamp})
     with pg_under_app.connect() as conn:
-        assert _schema_gaps_in_replayed_revisions(conn, [old_stamp]) == []
+        assert _schema_gaps_in_replayed_revisions(conn, [old_stamp], set()) == []
     inspector = sa.inspect(pg_under_app)
     assert {"reconcile_version", "agnes_release"} <= {c["name"] for c in inspector.get_columns("session_facets")}
     assert {"source_kind", "parser_settings"} <= {

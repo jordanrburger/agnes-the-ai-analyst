@@ -303,6 +303,12 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "Session analysis filed an issue report for a recurring tool failure or capability gap.",
     ),
+    "session_analysis.data_request.filed": AuditEvent(
+        "session_analysis.data_request.filed",
+        "system",
+        "Session analysis found a conversation the assistant could not answer because the data is not in Agnes, "
+        "and added it to a Data Request.",
+    ),
     "session_analysis.failure_issue.evidence_appended": AuditEvent(
         "session_analysis.failure_issue.evidence_appended",
         "system",

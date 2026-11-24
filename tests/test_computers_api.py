@@ -626,3 +626,116 @@ def test_the_screen_socket_keeps_the_computer_awake_while_it_runs(world, monkeyp
 def test_the_screen_touch_interval_is_half_the_idle_window_with_a_minute_floor(monkeypatch, idle_minutes, expected):
     monkeypatch.setattr(computers_view, "settings", lambda: make_settings(idle_stop_minutes=idle_minutes))
     assert computers_view._ws_touch_seconds() == expected
+
+
+def test_login_token_reads_but_cannot_change_a_computer(world):
+    import hashlib
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    row = make(world)
+    token_id = str(uuid.uuid4())
+    token = create_access_token(
+        user_id=OWNER, email=f"{OWNER}@test.com", token_id=token_id, typ="pat", extra_claims={"scope": "cli-login"}
+    )
+    access_token_repo().create(
+        id=token_id,
+        user_id=OWNER,
+        name="login",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id[:8],
+        surface="stack",
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    listed = world.http.get("/api/v1/computers", headers=headers)
+    assert listed.status_code == 200
+    assert [c["id"] for c in listed.json()] == [row["id"]]
+    assert world.repo.get_default(OWNER) is None
+    assert world.http.get(f"/api/v1/computers/{row['id']}", headers=headers).status_code == 200
+    refused = world.http.post(f"/api/v1/computers/{row['id']}/start", headers=headers)
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["code"] == "stack_surface_credential"
+
+
+def test_the_token_password_login_saves_reads_a_computer(world):
+    row = make(world)
+    minted = world.http.post(
+        "/auth/tokens",
+        json={"name": "Agnes CLI (laptop)", "expires_in_days": 30, "surface": "stack"},
+        headers=world.owner,
+    )
+    assert minted.status_code == 201, minted.text
+    headers = {"Authorization": f"Bearer {minted.json()['token']}"}
+    listed = world.http.get("/api/v1/computers", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert [c["id"] for c in listed.json()] == [row["id"]]
+
+
+@pytest.mark.parametrize("scope", [None, "mcp-headless", "cowork", "cowork-bundle"])
+def test_a_stack_surface_token_issued_to_a_connector_cannot_read_a_computer(world, scope):
+    import hashlib
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    row = make(world)
+    token_id = str(uuid.uuid4())
+    token = create_access_token(
+        user_id=OWNER,
+        email=f"{OWNER}@test.com",
+        token_id=token_id,
+        typ="pat",
+        extra_claims={"scope": scope} if scope else None,
+    )
+    access_token_repo().create(
+        id=token_id,
+        user_id=OWNER,
+        name="Agnes Cowork Setup (auto-generated)",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id[:8],
+        surface="stack",
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    for path in ("/api/v1/computers", f"/api/v1/computers/{row['id']}/files"):
+        refused = world.http.get(path, headers=headers)
+        assert refused.status_code == 403, (path, refused.text)
+        assert refused.json()["detail"]["code"] == "stack_surface_credential"
+
+
+@pytest.mark.parametrize("kind", ["chat-sandbox", "mcp-oauth"])
+def test_stack_surface_non_pat_credentials_cannot_read_a_computer(world, kind):
+    import time
+
+    import jwt
+
+    from app.auth.jwt import ALGORITHM, create_access_token, get_signing_secret
+    from src.repositories import oauth_clients_repo
+
+    row = make(world)
+    email = f"{OWNER}@test.com"
+    if kind == "chat-sandbox":
+        now = int(time.time())
+        payload = {
+            "sub": OWNER,
+            "iat": now,
+            "exp": now + 3600,
+            "scope": "chat",
+            "chat_session_id": "c1",
+            "email": email,
+        }
+        token = jwt.encode(payload, get_signing_secret(), algorithm=ALGORITHM)
+    else:
+        token = create_access_token(OWNER, email, extra_claims={"scope": "mcp-oauth"})
+        oauth_clients_repo().save_access_token(
+            token=token,
+            client_id="test-connector",
+            scopes=[],
+            expires_at=int(time.time()) + 3600,
+            subject=OWNER,
+        )
+    headers = {"Authorization": f"Bearer {token}"}
+    for path in ("/api/v1/computers", f"/api/v1/computers/{row['id']}/files"):
+        refused = world.http.get(path, headers=headers)
+        assert refused.status_code == 403, (path, refused.text)
+        assert refused.json()["detail"]["code"] == "sandbox_credential_not_allowed"
