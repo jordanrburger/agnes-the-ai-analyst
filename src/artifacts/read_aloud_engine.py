@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -193,10 +194,30 @@ def _limit_cpu(threads: int) -> Any:
     return apply
 
 
+_LOG_SIGNAL = re.compile(r"error|fail|abort|illegal|killed|exception|fatal|warn|backend|cpu|thread", re.IGNORECASE)
+
+
+def log_tail(limit: int = 600) -> str:
+    path = _root() / "engine.log"
+    try:
+        with path.open("rb") as handle:
+            handle.seek(max(0, path.stat().st_size - 20_000))
+            lines = handle.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return ""
+    picked = [line.strip() for line in lines if _LOG_SIGNAL.search(line)]
+    return " | ".join(picked)[-limit:]
+
+
 class Engine:
     def __init__(self, process: subprocess.Popen, port: int) -> None:
         self._process = process
         self._base = f"http://127.0.0.1:{port}"
+
+    def _failure(self, code: str, message: str) -> EngineUnavailable:
+        state = "running" if self._process.poll() is None else f"exited with {self._process.returncode}"
+        tail = log_tail()
+        return EngineUnavailable(code, f"{message} The engine {state}." + (f" Log: {tail}" if tail else ""))
 
     def synthesize(self, text: str, language: str, reference_codes: list[list[int]], seed: int = 7) -> bytes:
         body = {
@@ -217,21 +238,21 @@ class Engine:
                 return response.read()
         except urllib.error.HTTPError as exc:
             detail = exc.read()[:300].decode("utf-8", "replace")
-            raise EngineUnavailable("read_aloud_failed", f"The voice could not read this part: {detail}") from exc
+            raise self._failure("read_aloud_failed", f"The voice could not read this part: {detail}") from exc
         except (OSError, urllib.error.URLError) as exc:
-            raise EngineUnavailable("read_aloud_failed", "The voice engine stopped answering.") from exc
+            raise self._failure("read_aloud_failed", f"The voice engine stopped answering ({exc}).") from exc
 
     def _wait_ready(self) -> None:
         deadline = time.monotonic() + SERVER_START_S
         while time.monotonic() < deadline:
             if self._process.poll() is not None:
-                raise EngineUnavailable("read_aloud_engine_failed", "The voice engine exited while starting.")
+                raise self._failure("read_aloud_engine_failed", "The voice engine exited while starting.")
             try:
                 with urllib.request.urlopen(self._base + "/v2/capabilities", timeout=5):
                     return
             except (OSError, urllib.error.URLError):
                 time.sleep(1)
-        raise EngineUnavailable("read_aloud_engine_failed", "The voice engine did not start in time.")
+        raise self._failure("read_aloud_engine_failed", "The voice engine did not start in time.")
 
     def close(self) -> None:
         if self._process.poll() is None:

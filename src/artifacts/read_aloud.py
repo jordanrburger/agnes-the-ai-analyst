@@ -675,6 +675,10 @@ def _safe(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", value)[:120]
 
 
+def audio_root() -> Path:
+    return _root() / "audio"
+
+
 def version_dir(artifact_id: str, number: int) -> Path:
     return _root() / "audio" / _safe(artifact_id) / str(int(number))
 

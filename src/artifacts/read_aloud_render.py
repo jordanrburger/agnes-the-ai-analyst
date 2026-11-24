@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import fcntl
 import io
 import logging
 import os
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from src.artifacts import read_aloud
@@ -15,22 +19,45 @@ logger = logging.getLogger(__name__)
 JOB_KIND = "artifact-read-aloud-render"
 JOB_BUDGET_S = 1500
 ENQUEUE_WINDOW_S = 600
+BUSY_RETRY_S = 60
 
 
-def enqueue_render(artifact_id: str, number: int, voice_id: str | None = None, *, continuation: int = 0) -> None:
+def enqueue_render(
+    artifact_id: str, number: int, voice_id: str | None = None, *, continuation: int = 0, delay_s: int = 0
+) -> None:
     from src.repositories import jobs_repo
 
     bucket = int(time.time() // ENQUEUE_WINDOW_S)
     key = f"read-aloud:{artifact_id}:{number}:{voice_id or 'default'}:{bucket}:{continuation}"
+    if delay_s:
+        key += f":after:{time.time_ns()}"
+    run_after = datetime.now(timezone.utc) + timedelta(seconds=delay_s) if delay_s else None
     try:
         jobs_repo().enqueue(
             JOB_KIND,
             {"artifact_id": artifact_id, "number": int(number), "voice": voice_id, "continuation": continuation},
             max_attempts=3,
             idempotency_key=key,
+            run_after=run_after,
         )
     except Exception:
         logger.warning("read-aloud: could not enqueue %s/v%s", artifact_id, number, exc_info=True)
+
+
+@contextmanager
+def _engine_slot() -> Iterator[bool]:
+    path = read_aloud.audio_root().parent / "engine.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+") as handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _live(artifact_id: str, number: int) -> bool:
@@ -47,6 +74,13 @@ def _mp3(wav: bytes) -> bytes:
     out = io.BytesIO()
     soundfile.write(out, samples, rate, format="MP3")
     return out.getvalue()
+
+
+def _seconds(wav: bytes) -> float:
+    import soundfile
+
+    info = soundfile.info(io.BytesIO(wav))
+    return float(info.frames) / float(info.samplerate or 1)
 
 
 def _write_part(path: Any, data: bytes) -> None:
@@ -76,6 +110,9 @@ def run_render_job(payload: dict) -> dict:
     if not _live(artifact_id, number):
         return {"skipped": "version is not live"}
     chosen = read_aloud.voice(payload.get("voice"))
+    if chosen is None:
+        pointer = read_aloud.read_default(artifact_id, number) or {}
+        chosen = read_aloud.voice(pointer.get("voice"))
     manifest = read_aloud.read_manifest(artifact_id, number, chosen.id) if chosen else None
     if not manifest or manifest.get("revision") != MODEL_REVISION:
         texts, language, truncated, source = _texts(artifact_id, number, chosen.language if chosen else None)
@@ -105,11 +142,24 @@ def run_render_job(payload: dict) -> dict:
         manifest["status"] = "ready"
         read_aloud.write_manifest(artifact_id, number, chosen.id, manifest)
         return {"parts": len(manifest["texts"]), "made": 0}
+    with _engine_slot() as free:
+        if not free:
+            enqueue_render(artifact_id, number, chosen.id, continuation=continuation, delay_s=BUSY_RETRY_S)
+            return {"deferred": "another read-aloud render is running"}
+        return _synthesize(artifact_id, number, chosen, manifest, pending, continuation)
+
+
+def _synthesize(
+    artifact_id: str, number: int, chosen: Any, manifest: dict, pending: list[int], continuation: int
+) -> dict:
     started = time.monotonic()
     made = 0
+    timings: list[float] = []
+    audio = 0.0
     try:
         codes = read_aloud.voice_codes(chosen)
         with running_engine() as engine:
+            ready_at = time.monotonic()
             for index in pending:
                 if time.monotonic() - started > JOB_BUDGET_S:
                     enqueue_render(artifact_id, number, chosen.id, continuation=continuation + 1)
@@ -117,7 +167,10 @@ def run_render_job(payload: dict) -> dict:
                 if not _live(artifact_id, number):
                     read_aloud.forget_version(artifact_id, number)
                     return {"skipped": "version removed while reading", "made": made}
+                part_start = time.monotonic()
                 wav = engine.synthesize(manifest["texts"][index], chosen.language, codes)
+                timings.append(round(time.monotonic() - part_start, 1))
+                audio += _seconds(wav)
                 _write_part(read_aloud.part_path(artifact_id, number, chosen.id, index), _mp3(wav))
                 manifest["ready"][index] = True
                 manifest["updated_at"] = time.time()
@@ -135,4 +188,22 @@ def run_render_job(payload: dict) -> dict:
     manifest.pop("error", None)
     read_aloud.write_manifest(artifact_id, number, chosen.id, manifest)
     read_aloud.evict(keep=read_aloud.version_dir(artifact_id, number))
-    return {"parts": len(manifest["texts"]), "made": made}
+    spent = sum(timings)
+    logger.info(
+        "read-aloud: %s/v%s %s made %d parts, %.0f s of audio in %.0f s (engine start %.0f s)",
+        artifact_id,
+        number,
+        chosen.id,
+        made,
+        audio,
+        spent,
+        ready_at - started,
+    )
+    return {
+        "parts": len(manifest["texts"]),
+        "made": made,
+        "audio_s": round(audio, 1),
+        "synth_s": round(spent, 1),
+        "engine_start_s": round(ready_at - started, 1),
+        "part_s": timings,
+    }
