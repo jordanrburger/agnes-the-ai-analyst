@@ -815,6 +815,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifact-data-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_artifact_data_approvals_api_admin_artifact_data_approvals_get"];
+        put?: never;
+        post: operations["create_artifact_data_approvals_api_admin_artifact_data_approvals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifact-data-approvals/{approval_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["revoke_artifact_data_approval_api_admin_artifact_data_approvals__approval_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifact-guests/challenge-key/rotate": {
         parameters: {
             query?: never;
@@ -30324,6 +30356,50 @@ export interface components {
             visibility?: string | null;
             writing_style_ref?: string | null;
         };
+        ArtifactDataApprovalCreate: {
+            artifact_id: string;
+            ends_at?: string | null;
+            expected_tables: string;
+            note?: string | null;
+            user_ids: string[];
+        };
+        ArtifactDataApprovalCreateResponse: {
+            approvals: components["schemas"]["ArtifactDataApprovalGranted"][];
+        };
+        ArtifactDataApprovalGranted: {
+            created: boolean;
+            ends_at?: string | null;
+            id: string;
+            user_id: string;
+        };
+        ArtifactDataApprovalList: {
+            data: components["schemas"]["ArtifactDataApprovalOut"][];
+            has_more: boolean;
+            next_cursor?: string | null;
+        };
+        ArtifactDataApprovalOut: {
+            account: components["schemas"]["DataApprovalPerson"];
+            artifact_id: string;
+            artifact_title?: string | null;
+            can_revoke: boolean;
+            closed_at?: string | null;
+            decided_at?: string | null;
+            decided_by?: string | null;
+            ends_at?: string | null;
+            id: string;
+            note?: string | null;
+            person: components["schemas"]["DataApprovalPerson"];
+            reason?: string | null;
+            state: "valid" | "not_valid";
+            tables: components["schemas"]["DataApprovalTable"][];
+        };
+        ArtifactDataApprovalRevoke: {
+            reason?: string | null;
+        };
+        ArtifactDataApprovalRevoked: {
+            changed: boolean;
+            id: string;
+        };
         ArtifactDataAttempt: {
             at: string;
             outcome: "succeeded" | "failed";
@@ -36155,6 +36231,15 @@ export interface components {
             last_delivery?: components["schemas"]["DataAppLastDeliveryOut"] | null;
             url: string;
         };
+        DataApprovalPerson: {
+            email?: string | null;
+            name?: string | null;
+            user_id: string;
+        };
+        DataApprovalTable: {
+            id: string;
+            name: string;
+        };
         DataGap: {
             name: string;
             state: "missing" | "no_access";
@@ -36202,6 +36287,7 @@ export interface components {
             when_to_use: string[];
         };
         DataPackageDetailTable: {
+            access?: components["schemas"]["DataPackageTableAccess"] | null;
             description?: string | null;
             display_name?: string | null;
             gotchas: components["schemas"]["TableGotcha"][];
@@ -36217,6 +36303,11 @@ export interface components {
             sample_questions: string[];
             size_bytes: number;
             source_type?: string | null;
+        };
+        DataPackageTableAccess: {
+            hidden_columns: string[];
+            reason: string;
+            state: "no_access" | "partial" | "passthrough";
         };
         DataPackagesOverview: {
             domains: components["schemas"]["InventoryDomain"][];
@@ -36647,6 +36738,7 @@ export interface components {
             slug: string;
         };
         DelegateRequest: {
+            agent?: string | null;
             message: string;
         };
         DeletedCount: {
@@ -42737,7 +42829,7 @@ export interface components {
             target_kind: string;
             target_scope?: string | null;
             team_hint_choices?: components["schemas"]["TeamHintGroupOut"][];
-            team_hint_group?: components["schemas"]["TeamHintGroupOut"] | null;
+            team_hint_group?: components["schemas"]["TeamHintKeptGroupOut"] | null;
             title: string;
             topic?: components["schemas"]["MemoryProposalTopicOut"] | null;
             topic_findings?: components["schemas"]["MemoryProposalTopicFindingOut"][];
@@ -42798,7 +42890,7 @@ export interface components {
             target_kind: string;
             target_scope?: string | null;
             team_hint_choices?: components["schemas"]["TeamHintGroupOut"][];
-            team_hint_group?: components["schemas"]["TeamHintGroupOut"] | null;
+            team_hint_group?: components["schemas"]["TeamHintKeptGroupOut"] | null;
             title: string;
             topic?: components["schemas"]["MemoryProposalTopicOut"] | null;
             who_decides?: components["schemas"]["MemoryWhoDecidesOut"] | null;
@@ -49687,8 +49779,10 @@ export interface components {
             items: components["schemas"]["ScopeItem"][];
         };
         SetSharesRequest: {
+            approve_data?: components["schemas"]["ShareDataApproval"][] | null;
             confirm_broad_share: boolean;
             expected_share_generation?: number | null;
+            expected_tables?: string | null;
             group_ends_at?: {
                 [key: string]: string | null;
             } | null;
@@ -49858,10 +49952,30 @@ export interface components {
             private_excluded: number;
             stops: components["schemas"]["ShareStop"][];
         };
+        ShareDataApproval: {
+            email?: string | null;
+            ends_at?: string | null;
+            user_id?: string | null;
+        };
+        ShareDataApprovalOut: {
+            decided_by?: string | null;
+            ends_at?: string | null;
+            id: string;
+            reason?: string | null;
+            state: "valid" | "not_valid";
+        };
         ShareDataBlocker: {
             id?: string | null;
             kind: "account" | "owner" | "group" | "everyone" | "public_link" | "person";
             name?: string | null;
+        };
+        ShareDataTable: {
+            id: string;
+            name: string;
+        };
+        ShareDataTables: {
+            fingerprint: string;
+            tables: components["schemas"]["ShareDataTable"][];
         };
         ShareEndOut: {
             ended: boolean;
@@ -49880,6 +49994,7 @@ export interface components {
         };
         ShareOutcomeResponse: {
             blockers?: components["schemas"]["ShareDataBlocker"][];
+            data_tables?: components["schemas"]["ShareDataTables"] | null;
             people?: components["schemas"]["SharePersonOutcome"][];
             refused?: ("audience_exceeded" | "unknown_user") | null;
             share_generation: number;
@@ -49891,6 +50006,8 @@ export interface components {
             level: string;
         };
         SharePersonOutcome: {
+            approved_by?: string | null;
+            approved_until?: string | null;
             data: "will_see_data" | "needs_data_approval" | "blocked" | "not_possible" | "no_shared_data";
             disposition: "apply" | "skip" | "unchanged";
             effective_level?: string | null;
@@ -50072,6 +50189,7 @@ export interface components {
             total: number;
         };
         ShareStateResponse: {
+            approved_data?: string[] | null;
             audience?: string | null;
             blockers?: components["schemas"]["ShareDataBlocker"][] | null;
             declined?: components["schemas"]["DeclinedShareOut"][] | null;
@@ -50125,6 +50243,7 @@ export interface components {
             level: string;
         };
         ShareUserOut: {
+            data_approval?: components["schemas"]["ShareDataApprovalOut"] | null;
             email?: string | null;
             ended: boolean;
             ends_at?: string | null;
@@ -51807,6 +51926,11 @@ export interface components {
         TeamHintGroupOut: {
             id: string;
             name: string;
+        };
+        TeamHintKeptGroupOut: {
+            id: string;
+            name: string;
+            reason?: string | null;
         };
         TeamsActivityAck: {
             ok: boolean;
@@ -57160,6 +57284,154 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_artifact_data_approvals_api_admin_artifact_data_approvals_get: {
+        parameters: {
+            query?: {
+                artifact_id?: string | null;
+                user_id?: string | null;
+                q?: string | null;
+                state?: ("valid" | "not_valid") | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDataApprovalList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_artifact_data_approvals_api_admin_artifact_data_approvals_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactDataApprovalCreate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDataApprovalCreateResponse"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDataApprovalCreateResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_artifact_data_approval_api_admin_artifact_data_approvals__approval_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactDataApprovalRevoke"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDataApprovalRevoked"];
                 };
             };
             401: {

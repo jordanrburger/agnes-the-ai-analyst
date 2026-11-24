@@ -1462,3 +1462,20 @@ def test_a_person_mention_notifies_a_current_member_once_and_marks_the_rail_unti
 
     _read(world, thread["id"], "bob", posted.json()["message"]["seq"])
     assert _rail_channel(world, channel_id, "bob")["mentioned"] is False
+
+
+def test_an_archived_channel_refuses_a_rename_and_a_new_description_but_a_second_archive_stays_quiet(world):
+    channel = _make_channel(world)
+    channel_id = channel["id"]
+    path = f"/api/v1/chat-channels/{channel_id}"
+
+    assert _call(world, "PATCH", path, json={"archived": True}).status_code == 200
+
+    for body in ({"name": "Renamed"}, {"description": "Edited"}, {"name": "Renamed", "archived": True}):
+        refused = _call(world, "PATCH", path, json=body)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "channel_archived"
+
+    assert _call(world, "PATCH", path, json={"archived": True}).status_code == 200
+    kept = _call(world, "GET", path).json()
+    assert kept["name"] == channel["name"] and kept["archived_at"] is not None

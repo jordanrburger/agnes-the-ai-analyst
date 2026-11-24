@@ -3047,6 +3047,7 @@ def get_data(
     data token enforces (``409 audience_exceeded`` otherwise; with
     ``artifact_data_approvals`` on, ``reason`` says ``reader`` or
     ``artifact``)."""
+    from app.artifacts.reader_auth import browser_reader
     from app.artifacts.access import at_least
     from src.artifacts.audience import require_audience
     from src.artifacts.code_review import as_seen_at
@@ -3054,8 +3055,9 @@ def get_data(
 
     user, pub, level = ctx
     pub = as_seen_at(pub, level)
+    disclosed_to = browser_reader(request, user)
     try:
-        require_audience(pub, reader=user)
+        require_audience(pub, reader=disclosed_to)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     live = live_data_service()
@@ -3085,7 +3087,12 @@ def get_data(
         for entry in manifest["queries"]
         if pub.get("data_mode") == "shared"
     }
+    from src.artifacts.data_approvals import open_manifest, result_closed
+
+    manifest = open_manifest(pub, disclosed_to, manifest)
     for name, snapshot in snapshots.items():
+        if snapshot is not None and result_closed(pub, disclosed_to, name, snapshot.get("generation")):
+            snapshots[name] = snapshot = None
         if snapshot is not None:
             snapshot["verification_detail"] = live.verification_detail(
                 pub,
@@ -3125,7 +3132,7 @@ def _plain_person(user: Any) -> bool:
     response_model=ArtifactRefreshQueued,
     response_model_exclude_unset=True,
 )
-def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+def refresh_data(request: Request, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     """Enqueue a ``shared`` refresh under the backing account.
 
     Same gate as the reader host's refresh: the audience rule (``409
@@ -3133,13 +3140,14 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
     ``data_mode_mismatch``) and the author-set cadence — inside it the answer
     is ``429 refresh_too_soon`` with ``next_allowed_at``, since a script has
     no last-result panel to render instead."""
+    from app.artifacts.reader_auth import browser_reader
     from src.artifacts.audience import require_audience
     from src.artifacts.live_data import live_data_service, shared_refresh_pending
 
     user, pub, _level = ctx
     live = live_data_service()
     try:
-        require_audience(pub, reader=user)
+        require_audience(pub, reader=browser_reader(request, user))
         pending = shared_refresh_pending(live, pub)
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -3266,12 +3274,15 @@ def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agen
     carries a failed or entitlement-denied query's message — such a query
     still answers ``200`` with its rows emptied out, which without ``error``
     would read indistinguishably from "the query ran and found nothing"."""
+    from app.artifacts.reader_auth import browser_reader
     from src.artifacts.agent_access import read_query
 
     user, pub, level = ctx
     try:
         _require_reader_data_parity(user, pub)
-        return read_query(pub, name, level=level, viewer=user, http_request=request)
+        return read_query(
+            pub, name, level=level, viewer=user, http_request=request, reader=browser_reader(request, user)
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
 
@@ -3323,6 +3334,7 @@ def create_filtered_run(
     the data identity's hourly filtered-run budgets and the daily refresh cap
     (`429`); a cache hit or a wait on an in-flight run costs nothing.
     """
+    from app.artifacts.reader_auth import browser_reader
     from src.artifacts.code_review import as_seen_at
     from src.artifacts.filtered_runs import filtered_runs
 
@@ -3340,7 +3352,7 @@ def create_filtered_run(
             requested_by=human_id(user),
             http_request=request,
             raw_params=body.params,
-            reader=user,
+            reader=browser_reader(request, user),
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -3380,6 +3392,7 @@ def get_filtered_run(
     principal that started the run can read it; an expired run is
     `404 run_not_found`. Every serve re-checks the artifact's access, the
     approval, the owner's live policy and the identity's table grants."""
+    from app.artifacts.reader_auth import browser_reader
     from src.artifacts.code_review import as_seen_at
     from src.artifacts.filtered_runs import filtered_runs
 
@@ -3394,7 +3407,7 @@ def get_filtered_run(
             run_key,
             viewer=user if isinstance(user, dict) else None,
             http_request=request,
-            reader=user,
+            reader=browser_reader(request, user),
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

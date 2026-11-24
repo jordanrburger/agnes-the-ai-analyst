@@ -358,7 +358,16 @@ class FilteredRuns:
             return "these numbers read data that can no longer be served from a stored result"
         return None
 
-    def _body(self, artifact: dict, run_key: str, entry: dict, viewer: dict | None, reader: dict | None) -> dict:
+    def _body(
+        self,
+        artifact: dict,
+        run_key: str,
+        entry: dict,
+        viewer: dict | None,
+        reader: dict | None,
+        *,
+        disclosed_to: Any = None,
+    ) -> dict:
         status = entry.get("status")
         base = {"run_key": run_key, "status": status, "name": entry.get("query")}
         if status == "running":
@@ -374,6 +383,10 @@ class FilteredRuns:
             if (artifact.get("data_mode") or "none") == "shared":
                 self.cache.kv_delete(_entry_key(run_key))
             return {**base, "status": "failed", "error": denial}
+        from src.artifacts.data_approvals import result_open
+
+        if not result_open(artifact, disclosed_to, entry.get("tables")):
+            return {**base, "status": "failed", "error": "these numbers read tables you were not allowed to see"}
         manifest = self.live.manifest(artifact)
         query = manifest.get(str(entry["query"]))
         mode = artifact.get("data_mode") or "none"
@@ -428,7 +441,7 @@ class FilteredRuns:
         live = self.live
         self._gate(artifact, viewer, http_request, reader=reader)
         plan = self.plan(artifact, name, raw_filters, raw_range, viewer, raw_params)
-        hit = self._cached(artifact, plan, viewer)
+        hit = self._cached(artifact, plan, viewer, reader)
         if hit is not None:
             return 200, hit, plan
         shared = (artifact.get("data_mode") or "none") == "shared"
@@ -449,7 +462,7 @@ class FilteredRuns:
             return 202, running, plan
         handed_off = False
         try:
-            hit = self._cached(artifact, plan, viewer)
+            hit = self._cached(artifact, plan, viewer, reader)
             if hit is not None:
                 return 200, hit, plan
             self._reserve(artifact["id"], plan.budget_user_id)
@@ -487,12 +500,16 @@ class FilteredRuns:
             if not handed_off:
                 self.cache.lease_release(lease, holder)
 
-    def _cached(self, artifact: dict, plan: Plan, viewer: dict | None) -> dict | None:
+    def _cached(self, artifact: dict, plan: Plan, viewer: dict | None, reader: Any) -> dict | None:
         entry = self._load(plan.run_key)
         if entry is None or entry.get("status") != "ready":
             return None
-        body = self._body(artifact, plan.run_key, entry, viewer, viewer)
-        return body if body["status"] == "ready" else None
+        from src.artifacts.data_approvals import result_open
+
+        body = self._body(artifact, plan.run_key, entry, viewer, viewer, disclosed_to=reader)
+        if body["status"] == "ready" or not result_open(artifact, reader, entry.get("tables")):
+            return body
+        return None
 
     def result(
         self,
@@ -520,7 +537,7 @@ class FilteredRuns:
                 "no such run, or its result has expired",
                 hint="run the filters again to compute a fresh result",
             )
-        return self._body(artifact, run_key, entry, viewer, viewer)
+        return self._body(artifact, run_key, entry, viewer, viewer, disclosed_to=reader)
 
     def _reserve(self, artifact_id: str, budget_user_id: str) -> None:
         self._bump(artifact_id, budget_user_id, 1, enforce=True)
@@ -948,7 +965,7 @@ class FilteredRuns:
             return None
         return str(entry.get("query") or "") or None
 
-    def numbers_item(self, artifact: dict, result_id: str, reader: dict | None) -> dict:
+    def numbers_item(self, artifact: dict, result_id: str, reader: dict | None, *, disclosed_to: Any = None) -> dict:
         now = _now()
         run_key = self.index.get(result_id)
         entry = self._load(run_key) if run_key else None
@@ -967,7 +984,7 @@ class FilteredRuns:
                 "error": "this filtered result has expired; run the filters again from the document",
                 "verification": verified_metrics.unavailable(None, now),
             }
-        body = self._body(artifact, str(run_key), entry, None, reader)
+        body = self._body(artifact, str(run_key), entry, None, reader, disclosed_to=disclosed_to)
         if body["status"] != "ready":
             return {
                 "name": str(entry.get("query")),

@@ -837,6 +837,8 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
 
 
 def sweep_verified() -> dict[str, int]:
+    from src.corporate_memory.team_pick import pick_team
+
     stats = {"considered": 0, "applied": 0}
     if not may_auto_apply(get_memory_config()):
         return stats
@@ -852,6 +854,7 @@ def sweep_verified() -> dict[str, int]:
         _sweep_cursor["after"] = position
         stats["considered"] += 1
         try:
+            pick_team(position[1])
             applied = auto_apply_if_allowed(position[1])
         except Exception:
             logger.exception("memory auto-apply sweep: proposal %s failed; it waits for the next pass", position[1])

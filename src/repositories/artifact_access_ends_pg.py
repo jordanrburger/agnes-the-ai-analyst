@@ -133,6 +133,7 @@ class ArtifactAccessEndsPgRepository:
         *,
         set_by: str | None,
     ) -> bool:
+        self._lapse_ended_share(conn, artifact_id, kind, target_id)
         row = conn.execute(
             sa.text(
                 "INSERT INTO artifact_access_ends (artifact_id, target_kind, target_id, ends_at, schedule_id, set_by) "
@@ -150,7 +151,16 @@ class ArtifactAccessEndsPgRepository:
         with self._engine.begin() as conn:
             return self.set_in(conn, artifact_id, kind, target_id, ends_at, set_by=set_by)
 
+    @staticmethod
+    def _lapse_ended_share(conn: Connection, artifact_id: str, kind: str, target_id: str) -> None:
+        if kind != USER:
+            return
+        from src.repositories.artifact_data_approvals_pg import lapse_for_ended_share_in
+
+        lapse_for_ended_share_in(conn, artifact_id, target_id)
+
     def delete_in(self, conn: Connection, artifact_id: str, kind: str, target_id: str = "") -> bool:
+        self._lapse_ended_share(conn, artifact_id, kind, target_id)
         row = conn.execute(
             sa.text(
                 "DELETE FROM artifact_access_ends WHERE artifact_id = :a AND target_kind = :k AND target_id = :t "

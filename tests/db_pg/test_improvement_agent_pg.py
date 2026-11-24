@@ -1058,17 +1058,24 @@ def test_a_team_lesson_reaches_only_its_authors_one_group(store, team_groups):
     assert not admits(DeliveryAudience(reader=Reader.member((team_groups["Support"],)), domain_ids=domains), item)
 
 
-def test_a_team_lesson_from_an_author_in_several_groups_waits_even_under_automatic_approval(store, team_groups):
-    from src.corporate_memory.policy import policy_decision
+def test_a_team_lesson_from_an_author_in_several_groups_waits_unless_one_group_holds_its_domain(
+    store, team_groups, pg_engine_with_schema, monkeypatch
+):
+    import sqlalchemy as sa
 
-    signals, proposals, _ = store
-    several, alone = "Escalations go to the duty lead.", "Tickets close after a week."
+    from src.corporate_memory import review
+    from src.corporate_memory.policy import policy_decision
+    from src.repositories import resource_grants_repo
+
+    signals, proposals, items = store
+    several, alone, picked = "Escalations go to the duty lead.", "Tickets close after a week.", "Quotes need sign-off."
     _capture(signals, "c1", [_team(0, several, "multi_user")])
     _capture(signals, "c2", [_team(0, alone, "lone_user")])
-    _run(Scripted(_create(several), _create(alone)))
+    _capture(signals, "c3", [_team(0, picked, "multi_user")])
+    _run(Scripted(_create(several), _create(alone), {**_create(picked), "domain_ids": ["md_sales"]}))
 
     lessons = _lessons(proposals)
-    held, everyone = lessons[several]["payload"], lessons[alone]["payload"]
+    held, everyone, kept = lessons[several]["payload"], lessons[alone]["payload"], lessons[picked]["payload"]
     assert held["scope"] == everyone["scope"] == "all"
     assert held["scope_held"] is True
     assert held["team_hint_choices"] == [
@@ -1076,9 +1083,29 @@ def test_a_team_lesson_from_an_author_in_several_groups_waits_even_under_automat
         {"id": team_groups["Support"], "name": "Support"},
     ]
     assert not {"scope_held", "team_hint_choices", "team_hint_group"} & set(everyone)
+    assert kept["scope"] == f"group:{team_groups['Sales']}" and "scope_held" not in kept
+    assert kept["team_hint_group"]["rule"] == "domain_group" and kept["team_hint_group"]["reason"]
     config = {"approval_policy": "auto", "min_distinct_users": 1, "auto_audience_hints": ["org-wide", "team"]}
     assert policy_decision({**lessons[several], "status": "verified", "support_distinct_users": 5}, config) == "review"
     assert policy_decision({**lessons[alone], "status": "verified", "support_distinct_users": 5}, config) == "auto"
+    assert policy_decision({**lessons[picked], "status": "verified"}, config) == "auto"
+    _capture(signals, "c4", [_team(0, picked, "multi_user")])
+    assert _run(Scripted())["attached"] == 1
+    review.decide(lessons[picked]["id"], decision="reject", actor_id=None, note="not ours")
+    _capture(signals, "c5", [_team(0, picked, "multi_user")])
+    assert _run(Scripted())["matched_rejected"] == 1
+
+    resource_grants_repo().ensure_grant(team_groups["Support"], "memory_domain", "md_finance")
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE improvement_proposals SET status = 'verified' WHERE id = :id"),
+            {"id": lessons[several]["id"]},
+        )
+    monkeypatch.setattr(review, "get_memory_config", lambda: {"enabled": True, **config})
+    monkeypatch.setitem(review._sweep_cursor, "after", None)
+    assert review.sweep_verified()["applied"] == 0
+    rechecked = proposals.get(lessons[several]["id"], reader=MemoryReader.organisation())
+    assert rechecked["status"] == "drafted" and rechecked["payload"]["scope"] == f"group:{team_groups['Support']}"
 
 
 def test_evidence_from_outside_the_team_holds_the_proposal_and_never_widens_it(store, team_groups):
@@ -1115,6 +1142,7 @@ def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_
     assert lesson["payload"]["scope"] == "all" and "scope_held" not in lesson["payload"]
     assert lesson["payload"]["team_hinted_evidence"] == [["chat", "c2"]]
     assert (lesson["support_distinct_users"], counted_support(lesson)) == (2, 1)
+    assert counted_support({**lesson, "payload": {**lesson["payload"], "scope": "group:g"}}) == 2
     assert policy_decision({**lesson, "status": "verified"}, config) == "review"
     withdrawn = {**lesson, "evidence": [{**e, "withdrawn_at": T0} for e in lesson["evidence"]]}
     assert counted_support(withdrawn) == 0

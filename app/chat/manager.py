@@ -95,8 +95,8 @@ from app.chat.card_answers import Answered, CardAnswers, mark_sending
 from app.chat.card_facts import ChatCardFacts
 from app.chat.card_inbox import ENDED as CARD_ENDED
 from app.chat.card_inbox import ChatCardInbox
-from app.chat.client_surface import UNKNOWN_SURFACE, client_surface
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
+from app.chat.client_surface import UNKNOWN_SURFACE, client_surface
 from app.chat.config import (
     ChatConfig,
     concurrency_cap_for,
@@ -160,6 +160,7 @@ from app.coordination.leases import default_holder_id
 from app.observability import metrics as _metrics
 from app.services.journey import mark_journey_by_email
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
+from src.agent_runnable import resolve_runnable_agent
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
 from src.knowledge_repository import sandbox_route as knowledge_repository_sandbox
@@ -325,7 +326,7 @@ async def _resolve_document_links_off_loop(sources: dict[str, Any], user_email: 
             asyncio.to_thread(resolve_document_claim_urls, sources, owner, None, deadline),
             timeout=max(deadline - time.monotonic(), 0.0),
         )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning(
             "document link resolution exceeded %.1fs; sending the frame without links", _DOCUMENT_LINK_BUDGET_SEC
         )
@@ -1171,6 +1172,14 @@ _STATUS_FRAME_TYPES = frozenset(
 #: so a delegation that runs long degrades on its OWN bound rather than
 #: tripping the delegating turn's idle-timeout error.
 _DELEGATION_TIMEOUT_S = 180
+
+
+def _resolve_delegation_target(
+    chat_id: str, caller_user_id: str, ref: str, exclude_id: str | None
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    return resolve_runnable_agent(
+        caller_user_id, ref, exclude_id=exclude_id, owned_only=session_audience.is_private(chat_id)
+    )
 
 
 def _exchange_consult_verdict(chat_id: str, target_slug: str, caller_user_id: str) -> str | None:
@@ -4145,9 +4154,7 @@ class ChatManager:
         async with self._get_session_lock(session_id):
             if session_id in self._live or self.starting_on_computer(session_id):
                 return False
-            if not await asyncio.to_thread(
-                routing.claim_session, session_id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC
-            ):
+            if not await asyncio.to_thread(routing.claim_session, session_id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC):
                 return False
             try:
                 await provider.stop_session(name, session_id)
@@ -12670,8 +12677,9 @@ class ChatManager:
         runs, so B can never itself delegate to a C.
 
         One-delegate-per-turn: ``live.delegated_this_turn`` is set the
-        moment a request clears the depth guard (regardless of whether the
-        RBAC/budget checks that follow allow or deny it) and is reset only
+        moment a request with a resolved target clears the exchange and
+        per-turn guards (regardless of whether the RBAC/budget checks that
+        follow allow or deny it) and is reset only
         when the delegating session's next turn starts EXECUTING — not when a
         message is merely delivered behind the running turn
         (``LiveSession.delegated_this_turn``).
@@ -12719,7 +12727,33 @@ class ChatManager:
                 "answer": None,
                 "message": "Delegation is depth-1 only — an agent you were delegated to cannot itself delegate.",
             }
-        consult = await asyncio.to_thread(_exchange_consult_verdict, chat_id, target_slug, caller_user_id)
+        target, candidates = await asyncio.to_thread(
+            _resolve_delegation_target, chat_id, caller_user_id, target_slug, live.agent_id
+        )
+        if target is None:
+            write_audit(
+                user_email=caller_email,
+                action="chat.delegation_denied",
+                details={"session_id": chat_id, "target_slug": target_slug, "reason": "agent_not_runnable"},
+            )
+            return {
+                "status": "denied",
+                "reason": "agent_not_runnable",
+                "agent_slug": target_slug,
+                "answer": None,
+                "candidates": candidates,
+                "message": (
+                    f"No single agent you can use matches '{target_slug}'. "
+                    + (
+                        "Delegate again with the `id` of one of `candidates`, or ask the person which one they "
+                        "meant; this attempt did not use up the turn's delegation."
+                        if candidates
+                        else "There is no other agent you can use, so tell the person and continue without it."
+                    )
+                ),
+            }
+        target_slug = str(target.get("slug") or target_slug)
+        consult = await asyncio.to_thread(_exchange_consult_verdict, chat_id, str(target["id"]), caller_user_id)
         if consult is not None and consult != "ok":
             return {
                 "status": "denied",
@@ -12747,25 +12781,7 @@ class ChatManager:
                 "answer": None,
                 "message": "Type a message to send.",
             }
-        # Marked BEFORE the RBAC/budget checks below: a structurally valid
-        # request consumes the turn's one delegation regardless of whether
-        # the target turns out to be runnable — see the docstring.
         live.delegated_this_turn = True
-
-        target = agents_repo().get_runnable_by_slug(caller_user_id, target_slug)
-        if target is None:
-            write_audit(
-                user_email=caller_email,
-                action="chat.delegation_denied",
-                details={"session_id": chat_id, "target_slug": target_slug, "reason": "agent_not_runnable"},
-            )
-            return {
-                "status": "denied",
-                "reason": "agent_not_runnable",
-                "agent_slug": target_slug,
-                "answer": None,
-                "message": f"You are not permitted to run agent '{target_slug}'.",
-            }
 
         try:
             child_private = await asyncio.to_thread(
@@ -12999,6 +13015,7 @@ class ChatManager:
         except Exception:
             logger.warning("cannot import SlackSinkBridge — Slack reply sink not re-established for %s", live.chat_id)
             return None
+
         def covered() -> bool:
             return any(isinstance(e.sink, SlackSinkBridge) and e.sink._channel == channel for e in live.sinks)
 
