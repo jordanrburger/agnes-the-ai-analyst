@@ -257,6 +257,53 @@ def test_fact_search_q_reaches_the_repository(pg_env, repo, mcp_call):
     assert ids == [parts_authority]
 
 
+def test_graph_facets_without_types_follow_the_ontology_and_skip_empty_types(pg_env, repo, mcp_call):
+    import json
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import semantic_model_repo
+    from src.repositories.graph_resolution_pg import clear_identity_cache
+
+    owner_id, owner_email = _seed_two_collection_fixture()
+    org = repo.create_node(type="organization")
+    repo.add_alias(fact_id=org, type="organization", natural_key="organization:parts-authority", corpus_id=CORPUS_A)
+    repo.add_claim(fact_id=org, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="PA.")
+    document = {
+        "version": "0.1.0",
+        "semantic_model": [
+            {
+                "name": "o",
+                "datasets": [
+                    {"name": "organization", "source": "ontology_node_type:organization", "fields": []},
+                    {"name": "product", "source": "ontology_node_type:product", "fields": []},
+                ],
+            }
+        ],
+    }
+    semantic_model_repo().upsert(
+        id="sm_mcp_facets",
+        slug="mcp-facets",
+        name="o",
+        description="ontology",
+        document=json.dumps(document),
+        document_json=document,
+        spec_version="0.1.0",
+        content_hash="hash-mcp-facets",
+        source="upload",
+        source_ref=None,
+        status="valid",
+        validation_errors=None,
+        validated_at=None,
+    )
+    clear_identity_cache()
+
+    token = create_access_token(user_id=owner_id, email=owner_email)
+    result = mcp_call("graph_facets", token)
+
+    assert list(result["facets"]) == ["organization"]
+    clear_identity_cache()
+
+
 def test_fact_search_statement_timeout_is_a_hinted_tool_error(pg_env, repo, mcp_call, monkeypatch):
     """Live finding (2026-09): `graph_search` answered a statement timeout
     with the raw `(psycopg.errors.QueryCanceled) canceling statement due to

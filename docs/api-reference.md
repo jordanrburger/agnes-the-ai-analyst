@@ -9971,8 +9971,8 @@ natural keys, spec §7.4) round out the write surface.
 `{"facets": {type: [{"subject_id", "label", "document_count"}]}}`. Without
 `types` it lists the types named by `graph.facet_types`, or else the first four
 non-person node types of the instance's ontology, and leaves out a type with
-nothing the caller can see; an instance with no ontology answers
-`{"facets": {}}`. The vocabulary
+nothing the caller can see; an instance with neither a configured list
+nor an ontology answers `{"facets": {}}`. The vocabulary
 comes from the extraction pass rather than hand-entered tags, so it is
 maintained by ingestion. Same gate as `search()`; `document_count` tallies
 only documents in collections the caller can READ, and deliberately does not
