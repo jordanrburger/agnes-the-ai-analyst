@@ -493,7 +493,7 @@ def test_a_view_as_request_leaves_a_shared_usage_result_for_everyone(svc, repos,
 
     pub = _param_artifact(svc, repos, mode="shared")
     monkeypatch.setattr(runs.live, "_query_table_ids", lambda query: ["agnes_sessions"])
-    monkeypatch.setattr(runs.live, "_query_tables", lambda sql: ["agnes_sessions"])
+    monkeypatch.setattr(runs.live, "_query_tables", lambda sql, *_: ["agnes_sessions"])
     monkeypatch.setattr(runs.live, "_policy_fingerprint", None)
     monkeypatch.setattr("app.auth.access._get_group_id_by_name", lambda name, conn=None: "grp-admin")
     monkeypatch.setattr("app.auth.access._user_group_ids", lambda user_id, conn=None: {"grp-admin"})

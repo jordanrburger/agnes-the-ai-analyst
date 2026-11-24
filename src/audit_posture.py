@@ -919,6 +919,7 @@ POSTURE: dict[str, str] = {
     "PUT /apps/{slug}/{path:path}": "data_app.proxy_mutation",
     # -- app.api.data_packages -------------------------------------------------
     "DELETE /api/admin/data-packages/{pkg_id}": "data_package.delete",
+    "DELETE /api/admin/data-packages/{pkg_id}/quality-report": "data_package.quality_report.delete",
     "DELETE /api/admin/data-packages/{pkg_id}/tables/{table_id}": "data_package.remove_table",
     "DELETE /api/admin/data-packages/{pkg_id}/tools/{tool_id}": "data_package.remove_tool",
     "POST /api/admin/data-packages": "data_package.create",
@@ -926,6 +927,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/data-packages/{pkg_id}/tables": "data_package.add_table",
     "POST /api/admin/data-packages/{pkg_id}/tools": "data_package.add_tool",
     "PUT /api/admin/data-packages/{pkg_id}": "data_package.update",
+    "PUT /api/admin/data-packages/{pkg_id}/quality-report": "data_package.quality_report.set",
     # -- app.api.db_state ------------------------------------------------------
     "POST /api/admin/db/cancel/{job_id}": "db_migration.cancel",
     "POST /api/admin/db/migrate": "db_migration.start",

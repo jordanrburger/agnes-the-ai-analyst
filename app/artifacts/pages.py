@@ -2003,7 +2003,22 @@ _NUMBERS_CAUSES: dict[str, tuple[str, bool]] = {
     "definition_changed": ("The definition changed after it was approved.", True),
     "certification_revoked": ("The certification this number relied on was withdrawn.", True),
     "certification_superseded": (
-        "The query was certified again. Ask the author to publish a new version to pin the new certification.",
+        "The query was certified again and its new version has not been computed yet. Refresh the numbers in the"
+        " document, then check again.",
+        False,
+    ),
+    "parameters_incompatible": (
+        "The parameters stored in this document no longer fit the certified query. Ask the author to publish a new"
+        " version with parameters that fit.",
+        False,
+    ),
+    "inputs_invalid": (
+        "The inputs of this certified query cannot be used on this instance. Its owner or an admin has to fix them.",
+        False,
+    ),
+    "input_needs_viewer_mode": (
+        "The certified query now reads data with each reader's own sign-in, which this document's shared data"
+        " cannot do. Ask the author to use the viewer data mode.",
         False,
     ),
 }
@@ -2026,6 +2041,12 @@ def _numbers_next_step(item: dict, request: dict | None) -> str:
     if item.get("pending") or verification["status"] in ("verified", "verified_narrowed"):
         return ""
     if item.get("error") and verification.get("reason") in (None, "provenance_unknown"):
+        return ""
+    reason = str(verification.get("reason") or "")
+    if item.get("inputs_off") and reason == "feature_disabled":
+        text = "Certified queries that read MCP inputs are turned off on this instance."
+        return f'<p class="empty">Why it is not verified: {html.escape(text)}</p>'
+    if item.get("input_refused") and reason not in _NUMBERS_CAUSES:
         return ""
     text, can_request = _NUMBERS_CAUSES.get(str(verification.get("reason") or ""), _NUMBERS_CAUSE_DEFAULT)
     link = ""

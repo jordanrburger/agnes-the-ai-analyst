@@ -235,6 +235,12 @@ ID or an email), attach an access policy to the table.
   **Advanced SQL** lets you write the policy by hand. Each saved policy
   needs a note saying why it exists, and the history lets you compare and
   restore earlier versions.
+- **Name groups by their key.** A policy matches the group's key, not the
+  display name [Access](/admin/access) shows. A group you created keeps its
+  name as its key; a group from Okta is keyed `okta:` plus its Okta group ID,
+  for example `okta:00g1abc`. A group name the instance does not have gives that
+  audience no rows. Saving still works, and Tables warns you which tables
+  name a group that does not exist.
 - **Owned groups.** With `owned_groups` on, a group can have an owner, set
   when it is created: you (tick **Owned** when you create it, or
   `agnes admin group create --owned`) or a service account whose app job has

@@ -37,6 +37,8 @@ import { editHref, TABLE_COLUMNS } from '../../features/admin-tables/columns'
 import {
   DEFAULT_SORT,
   keboolaDisconnected,
+  UNKNOWN_GROUP_FIX,
+  unknownGroupPolicies,
   NO_PACKAGE,
   refreshNudgeRows,
   searchText,
@@ -412,6 +414,23 @@ function AdminTablesRoute() {
       title: 'Keboola is not connected',
       detail: `${pluralize(disconnected, 'registered table points', 'registered tables point')} at it and cannot sync until a project is connected.`,
       action: { label: 'Connect a project', href: '/admin/data-sources?add=1' },
+    })
+  const unknownGroups = all ? unknownGroupPolicies(all) : []
+  if (unknownGroups.length > 0)
+    notices.push({
+      id: 'policy-unknown-groups',
+      tone: 'warn',
+      title: `${pluralize(unknownGroups.length, 'table has a policy that names', 'tables have policies that name')} a group that does not exist`,
+      detail: `${unknownGroups
+        .slice(0, 3)
+        .map((u) => `${u.table}: ${u.groups.join(', ')}`)
+        .join(
+          '; ',
+        )}${unknownGroups.length > 3 ? `; and ${unknownGroups.length - 3} more` : ''}. ${UNKNOWN_GROUP_FIX}`,
+      action: {
+        label: 'Edit policy',
+        onClick: () => setSearch({ policy: unknownGroups[0]!.id }),
+      },
     })
   if (cache.item) notices.push(cache.item)
   if (drafts > 0)
