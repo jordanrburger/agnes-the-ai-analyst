@@ -2440,7 +2440,7 @@ def _run_corporate_memory_improve(payload: dict) -> dict | Deferred:
     return run_corporate_memory_improve(payload)
 
 
-def _run_corporate_memory_checks(payload: dict) -> dict:
+def _run_corporate_memory_checks(payload: dict) -> dict | Deferred:
     from app.worker.kinds_memory_checks import run_corporate_memory_checks
 
     return run_corporate_memory_checks(payload)
