@@ -1478,6 +1478,22 @@ def test_a_pause_wake_with_no_container_redeploys(client_granted, fake_runner, m
     release_op_lease("p", holder)
 
 
+def test_a_pause_wake_finding_the_app_stopped_meanwhile_does_not_redeploy(client_granted, fake_runner, monkeypatch):
+    from src.data_apps.runner_client import RunnerError
+    from src.repositories import data_apps_repo
+
+    app_id = _create_app_row(slug="p", state="sleeping", sleep_mode="pause")
+
+    def _stopped_meanwhile(slug):
+        data_apps_repo().set_state(app_id, "stopped")
+        raise RunnerError(404, "absent")
+
+    monkeypatch.setattr(fake_runner, "resume", _stopped_meanwhile)
+    client_granted.get("/apps/p/", headers={"accept": "application/json"})
+    assert not fake_runner.up_calls
+    assert data_apps_repo().get_by_slug("p")["state"] == "stopped"
+
+
 def test_the_grace_window_reads_the_deploy_timestamp():
     """Measured from when the boot began, not from now-ish defaults."""
     from datetime import datetime, timedelta

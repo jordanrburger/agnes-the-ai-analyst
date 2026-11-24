@@ -1087,7 +1087,7 @@ app-owned tables or files (above), not inside the app itself.
 
 When the server that runs the apps is rebuilt or replaced, an app whose
 container is gone goes to sleep instead of failing, and its next visit starts it
-again from the version you last published. A pause-mode app starts afresh then,
+again the same way it wakes from sleep. A pause-mode app starts afresh then,
 so its in-memory state is lost. An app whose container is still there but has
 crashed is shown as failed, as before, and needs a redeploy.
 

@@ -510,8 +510,9 @@ async def _trigger_wake(app_row: dict) -> None:
                     _runner().resume(slug)
                 except (RunnerUnavailable, RunnerError) as exc:
                     if isinstance(exc, RunnerError) and exc.status_code == 404 and exc.detail == "absent":
-                        gone = True
-                        return True
+                        fresh = repo.get(app_row["id"])
+                        gone = fresh is not None and fresh["state"] == app_row["state"]
+                        return gone
                     detail = getattr(exc, "detail", None) or str(exc)
                     app_alerts.mark_error(repo, app_row["id"], detail, reason_code="resume_failed")
                     return False
@@ -539,16 +540,16 @@ def _claim_gone(app_id: str) -> dict | None:
 
 async def _restart_gone(app_row: dict) -> None:
     slug = app_row["slug"]
-    acquired, holder = try_acquire_op_lease(slug)
+    acquired, holder = await run_in_threadpool(try_acquire_op_lease, slug)
     if not acquired:
         return
     try:
         fresh = await run_in_threadpool(_claim_gone, app_row["id"])
     except Exception:
-        release_op_lease(slug, holder)
+        await run_in_threadpool(release_op_lease, slug, holder)
         raise
     if fresh is None:
-        release_op_lease(slug, holder)
+        await run_in_threadpool(release_op_lease, slug, holder)
         return
     await _spawn_wake(redeploy_current, fresh, slug, holder)
 
