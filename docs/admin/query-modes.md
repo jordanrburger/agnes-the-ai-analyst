@@ -160,6 +160,8 @@ The export asks for parquet and falls back to CSV automatically on projects whos
 
 **`query_mode: remote` for Keboola** is supported via the `_remote_attach` mechanism (the orchestrator ATTACHes the Keboola DuckDB extension on demand, the same way it does for BQ) and registrable from both `/admin/tables` modals as **Live (remote)**, but it is **not in wide deployment use today** — expect rougher edges than the BigQuery remote path. `server_only` is rejected with it: a remote row has no server-stored parquet to withhold.
 
+**Row guard.** A Live Keboola table is read in full through the extension before the statement filters or aggregates, at about 8,000 rows per second after a fixed 15 to 20 s, so a statement on a table of about a million rows does not finish. `data_source.keboola.remote_max_rows` (default 500,000, `0` disables, read on every query, editable in `/admin/server-config`) refuses such a statement with `400 remote_scan_too_many_rows` (`rows`, `limit_rows`, `tables`, `suggestion`), the same on REST, the CLI and MCP. The row count comes from Keboola table metadata (`rowsCount`, cached for five minutes); when it is unknown the statement is not refused. A statement over one table that is only a projection with a literal `LIMIT` of at most 100,000 (no `WHERE`, `ORDER BY`, `DISTINCT`, join, aggregate, window, subquery or CTE) is not refused. Snapshots (`agnes snapshot create`) are not subject to the guard. The guard does not make queries on tables under the limit fast; register a large table as `materialized` with a date window, or snapshot a filtered subset.
+
 ### Jira — `query_mode: local` only
 
 Event-driven: webhooks update parquets incrementally. No `remote` or `materialized` mode for Jira today.

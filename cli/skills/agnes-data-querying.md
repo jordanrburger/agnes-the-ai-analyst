@@ -48,7 +48,10 @@ For **remote tables**, you MUST either:
    runs as one BigQuery job with filters and columns pushed down (BigQuery does
    not push a `LIMIT` into a view's body, so filter views explicitly). A scan
    cap (default 5 GiB, set in `/admin/server-config`) refuses expensive
-   statements with `remote_scan_too_large`.
+   statements with `remote_scan_too_large`. A Live Keboola table is read in full
+   first, so one with more than 500,000 rows is refused with
+   `remote_scan_too_many_rows`; snapshot it with a filtered `--select`/`--where`
+   instead.
 
 ## The `agnes snapshot create` workflow (preferred for remote tables)
 

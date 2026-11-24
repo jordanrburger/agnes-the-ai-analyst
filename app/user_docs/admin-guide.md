@@ -105,7 +105,12 @@ three kinds of table:
   a copy on a schedule, and analysts can copy it to their laptops with
   `agnes pull`.
 - **Live** (query mode `remote`): every query goes straight to the source
-  and nothing is copied. This suits very large tables.
+  and nothing is copied. This suits very large tables. A live Keboola table
+  is read in full before each query runs, so one with more than the **Largest
+  Live Keboola table that can be queried** setting (500,000 rows by default,
+  `data_source.keboola.remote_max_rows`, 0 turns it off) is refused with a
+  pointer to snapshots; register such a table as materialized with a date
+  window instead.
 - **Server only**: a synced table that can be queried but is never copied
   to laptops. A row or column access policy can only be attached to a live
   or server-only table.

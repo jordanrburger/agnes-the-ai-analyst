@@ -29,7 +29,8 @@ Every table in `agnes catalog` has a `query_mode`:
   1. `agnes snapshot create` a filtered subset, then query the local snapshot, or
   2. `agnes query --remote "…"` for one-shot server-side execution (cost-guarded
      by a scan cap; on hit it returns `remote_scan_too_large` — pivot to a
-     filtered snapshot).
+     filtered snapshot). A large Live Keboola table is refused with
+     `remote_scan_too_many_rows` for the same reason: snapshot it.
 
 ## 3. Snapshot workflow (preferred for remote tables)
 

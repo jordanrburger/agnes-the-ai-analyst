@@ -823,6 +823,14 @@ def _enforce_non_admin_sql_rbac(
     _extra_deny("extract_metadata", sql_lower, extract_metadata)
 
 
+def _refuse_large_keboola_remote_scan(sql: str) -> None:
+    from app.keboola_remote_scan import scan_refusal
+
+    detail = scan_refusal(sql, table_registry_repo().list_by_source("keboola"))
+    if detail is not None:
+        raise HTTPException(status_code=400, detail=detail)
+
+
 def _default_remote_query_cap_bytes() -> int:
     """5 GiB default cap on /api/query BQ-touching scans. Configurable via
     `data_source.bigquery.bq_max_scan_bytes` in /admin/server-config —
@@ -2789,6 +2797,8 @@ def run_catalog_query(
         )
         if blocked_kbc_path is not None:
             _extra_deny("kbc_paths", sql_lower, functools.partial(_raise_forbidden, blocked_kbc_path))
+
+        _refuse_large_keboola_remote_scan(request.sql)
 
         # Issue #160 §4.3.3 — concurrent-slot guard MUST wrap the actual
         # `analytics.execute(request.sql)` call (which is what triggers the
