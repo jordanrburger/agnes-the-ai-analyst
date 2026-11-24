@@ -195,21 +195,12 @@ def _maybe_decode_base64_pem(value: str) -> str:
 
 def _holds_certificate_and_key(value: str) -> bool:
     pem = _maybe_decode_base64_pem(value)
-    return "-----BEGIN CERTIFICATE-----" in pem and "PRIVATE KEY-----" in pem
+    unencrypted = "ENCRYPTED" not in pem
+    return unencrypted and "-----BEGIN CERTIFICATE-----" in pem and "PRIVATE KEY-----" in pem
 
 
 def server_certificate_available() -> bool:
-    """Whether the deployment provides a SharePoint certificate in its environment.
-
-    Answers yes or no only; the value never leaves this process.
-    """
-    for env_name in sorted(get_allowed_config_secret_envs()):
-        if not is_config_secret_env_allowed(env_name):
-            continue
-        value = os.environ.get(env_name)
-        if value and _holds_certificate_and_key(value):
-            return True
-    return False
+    return any(_holds_certificate_and_key(os.environ.get(name) or "") for name in get_allowed_config_secret_envs())
 
 
 def resolve_sharepoint_settings(connection: Dict[str, Any]) -> SharePointSettings:

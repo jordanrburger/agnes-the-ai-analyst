@@ -347,10 +347,10 @@ COMBINED_PEM = "-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----\n" 
 
 @pytest.fixture
 def clean_secret_envs(monkeypatch):
-    for name in get_allowed_config_secret_envs():
-        monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("AGNES_CONFIG_SECRET_ENVS", raising=False)
     monkeypatch.delenv("AGNES_REMOTE_ATTACH_TOKEN_ENVS", raising=False)
+    for name in get_allowed_config_secret_envs():
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.mark.parametrize(
@@ -362,6 +362,7 @@ def clean_secret_envs(monkeypatch):
         (SHAREPOINT_CERT_PRIVATE_KEY_ENV, PEM_FROM_ENV, False),
         ("SNOWFLAKE_PRIVATE_KEY", PEM_FROM_ENV, False),
         ("UNLISTED_SHAREPOINT_CERT", COMBINED_PEM, False),
+        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, COMBINED_PEM.replace("PRIVATE KEY", "ENCRYPTED PRIVATE KEY"), False),
     ],
 )
 def test_server_certificate_is_offered_only_when_the_environment_holds_one(

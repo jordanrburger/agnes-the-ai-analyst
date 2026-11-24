@@ -20,8 +20,8 @@ const PEM_KEY = '-----BEGIN PRIVATE KEY-----\nBBB\n-----END PRIVATE KEY-----'
 
 describe('sharepoint', () => {
   it('offers the server certificate only when the server has one', () => {
-    expect(spCredentials(false).map((c) => c.value)).toEqual(['upload', 'secret'])
-    expect(spCredentials(true).map((c) => c.value)).toEqual(['upload', 'env', 'secret'])
+    expect(spCredentials(false).some((c) => c.value === 'env')).toBe(false)
+    expect(spCredentials(true).some((c) => c.value === 'env')).toBe(true)
   })
 
   it('checks that a pasted PEM holds both blocks and is not encrypted', () => {

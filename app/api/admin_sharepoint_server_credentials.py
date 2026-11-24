@@ -19,7 +19,7 @@ class ServerCredentials(BaseModel):
 
 
 @router.get("/server-credentials", response_model=ServerCredentials)
-async def server_credentials(_user: dict = Depends(require_admin)) -> ServerCredentials:
+def server_credentials(_user: dict = Depends(require_admin)) -> ServerCredentials:
     """Which credentials the deployment itself provides, so the connect wizard
     offers the server certificate only where one exists. Never a value."""
     return ServerCredentials(certificate=server_certificate_available())

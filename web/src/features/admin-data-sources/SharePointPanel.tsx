@@ -9,7 +9,7 @@ import {
   Textarea,
 } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AppLink,
   EditableRows,
@@ -362,6 +362,11 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     queryFn: client.spServerCredentials,
     enabled: open,
   })
+  const serverCertificate = serverCredentials.isSuccess && serverCredentials.data.certificate
+  useEffect(() => {
+    if (!serverCertificate && form.credential === 'env')
+      setForm((f) => ({ ...f, credential: 'upload', envName: '' }))
+  }, [serverCertificate, form.credential])
   const existing = (connections.data ?? []).map((c) => ({ id: c.id, name: c.name }))
   const picked = connections.data?.find((c) => c.id === chosen)
   const needsIdentity = picked !== undefined && !hasSpIdentity(picked)
@@ -710,7 +715,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
           setChosen(id)
           setForm((f) => ({ ...f, tenantId: '', clientId: '' }))
         }}
-        serverCertificate={serverCredentials.data?.certificate === true}
+        serverCertificate={serverCertificate}
       />
     ),
     submitLabel: chosen === NEW_CONNECTION ? 'Connect' : 'Continue to scope',
