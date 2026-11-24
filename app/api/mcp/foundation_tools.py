@@ -17350,8 +17350,8 @@ def register_foundation_tools(
         clear_writing_style: bool = False,
         parts: dict[str, Any] | None = None,
     ) -> dict:
-        """Publish a new version of an existing artifact (report, dashboard, document): fix or change its HTML or Markdown, its charts, scripts and live-data SQL queries; as an Editor or an explicitly granted agent with current independent read access.
-        Load the artifact-publisher skill first, and read the current page with ``artifact_read(representation="html")`` and its queries with ``artifact_data``.
+        """Publish a new version of an existing artifact (report, dashboard, document): fix or change its HTML or Markdown, its charts and scripts, as an Editor or an explicitly granted agent with current independent read access; its live-data SQL queries as an Editor.
+        Load the artifact-publisher skill first, and read what you change: an HTML page with ``artifact_read(representation="html")``, Markdown with ``representation="source"`` (both Editors), its queries with ``artifact_data``.
 
         A Sheet is written only through ``artifact_sheet_write`` and
         ``artifact_sheet_publish``; this tool answers it ``409 kind_mismatch``.
@@ -18364,7 +18364,7 @@ def register_foundation_tools(
     ) -> dict:
         """Read an existing artifact (report, dashboard, document), paged: its text, or for an Editor its Markdown source
         (``representation="source"``) or the full HTML page source code with its scripts (``representation="html"``).
-        Use it to answer a question about the document, and read the html before you change a chart, a date label or a script.
+        Use it to answer a question about the document, and on an HTML artifact read the html before you change a chart, a date label or a script.
 
         A Sheet is read here as the text of its published version; read
         its cells and formulas with ``artifact_sheet_read``.
@@ -19810,7 +19810,7 @@ def register_foundation_tools(
         take: _ArtifactEditTake = None,
         to: Literal["version", "working_copy"] = "version",
     ) -> dict:
-        """Edit the visible text of an existing HTML artifact (report, dashboard) and publish the result as its new version, as an Editor or explicitly granted agent. It cannot change a script or a live-data query on a single HTML page: for a chart, a computed date or a query read the page with artifact_read(representation="html") and publish it with artifact_update. Each item of ops is one object whose op field names the operation, with exactly these fields: replace_text {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"} or {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"} (old is the text as a reader sees it, span an id from artifact_outline); on a composed version also set_text {"op": "set_text", "block_id": "b3", "text": "Q3 revenue: $4.3M"}, insert_block {"op": "insert_block", "html": "<p>Next steps</p>", "after": "b3"} (or "before"), delete_block {"op": "delete_block", "block_id": "b5"}, set_block {"op": "set_block", "block_id": "b3", "html": "<p>New lead</p>"}, set_data {"op": "set_data", "dataset": "phases", "json_pointer": "/1/weeks", "value": 5}, put_data {"op": "put_data", "dataset": "phases", "json": [...]} and patch_part {"op": "patch_part", "part": "design", "old": "gap:1rem", "new": "gap:2rem"}. base_version is the newest version; take {"design": N, "behaviour": N} copies those parts from version N. Quote the answer's receipt.summary verbatim; when artifact_render is available, check the look with it (artifact_id, version = published_version) and report its outcome and every error it lists, otherwise say the look was not checked.
+        """Edit the visible text of an existing HTML artifact (report, dashboard) and publish the result as its new version, as an Editor or explicitly granted agent. It cannot change a script or a live-data query on a single HTML page: for a chart, a computed date or a query an Editor reads the page with artifact_read(representation="html") and publishes it with artifact_update. Each item of ops is one object whose op field names the operation, with exactly these fields: replace_text {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"} or {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"} (old is the text as a reader sees it, span an id from artifact_outline); on a composed version also set_text {"op": "set_text", "block_id": "b3", "text": "Q3 revenue: $4.3M"}, insert_block {"op": "insert_block", "html": "<p>Next steps</p>", "after": "b3"} (or "before"), delete_block {"op": "delete_block", "block_id": "b5"}, set_block {"op": "set_block", "block_id": "b3", "html": "<p>New lead</p>"}, set_data {"op": "set_data", "dataset": "phases", "json_pointer": "/1/weeks", "value": 5}, put_data {"op": "put_data", "dataset": "phases", "json": [...]} and patch_part {"op": "patch_part", "part": "design", "old": "gap:1rem", "new": "gap:2rem"}. base_version is the newest version; take {"design": N, "behaviour": N} copies those parts from version N. Quote the answer's receipt.summary verbatim; when artifact_render is available, check the look with it (artifact_id, version = published_version) and report its outcome and every error it lists, otherwise say the look was not checked.
 
         ops is a list of operations. On a single HTML page the only one is replace_text:
         {"op": "replace_text", "old": TEXT, "new": TEXT}, where old is the text
@@ -20030,7 +20030,7 @@ def register_foundation_tools(
         limit: int = 200,
         working_copy: bool = False,
     ) -> dict:
-        """List the editable text spans of one version of an HTML artifact (the head version when version is left out), paged, each with where it sits on the page; any reader. Pass a span id to artifact_edit as {"op": "replace_text", "span": ID, "new": TEXT}; when two spans have the same text, tell them apart by path, heading, before and after. It lists text only; scripts come from artifact_read(representation="html") and queries from artifact_data.
+        """List the editable text spans of one version of an HTML artifact (the head version when version is left out), paged, each with where it sits on the page; any reader. Pass a span id to artifact_edit as {"op": "replace_text", "span": ID, "new": TEXT}; when two spans have the same text, tell them apart by path, heading, before and after. It lists text only; an Editor gets scripts from artifact_read(representation="html") and queries from artifact_data.
 
         Each span carries index (reading order), path (the enclosing
         elements, nearest last, such as body > div.card > p), heading (the
