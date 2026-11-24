@@ -347,6 +347,29 @@ final class MultiServerTests: XCTestCase {
     XCTAssertEqual(calls, [])
   }
 
+  func testARevocationWithoutAnExpiryIsAbandonedNinetyDaysAfterItFirstFailed() async {
+    let failed = TeardownResult(deviceRemoved: true, revoked: false)
+    let script = TeardownScript([failed, failed])
+    let clock = TestClock()
+    let harness = await makeHarness(scripted: { session, binding in await script.run(session, binding) }, clock: clock)
+    _ = harness.pending.save(PendingUnregister(session: session(originA, tokenID: "tok-old"), binding: nil))
+    let started = clock.date
+
+    await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
+    clock.date += 89 * 86_400
+    await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
+    XCTAssertEqual(harness.pending.loadAll().map(\.firstFailed), [started])
+
+    clock.date += 86_400
+    await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
+    XCTAssertTrue(harness.pending.records.isEmpty)
+    let calls = await script.calls
+    XCTAssertEqual(calls.count, 2)
+  }
+
   func testSigningInAgainKeepsTheNewTokenWhileTheOldOneIsStillRevoked() async {
     let failed = TeardownResult(deviceRemoved: false, revoked: false)
     let script = TeardownScript([failed])
@@ -394,6 +417,7 @@ final class MultiServerTests: XCTestCase {
     XCTAssertEqual(pending.attempts, 2)
     XCTAssertEqual(pending.liveBinding?.id, "dev-a")
     XCTAssertNil(pending.pushesStopped)
+    XCTAssertNil(pending.firstFailed)
   }
 
   func testSignOutRefusesWhenItsUnregisterRecordCannotBeSaved() async {

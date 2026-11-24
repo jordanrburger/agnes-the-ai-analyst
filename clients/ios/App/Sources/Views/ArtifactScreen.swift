@@ -337,7 +337,10 @@ struct ReaderWebView: UIViewRepresentable {
     view.isOpaque = false
     view.backgroundColor = .clear
     let touches = ReaderTouchRecognizer()
-    touches.onTouch = { [weak coordinator = context.coordinator] in coordinator?.touched($0) }
+    touches.onTouch = { [weak coordinator = context.coordinator, weak view] outcome, touch in
+      guard let view, let point = TouchedLink.pagePoint(touch, in: view) else { return }
+      coordinator?.touched(outcome, at: point)
+    }
     view.addGestureRecognizer(touches)
     return view
   }
@@ -409,21 +412,34 @@ struct ReaderWebView: UIViewRepresentable {
         mainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
         linkActivated: navigationAction.navigationType == .linkActivated,
         assistive: ReaderAssistance.active,
-        policy: policy)
+        policy: policy,
+        routesInApp: { routesInApp($0) != nil })
+      if case .proceed(.allow) = verdict { return .allow }
+      carryOut(verdict, url: url, in: webView)
+      return .cancel
+    }
+
+    private func carryOut(_ verdict: ReaderVerdict, url: URL, in webView: WKWebView) {
       switch verdict {
-      case .proceed(.allow):
-        return .allow
       case .proceed(let navigation):
         perform(navigation, url: url)
       case .confirm(let navigation):
         confirm(navigation, url: url, in: webView)
+      case .check(let navigation, let point):
+        let document = loaded
+        Task { [weak self, weak webView] in
+          guard let webView else { return }
+          let touched = await TouchedLink.href(at: point, in: webView)
+          guard let self, self.loaded == document, webView.navigationDelegate === self else { return }
+          let matches = ReaderLinkGate.matches(touched, destination: url)
+          self.carryOut(self.gate.resolve(navigation, matchesTouchedLink: matches), url: url, in: webView)
+        }
       }
-      return .cancel
     }
 
-    func touched(_ outcome: ReaderTouchTracker.Outcome) {
+    func touched(_ outcome: ReaderTouchTracker.Outcome, at point: CGPoint) {
       switch outcome {
-      case .tap: gate.tapped()
+      case .tap: gate.tapped(at: point)
       case .hold: gate.held()
       case .none: break
       }
@@ -451,17 +467,17 @@ struct ReaderWebView: UIViewRepresentable {
         title: PhoneText.openDestination(ArtifactReading.destination(url)), message: nil, preferredStyle: .alert)
       alert.addAction(
         UIAlertAction(title: PhoneText.cancel, style: .cancel) { [weak self] _ in
-          self?.gate.confirmationEnded(accepted: false)
+          self?.gate.confirmationEnded(declined: true)
         })
       alert.addAction(
         UIAlertAction(title: PhoneText.open, style: .default) { [weak self] _ in
-          self?.gate.confirmationEnded(accepted: true)
+          self?.gate.confirmationEnded(declined: false)
           self?.perform(navigation, url: url)
         })
       var presenter = webView.window?.rootViewController
       while let presented = presenter?.presentedViewController, !presented.isBeingDismissed { presenter = presented }
       presenter?.present(alert, animated: true)
-      if alert.presentingViewController == nil { gate.confirmationEnded(accepted: false) }
+      if alert.presentingViewController == nil { gate.confirmationEnded(declined: false) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

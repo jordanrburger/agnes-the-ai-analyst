@@ -451,7 +451,7 @@ final class AppModel {
       guard let pending = pendingStore.loadAll().first(where: { $0.key == listed.key }), pending.due(at: now()),
         !unregistering.contains(pending.key), sweeps[pending.key] == nil
       else { continue }
-      if Self.isExpired(pending.session, now: now()) {
+      if Self.isExpired(pending.session, now: now()) || pending.abandoned(at: now()) {
         sweep(pending, finished: true)
       } else {
         _ = await attempt(pending)

@@ -245,14 +245,17 @@ final class PushRegistrarTests: XCTestCase {
     XCTAssertEqual(order, ["delete", "revoke"])
   }
 
-  func testOnlyConfirmationOrARefusedTokenEndsTheRevocation() async {
+  func testOnlyConfirmationOrAnUnusableTokenEndsTheRevocation() async {
     func revoked(_ error: APIError) async -> Bool {
       await PushTeardown.run(deviceID: nil, deleteDevice: { _ in }, revoke: { throw error }).revoked
     }
     let refused = await revoked(.unauthorized)
-    let missing = await revoked(.server(status: 404, code: nil, message: nil))
+    let body = Data(#"{"detail":"Token not found"}"#.utf8)
+    let gone = await revoked(APIError.normalize(status: 404, body: body, retryAfter: nil))
+    let missing = await revoked(.server(status: 404, code: "Not Found", message: nil))
     let offline = await revoked(.transport("offline"))
     XCTAssertTrue(refused)
+    XCTAssertTrue(gone)
     XCTAssertFalse(missing)
     XCTAssertFalse(offline)
   }
