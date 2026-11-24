@@ -1544,7 +1544,9 @@ to spare. Separate replicas let Caddy choose a process per request.
   (one line of plain `host:port` addresses, no backticks) on the `caddy`
   service in the source the overlay is rendered from (a managed VM rewrites
   both `.env` and the rendered overlay at boot, so set and clear it there and
-  apply that change so the VM renders it), and recreate it. Every request to the MCP transport then
+  apply that change so the VM renders it). Recreate `caddy` if the apply did
+  not, then check with the `/config/` command of the rollout above that both
+  stream handlers dial the aliases before counting the split as on. Every request to the MCP transport then
   goes to the available replica with the fewest requests open on the stream aliases, and every other
   request routed to `AGNES_API_UPSTREAM` to the available replica with the fewest
   requests open on those addresses. A replica that has just restarted then,
