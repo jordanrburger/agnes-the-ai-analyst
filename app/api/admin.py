@@ -12589,6 +12589,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect on the next approval card."
             ),
         },
+        "approval_level_limit": {
+            "kind": "select",
+            "options": ["ask", "except_critical", "everything"],
+            "default": _switch_default_path(("features", "approval_level_limit"), "except_critical"),
+            "hint": (
+                "The highest approval level people may choose: ask, except_critical or everything. "
+                "except_critical by default. Takes effect on the next approval card."
+            ),
+        },
         "agent_surface_parity": {
             "kind": "bool",
             "default": _flag_default("features", "agent_surface_parity", False),

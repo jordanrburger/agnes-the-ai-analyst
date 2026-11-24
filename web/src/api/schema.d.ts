@@ -29079,6 +29079,7 @@ export interface components {
             agent_id: string;
             effective: "ask" | "except_critical" | "everything";
             level?: ("ask" | "except_critical" | "everything") | null;
+            limit: "ask" | "except_critical" | "everything";
         };
         AgentApprovalLevelUpdate: {
             level?: ("ask" | "except_critical" | "everything") | null;
@@ -29980,6 +29981,11 @@ export interface components {
         };
         ApprovalLevel: {
             level: "ask" | "except_critical" | "everything";
+        };
+        ApprovalLevelOut: {
+            effective: "ask" | "except_critical" | "everything";
+            level: "ask" | "except_critical" | "everything";
+            limit: "ask" | "except_critical" | "everything";
         };
         ApprovalList: {
             data: components["schemas"]["ApprovalItem"][];
@@ -45676,6 +45682,7 @@ export interface components {
         ProfileResponse: {
             account: components["schemas"]["ProfileAccount"];
             approval_level?: ("ask" | "except_critical" | "everything") | null;
+            approval_level_limit?: ("ask" | "except_critical" | "everything") | null;
             artifact_comment_emails?: ("all" | "mentions" | "none") | null;
             debug_auth_enabled: boolean;
             elevation_paused: boolean;
@@ -112881,7 +112888,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApprovalLevel"];
+                    "application/json": components["schemas"]["ApprovalLevelOut"];
                 };
             };
             401: {
@@ -112926,7 +112933,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApprovalLevel"];
+                    "application/json": components["schemas"]["ApprovalLevelOut"];
                 };
             };
             401: {

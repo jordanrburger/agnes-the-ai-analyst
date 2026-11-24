@@ -12200,10 +12200,15 @@ rollout switch `approval_levels`: while it is off every method answers
 requires_postgres_backend` on DuckDB).
 
 `GET /api/me/preferences/approval-level` → `200 {"level": "ask" |
-"except_critical" | "everything"}`; session token or user PAT, own value only.
+"except_critical" | "everything", "limit": ..., "effective": ...}`; session
+token or user PAT, own value only. `limit` is the highest level the instance
+admin allows (`features.approval_level_limit`, default `except_critical`) and
+`effective` is `level` held to it; a stored level above the limit stays stored
+and applies again when the limit is raised.
 
 `PUT /api/me/preferences/approval-level` with `{"level": ...}` → `200
-{"level": ...}`. Interactive session only (with `agent_surface_parity` on, also
+{"level": ..., "limit": ..., "effective": ...}`; a level above the limit is
+`400 approval_level_above_instance_limit` (with `limit`). Interactive session only (with `agent_surface_parity` on, also
 a person's own full-surface PAT; never a service account's): a stack-surface
 PAT, an agent PAT, a connector or a chat sandbox credential gets `403`, so an
 agent can never raise its own level.
@@ -12222,8 +12227,10 @@ MCP `approval_level_get` (read-only, a person's own connector only).
 
 The caller's own override for one agent they own, administer or were shared
 (`404 agent_not_found` otherwise). `GET` → `200 {"agent_id", "level": ... |
-null, "effective": ...}` (`level` null = the caller's default applies). `PUT`
-with `{"level": ... | null}` sets or clears it, interactive session only, or
+null, "effective": ..., "limit": ...}` (`level` null = the caller's default
+applies; `effective` is held to the instance `limit`). `PUT` with `{"level":
+... | null}` sets or clears it (a level above the limit is `400
+approval_level_above_instance_limit`), interactive session only, or
 with `agent_surface_parity` on also the person's own full-surface personal token
 (as above). It applies to the caller only, never to the agent's owner or other
 users. Audit action `user.approval_level.agent_update`. Same switch and backend

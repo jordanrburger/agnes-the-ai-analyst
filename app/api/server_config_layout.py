@@ -5518,6 +5518,21 @@ FIELDS: dict[str, _Field] = {
         "wallet budget is refused by the wallet. Off by default.",
         "control": "toggle",
     },
+    "features.approval_level_limit": {
+        "label": "Most agents may do without asking",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "The highest level a person may choose in their settings. A level someone chose above it counts as "
+        "this limit until you raise it again. Deleting an agent, sharing with everyone and plans always ask. Used "
+        "only while approval levels are on.",
+        "control": "radio",
+        "option_labels": {
+            "ask": ["Always ask", "Every action waits for the person"],
+            "except_critical": ["Everything except critical", "Live chat requests run without a card"],
+            "everything": ["Everything", "Also scheduled, triggered and delegated runs"],
+        },
+    },
     "features.agent_surface_parity": {
         "label": "Manage agents from the CLI and Claude too",
         "area": "ai",

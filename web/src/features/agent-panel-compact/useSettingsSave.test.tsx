@@ -19,7 +19,7 @@ const settings = (overrides: Partial<AgentSettings> = {}): AgentSettings => ({
   role: 'Finds leads',
   instructions: 'x',
   boundPath: null,
-  asksBefore: { level: null, effective: 'ask' },
+  asksBefore: { level: null, effective: 'ask', limit: 'except_critical' },
   ...overrides,
 })
 

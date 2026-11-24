@@ -15,3 +15,26 @@ const isApprovalLevel = (value: string): value is ApprovalLevel => LEVELS.includ
 
 export const approvalLevelOf = (value: unknown): ApprovalLevel =>
   typeof value === 'string' && isApprovalLevel(value) ? value : 'ask'
+
+const LEVEL_NAMES: Record<ApprovalLevel, string> = {
+  ask: 'Always ask',
+  except_critical: 'Everything except critical',
+  everything: 'Everything',
+}
+
+const rank = (level: ApprovalLevel): number => LEVELS.indexOf(level)
+
+export const approvalLevelOptionsWithin = (limit: ApprovalLevel | null | undefined) =>
+  limit
+    ? APPROVAL_LEVEL_OPTIONS.filter((option) => rank(option.value) <= rank(limit))
+    : APPROVAL_LEVEL_OPTIONS
+
+export const heldToLimit = (
+  level: ApprovalLevel,
+  limit: ApprovalLevel | null | undefined,
+): ApprovalLevel => (limit && rank(level) > rank(limit) ? limit : level)
+
+export const approvalLimitNote = (limit: ApprovalLevel | null | undefined): string =>
+  limit && limit !== 'everything'
+    ? `Your admin allows at most ${LEVEL_NAMES[limit]} on this instance.`
+    : ''

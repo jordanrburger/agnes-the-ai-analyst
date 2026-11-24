@@ -41,6 +41,7 @@ from app.auth.agent_surface_parity import (
     require_session_or_person_credential,
 )
 from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
+from app.chat import approval_level
 from app.chat.tool_runtime import RUN_REVIEWS, RUNTIMES
 from src.agent_chat_setup.check_before import CHECK_BEFORE, check_before_of, with_check_before
 from src.agent_chat_setup.switch import enabled as chat_setup_enabled
@@ -1364,7 +1365,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: 
             for item in (knowledge_sources_for(users_repo().get_by_id(owner_id) or {"id": owner_id}) if human else [])
         ],
         "execution_profile": {key: value for key, value in policy.items() if key != "egress_warnings"},
-        "my_approval_level": [*APPROVAL_LEVELS, "default"],
+        "my_approval_level": [*(level for level in APPROVAL_LEVELS if approval_level.within_limit(level)), "default"],
         "lifecycle": ["duplicate", "save_as_template", "delete"],
     }
 
