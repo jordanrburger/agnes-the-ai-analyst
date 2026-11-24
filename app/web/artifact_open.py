@@ -14,6 +14,7 @@ log = logging.getLogger(__name__)
 
 ROUTE: Final = "/artifacts/{artifact_id}"
 _LANG_RE: Final = re.compile(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}")
+_RETURN_RE: Final = re.compile(r"/artifacts(?:[?#]|$)")
 _SPECULATIVE_HEADERS: Final = ("sec-purpose", "purpose", "x-purpose", "x-moz")
 
 
@@ -66,7 +67,10 @@ def _plain_query(request: Request) -> bool:
     items = request.query_params.multi_items()
     names = [name for name, _value in items]
     return len(set(names)) == len(names) and all(
-        name.startswith("utm_") or (name == "lang" and _LANG_RE.fullmatch(value) is not None) for name, value in items
+        name.startswith("utm_")
+        or (name == "lang" and _LANG_RE.fullmatch(value) is not None)
+        or (name == "return" and _RETURN_RE.match(value) is not None)
+        for name, value in items
     )
 
 
@@ -87,7 +91,10 @@ def _mint_early_frame(request: Request, user: Any, artifact_id: str) -> dict[str
     from src.artifacts.code_review import as_seen_at
     from src.artifacts.service import reader_urls_for
 
+    levels: list[str] = []
+
     def head_for_reader(pub: dict, level: str) -> list[int]:
+        levels.append(level)
         seen = as_seen_at(pub, level)
         if not _opens_on_head(seen, artifact_id) or _opens_on_working_copy(user, pub, level):
             raise _NotPrepared
@@ -115,6 +122,7 @@ def _mint_early_frame(request: Request, user: Any, artifact_id: str) -> dict[str
         "origin": "{0.scheme}://{0.netloc}".format(urlsplit(base)),
         "src": f"{base}/v/{version}/embed?{'&'.join(part for part in query if part)}",
         "ticket": minted.frames[version],
+        "contents": _opens_with_contents(user, pub, levels[-1]),
         "title": f"{pub.get('title') or 'Untitled artifact'}, version {version}",
     }
 
@@ -135,6 +143,33 @@ def _opens_on_head(pub: dict, artifact_id: str) -> bool:
         return True
     space = artifact_spaces_repo().get(artifact_id)
     return space is None or space["home_mode"] != "index"
+
+
+def _opens_with_contents(user: Any, pub: dict, level: str) -> bool:
+    try:
+        return _has_contents(user, pub, level)
+    except Exception as exc:
+        log.warning("artifact open: contents unknown (%s)", type(exc).__name__)
+        return False
+
+
+def _has_contents(user: Any, pub: dict, level: str) -> bool:
+    from app.artifacts.access import at_least
+    from app.switches import switch_value
+    from src.artifacts import spaces
+    from src.repositories import artifact_pages_repo, artifact_spaces_repo
+
+    if not switch_value("artifact_knowledge_spaces"):
+        return False
+    if artifact_pages_repo().list(pub["id"]):
+        return True
+    if not spaces.reader_enabled():
+        return False
+    space = artifact_spaces_repo().get(pub["id"])
+    if space is not None:
+        return at_least(level, "manage") or bool(space["navigation_enabled"])
+    rows, _partial, _locked = spaces.service().list_spaces(user=user, artifact_id=pub["id"])
+    return bool(rows)
 
 
 def _opens_on_working_copy(user: Any, pub: dict, level: str) -> bool:

@@ -10,6 +10,7 @@ export interface EarlyFrame {
   src: string
   ticket: string
   hash: string
+  contents: boolean
   at: number
   state: 'waiting' | 'claimed' | 'gone'
   iframe: HTMLIFrameElement | null

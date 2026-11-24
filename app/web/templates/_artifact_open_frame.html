@@ -19,6 +19,16 @@
       loaded: false,
       snapshot: { bridge: null, ready: false, hint: null },
     };
+    const leadWidth = () => {
+      if (!early.contents || matchMedia('(max-width: 767px)').matches) return 0;
+      let width = 280;
+      try {
+        if (sessionStorage.getItem('artifact-viewer:contents') === '0') return 0;
+        const saved = Number(localStorage.getItem('viewer-page:lead-width'));
+        if (saved) width = Math.round(Math.min(480, Math.max(200, saved)));
+      } catch (_) {}
+      return width;
+    };
     const onMessage = (event) => {
       const data = event.data;
       if (!early.iframe || event.source !== early.iframe.contentWindow) return;
@@ -50,6 +60,7 @@
     early.place = (slot) => {
       if (early.state !== 'waiting' || !early.iframe) return;
       const start = early.iframe.parentNode;
+      slot.style.setProperty('--artifact-open-lead', `${leadWidth()}px`);
       try {
         slot.moveBefore(early.iframe, null);
         early.iframe.removeAttribute('style');

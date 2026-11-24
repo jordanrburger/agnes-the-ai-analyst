@@ -99,6 +99,33 @@ def test_preparing_is_audited_once_and_records_no_read(opened):
     assert len(reads) == 1
 
 
+def test_a_return_link_to_the_list_is_plain_and_stays_out_of_the_frame(opened):
+    frame = _prepared(opened.main.get(PATH + "?return=%2Fartifacts%3Fview%3Dmine", headers=NAVIGATION))["frame"]
+    assert "return" not in frame["src"]
+    elsewhere = _prepared(opened.main.get(PATH + "?return=%2F%2Fevil.example", headers=NAVIGATION))
+    assert elsewhere["frame"] is None
+
+
+@pytest.mark.parametrize(
+    ("space", "level", "visible", "contents"),
+    [
+        (None, "read", [{"id": "s"}], True),
+        (None, "read", [], False),
+        ({"home_mode": "authored", "navigation_enabled": False}, "read", [], False),
+        ({"home_mode": "authored", "navigation_enabled": False}, "manage", [], True),
+        ({"home_mode": "authored", "navigation_enabled": True}, "read", [], True),
+    ],
+)
+def test_contents_is_announced_by_what_the_reader_can_see(opened, space, level, visible, contents):
+    opened.switches.update(artifact_knowledge_spaces=True, artifact_space_reader=True)
+    opened.patch.setattr("app.artifacts.access.effective_level", lambda user, pub: level)
+    opened.patch.setattr("src.repositories.artifact_spaces_repo", lambda: SimpleNamespace(get=lambda i: space))
+    opened.patch.setattr("src.repositories.artifact_pages_repo", lambda: SimpleNamespace(list=lambda i: []))
+    listed = SimpleNamespace(list_spaces=lambda **kwargs: (visible, False, 0))
+    opened.patch.setattr("src.artifacts.spaces.service", lambda: listed)
+    assert _prepared(opened.main.get(PATH, headers=NAVIGATION))["frame"]["contents"] is contents
+
+
 def test_an_unchanged_working_copy_still_opens_on_the_published_page(opened):
     _html_working_copy(opened)
     rows = [{"revision": 0, "html_sha256": "a"}, {"revision": 2, "html_sha256": "a"}]

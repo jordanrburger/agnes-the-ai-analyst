@@ -336,7 +336,16 @@ export function useArtifactViewer(
       !spaceContext.data?.is_space,
     staleTime: 60_000,
   })
-  const hasContents =
+  const contentsKnown =
+    !early ||
+    (spaceContext.isSuccess &&
+      (spaceContext.data.has_pages ||
+        !spacesOn ||
+        trail.steps.length > 0 ||
+        (spaceContext.data.is_space
+          ? at(viewer?.level, 'manage') || spaceHome.isSuccess
+          : appearsIn.isSuccess)))
+  const readContents =
     !trail.pending &&
     (!!spaceContext.data?.has_pages ||
       (spacesOn &&
@@ -344,6 +353,7 @@ export function useArtifactViewer(
         (trail.steps.length > 0 ||
           !!spaceContext.data?.is_space ||
           (appearsIn.data?.data.length ?? 0) > 0)))
+  const hasContents = contentsKnown ? readContents : early!.contents
   const [contentsChoice, setContentsChoice] = useState<boolean | null>(() => {
     try {
       const saved = window.sessionStorage.getItem('artifact-viewer:contents')
@@ -2036,20 +2046,23 @@ export function useArtifactViewer(
       hasContents
         ? {
             label: 'Contents',
-            body: (
-              <Contents
-                api={api}
-                id={id}
-                title={a.title || 'Untitled artifact'}
-                url={a.url}
-                shareId={a.share_id}
-                isSpace={!navigationOff && !!spaceContext.data?.is_space}
-                trail={steps}
-                pageId={search.page}
-                changed={changedList.data ? isChanged : undefined}
-                spaces={spacesOn && !navigationOff}
-              />
-            ),
+            body:
+              !contentsKnown && !spaceContext.isSuccess ? (
+                <StateView state="loading" message="Loading the contents…" />
+              ) : (
+                <Contents
+                  api={api}
+                  id={id}
+                  title={a.title || 'Untitled artifact'}
+                  url={a.url}
+                  shareId={a.share_id}
+                  isSpace={!navigationOff && !!spaceContext.data?.is_space}
+                  trail={steps}
+                  pageId={search.page}
+                  changed={changedList.data ? isChanged : undefined}
+                  spaces={spacesOn && !navigationOff}
+                />
+              ),
           }
         : null,
     leadingOpen: contentsOpen,

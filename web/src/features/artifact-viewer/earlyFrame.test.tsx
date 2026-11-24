@@ -33,7 +33,14 @@ function prepare(): EarlyFrame {
       response: Promise.resolve(null),
       reading: true,
       hash: '',
-      frame: { version: 3, lang: null, src: SRC, ticket: 't', title: 'Report, version 3' },
+      frame: {
+        version: 3,
+        lang: null,
+        src: SRC,
+        ticket: 't',
+        contents: false,
+        title: 'Report, version 3',
+      },
     },
   })
   new Function(SCRIPT)()

@@ -281,8 +281,8 @@ html[data-look="next"] .rail-help-foot a:hover {
 .artifact-open > iframe {
     position: absolute;
     top: var(--record-bar-height);
-    left: 0;
-    width: 100%;
+    left: var(--artifact-open-lead, 0px);
+    width: calc(100% - var(--artifact-open-lead, 0px));
     height: calc(100dvh - var(--app-header-height, 0px) - var(--record-bar-height));
     border: 0;
     background: var(--ds-surface);
