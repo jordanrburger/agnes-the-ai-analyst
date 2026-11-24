@@ -354,6 +354,7 @@ def _embed_pending(facets: Any, embeddings: Any, cfg: dict[str, Any]) -> int | N
     vectors: list[list[float]] = []
     deadline = time.monotonic() + EMBED_SECONDS_PER_RUN
     for start in range(0, len(pending), EMBED_SLICE):
+        slice_started = time.monotonic()
         part = embed_builtin_texts([text for _, text, _ in pending[start : start + EMBED_SLICE]])
         if part is None:
             if vectors:
@@ -362,7 +363,8 @@ def _embed_pending(facets: Any, embeddings: Any, cfg: dict[str, Any]) -> int | N
             logger.warning("session-topics: embedder degraded on this worker; restart to recover")
             return None
         vectors.extend(part)
-        if time.monotonic() >= deadline:
+        now = time.monotonic()
+        if now + (now - slice_started) >= deadline:
             break
     pending = pending[: len(vectors)]
 
@@ -410,7 +412,7 @@ def _assign_pending(topics: Any, run: dict[str, Any]) -> int:
     if not centroids:
         return 0
 
-    pending = topics.rows_needing_assignment(run["id"], EMBEDDING_VERSION)
+    pending = topics.rows_needing_assignment(run["id"], EMBEDDING_VERSION, run["embedding_model"])
     if not pending:
         return 0
 

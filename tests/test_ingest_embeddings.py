@@ -183,10 +183,8 @@ def test_the_built_in_model_follows_the_setting_and_the_switch(
     assert embeddings.default_min_cosine() == min_cosine
 
 
-@pytest.mark.parametrize(
-    ("configured", "percent", "rest"), [(None, 25, 3.0), (50, 50, 1.0), (0, 1, 99.0), ("x", 25, 3.0), (500, 100, 0.0)]
-)
-def test_the_background_cpu_cap_clamps_and_sets_the_rest(monkeypatch, configured, percent, rest):
+@pytest.mark.parametrize(("configured", "percent"), [(None, 25), (50, 50), (0, 1), ("x", 25), (500, 100)])
+def test_the_background_cpu_cap_is_clamped(monkeypatch, configured, percent):
     import src.ingest.embeddings as embeddings
 
     monkeypatch.setattr(
@@ -197,7 +195,6 @@ def test_the_background_cpu_cap_clamps_and_sets_the_rest(monkeypatch, configured
     )
 
     assert embeddings.background_cpu_percent() == percent
-    assert embeddings.background_rest_factor() == rest
 
 
 def test_changing_the_setting_loads_the_other_model(monkeypatch):

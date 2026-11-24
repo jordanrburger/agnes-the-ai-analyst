@@ -523,12 +523,12 @@ def test_rows_needing_assignment_covers_restaled(pg_app):
     embeddings.upsert_many([_embedding("chat", "t1"), _embedding("chat", "t2")])
 
     repo = _complete_a_run("r1", keys=(("chat", "t1"), ("chat", "t2")))
-    assert repo.rows_needing_assignment("r1", 1) == []
+    assert repo.rows_needing_assignment("r1", 1, _MODEL) == []
 
     # t1's facet text changed: re-embedded AFTER it was assigned.
     embeddings.upsert_many([_embedding("chat", "t1", sha="changed", at=NOW + timedelta(minutes=5))])
 
-    pending = repo.rows_needing_assignment("r1", 1)
+    pending = repo.rows_needing_assignment("r1", 1, _MODEL)
     assert [(r["source"], r["thread_id"]) for r in pending] == [("chat", "t1")]
 
 
@@ -552,9 +552,10 @@ def test_rows_needing_assignment_returns_rows_with_no_assignment_at_all(pg_app):
         embedding_version=1,
     )
 
-    pending = repo.rows_needing_assignment("r1", 1)
+    pending = repo.rows_needing_assignment("r1", 1, _MODEL)
 
     assert [(r["source"], r["thread_id"]) for r in pending] == [("chat", "t1")]
+    assert repo.rows_needing_assignment("r1", 1, "another-model") == []
 
 
 def test_drift_counts_incremental_assignments(pg_app):

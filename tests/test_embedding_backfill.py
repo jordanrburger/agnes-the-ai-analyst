@@ -64,6 +64,14 @@ def test_cpu_embedding_runs_in_small_batches_and_rests_before_the_next_run(e2e_e
         return [[0.1] * 384 for _ in texts]
 
     ticks = iter(range(0, 1000, 10))
+
+    class _Fixed(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 1, 1, tzinfo=UTC)
+
+    monkeypatch.setattr(embedding_backfill, "datetime", _Fixed)
+    monkeypatch.setattr("src.ingest.embeddings.encode_threads", lambda: 1)
     monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: True)
     monkeypatch.setattr(embedding_backfill, "embeds_on_cpu", lambda: on_cpu)
     monkeypatch.setattr(embedding_backfill, "embed_texts", _embed)
@@ -73,13 +81,19 @@ def test_cpu_embedding_runs_in_small_batches_and_rests_before_the_next_run(e2e_e
 
     assert sizes == [batch, batch]
     assert result["rest_seconds"] == (120.0 if rests else 0.0)
-    before = datetime.now(UTC)
     assert embedding_backfill.continue_backfill(result) is True
     (job,) = jobs_repo().list(kind="corpus-chunks-embed", limit=10)
     if rests:
-        delay = (job["run_after"].replace(tzinfo=None) - before.replace(tzinfo=None)).total_seconds()
-        assert 110 <= delay <= 130
-    else:
-        assert job.get("run_after") is None or job["run_after"].replace(tzinfo=None) <= datetime.now(UTC).replace(
-            tzinfo=None
-        )
+        assert job["run_after"].replace(tzinfo=None) == datetime(2026, 1, 1, 0, 2, 0)
+
+
+@pytest.mark.parametrize(
+    ("threads", "percent", "rest"), [(1, 25, 120.0), (2, 25, 280.0), (1, 100, 0.0), (4, 100, 120.0)]
+)
+def test_the_rest_follows_cpu_seconds_not_wall_time(monkeypatch, threads, percent, rest):
+    import src.ingest.embeddings as embeddings
+
+    monkeypatch.setattr(embeddings, "encode_threads", lambda: threads)
+    monkeypatch.setattr(embeddings, "background_cpu_percent", lambda: percent)
+
+    assert embeddings.background_rest_seconds(40.0) == rest

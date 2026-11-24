@@ -833,8 +833,8 @@ def test_an_assignment_is_stamped_before_its_vector_is_read(
     read_at: dict[str, datetime] = {}
     real = type(repo).rows_needing_assignment
 
-    def spy(self, rid, version):
-        rows = real(self, rid, version)
+    def spy(self, rid, version, model):
+        rows = real(self, rid, version, model)
         read_at["at"] = datetime.now(UTC)
         return rows
 

@@ -7415,7 +7415,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 25,
                     "hint": (
                         "Share of a CPU, 1 to 100, that embedding stored texts in the background may use on the "
-                        "built-in model. The job rests after each run so that it works this share of the time; a "
+                        "built-in model. The job rests after each run so that its CPU seconds average this share of one CPU; a "
                         "smaller number leaves more room for the app and takes longer. Not used with an embedding "
                         "endpoint. Read on every call."
                     ),

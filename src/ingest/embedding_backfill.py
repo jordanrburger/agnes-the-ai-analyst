@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.ingest.embeddings import background_rest_factor, embed_texts, embeds_on_cpu, embedding_source_available
+from src.ingest.embeddings import background_rest_seconds, embed_texts, embeds_on_cpu, embedding_source_available
 from src.repositories import corpus_chunks_repo, jobs_repo
 
 
@@ -59,7 +59,7 @@ def backfill_missing_embeddings(
             )
         embedded += repo.set_missing_embeddings({row["id"]: vector for row, vector in zip(rows, vectors)})
         after_id = rows[-1]["id"]
-    rest_seconds = (clock() - started) * background_rest_factor() if on_cpu else 0.0
+    rest_seconds = background_rest_seconds(clock() - started) if on_cpu else 0.0
     return {
         "status": "ok",
         "reason": None,

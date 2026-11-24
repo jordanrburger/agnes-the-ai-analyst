@@ -59,8 +59,9 @@ def background_cpu_percent() -> int:
     return min(100, max(1, percent))
 
 
-def background_rest_factor() -> float:
-    return (100 - background_cpu_percent()) / background_cpu_percent()
+def background_rest_seconds(busy_seconds: float) -> float:
+    cpu_seconds = busy_seconds * encode_threads()
+    return max(0.0, cpu_seconds * 100 / background_cpu_percent() - busy_seconds)
 
 
 def builtin_model_key() -> str:
