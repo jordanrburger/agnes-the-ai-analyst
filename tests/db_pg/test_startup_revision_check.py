@@ -1063,12 +1063,13 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
         with Operations.context(MigrationContext.configure(conn)):
             script.get_revision(stamp).module.upgrade()
         conn.execute(sa.text("UPDATE alembic_version SET version_num = :old"), {"old": old_stamp})
-    withdrawal_objects_before = _settings_change_withdrawal_object_ids(pg_under_app)
+    withdrawal_objects_before = _settings_change_withdrawal_objects(pg_under_app)
+    assert _missing_withdrawal_objects(withdrawal_objects_before) == []
 
     ensure_pg_at_head()
 
     repaired_schema = _public_schema(pg_under_app)
-    assert _settings_change_withdrawal_object_ids(pg_under_app) == withdrawal_objects_before
+    assert _settings_change_withdrawal_objects(pg_under_app) == withdrawal_objects_before
     head = script.get_current_head()
     assert stamp in {r.revision for r in script.iterate_revisions(head, base_revision)}
     assert _current_revision(pg_under_app) == head
@@ -1077,41 +1078,92 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
     assert _schema_drift(repaired_schema, _public_schema(pg_under_app)) == {}
 
 
-def _settings_change_withdrawal_object_ids(engine):
+SETTINGS_CHANGE_WITHDRAWAL_OBJECTS = {
+    "ck_agent_settings_changes_status": ("pg_constraint", "conname", "pg_get_constraintdef(oid)", "'withdrawn'"),
+    "ix_agent_settings_changes_session": ("pg_class", "relname", "pg_get_indexdef(oid)", "(session_id, created_at)"),
+}
+
+
+def _settings_change_withdrawal_objects(engine) -> dict[str, tuple]:
     import sqlalchemy as sa
 
     with engine.connect() as conn:
-        return conn.execute(
-            sa.text(
-                "SELECT (SELECT oid FROM pg_constraint WHERE conname = 'ck_agent_settings_changes_status'),"
-                " (SELECT oid FROM pg_class WHERE relname = 'ix_agent_settings_changes_session')"
+        return {
+            name: tuple(
+                conn.execute(
+                    sa.text(f"SELECT oid, {definition} FROM {catalog} WHERE {name_column} = :name"), {"name": name}
+                ).one_or_none()
+                or (None, None)
             )
-        ).one()
+            for name, (catalog, name_column, definition, _) in SETTINGS_CHANGE_WITHDRAWAL_OBJECTS.items()
+        }
+
+
+def _missing_withdrawal_objects(objects: dict[str, tuple]) -> list[str]:
+    return [
+        name
+        for name, (oid, definition) in objects.items()
+        if oid is None or SETTINGS_CHANGE_WITHDRAWAL_OBJECTS[name][3] not in definition
+    ]
 
 
 _PUBLIC_SCHEMA_QUERIES = {
+    "extensions": "SELECT extname FROM pg_extension",
+    "tables": (
+        "SELECT c.relname, c.relkind, c.relpersistence, c.relrowsecurity, c.relforcerowsecurity,"
+        " pg_get_partkeydef(c.oid), pg_get_expr(c.relpartbound, c.oid) FROM pg_class c"
+        " JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'f')"
+    ),
     "columns": (
-        "SELECT table_name, column_name, data_type, is_nullable, column_default"
-        " FROM information_schema.columns WHERE table_schema = 'public'"
+        "SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,"
+        " pg_get_expr(d.adbin, d.adrelid), a.attidentity, a.attgenerated, co.collname"
+        " FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum"
+        " LEFT JOIN pg_collation co ON co.oid = a.attcollation"
+        " WHERE n.nspname = 'public' AND a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'f', 'v', 'm')"
     ),
     "constraints": (
         "SELECT cl.relname, co.conname, pg_get_constraintdef(co.oid) FROM pg_constraint co"
         " JOIN pg_class cl ON cl.oid = co.conrelid JOIN pg_namespace n ON n.oid = co.connamespace"
         " WHERE n.nspname = 'public'"
     ),
-    "indexes": "SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'",
-    "views": "SELECT viewname, pg_get_viewdef(viewname::regclass, true) FROM pg_views WHERE schemaname = 'public'",
-    "materialized_views": (
-        "SELECT matviewname, pg_get_viewdef(matviewname::regclass, true) FROM pg_matviews WHERE schemaname = 'public'"
+    "indexes": (
+        "SELECT t.relname, i.relname, pg_get_indexdef(i.oid) FROM pg_index x"
+        " JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid"
+        " JOIN pg_namespace n ON n.oid = i.relnamespace WHERE n.nspname = 'public'"
     ),
-    "sequences": "SELECT sequence_name FROM information_schema.sequences WHERE sequence_schema = 'public'",
+    "views": (
+        "SELECT c.relname, c.relkind, pg_get_viewdef(c.oid, true) FROM pg_class c"
+        " JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('v', 'm')"
+    ),
+    "sequences": (
+        "SELECT sequencename, data_type::text, start_value, min_value, max_value, increment_by, cycle, cache_size"
+        " FROM pg_sequences WHERE schemaname = 'public'"
+    ),
     "functions": (
-        "SELECT p.proname, pg_get_functiondef(p.oid) FROM pg_proc p"
-        " JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.prokind = 'f'"
+        "SELECT p.proname, pg_get_function_identity_arguments(p.oid), pg_get_functiondef(p.oid) FROM pg_proc p"
+        " JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.prokind IN ('f', 'p')"
+    ),
+    "aggregates": (
+        "SELECT p.proname, pg_get_function_identity_arguments(p.oid) FROM pg_proc p"
+        " JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.prokind = 'a'"
     ),
     "triggers": (
-        "SELECT event_object_table, trigger_name, action_timing, event_manipulation, action_statement"
-        " FROM information_schema.triggers WHERE trigger_schema = 'public'"
+        "SELECT c.relname, t.tgname, pg_get_triggerdef(t.oid, true), t.tgenabled FROM pg_trigger t"
+        " JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " WHERE n.nspname = 'public' AND NOT t.tgisinternal"
+    ),
+    "types": (
+        "SELECT t.typname, t.typtype, format_type(t.typbasetype, t.typtypmod), t.typnotnull, t.typdefault,"
+        " (SELECT array_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = t.oid)::text,"
+        " (SELECT array_agg(pg_get_constraintdef(k.oid) ORDER BY k.conname) FROM pg_constraint k"
+        " WHERE k.contypid = t.oid)::text"
+        " FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace"
+        " WHERE n.nspname = 'public' AND t.typtype IN ('e', 'd')"
+    ),
+    "policies": (
+        "SELECT tablename, policyname, permissive, roles::text, cmd, qual, with_check"
+        " FROM pg_policies WHERE schemaname = 'public'"
     ),
 }
 
