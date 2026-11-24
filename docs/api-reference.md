@@ -13266,14 +13266,18 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
   CLI: `agnes notifications show <id>`; no MCP tool.
 
   `GET /api/notifications/unread-count` — `200 {count, needs_you,
-  needs_you_new, updates_unread}`: the bell's numbers. `needs_you` counts
-  open to-dos, `needs_you_new` the open to-dos that arrived or came back
-  after the caller last called `POST /api/notifications/seen` (every one
-  until the first call), whether read or not, `updates_unread` unread
+  needs_you_new, needs_you_badge, updates_unread}`: the bell's numbers. `needs_you` counts
+  open to-dos, the roll-up row of an admin queue (kind `admin_queue`, event key
+  `admin_queue:<queue>`) as its whole backlog. `needs_you_new` counts the open
+  rows that arrived or came back after the caller last called
+  `POST /api/notifications/seen` (every one until the first call), whether read
+  or not, a roll-up row as one. `needs_you_badge` is `needs_you_new` without the
+  roll-up rows, the number a push puts on the app icon; a single request in an
+  admin queue counts in all three. `updates_unread` counts unread
   updates; `count` is every unread, unhandled item.
 
   `POST /api/notifications/seen` — `204` with no body: records that the
-  caller has just looked at the Inbox. Only `needs_you_new` moves; no item
+  caller has just looked at the Inbox. Only `needs_you_new` and `needs_you_badge` move; no item
   becomes read. Idempotent, caller-scoped, no request body. Audited as
   `notification.seen`. CLI: `agnes notifications seen`; no MCP tool.
 

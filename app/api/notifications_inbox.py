@@ -52,6 +52,7 @@ class UnreadCount(BaseModel):
     count: int
     needs_you: int = 0
     needs_you_new: int = 0
+    needs_you_badge: int = 0
     needs_you_new_as_of: int | None = None
     updates_unread: int = 0
     agents_need_you: int | None = None
@@ -255,13 +256,14 @@ def unread_count(request: Request, user: dict = Depends(_caller), repo: Any = De
     """What the bell shows.
 
     ``count`` is every unread, unhandled notification. ``needs_you`` is how
-    many items still wait on you, read or not, and ``needs_you_new`` how many
-    of those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread
-    items that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,
+    many things still wait on you, read or not, an admin queue's roll-up row counting as its whole backlog,
+    and ``needs_you_new`` how many items arrived or came back since you last called ``POST /seen``, such a row
+    counting as one. ``needs_you_badge`` is ``needs_you_new`` without the roll-up rows, for an app icon.
+    ``updates_unread`` counts unread items that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,
     ``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to
     ``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,
     so this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in
-    epoch milliseconds of the read that counted ``needs_you_new``, so a client can drop an older count.
+    epoch milliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an older count.
     """
     counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
     extras = _needs_you_extras_on(request)
@@ -269,6 +271,7 @@ def unread_count(request: Request, user: dict = Depends(_caller), repo: Any = De
         count=counts["unread"],
         needs_you=counts["needs_you"],
         needs_you_new=counts["needs_you_new"],
+        needs_you_badge=counts["needs_you_badge"],
         needs_you_new_as_of=counts["needs_you_new_as_of"],
         updates_unread=counts["updates_unread"],
         agents_need_you=agent_attention_count(user["id"]) if extras else None,
