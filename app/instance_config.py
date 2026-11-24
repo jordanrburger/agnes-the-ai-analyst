@@ -887,6 +887,19 @@ def absolute_http_origin(raw: str | None) -> str:
     return ""
 
 
+def get_public_link_base() -> str:
+    from urllib.parse import urlsplit, urlunsplit
+
+    from app.auth.public_url import pinned_public_base_url
+
+    for raw in (os.environ.get("PUBLIC_URL"), get_value("server", "public_url", default=""), pinned_public_base_url()):
+        value = absolute_http_origin(str(raw or ""))
+        if value:
+            parts = urlsplit(value)
+            return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), "", ""))
+    return ""
+
+
 def _pinned_public_origin() -> str:
     """``AGNES_BASE_URL`` / ``SERVER_URL`` when it is an absolute http(s) URL, else ``""``.
 

@@ -686,7 +686,7 @@ async def file_connector_report(
     `replayed: true`. `409 filing_paused` while the filing breaker holds; `429 rate_limited` over the filing cap."""
     from app.api.issues import _clean, _public_base_url, file_report
 
-    base_url = _public_base_url(request)
+    base_url = await run_in_threadpool(_public_base_url, request)
     replay = await run_in_threadpool(_filed_replay, connector, payload.thread_ref, base_url)
     if replay is not None:
         response.status_code = 200
@@ -1003,7 +1003,7 @@ async def resolve_connector_report(
         resource=row["id"],
         params={"connector_id": connector["id"], "link_id": link["id"], "actor_user_id": actor["id"]},
     )
-    return ConnectorReportResolved(report=_report_ref(done, _public_base_url(request)))
+    return ConnectorReportResolved(report=_report_ref(done, await run_in_threadpool(_public_base_url, request)))
 
 
 class ConnectorAnswerCreate(BaseModel):
@@ -1115,7 +1115,7 @@ async def answer_connector_report(
             params={"connector_id": connector["id"], "verdict": payload.verdict, "has_body": body is not None},
         )
         _notify_answer(background, done, answered)
-    return ConnectorAnswered(report=_report_ref(done, _public_base_url(request)), **answered)
+    return ConnectorAnswered(report=_report_ref(done, await run_in_threadpool(_public_base_url, request)), **answered)
 
 
 def _notify_answer(background: BackgroundTasks, report: dict[str, Any], answered: dict[str, Any]) -> None:
@@ -1309,7 +1309,7 @@ async def read_connector_feed(
         raise _invalid_cursor()
     if given_epoch != epoch or position < purged:
         raise _cursor_expired()
-    base_url = _public_base_url(request)
+    base_url = await run_in_threadpool(_public_base_url, request)
     deadline = time.monotonic() + wait
     while True:
         try:

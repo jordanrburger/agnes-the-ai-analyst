@@ -861,9 +861,9 @@ def _surface(request: Request) -> str:
 
 def _public_base_url(request: Request) -> str:
     try:
-        from app.instance_config import absolute_http_origin, get_public_url
+        from app.instance_config import get_public_link_base
 
-        configured = absolute_http_origin(get_public_url())
+        configured = get_public_link_base()
     except Exception:  # noqa: BLE001 - a missing/broken config must not fail the mirror
         configured = ""
     return configured or str(request.base_url).rstrip("/")
@@ -1435,10 +1435,11 @@ async def create_issue(
     page_url = _page_url(body.page_url)
     context = {**(_cap_context(body.context) or {}), **{k: v for k, v in _server_context(request).items() if v}}
     screenshot = await _chat_screenshot(request, user, body.screenshot_file) if body.screenshot_file else None
+    base_url = await run_in_threadpool(_public_base_url, request)
     row = file_report(
         repo,
         background,
-        base_url=_public_base_url(request),
+        base_url=base_url,
         expect_screenshot=bool(body.expect_screenshot),
         title=title,
         body=_clean(body.body),
