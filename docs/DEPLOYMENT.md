@@ -1469,9 +1469,10 @@ to spare. Separate replicas let Caddy choose a process per request.
   aliases or, with `AGNES_API_STREAM_UPSTREAM` left empty, nothing (`[]`; they
   never match then) (one line per handler:
   `docker compose exec -T caddy wget -qO- http://127.0.0.1:2019/config/ | python3 -c "$PRINT_UPSTREAMS"`
-  with `PRINT_UPSTREAMS` set to the snippet below), every stream alias answers
-  from Caddy (`docker compose exec -T caddy wget -qO- http://api<N>-stream:8000/readyz`
-  for each replica), then stop the
+  with `PRINT_UPSTREAMS` set to the snippet below), with
+  `AGNES_API_STREAM_UPSTREAM` set every address in it answers from Caddy
+  (`docker compose exec -T caddy wget -qO- http://api<N>-stream:8000/readyz`
+  for each), then stop the
   old container (`docker stop -t 60 <id>` gives its requests up to 60 seconds
   to finish) and remove it (`docker rm <id>`). `up -d` leaves it running,
   still answering the `api` and `app` aliases with the previous image. While
@@ -1534,7 +1535,7 @@ to spare. Separate replicas let Caddy choose a process per request.
   which can be tens of minutes. Give every replica a second network
   alias, `api<N>-stream`, and set
   `AGNES_API_STREAM_UPSTREAM=api1-stream:8000 api2-stream:8000 … apiN-stream:8000`
-  (one line) on the `caddy` service. Every request to the MCP transport then
+  (one line of plain `host:port` addresses, no backticks) on the `caddy` service. Every request to the MCP transport then
   goes to the replica with the fewest MCP requests open, and every other
   request routed to `AGNES_API_UPSTREAM` to the replica with the fewest
   requests open on those addresses. A replica that has just restarted then
