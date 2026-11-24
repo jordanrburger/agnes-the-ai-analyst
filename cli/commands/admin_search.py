@@ -97,9 +97,10 @@ def check_models(as_json: bool = typer.Option(False, "--json", help="Machine-rea
             typer.echo(f"  {row['detail']}")
             breaker = row.get("breaker") or {}
             if breaker.get("paused"):
+                effect = "searches use words only" if part == "embeddings" else "results are not re-ranked"
                 typer.echo(
                     f"  paused after {breaker['failures']} failures in a row ({breaker['last_error']}); "
-                    f"searches use words only, next call in {breaker['retry_in_seconds']} s"
+                    f"{effect}, next call in {breaker['retry_in_seconds']} s"
                 )
         typer.echo("ready: yes" if body["ready"] else "ready: no")
     if not body["ready"]:

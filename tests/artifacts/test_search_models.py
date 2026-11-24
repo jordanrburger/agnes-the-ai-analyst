@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from src.artifacts import search_models
+from src.artifacts import search_models, search_models_check
 
 
 def _free_slots() -> int:
@@ -217,8 +217,6 @@ def test_a_built_in_model_that_cannot_load_is_reported_as_an_error_not_as_loadin
 def flaky_model(monkeypatch):
     monkeypatch.setattr(search_models, "_require_allowed", lambda url: None)
     monkeypatch.setattr(search_models, "_api_key", lambda: None)
-    monkeypatch.setattr(search_models, "breaker_failures", lambda: 2)
-    monkeypatch.setattr(search_models, "breaker_pause_seconds", lambda: 30)
     search_models._BREAKERS.clear()
     state = {"status": 500, "hits": 0}
 
@@ -249,9 +247,15 @@ def _query(config) -> list[float]:
     return search_models.start_query_embedding(config, "q", time.monotonic() + 5).result()
 
 
-def test_a_model_that_keeps_failing_is_paused_for_searches_and_the_check_closes_the_pause(flaky_model):
+def _trip(config) -> None:
+    for _ in range(search_models.BREAKER_FAILURES_DEFAULT):
+        with pytest.raises(search_models.SearchModelError):
+            _query(config)
+
+
+def test_a_model_that_keeps_failing_is_paused_for_searches_and_only_an_ok_verdict_closes_the_pause(flaky_model):
     config, state = flaky_model
-    for _ in range(2):
+    for _ in range(search_models.BREAKER_FAILURES_DEFAULT):
         with pytest.raises(search_models.SearchModelError, match="answered 500"):
             _query(config)
     assert search_models.breaker_state(config.url)["paused"]
@@ -263,13 +267,14 @@ def test_a_model_that_keeps_failing_is_paused_for_searches_and_the_check_closes_
 
     state["status"] = 200
     assert len(search_models.probe_embedding(config, "q", timeout_s=2)) == 4
-    assert search_models.breaker_state(config.url)["paused"] is False
+    assert search_models_check._with_breaker({}, config.url, "slow")["breaker"]["paused"] is True
+    assert search_models_check._with_breaker({}, config.url, "ok")["breaker"]["paused"] is False
     assert len(_query(config)) == 4
 
 
 def test_after_the_pause_one_search_call_tries_the_model_again(flaky_model):
     config, state = flaky_model
-    for _ in range(2):
+    for _ in range(search_models.BREAKER_FAILURES_DEFAULT):
         with pytest.raises(search_models.SearchModelError):
             _query(config)
     breaker = search_models._breaker(config.url)
@@ -296,3 +301,21 @@ def test_the_pause_names_only_the_host_and_port_of_an_address_that_carries_crede
 
     assert breaker._host == "models.example.com:8443"
     search_models._BREAKERS.clear()
+
+
+def test_a_busy_worker_pool_does_not_use_up_the_attempt_after_the_pause(flaky_model):
+    config, state = flaky_model
+    _trip(config)
+    search_models._breaker(config.url)._retry_at = time.monotonic() - 1
+    held = [search_models._SLOTS.acquire(blocking=False) for _ in range(search_models.MODEL_CALL_SLOTS)]
+    try:
+        with pytest.raises(search_models.SearchModelSkipped, match="slot is busy"):
+            _query(config)
+    finally:
+        for _ in filter(None, held):
+            search_models._SLOTS.release()
+
+    hits = state["hits"]
+    state["status"] = 200
+    assert len(_query(config)) == 4
+    assert state["hits"] == hits + 1

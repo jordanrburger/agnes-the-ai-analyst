@@ -15,6 +15,14 @@ def _verdict(state: str, detail: str, **extra: Any) -> dict[str, Any]:
     return {"state": state, "detail": detail, **extra}
 
 
+def _with_breaker(common: dict[str, Any], url: str, state: str) -> dict[str, Any]:
+    if not url:
+        return common
+    if state == "ok":
+        models.breaker_close(url)
+    return {**common, "breaker": models.breaker_state(url)}
+
+
 def _timed(call: Any) -> tuple[Any, int]:
     started = time.monotonic()
     try:
@@ -36,24 +44,23 @@ def check_embeddings() -> dict[str, Any]:
         )
     vector, ms = _timed(lambda: models.probe_embedding(config, QUERY, timeout_s=PROBE_TIMEOUT_S))
     common = {"source": models.BUILTIN if config.builtin else "endpoint", "model": config.model, "ms": ms}
-    if not config.builtin:
-        common["breaker"] = models.breaker_state(config.url)
+    url = "" if config.builtin else config.url
     if isinstance(vector, models.SearchModelError):
-        return _verdict("failed", str(vector), **common)
+        return _verdict("failed", str(vector), **_with_breaker(common, url, "failed"))
     common["returned_dimensions"] = len(vector)
     if len(vector) != config.dimensions:
         return _verdict(
             "failed",
             f"The model returns {len(vector)} numbers per text; set search.embeddings.dimensions to {len(vector)}.",
-            **common,
+            **_with_breaker(common, url, "failed"),
         )
     if ms > config.timeout_ms and not config.builtin:
         return _verdict(
             "slow",
             f"Answered in {ms} ms; a search waits {config.timeout_ms} ms (search.embeddings.timeout_ms) and then uses words only.",
-            **common,
+            **_with_breaker(common, url, "slow"),
         )
-    return _verdict("ok", "The embedding model answers.", **common)
+    return _verdict("ok", "The embedding model answers.", **_with_breaker(common, url, "ok"))
 
 
 def check_reranker() -> dict[str, Any]:
@@ -69,22 +76,26 @@ def check_reranker() -> dict[str, Any]:
     scores, ms = _timed(
         lambda: models.rerank(patient, QUERY, DOCUMENTS, time.monotonic() + PROBE_TIMEOUT_S, probe=True)
     )
-    common = {"model": config.model, "ms": ms, "breaker": models.breaker_state(config.url)}
+    common = {"model": config.model, "ms": ms}
     if isinstance(scores, models.SearchModelError):
-        return _verdict("failed", str(scores), **common)
+        return _verdict("failed", str(scores), **_with_breaker(common, config.url, "failed"))
     if scores[0] <= scores[1]:
         return _verdict(
             "failed",
             "The re-ranker scored an unrelated text above a matching one; check search.reranker.model and prompt_template.",
-            **common,
+            **_with_breaker(common, config.url, "failed"),
         )
     if ms > config.timeout_ms:
         return _verdict(
             "slow",
             f"Answered in {ms} ms; a search waits {config.timeout_ms} ms (search.reranker.timeout_ms) and then skips re-ranking.",
-            **common,
+            **_with_breaker(common, config.url, "slow"),
         )
-    return _verdict("ok", "The re-ranking model answers and orders a matching text first.", **common)
+    return _verdict(
+        "ok",
+        "The re-ranking model answers and orders a matching text first.",
+        **_with_breaker(common, config.url, "ok"),
+    )
 
 
 def check() -> dict[str, Any]:

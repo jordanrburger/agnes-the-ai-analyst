@@ -37,7 +37,7 @@ EMBED_BATCH_DEFAULT = 32
 MODEL_CALL_SLOTS = 8
 BREAKER_FAILURES_DEFAULT = 5
 BREAKER_PAUSE_S_DEFAULT = 30
-BREAKER_MIN_BUDGET_S = 0.2
+BREAKER_UNCLIPPED = 0.9
 INDEX, SEARCH, PROBE = "index", "search", "probe"
 IDLE_WORKERS = MODEL_CALL_SLOTS
 WARM_WORKERS = 4
@@ -78,14 +78,20 @@ class _Breaker:
         self._retry_at: float | None = None
         self._last_error = ""
 
-    def admit(self, pause: float) -> None:
+    def admit(self, pause: float) -> float | None:
         with self._lock:
             if self._retry_at is None:
-                return
+                return None
             now = time.monotonic()
             if now < self._retry_at:
                 raise SearchModelUnavailable(f"search model paused after repeated failures: {self._last_error}")
-            self._retry_at = now + pause
+            claimed, self._retry_at = self._retry_at, now + pause
+            return claimed
+
+    def release(self, claimed: float) -> None:
+        with self._lock:
+            if self._retry_at is not None:
+                self._retry_at = claimed
 
     def ok(self) -> None:
         with self._lock:
@@ -129,7 +135,9 @@ class _Guard:
     breaker: _Breaker
     threshold: int
     pause: float
-    budget: float
+    counts_timeouts: bool
+    closes: bool
+    claimed: float | None
 
 
 _BREAKERS: dict[str, _Breaker] = {}
@@ -275,7 +283,7 @@ class _Call:
 
     def failed(self, error: str, *, timeout: bool = False) -> None:
         guard = self._guard
-        if guard is None or (timeout and guard.budget < BREAKER_MIN_BUDGET_S):
+        if guard is None or (timeout and not guard.counts_timeouts):
             return
         with self._lock:
             if self._recorded:
@@ -284,8 +292,13 @@ class _Call:
         guard.breaker.failed(error, guard.threshold, guard.pause)
 
     def succeeded(self) -> None:
-        if self._guard is not None:
+        if self._guard is not None and self._guard.closes:
             self._guard.breaker.ok()
+
+    def release_claim(self) -> None:
+        guard = self._guard
+        if guard is not None and guard.claimed is not None:
+            guard.breaker.release(guard.claimed)
 
     def close(self) -> None:
         with self._lock:
@@ -551,7 +564,6 @@ def _read(url: str, body: dict[str, Any], headers: dict[str, str], deadline: flo
     except ValueError:
         call.failed("answered with invalid JSON")
         raise SearchModelError("search model answered with invalid JSON") from None
-    call.succeeded()
     return answer
 
 
@@ -574,6 +586,9 @@ class PendingCall:
             self.cancel()
             raise SearchModelSkipped("search deadline exhausted") from None
 
+    def succeeded(self) -> None:
+        self._call.succeeded()
+
     def cancel(self) -> None:
         if self._cancelled or self._future.done():
             self._call.close()
@@ -581,6 +596,7 @@ class PendingCall:
         self._cancelled = True
         self._call.close()
         if self._future.cancel():
+            self._call.release_claim()
             _SLOTS.release()
 
 
@@ -603,7 +619,11 @@ def _breaker(url: str) -> _Breaker:
         if found is None:
             parts = urlsplit(key)
             host = parts.hostname or ""
-            found = _BREAKERS[key] = _Breaker(f"{host}:{parts.port}" if parts.port else host)
+            try:
+                port = parts.port
+            except ValueError:
+                port = None
+            found = _BREAKERS[key] = _Breaker(f"{host}:{port}" if port else host)
         return found
 
 
@@ -611,30 +631,55 @@ def breaker_state(url: str) -> dict[str, Any]:
     return _breaker(url).state()
 
 
-def _guard(url: str, deadline: float, mode: str) -> _Guard | None:
+def breaker_close(url: str) -> None:
+    _breaker(url).ok()
+
+
+def _guard(url: str, deadline: float, mode: str, allowance: float | None) -> _Guard | None:
     if mode == INDEX:
         return None
     breaker = _breaker(url)
     pause = float(breaker_pause_seconds())
-    if mode == SEARCH:
-        breaker.admit(pause)
-    return _Guard(breaker, breaker_failures(), pause, deadline - time.monotonic())
+    claimed = breaker.admit(pause) if mode == SEARCH else None
+    counts = allowance is None or deadline - time.monotonic() >= BREAKER_UNCLIPPED * allowance
+    return _Guard(breaker, breaker_failures(), pause, counts, mode == SEARCH, claimed)
 
 
-def _start(url: str, body: dict[str, Any], deadline: float, mode: str = INDEX) -> PendingCall:
+def _start(
+    url: str, body: dict[str, Any], deadline: float, mode: str = INDEX, allowance: float | None = None
+) -> PendingCall:
     if deadline - time.monotonic() <= 0:
         raise SearchModelSkipped("search deadline exhausted")
     _require_allowed(url)
-    guard = _guard(url, deadline, mode)
-    headers = {"Content-Type": "application/json", "Accept-Encoding": "identity"}
-    key = _api_key()
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
-    return _submit(lambda call: _receive(url, body, headers, deadline, call), guard)
+    guard = _guard(url, deadline, mode, allowance)
+    try:
+        headers = {"Content-Type": "application/json", "Accept-Encoding": "identity"}
+        key = _api_key()
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        return _submit(lambda call: _receive(url, body, headers, deadline, call), guard)
+    except BaseException:
+        if guard is not None and guard.claimed is not None:
+            guard.breaker.release(guard.claimed)
+        raise
 
 
-def _post(url: str, body: dict[str, Any], deadline: float, mode: str = INDEX) -> Any:
-    return _start(url, body, deadline, mode).result(deadline)
+def _post(url: str, body: dict[str, Any], deadline: float) -> Any:
+    return _start(url, body, deadline).result(deadline)
+
+
+def _checked(
+    url: str,
+    body: dict[str, Any],
+    deadline: float,
+    mode: str,
+    allowance: float,
+    parse: Callable[[Any], Any],
+) -> Any:
+    pending = _start(url, body, deadline, mode, allowance)
+    value = parse(pending.result(deadline))
+    pending.succeeded()
+    return value
 
 
 def _parse(payload: Any, count: int) -> list[list[float]]:
@@ -687,8 +732,14 @@ def embed(
 def probe_embedding(config: EmbeddingsConfig, text: str, *, timeout_s: float) -> list[float]:
     if config.builtin:
         return _builtin_vectors([text])[0]
-    payload = _post(config.url, {"model": config.model, "input": [text]}, time.monotonic() + timeout_s, PROBE)
-    return _parse(payload, 1)[0]
+    return _checked(
+        config.url,
+        {"model": config.model, "input": [text]},
+        time.monotonic() + timeout_s,
+        PROBE,
+        timeout_s,
+        lambda payload: _parse(payload, 1)[0],
+    )
 
 
 class PendingEmbedding:
@@ -699,6 +750,7 @@ class PendingEmbedding:
 
     def result(self) -> list[float]:
         [vector] = _vectors(self._config, self._call.result(self._deadline), 1)
+        self._call.succeeded()
         return vector
 
     def cancel(self) -> None:
@@ -749,7 +801,8 @@ def start_query_embedding(config: EmbeddingsConfig, text: str, deadline: float) 
     end = min(deadline, time.monotonic() + config.timeout_ms / 1000)
     if config.builtin:
         return PendingEmbedding(config, _start_builtin(text, end), end)
-    return PendingEmbedding(config, _start(config.url, {"model": config.model, "input": [text]}, end, SEARCH), end)
+    pending = _start(config.url, {"model": config.model, "input": [text]}, end, SEARCH, config.timeout_ms / 1000)
+    return PendingEmbedding(config, pending, end)
 
 
 def rerank(
@@ -760,12 +813,17 @@ def rerank(
     if config.prompt_template == "qwen3":
         query = _QWEN3_QUERY_PREFIX + query + "\n"
         documents = ["<Document>: " + d + _QWEN3_DOCUMENT_SUFFIX for d in documents]
-    payload = _post(
+    return _checked(
         config.url,
         {"model": config.model, "query": query, "documents": documents},
         min(deadline, time.monotonic() + config.timeout_ms / 1000),
         PROBE if probe else SEARCH,
+        config.timeout_ms / 1000,
+        lambda payload: _scores(payload, len(documents)),
     )
+
+
+def _scores(payload: Any, count: int) -> list[float]:
     results = payload.get("results") if isinstance(payload, dict) else None
     if not isinstance(results, list):
         raise SearchModelError("rerank answer is malformed")
@@ -773,10 +831,10 @@ def rerank(
     try:
         for item in results:
             index = int(item["index"])
-            if 0 <= index < len(documents):
+            if 0 <= index < count:
                 scores[index] = float(item["relevance_score"])
     except (KeyError, TypeError, ValueError):
         raise SearchModelError("rerank answer is malformed") from None
-    if len(scores) != len(documents):
+    if len(scores) != count:
         raise SearchModelError("rerank answer is missing documents")
-    return [scores[i] for i in range(len(documents))]
+    return [scores[i] for i in range(count)]
