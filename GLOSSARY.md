@@ -1219,6 +1219,10 @@ _Avoid_: Decision permission, curation (a different grant)
 
 How a package of tables is described to the people who use it.
 
+**Data Package**:
+A named, described set of tables that is shared as one unit: a Group reaches tables through a Grant of a Data Package that holds them, never one table at a time. A table can be in several packages, and a package may also list the tools that fit its work.
+_Avoid_: Dataset (a semantic model's word for one modelled table), data product, table bundle
+
 **Quality Report**:
 One document an operator's own quality tool sends for a data package, in the `quality-report/v1` shape: a score or a grade, its parts, notices, what would raise it and each table's own score. Agnes stores the newest one and shows it on the package page and in `library_show`; it never computes, weights or interprets the score, and every label and sentence in it is the tool's. The page names it after the tool (its `source.name`, such as "Hygiene Score").
 _Avoid_: Quality score (that is one number in it), health, data quality check, certification
