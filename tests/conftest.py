@@ -1650,7 +1650,8 @@ def embedding_endpoint(monkeypatch):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             served["requests"].append(body)
-            data = [{"index": i, "embedding": [0.5] * served["dims"]} for i, _ in enumerate(body["input"])]
+            vector = served.get("vector") or [0.5] * served["dims"]
+            data = [{"index": i, "embedding": vector} for i, _ in enumerate(body["input"])]
             out = b"not json" if served["mode"] == "garbage" else json.dumps({"data": data}).encode()
             self.send_response(500 if served["mode"] == "error" else 200)
             self.send_header("Content-Length", str(len(out)))
