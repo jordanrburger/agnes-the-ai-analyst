@@ -394,32 +394,31 @@ def clean_secret_envs(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-@pytest.mark.parametrize(
-    "env_name, kind, expected",
-    [
-        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "empty", []),
-        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "combined", [SHAREPOINT_CERT_PRIVATE_KEY_ENV]),
-        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "combined_b64", [SHAREPOINT_CERT_PRIVATE_KEY_ENV]),
-        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "key_only", []),
-        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "encrypted", []),
-        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "ec", []),
-        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "mismatched", []),
-        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "expired", []),
-        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "trailing_garbage", [SHAREPOINT_CERT_PRIVATE_KEY_ENV]),
-        ("SNOWFLAKE_PRIVATE_KEY", "key_only", []),
-        ("UNLISTED_SHAREPOINT_CERT", "combined", []),
-    ],
-)
-def test_server_certificate_is_offered_only_when_the_environment_holds_one(
-    clean_secret_envs, monkeypatch, bundles, env_name, kind, expected
-):
+_DETECTION_CASES = [
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "empty", []),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "combined", [SHAREPOINT_CERT_PRIVATE_KEY_ENV]),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "combined_b64", [SHAREPOINT_CERT_PRIVATE_KEY_ENV]),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "key_only", []),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "encrypted", []),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "ec", []),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "mismatched", []),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "expired", []),
+    (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "trailing_garbage", [SHAREPOINT_CERT_PRIVATE_KEY_ENV]),
+    ("SNOWFLAKE_PRIVATE_KEY", "key_only", []),
+    ("UNLISTED_SHAREPOINT_CERT", "combined", []),
+]
+
+
+def test_server_certificate_is_offered_only_when_the_environment_holds_one(clean_secret_envs, monkeypatch, bundles):
     values = {
         "empty": "",
         "combined_b64": base64.b64encode(bundles["combined"].encode()).decode(),
         **bundles,
     }
-    monkeypatch.setenv(env_name, values[kind])
-    assert server_certificate_envs() == expected
+    for env_name, kind, expected in _DETECTION_CASES:
+        with monkeypatch.context() as case:
+            case.setenv(env_name, values[kind])
+            assert server_certificate_envs() == expected, (env_name, kind)
 
 
 def test_custom_allowlisted_names_count_and_the_default_comes_first(clean_secret_envs, monkeypatch, bundles):
