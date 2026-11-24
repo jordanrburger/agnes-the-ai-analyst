@@ -69,6 +69,7 @@ export interface SharePointPanelProps {
 }
 
 const NEW_CONNECTION = '__new__'
+const NO_SERVER_CERTIFICATE: string[] = []
 
 const detailOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -117,7 +118,7 @@ function ConnectBody({
   needsIdentity,
   chosen,
   onChosen,
-  serverCertificate,
+  serverCertificateEnvs,
 }: {
   form: SpForm
   onForm: (form: SpForm) => void
@@ -125,7 +126,7 @@ function ConnectBody({
   needsIdentity: boolean
   chosen: string
   onChosen: (id: string) => void
-  serverCertificate: boolean
+  serverCertificateEnvs: string[]
 }) {
   const set =
     (key: 'name' | 'tenantId' | 'clientId' | 'pem' | 'envName' | 'secret') => (value: string) =>
@@ -173,13 +174,21 @@ function ConnectBody({
             <Label htmlFor="sp-credential">Credential</Label>
             <Select
               id="sp-credential"
-              items={spCredentials(serverCertificate).map((c) => ({
+              items={spCredentials(serverCertificateEnvs.length > 0).map((c) => ({
                 value: c.value,
                 label: c.label,
               }))}
               value={form.credential}
               onValueChange={(value) =>
-                value && onForm({ ...form, credential: value as SpCredential })
+                value &&
+                onForm({
+                  ...form,
+                  credential: value as SpCredential,
+                  envName:
+                    value === 'env' && !form.envName.trim()
+                      ? (serverCertificateEnvs[0] ?? '')
+                      : form.envName,
+                })
               }
             />
           </FormGroup>
@@ -227,8 +236,8 @@ function ConnectBody({
                 spellCheck={false}
               />
               <FormGroup.Help>
-                The server reads the certificate from this variable. A new value only takes effect
-                after the server process is recreated.
+                The server reads the certificate from this variable. Variables with a usable
+                certificate: {serverCertificateEnvs.join(', ')}.
               </FormGroup.Help>
             </FormGroup>
           )}
@@ -361,12 +370,16 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     queryKey: ['admin-data-sources', 'sharepoint-server-credentials'],
     queryFn: client.spServerCredentials,
     enabled: open,
+    refetchOnWindowFocus: false,
   })
-  const serverCertificate = serverCredentials.isSuccess && serverCredentials.data.certificate
+  const serverCertificateEnvs =
+    serverCredentials.isSuccess && !serverCredentials.isFetching
+      ? serverCredentials.data.certificateEnvs
+      : NO_SERVER_CERTIFICATE
   useEffect(() => {
-    if (!serverCertificate && form.credential === 'env')
+    if (serverCertificateEnvs.length === 0 && form.credential === 'env')
       setForm((f) => ({ ...f, credential: 'upload', envName: '' }))
-  }, [serverCertificate, form.credential])
+  }, [serverCertificateEnvs, form.credential])
   const existing = (connections.data ?? []).map((c) => ({ id: c.id, name: c.name }))
   const picked = connections.data?.find((c) => c.id === chosen)
   const needsIdentity = picked !== undefined && !hasSpIdentity(picked)
@@ -715,7 +728,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
           setChosen(id)
           setForm((f) => ({ ...f, tenantId: '', clientId: '' }))
         }}
-        serverCertificate={serverCertificate}
+        serverCertificateEnvs={serverCertificateEnvs}
       />
     ),
     submitLabel: chosen === NEW_CONNECTION ? 'Connect' : 'Continue to scope',

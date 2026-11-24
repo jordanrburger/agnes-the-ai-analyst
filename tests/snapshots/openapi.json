@@ -142180,13 +142180,16 @@
       },
       "ServerCredentials": {
         "properties": {
-          "certificate": {
-            "title": "Certificate",
-            "type": "boolean"
+          "certificate_envs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Certificate Envs",
+            "type": "array"
           }
         },
         "required": [
-          "certificate"
+          "certificate_envs"
         ],
         "title": "ServerCredentials",
         "type": "object"
@@ -224163,7 +224166,7 @@
     },
     "/api/admin/sharepoint/server-credentials": {
       "get": {
-        "description": "Which credentials the deployment itself provides, so the connect wizard\noffers the server certificate only where one exists. Never a value.",
+        "description": "Names of the server environment variables that hold a usable SharePoint\ncertificate, default first, so the connect wizard offers the server\ncertificate only where one exists. Never a value.",
         "operationId": "server_credentials_api_admin_sharepoint_server_credentials_get",
         "parameters": [
           {

@@ -23,14 +23,19 @@ Databricks; these tests keep it closed here from the first commit.
 from __future__ import annotations
 
 import base64
+from datetime import datetime, timedelta, timezone
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 
 from connectors.sharepoint.settings import (
     SHAREPOINT_CERT_PRIVATE_KEY_ENV,
     SharePointSettingsError,
     resolve_sharepoint_settings,
-    server_certificate_available,
+    server_certificate_envs,
 )
 from src.orchestrator_security import get_allowed_config_secret_envs
 
@@ -342,7 +347,30 @@ class TestClientSecretAuth:
         assert "auth_method" in str(excinfo.value)
 
 
-COMBINED_PEM = "-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----\n" + PEM_FROM_ENV
+def _bundle(encrypted: bool = False) -> tuple[str, str]:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "sp-test")])
+    now = datetime.now(timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    encryption = serialization.BestAvailableEncryption(b"pw") if encrypted else serialization.NoEncryption()
+    key_pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption).decode()
+    return cert.public_bytes(serialization.Encoding.PEM).decode() + key_pem, key_pem
+
+
+@pytest.fixture(scope="module")
+def bundles():
+    combined, key_only = _bundle()
+    encrypted, _ = _bundle(encrypted=True)
+    return {"combined": combined, "key_only": key_only, "encrypted": encrypted}
 
 
 @pytest.fixture
@@ -354,25 +382,32 @@ def clean_secret_envs(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "env_name, value, expected",
+    "env_name, kind, expected",
     [
-        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "", False),
-        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, COMBINED_PEM, True),
-        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, base64.b64encode(COMBINED_PEM.encode()).decode(), True),
-        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, PEM_FROM_ENV, False),
-        ("SNOWFLAKE_PRIVATE_KEY", PEM_FROM_ENV, False),
-        ("UNLISTED_SHAREPOINT_CERT", COMBINED_PEM, False),
-        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, COMBINED_PEM.replace("PRIVATE KEY", "ENCRYPTED PRIVATE KEY"), False),
+        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "empty", []),
+        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "combined", [SHAREPOINT_CERT_PRIVATE_KEY_ENV]),
+        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "combined_b64", [SHAREPOINT_CERT_PRIVATE_KEY_ENV]),
+        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "key_only", []),
+        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "encrypted", []),
+        ("SNOWFLAKE_PRIVATE_KEY", "key_only", []),
+        ("UNLISTED_SHAREPOINT_CERT", "combined", []),
     ],
 )
 def test_server_certificate_is_offered_only_when_the_environment_holds_one(
-    clean_secret_envs, monkeypatch, env_name, value, expected
+    clean_secret_envs, monkeypatch, bundles, env_name, kind, expected
 ):
-    monkeypatch.setenv(env_name, value)
-    assert server_certificate_available() is expected
+    values = {
+        "empty": "",
+        "combined_b64": base64.b64encode(bundles["combined"].encode()).decode(),
+        **bundles,
+    }
+    monkeypatch.setenv(env_name, values[kind])
+    assert server_certificate_envs() == expected
 
 
-def test_a_custom_allowlisted_name_counts(clean_secret_envs, monkeypatch):
-    monkeypatch.setenv("AGNES_CONFIG_SECRET_ENVS", "CORP_SP_CERT")
-    monkeypatch.setenv("CORP_SP_CERT", COMBINED_PEM)
-    assert server_certificate_available() is True
+def test_custom_allowlisted_names_count_and_the_default_comes_first(clean_secret_envs, monkeypatch, bundles):
+    monkeypatch.setenv("AGNES_CONFIG_SECRET_ENVS", f"AAA_SP_CERT,{SHAREPOINT_CERT_PRIVATE_KEY_ENV},corp_sp_cert")
+    monkeypatch.setenv("AAA_SP_CERT", bundles["combined"])
+    monkeypatch.setenv("corp_sp_cert", bundles["combined"])
+    monkeypatch.setenv(SHAREPOINT_CERT_PRIVATE_KEY_ENV, bundles["combined"])
+    assert server_certificate_envs() == [SHAREPOINT_CERT_PRIVATE_KEY_ENV, "AAA_SP_CERT"]

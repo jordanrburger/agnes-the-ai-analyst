@@ -48996,7 +48996,7 @@ export interface components {
             warnings: string[];
         };
         ServerCredentials: {
-            certificate: boolean;
+            certificate_envs: string[];
         };
         ServerResourcesResponse: {
             cpu: components["schemas"]["CpuResources"];

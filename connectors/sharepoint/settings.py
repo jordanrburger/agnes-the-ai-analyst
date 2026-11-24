@@ -193,14 +193,16 @@ def _maybe_decode_base64_pem(value: str) -> str:
     return decoded if "-----BEGIN" in decoded else value
 
 
-def _holds_certificate_and_key(value: str) -> bool:
-    pem = _maybe_decode_base64_pem(value)
-    unencrypted = "ENCRYPTED" not in pem
-    return unencrypted and "-----BEGIN CERTIFICATE-----" in pem and "PRIVATE KEY-----" in pem
+def _usable_certificate(value: str) -> bool:
+    from connectors.sharepoint.graph_client import validate_certificate_material
+
+    return bool(value) and validate_certificate_material(_maybe_decode_base64_pem(value)) is None
 
 
-def server_certificate_available() -> bool:
-    return any(_holds_certificate_and_key(os.environ.get(name) or "") for name in get_allowed_config_secret_envs())
+def server_certificate_envs() -> list[str]:
+    names = sorted(name for name in get_allowed_config_secret_envs() if is_config_secret_env_allowed(name))
+    usable = [name for name in names if _usable_certificate(os.environ.get(name) or "")]
+    return sorted(usable, key=lambda name: name != SHAREPOINT_CERT_PRIVATE_KEY_ENV)
 
 
 def resolve_sharepoint_settings(connection: Dict[str, Any]) -> SharePointSettings:
