@@ -92,3 +92,11 @@ def test_a_failed_call_with_a_known_cause_carries_a_hint(error):
 
 def test_an_error_without_a_known_cause_has_no_hint():
     assert search_models_check._hint("something else") is None
+
+
+@pytest.mark.parametrize(
+    ("pending", "shown", "more"),
+    [(0, 0, False), (1000, 1000, False), (1001, 1000, True)],
+)
+def test_the_index_progress_counts_up_to_the_cap_and_then_says_there_is_more(pending, shown, more):
+    assert search_models_check.index_progress(pending) == {"pending_artifacts": shown, "more": more}

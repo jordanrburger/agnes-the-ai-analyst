@@ -82461,6 +82461,24 @@
         "title": "InboxStatus",
         "type": "object"
       },
+      "IndexProgress": {
+        "properties": {
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          },
+          "pending_artifacts": {
+            "title": "Pending Artifacts",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pending_artifacts",
+          "more"
+        ],
+        "title": "IndexProgress",
+        "type": "object"
+      },
       "IndicatorInput": {
         "additionalProperties": false,
         "properties": {
@@ -135358,6 +135376,16 @@
         "properties": {
           "embeddings": {
             "$ref": "#/components/schemas/ModelVerdict"
+          },
+          "index": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IndexProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "ready": {
             "title": "Ready",

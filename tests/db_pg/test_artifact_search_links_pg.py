@@ -692,6 +692,37 @@ def test_a_failed_section_embedding_marks_the_artifact_for_the_sweep(
     assert pub["id"] in sections.stale_ids(config.fingerprint, 10)
 
 
+def test_the_search_check_counts_the_artifacts_waiting_for_the_index(
+    state_backend, seeded_app_both, pg_engine, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import links, search_models_check
+    from src.artifacts.search_models import EmbeddingsConfig
+    from src.repositories.artifact_search_sections_pg import index_stamp
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Wombat plan", "The wombat budget.")
+    config = EmbeddingsConfig(url="http://127.0.0.1:9/v1/embeddings", model="m", dimensions=4, timeout_ms=300, batch=8)
+    monkeypatch.setattr(links, "semantic_indexing", lambda: config)
+
+    waiting = search_models_check.check_index()
+    assert waiting["more"] is False and waiting["pending_artifacts"] >= 1
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, heading_path, "
+                "text, embedding, model_fingerprint, index_stamp, generation) "
+                "VALUES (:id, '', 0, 1, '', 'old', NULL, :fp, :stamp, 1)"
+            ),
+            {"id": pub["id"], "fp": config.fingerprint, "stamp": index_stamp([])},
+        )
+
+    assert search_models_check.check_index()["pending_artifacts"] == waiting["pending_artifacts"] - 1
+
+
 def test_live_pages_are_split_into_sections_under_the_artifact_and_page_title(
     state_backend, seeded_app_both, monkeypatch
 ):

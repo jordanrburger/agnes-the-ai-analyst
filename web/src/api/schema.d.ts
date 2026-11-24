@@ -39911,6 +39911,10 @@ export interface components {
             pending_bytes: number;
             pending_rows: number;
         };
+        IndexProgress: {
+            more: boolean;
+            pending_artifacts: number;
+        };
         IndicatorInput: {
             name: string;
             position: number;
@@ -47835,6 +47839,7 @@ export interface components {
         };
         SearchModelCheck: {
             embeddings: components["schemas"]["ModelVerdict"];
+            index?: components["schemas"]["IndexProgress"] | null;
             ready: boolean;
             reranker: components["schemas"]["ModelVerdict"];
         };

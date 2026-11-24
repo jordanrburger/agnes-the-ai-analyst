@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import dataclasses
+import logging
 import time
 from typing import Any
 
+import sqlalchemy as sa
+
 from src.artifacts import search_models as models
 
+log = logging.getLogger(__name__)
+
 PROBE_TIMEOUT_S = 15.0
+PENDING_CAP = 1000
 QUERY = "How do I reset my password?"
 DOCUMENTS = ["Steps to reset a forgotten password from the sign-in page.", "Quarterly revenue by region."]
 
@@ -132,8 +138,27 @@ def check_reranker() -> dict[str, Any]:
     )
 
 
+def index_progress(pending: int) -> dict[str, Any]:
+    return {"pending_artifacts": min(pending, PENDING_CAP), "more": pending > PENDING_CAP}
+
+
+def check_index() -> dict[str, Any] | None:
+    from src.artifacts import links
+
+    config = links.semantic_indexing()
+    if config is None:
+        return None
+    try:
+        pending = links._sections_repo().stale_ids(config.fingerprint, PENDING_CAP + 1, pages=links._pages_on())
+    except sa.exc.SQLAlchemyError:
+        log.exception("artifacts: counting the artifacts waiting for the search index failed")
+        return None
+    return index_progress(len(pending))
+
+
 def check() -> dict[str, Any]:
     embeddings = check_embeddings()
     reranker = check_reranker()
     ready = embeddings["state"] == "ok" and reranker["state"] in ("ok", "off")
-    return {"ready": ready, "embeddings": embeddings, "reranker": reranker}
+    index = check_index()
+    return {"ready": ready, "embeddings": embeddings, "reranker": reranker, **({"index": index} if index else {})}

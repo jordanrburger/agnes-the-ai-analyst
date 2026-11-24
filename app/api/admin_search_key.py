@@ -36,10 +36,16 @@ class ModelVerdict(BaseModel):
     breaker: dict[str, Any] | None = None
 
 
+class IndexProgress(BaseModel):
+    pending_artifacts: int
+    more: bool
+
+
 class SearchModelCheck(BaseModel):
     ready: bool
     embeddings: ModelVerdict
     reranker: ModelVerdict
+    index: IndexProgress | None = None
 
 
 @router.get("/check", response_model=SearchModelCheck, response_model_exclude_none=True)
