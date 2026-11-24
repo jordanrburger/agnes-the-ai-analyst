@@ -6990,7 +6990,7 @@ class TestNotificationInboxSmoke:
         assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
         counts = count.json()
         assert isinstance(counts.pop("needs_you_new_as_of"), int)
-        assert counts == {"count": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
+        assert counts == {"count": 0, "needs_you": 0, "needs_you_new": 0, "needs_you_badge": 0, "updates_unread": 0}
         assert read_all.json() == {"marked": 0}
         assert seen.status_code == 204
         assert one.status_code == 404

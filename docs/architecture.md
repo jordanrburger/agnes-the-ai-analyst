@@ -918,7 +918,8 @@ answering cards and the first-answer rule work with the switch off.
    A failed agent-name lookup only turns the alert title into `Agnes`; the
    body keeps the conversation title. Answer alerts (`answer`) and the Computer take-over
    alert (`hand`) use the same path. Every alert sets `aps.badge` to the
-   recipient's `needs_you_new`, read at send time through the same count as
+   recipient's `needs_you_badge` (open Needs you rows that are new since the
+   person last looked, without admin queues), read at send time through the same count as
    `GET /api/notifications/unread-count`; when that read fails the alert goes
    out without a badge. Every alert also sets `aps.mutable-content: 1` and
    carries the same count at the top level as `agnes_badge`, with
@@ -1017,7 +1018,9 @@ answering cards and the first-answer rule work with the switch off.
    `summarized = false`. The minute job arms one `inbox_summary` alert (a count, no
    notification id, one collapse id per phone) for a phone with such rows that are
    still open and unexpired; sending it marks the rows it counted in the same
-   transaction. Needs-you deliveries expire after 24 hours
+   transaction. An `admin_queue` row is backlog news: its push is an update (passive,
+   silent, not sent at `alert_level` `needs_you`), and one that came back is not
+   pushed while the ledger holds a delivery of it younger than 24 hours. Needs-you deliveries expire after 24 hours
    and updates after 4, never later than the row's own deadline.
    Only phones that registered the `structured_v1` capability get these, and `alert_level` `needs_you` leaves out
    updates and finished answers.

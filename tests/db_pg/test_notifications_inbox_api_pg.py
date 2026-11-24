@@ -353,6 +353,7 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
         "count": 3,
         "needs_you": 2,
         "needs_you_new": 2,
+        "needs_you_badge": 1,
         "updates_unread": 1,
     }
     assert c.post(f"{_BASE}/seen", headers=h).status_code == 204
@@ -362,6 +363,7 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
         "count": 3,
         "needs_you": 2,
         "needs_you_new": 0,
+        "needs_you_badge": 0,
         "updates_unread": 1,
     }
 
@@ -610,3 +612,30 @@ def test_a_monitoring_item_the_caller_can_no_longer_read_shows_no_stored_text(en
     got = env["c"].get(f"{_BASE}/{listed['id']}", headers=env["analyst_h"])
     assert got.status_code == 200 and "Secret" not in got.text
     assert got.json()["title"] == "A number needs attention" and got.json()["body"] is None
+
+
+@pytest.mark.pg_only
+def test_a_rolled_up_queue_is_one_new_item_and_never_on_the_badge(env):
+    import sqlalchemy as sa
+
+    from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
+
+    queue = sorted(ROLLED_UP_QUEUE_KEYS)[0]
+    roll_up = {"kind": "admin_queue", "title": "T", "event_key": f"admin_queue:{queue}", "target_type": queue}
+
+    def counts() -> dict:
+        return env["c"].get(f"{_BASE}/unread-count", headers=env["admin_h"]).json()
+
+    env["repo"].upsert_rolling(user_id=env["admin"]["id"], rearm=True, **roll_up)
+    with env["repo"].engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO admin_queue_notification_state (queue_key, last_count) VALUES (:q, 648)"), {"q": queue}
+        )
+    _add(env, env["admin"], "artifact_access_request", "mine")
+    first = counts()
+    assert (first["needs_you"], first["needs_you_new"], first["needs_you_badge"]) == (649, 2, 1)
+
+    assert env["c"].post(f"{_BASE}/seen", headers=env["admin_h"]).status_code == 204
+    env["repo"].upsert_rolling(user_id=env["admin"]["id"], rearm=True, **roll_up)
+    again = counts()
+    assert (again["needs_you"], again["needs_you_new"], again["needs_you_badge"]) == (649, 1, 0)

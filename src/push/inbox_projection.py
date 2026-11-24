@@ -144,13 +144,13 @@ def _agent_name(user_id: str, target_type: str, target_id: str) -> str:
 
 
 def project(row: dict[str, Any], user: dict[str, Any]) -> InboxProjection | None:
-    from app.notifications import NEEDS_YOU_KINDS
+    from app.notifications import PUSH_NEEDS_YOU_KINDS
 
     kind = str(row["kind"])
     target_type = str(row.get("target_type") or "")
     target_id = str(row.get("target_id") or "")
     phrase = phrase_for(kind)
-    asks = kind in NEEDS_YOU_KINDS
+    asks = kind in PUSH_NEEDS_YOU_KINDS
     title, body = phrase.area, ""
     try:
         if target_id and target_type in _TITLES:

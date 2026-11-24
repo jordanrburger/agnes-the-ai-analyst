@@ -13248,8 +13248,10 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
   CLI: `agnes notifications show <id>`; no MCP tool.
 
   `GET /api/notifications/unread-count` — `200 {count, needs_you,
-  needs_you_new, updates_unread}`: the bell's numbers. `needs_you` counts
-  open to-dos, `needs_you_new` the open to-dos that arrived or came back
+  needs_you_new, needs_you_badge, updates_unread}`: the bell's numbers. `needs_you` counts
+  open to-dos, an admin queue's row as its whole backlog; `needs_you_badge` is
+  `needs_you_new` without the admin queues (kind `admin_queue`), the number a
+  push puts on the app icon; `needs_you_new` is the open rows that arrived or came back
   after the caller last called `POST /api/notifications/seen` (every one
   until the first call), whether read or not, `updates_unread` unread
   updates; `count` is every unread, unhandled item.

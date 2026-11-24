@@ -774,6 +774,48 @@ def test_only_the_registered_phone_marks_its_own_notification_opened_once(pg_onl
     assert [opened(pat), opened(admin_pat)] == [404, 404]
 
 
+def _queue_row(queue: str = "source_gaps") -> None:
+    from src.repositories import notifications_inbox_repo
+
+    notifications_inbox_repo().upsert_rolling(
+        user_id="analyst1",
+        rearm=True,
+        kind="admin_queue",
+        title="T",
+        event_key=f"admin_queue:{queue}",
+        target_type=queue,
+        target_id=queue,
+    )
+
+
+def test_an_admin_queue_is_a_silent_update_at_most_once_a_day(pg_only, store_key, apns_calls):
+    from src.repositories import notifications_inbox_repo
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    phone = _register_structured(client, pat, "11" * 32).json()
+    _register_structured(client, pat, "22" * 32, alert_level="needs_you")
+    _queue_row()
+    _drain()
+    [delivery] = _inbox_deliveries()
+    assert delivery["device_id"] == phone["id"]
+    assert _run(delivery)["status"] == "sent"
+    body = json.loads(apns_calls.calls[0].content)
+    assert body["aps"]["category"] == "AGNES_UPDATE" and body["aps"]["interruption-level"] == "passive"
+    assert "sound" not in body["aps"] and body["aps"]["badge"] == 0 and body["agnes_badge"] == 0
+
+    def returns() -> int:
+        notifications_inbox_repo().mark_read("analyst1", _notification("admin_queue:source_gaps")["id"])
+        _queue_row()
+        return _drain()["queued"]
+
+    assert returns() == 0
+    _queue_row("another_queue")
+    assert _drain()["queued"] == 1
+    _sql("UPDATE push_deliveries SET created_at = now() - interval '25 hours', sent_at = now() - interval '25 hours'")
+    assert returns() == 1
+
+
 def test_an_opened_inbox_push_is_counted_and_a_retract_never_is(pg_only, store_key, apns_calls):
     client = pg_only["client"]
     pat, _ = _mint_pat("analyst1", "analyst@test.com")

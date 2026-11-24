@@ -950,7 +950,7 @@ def test_a_backlog_row_counts_as_its_items_in_the_needs_you_count(env):
     assert env.backlog_row(admin, "issue_reports") is not None
     counts = env.inbox.counts(admin, ["admin_queue"])
     assert counts["needs_you"] == 4
-    assert counts["needs_you_new"] == 4
+    assert counts["needs_you_new"] == 2 and counts["needs_you_badge"] == 0
 
 
 def test_a_rolled_up_queue_is_one_item_that_comes_back_only_when_it_grows(env):
