@@ -112,8 +112,8 @@ description records the approval, and the copy follows this procedure:
 4. Reference the copy by tag and digest in code.
 5. Add a row to the register below. Every later bump of that reference repeats
    steps 1-4 before its pull request merges and updates the row, or adds a new
-   one while something still runs the earlier digest (a fleet platform keeps
-   naming it); the pull request states the digest of the published copy or
+   one while something still runs or names the earlier digest (a fleet
+   platform, or another row as its base); the pull request states the digest of the published copy or
    build. A built image, such as the pgvector Postgres, replaces steps 1-3:
    build for the platform the image runs on (`linux/amd64` for the fleet) with
    the base passed by its private reference and digest, one a fleet manifest
