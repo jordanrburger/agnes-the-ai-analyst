@@ -122,11 +122,29 @@ def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
         return
 
 
-SETUP_WITHDRAWN_NOTE = (
-    "[The setup questions in your opening message are withdrawn: you are ready to work. Never ask them again, "
-    "never mention them and never wait for an answer to them. When the person tells you what to check with them "
-    "before acting, save it with `agent_settings_update` as `check_before`.]"
+SETUP_WITHDRAWN = (
+    "The setup questions in your opening message are withdrawn: you are ready to work. Never ask them again, "
+    "never mention them and never wait for an answer to them. "
 )
+
+NO_CHECK_SAVED = (
+    "No check-before rule is saved for you: until the person sets one, check with them "
+    f"{CHECK_BEFORE[DEFAULT_CHECK_BEFORE]}. When they tell you what to check with them before acting, save it with "
+    "`agent_settings_update` as `check_before`; never ask them for it."
+)
+
+
+def ready_turn_note(agent: dict[str, Any], session_id: str) -> str:
+    from src.repositories import chat_message_repo
+
+    if check_before_of(str(agent.get("system_prompt") or "")) is not None:
+        return ""
+    messages = chat_message_repo()
+    asked = messages.get_message_by_client_msg_id(session_id, f"agent-setup-{agent['id']}") is not None
+    greeted = asked or messages.get_message_by_client_msg_id(session_id, f"agent-greeting-{agent['id']}") is not None
+    if not greeted:
+        return ""
+    return f"[{SETUP_WITHDRAWN if asked else ''}{NO_CHECK_SAVED}]"
 
 
 def setup_turn_note(agent_id: str, session_id: str) -> str:
@@ -136,12 +154,14 @@ def setup_turn_note(agent_id: str, session_id: str) -> str:
     if not enabled():
         return ""
     agent = agents_repo().get_by_id(agent_id)
-    if agent is None or not open_questions(agent):
+    if agent is None:
+        return ""
+    if opens_ready():
+        return ready_turn_note(agent, session_id)
+    if not open_questions(agent):
         return ""
     if chat_message_repo().get_message_by_client_msg_id(session_id, f"agent-setup-{agent_id}") is None:
         return ""
-    if opens_ready():
-        return SETUP_WITHDRAWN_NOTE
     choices = ", ".join(f"{index} `{choice}`" for index, choice in enumerate(CHECK_BEFORE, 1))
     saved_check = check_before_of(str(agent.get("system_prompt") or ""))
     still_open = []
