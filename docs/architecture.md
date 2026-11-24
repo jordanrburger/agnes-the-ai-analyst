@@ -1007,7 +1007,11 @@ answering cards and the first-answer rule work with the switch off.
    forwarded answer, is kept with the answer `CardAnswers` let through, and
    decides nothing. Every alert carries its `delivery_id`; `POST /api/push/opened`
    sets `push_deliveries.first_opened_at` once. `GET /api/admin/cards/report`
-   (`agnes admin cards report`, MCP `admin_cards_report`) reads both.
+   (`agnes admin cards report`, MCP `admin_cards_report`) reads both. For a
+   question answered on an engine that reports it resolved only after its own
+   response, the recorded time includes that acknowledgement. Push counts take
+   the alerts sent in the window and the opened ones among them, and cover only
+   phones still registered: deleting a device deletes its ledger rows.
 
 **Where state lives.**
 

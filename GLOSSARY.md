@@ -2037,7 +2037,7 @@ An approval or a question an agent raises in a conversation that waits for a per
 _Avoid_: Prompt, request (alone)
 
 **Chat card report**:
-The admin report of how Chat cards were answered: counts per outcome and answering client, the time people took, and Push notifications sent and opened. Holds no content of a card.
+The admin report of how Chat cards were answered: counts per outcome and answering client, the time people took, and Push notifications sent to phones still registered and opened. Holds no content of a card.
 _Avoid_: Card analytics, approval dashboard
 
 **Approval Level**:

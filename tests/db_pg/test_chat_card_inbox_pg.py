@@ -397,16 +397,17 @@ def test_card_report_push_counts_stop_at_the_ledger_retention(env):
         "VALUES ('d1', :u, 'j', 't', 'sandbox', 'ab')",
         u=env["analyst"]["id"],
     )
-    for delivery_id, days in (("recent", 3), ("stale", 40)):
+    for delivery_id, created, sent in (("recent", 40, 3), ("stale", 40, 40), ("unsent", 3, None)):
         _sql(
             "INSERT INTO push_deliveries (id, event_key, kind, user_id, device_id, binding_generation, session_id, "
-            "created_at, sent_at) VALUES (:id, :id, 'approval', :u, 'd1', 1, 's', now() - :d * interval '1 day', now())",
+            "created_at, sent_at, first_opened_at) VALUES (:id, :id, 'approval', :u, 'd1', 1, 's', :created, :sent, :sent)",
             id=delivery_id,
             u=env["analyst"]["id"],
-            d=days,
+            created=datetime.now(UTC) - timedelta(days=created),
+            sent=None if sent is None else datetime.now(UTC) - timedelta(days=sent),
         )
     report = env["c"].get("/api/admin/cards/report?days=90", headers=env["admin_h"]).json()
-    assert report["pushes"] == [{"kind": "approval", "sent": 1, "opened": 0}]
+    assert report["pushes"] == [{"kind": "approval", "sent": 1, "opened": 1}]
 
 
 def test_card_facts_never_fail_the_card_and_are_pruned_even_when_the_audit_prune_fails(env, monkeypatch):
