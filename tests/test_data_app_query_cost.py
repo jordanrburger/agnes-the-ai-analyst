@@ -4,14 +4,6 @@ from app.auth.session_principal import DataAppViewerPrincipal
 from src.audit_helpers import data_app_slug_of, with_data_app_slug
 
 
-@pytest.fixture
-def switch_on(monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "data_app_query_cost" else real(name))
-
-
 def _viewer(slug):
     return DataAppViewerPrincipal(
         slug=slug,
@@ -24,7 +16,7 @@ def _viewer(slug):
     )
 
 
-def test_both_identities_name_the_app_and_the_switch_gates_it(switch_on, monkeypatch):
+def test_both_identities_name_the_app():
     assert data_app_slug_of({"id": "u", "data_app_slug": "sales"}) == "sales"
     assert data_app_slug_of(_viewer("sales")) == "sales"
     assert data_app_slug_of({"id": "u"}) is None
@@ -33,13 +25,8 @@ def test_both_identities_name_the_app_and_the_switch_gates_it(switch_on, monkeyp
         "data_app_slug": "sales",
     }
 
-    from app import switches
 
-    monkeypatch.setattr(switches, "switch_value", lambda name: False)
-    assert data_app_slug_of(_viewer("sales")) is None
-
-
-def test_report_counts_only_this_apps_queries_per_person(seeded_app, switch_on):
+def test_report_counts_only_this_apps_queries_per_person(seeded_app):
     from src.data_apps import query_cost
     from src.db import get_system_db
     from src.repositories.audit import AuditRepository

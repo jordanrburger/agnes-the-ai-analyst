@@ -75,10 +75,7 @@ function DataAppDetailRoute() {
     query.data !== undefined &&
     (query.data.can_edit ??
       (query.data.owner_user_id === bootstrap.user.id || bootstrap.user.is_admin))
-  const canDiscuss =
-    bootstrap.switches?.data_app_discuss_chat === true &&
-    bootstrap.user.can_chat !== false &&
-    query.data?.can_author !== false
+  const canDiscuss = bootstrap.user.can_chat !== false && query.data?.can_author !== false
 
   const form = useFormSections()
   const [editingDescription, setEditingDescription] = useState(false)

@@ -89,10 +89,6 @@ export interface DataAppQueryCost {
   }[]
 }
 
-export function queryCostEnabledOf(app: object): boolean {
-  return (app as { query_cost_enabled?: boolean | null }).query_cost_enabled === true
-}
-
 export function usageTrackingOf(app: object): boolean {
   return (app as { usage_tracking?: boolean | null }).usage_tracking === true
 }

@@ -277,8 +277,6 @@ class _DataAppDiscussContext:
 
 
 def _data_app_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> str:
-    from fastapi import HTTPException
-
     from app.api.data_apps import (
         _feature_gate,
         _get_row_or_404,
@@ -287,12 +285,8 @@ def _data_app_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> 
         _require_data_app_authoring,
     )
     from app.chat.session_principal_guard import deny_principal
-    from app.instance_config import get_data_app_discuss_chat_enabled
 
     deny_principal(user)
-
-    if not get_data_app_discuss_chat_enabled():
-        raise HTTPException(status_code=404, detail="data_app_discuss_chat_disabled")
 
     ctx = _DataAppDiscussContext(**context)
     _require_data_app_authoring(user)
@@ -614,10 +608,7 @@ def _data_app_subject_summary(subject: str, user: Any) -> dict[str, Any] | None:
             _require_app_editor,
             _require_data_app_authoring,
         )
-        from app.instance_config import get_data_app_discuss_chat_enabled
 
-        if not get_data_app_discuss_chat_enabled():
-            return None
         _require_data_app_authoring(user)
         _feature_gate()
         row = _get_row_or_404(subject)
