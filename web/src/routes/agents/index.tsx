@@ -1098,6 +1098,7 @@ function AgentsRoute() {
         api={api}
         agents={index.data?.agents}
         schedules={ownerSchedules.data?.data}
+        defaultOpensHere={agnesHere}
         link={(href, children) => <AppLink href={href}>{children}</AppLink>}
       />
     ) : null

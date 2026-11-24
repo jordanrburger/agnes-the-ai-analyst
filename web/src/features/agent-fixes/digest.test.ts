@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentIndexRow } from '../agents-list/model'
-import { bucketOf, buildDigest, dayStart, runHref, type RecentRun } from './digest'
+import { bucketOf, buildDigest, dayStart, runHref, runTarget, type RecentRun } from './digest'
 
 function run(over: Partial<RecentRun> = {}): RecentRun {
   return {
@@ -97,6 +97,18 @@ describe('buildDigest', () => {
     expect(digest.lines.map((line) => line.key)).toEqual(['bad', 'ok'])
     expect(digest.lines[1]?.detail).toBe('Revenue up 4%')
     expect(digest.lines[0]?.fix).toBeNull()
+  })
+})
+
+describe('runTarget', () => {
+  const run = { agent_id: 'ag-default', id: 'r1', url: '/chat?session=s1' }
+  it('opens a default agent run in its conversation when the page has no row for it', () => {
+    expect(runTarget(run, { is_default: true }, false)).toBe('/chat?session=s1')
+    expect(runTarget({ ...run, url: null }, { is_default: true }, false)).toBeUndefined()
+  })
+  it('keeps the agents page link otherwise', () => {
+    expect(runTarget(run, { is_default: true }, true)).toBe('/agents?open=ag-default&run=r1')
+    expect(runTarget(run, { is_default: false }, false)).toBe('/agents?open=ag-default&run=r1')
   })
 })
 
