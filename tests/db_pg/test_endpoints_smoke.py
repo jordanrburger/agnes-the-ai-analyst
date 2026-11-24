@@ -6491,7 +6491,7 @@ class TestSemanticLayerSmoke:
         assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
 
     @pytest.mark.parametrize("adapter", ["powerbi_tmsl", "powerbi_tmdl"])
-    def test_powerbi_source_sync_respects_ossie_switch(self, seeded_app_both, monkeypatch, adapter):
+    def test_powerbi_source_sync_respects_ossie_switch(self, seeded_app_both, adapter):
         c = seeded_app_both["client"]
         h = _admin_headers(seeded_app_both)
         fixtures = Path(__file__).resolve().parents[1] / "fixtures" / "powerbi"
@@ -6503,7 +6503,8 @@ class TestSemanticLayerSmoke:
                 "files": {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8") for p in root.rglob("*.tmdl")}
             }
 
-        monkeypatch.setattr("src.semantic.document_validation.ossie_0_3_enabled", lambda: False)
+        switch_off = {"sections": {"semantic_layer": {"ossie_0_3_enabled": False}}}
+        assert c.post("/api/admin/server-config", json=switch_off, headers=h).status_code == 200
         created = c.post(
             "/api/admin/semantic-sources",
             json={"kind": "upload", "name": adapter, "adapter": adapter, "enabled": True, "config": config},
@@ -6517,16 +6518,18 @@ class TestSemanticLayerSmoke:
         assert detail["error"] == "feature_disabled"
         assert "semantic_layer.ossie_0_3_enabled" in detail["hint"]
 
-        monkeypatch.setattr("src.semantic.document_validation.ossie_0_3_enabled", lambda: True)
+        switch_on = {"sections": {"semantic_layer": {"ossie_0_3_enabled": True}}}
+        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
         synced = c.post(f"{source_url}/sync", headers=h)
         assert synced.status_code == 200, synced.text
         assert synced.json()["models_written"] == 1, synced.text
         assert c.delete(source_url, headers=h).status_code == 204
 
-    def test_powerbi_source_sync_import_failure_still_returns_502(self, seeded_app_both, monkeypatch):
-        monkeypatch.setattr("src.semantic.document_validation.ossie_0_3_enabled", lambda: True)
+    def test_powerbi_source_sync_import_failure_still_returns_502(self, seeded_app_both):
         c = seeded_app_both["client"]
         h = _admin_headers(seeded_app_both)
+        switch_on = {"sections": {"semantic_layer": {"ossie_0_3_enabled": True}}}
+        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
         created = c.post(
             "/api/admin/semantic-sources",
             json={
