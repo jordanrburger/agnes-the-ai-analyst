@@ -115,8 +115,8 @@ An image built rather than copied, such as the pgvector Postgres a fleet platfor
 names, replaces steps 1-3: pin the base by digest and the source it adds by
 commit, build for the platform the image runs on (`linux/amd64` for the fleet's
 VMs), push under an explicit tag, and verify that
-`crane digest <registry>/<name>:<tag>` returns the manifest digest the push
-reported. The register's Source column names the base and the pinned source;
+`crane digest <registry>/<name>:<tag>` returns the top-level digest the push
+reported (an index's digest when the push publishes an index). The register's Source column names the base and the pinned source;
 the build toolchain the recipe installs is not pinned.
 
 5. Add a row to the register below. Every later bump of that reference repeats
