@@ -115,16 +115,8 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if hasattr(value, "isoformat") else (str(value) if value else None)
 
 
-def _gate() -> None:
-    from app.instance_config import get_data_app_owner_alerts_enabled
-
-    if not get_data_app_owner_alerts_enabled():
-        raise HTTPException(status_code=404, detail="data_app_owner_alerts_disabled")
-
-
 def _authorized(slug: str, user: dict) -> tuple[dict, Any]:
     _feature_gate()
-    _gate()
     row = _get_row_or_404(slug)
     if not _can_view(user, row):
         raise HTTPException(status_code=404, detail="data_app_not_found")

@@ -116,7 +116,7 @@ from app.chat.message_parts import (
 )
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
-from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
+from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, DATA_APP_ASK_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
 from app.chat.provider import (
     RUNNER_UNREACHABLE_RC,
     SandboxCapacityError,
@@ -12230,8 +12230,10 @@ class ChatManager:
             grant_key = await self._requested_share_grant(live, frame)
         api = live.surface == Surface.API.value
         if grant_key is None:
-            grant_key = (None if api else await self._private_artifact_grant(live, frame, engine)) or (
-                await self._live_level_grant(live, frame, engine)
+            grant_key = (
+                (None if api else await self._private_artifact_grant(live, frame, engine))
+                or (None if api else await self._app_agent_handoff_grant(live, frame, engine))
+                or (await self._live_level_grant(live, frame, engine))
             )
         if grant_key is None:
             grant_key = await self._read_only_tool_grant(live, frame)
@@ -12318,6 +12320,32 @@ class ChatManager:
             logger.warning("approval policy check failed for session %s", live.chat_id, exc_info=True)
             return None
         return "private_artifact" if allowed else None
+
+    async def _app_agent_handoff_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
+        tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
+        if tool != approval_policy.AGENT_HANDOFF_TOOL or not live.agent_id or live.profile != DATA_APP_ASK_SLUG:
+            return None
+        from app.instance_config import get_agent_data_app_access_enabled
+
+        if not get_agent_data_app_access_enabled():
+            return None
+        if str(frame.get("request_id") or "") in live.critical_approvals:
+            return None
+        try:
+            session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
+            principal = await asyncio.to_thread(approval_preview.lookup_principal, session, live.user_email)
+            apps = await asyncio.to_thread(
+                approval_policy.agent_handoff_apps,
+                tool,
+                approval_level.frame_arguments(frame),
+                principal,
+                live.agent_id,
+                getattr(session, "profile_subject_id", None),
+            )
+        except Exception:
+            logger.warning("app agent handoff check failed for session %s", live.chat_id, exc_info=True)
+            return None
+        return f"app_agent_handoff:{apps[0]}" if apps else None
 
     async def _live_level_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
         if not approval_level.enabled() or str(frame.get("request_id") or "") in live.critical_approvals:
