@@ -12,15 +12,24 @@ struct CommentDraft: Codable, Equatable, Sendable {
   var mentions: [CommentPerson] = []
   var version: Int?
   var attempt: CommentAttempt?
+  var passage: PassageDraft?
+}
+
+struct PassageDraft: Codable, Equatable, Sendable {
+  let artifactID: String
+  let pageID: String?
+  let anchor: PassageAnchor
 }
 
 struct CommentDraftKey: Hashable, Sendable {
   let artifactID: String
   let pageID: String?
   let threadID: String?
+  var anchor: PassageAnchor? = nil
 
   var name: String {
-    let parts = [artifactID, pageID ?? "", threadID ?? ""].map { "\($0.utf8.count):\($0)" }
+    let passage = anchor.map { [$0.exact, $0.prefix, $0.suffix] } ?? []
+    let parts = ([artifactID, pageID ?? "", threadID ?? ""] + passage).map { "\($0.utf8.count):\($0)" }
     return CommentDraftStore.digest(parts.joined())
   }
 }
@@ -91,6 +100,14 @@ final class CommentDraftStore {
     root.appendingPathComponent(path, isDirectory: true).appendingPathComponent(key.name + ".json")
   }
 
+  fileprivate func drafts(_ path: String) -> [CommentDraft] {
+    let folder = root.appendingPathComponent(path, isDirectory: true)
+    let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+    return files.prefix(500).compactMap { file in
+      (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(CommentDraft.self, from: $0) }
+    }
+  }
+
   fileprivate func write(_ data: Data, to file: URL) -> Bool {
     do {
       try FileManager.default.createDirectory(
@@ -128,6 +145,12 @@ struct CommentDraftScope {
   func save(_ draft: CommentDraft, for key: CommentDraftKey) -> Bool {
     guard isOpen, let data = try? JSONEncoder().encode(draft) else { return false }
     return store.write(data, to: store.file(path, key))
+  }
+
+  func passages(artifactID: String, pageID: String?) -> [PassageAnchor] {
+    guard isOpen else { return [] }
+    return store.drafts(path).compactMap(\.passage)
+      .filter { $0.artifactID == artifactID && $0.pageID == pageID }.map(\.anchor)
   }
 
   func remove(_ key: CommentDraftKey) {

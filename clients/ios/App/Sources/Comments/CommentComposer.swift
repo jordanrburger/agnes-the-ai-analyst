@@ -29,6 +29,7 @@ enum CommentOutcome: Equatable {
     case .server(let status, _, _) where status >= 500 || status == 408 || status < 400: return .unknown
     case .server(403, _, _): return .refused(CommentText.closed)
     case .server(404, _, _): return .refused(CommentText.targetGone)
+    case .server(422, "anchor_not_found", _): return .refused(CommentText.passageRefused)
     default: return .refused("\(CommentText.notPostedPrefix) \(error.userMessage)")
     }
   }
@@ -86,7 +87,7 @@ final class CommentComposer {
   }
 
   private var key: CommentDraftKey {
-    CommentDraftKey(artifactID: shown.artifactID, pageID: shown.pageID, threadID: threadID)
+    CommentDraftKey(artifactID: shown.artifactID, pageID: shown.pageID, threadID: threadID, anchor: shown.anchor)
   }
 
   private var body: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -94,7 +95,7 @@ final class CommentComposer {
   var hasText: Bool { !body.isEmpty }
 
   var tooLong: Bool {
-    threadID == nil
+    threadID == nil && shown.anchor == nil
       ? body.utf8.count > CommentLimits.documentBytes
       : body.unicodeScalars.count > CommentLimits.replyCharacters
   }
@@ -251,6 +252,29 @@ final class CommentComposer {
     persist()
   }
 
+  var passageRefused: Bool { phase == .editing && message == CommentText.passageRefused }
+
+  func receive(quote: String, text added: String = "", mentions people: [CommentPerson] = []) -> Bool {
+    restore()
+    guard phase == .editing else { return false }
+    let lines = quote.split(whereSeparator: \.isNewline).map { "> " + $0.trimmingCharacters(in: .whitespaces) }
+    let block = ([lines.joined(separator: "\n"), added].filter { !$0.isEmpty }).joined(separator: "\n\n")
+    if !text.contains(block) { text = hasText ? text + "\n\n" + block : block + (added.isEmpty ? "\n\n" : "") }
+    for person in people where !mentions.contains(where: { $0.id == person.id }) {
+      if mentions.count < CommentLimits.mentions { mentions.append(person) }
+    }
+    return persist()
+  }
+
+  func discard() {
+    guard phase == .editing else { return }
+    text = ""
+    mentions = []
+    message = nil
+    attempt = nil
+    persist()
+  }
+
   func startMention() {
     edit(text.isEmpty || text.last?.isWhitespace == true ? text + "@" : text + " @")
   }
@@ -373,7 +397,10 @@ final class CommentComposer {
       return true
     }
     let draft = CommentDraft(
-      text: text, mentions: mentions, version: threadID == nil ? target.version : nil, attempt: attempt)
+      text: text, mentions: mentions, version: threadID == nil ? target.version : nil, attempt: attempt,
+      passage: shown.anchor.map {
+        PassageDraft(artifactID: shown.artifactID, pageID: shown.pageID, anchor: $0)
+      })
     draftFailed = !drafts.save(draft, for: key)
     return !draftFailed
   }

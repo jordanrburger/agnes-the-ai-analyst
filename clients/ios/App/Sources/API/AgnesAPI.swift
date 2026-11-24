@@ -383,6 +383,11 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
       "body": .string(body), "version": .number(Double(target.version)),
     ]
     if let pageID = target.pageID { fields["page_id"] = .string(pageID) }
+    if let anchor = target.anchor {
+      fields["selector"] = .object([
+        "exact": .string(anchor.exact), "prefix": .string(anchor.prefix), "suffix": .string(anchor.suffix),
+      ])
+    }
     if !mentions.isEmpty { fields["mentions"] = .array(mentions.map(JSONValue.string)) }
     _ = try await send("POST", Self.commentsPath(target.artifactID), body: .object(fields))
   }

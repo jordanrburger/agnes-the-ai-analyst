@@ -117,4 +117,28 @@ final class ArtifactReadingTests: XCTestCase {
     XCTAssertNil(classify("http://artifacts.example.com/p/s1"))
     XCTAssertNil(classify("https://agnes.example.com/agents"))
   }
+
+  func testACommentLinkNamesItsThreadAndNeverReachesThePageAsAFragment() {
+    let origin = URL(string: "https://agnes.example.com")!
+    func classify(_ raw: String) -> ArtifactLink? { ArtifactLink.classify(URL(string: raw)!, origin: origin) }
+    let reader = "https://artifacts.example.com/p/s1"
+    let own = "https://agnes.example.com/artifacts/a1"
+    let thread = ArtifactLink(ref: .share("s1"), comment: .thread("t1"))
+    XCTAssertEqual(classify(reader + "/review#rv-thread-t1"), thread)
+    XCTAssertEqual(
+      classify(reader + "/pages/pg_2/review#rv-reply-r1"),
+      ArtifactLink(ref: .share("s1"), pageID: "pg_2", comment: .reply("r1")))
+    XCTAssertEqual(classify(reader + "/review"), ArtifactLink(ref: .share("s1"), comment: .list))
+    XCTAssertEqual(classify(reader + "/review#rv-thread-%22x"), ArtifactLink(ref: .share("s1"), comment: .list))
+    XCTAssertNil(classify(reader + "/review/x"))
+    XCTAssertEqual(classify(own + "?comments=1#rv-thread-t1"), ArtifactLink(ref: .id("a1"), comment: .thread("t1")))
+    XCTAssertEqual(classify(own + "?comments=1"), ArtifactLink(ref: .id("a1"), comment: .list))
+    XCTAssertEqual(classify(own + "#intro"), ArtifactLink(ref: .id("a1"), fragment: "intro"))
+    XCTAssertEqual(classify(reader + "#rv-thread-t1"), ArtifactLink(ref: .share("s1"), fragment: "rv-thread-t1"))
+    let policy = ReaderPolicy(readerURL: reader, initial: URL(string: reader + "/v/1/embed"))
+    let link = URL(string: reader + "/review#rv-thread-t1")!
+    XCTAssertEqual(
+      policy.decide(ReaderNavigationRequest(url: link, mainFrame: true, userActivated: true)), .openArtifact(thread))
+    XCTAssertEqual(policy.decide(ReaderNavigationRequest(url: link, mainFrame: true, userActivated: false)), .cancel)
+  }
 }

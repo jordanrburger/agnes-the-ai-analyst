@@ -9,11 +9,28 @@ enum ArtifactLinkRef: Equatable, Sendable {
   case words(String)
 }
 
+enum CommentLink: Hashable, Sendable {
+  case list
+  case thread(String)
+  case reply(String)
+
+  static func inFragment(_ fragment: String?) -> CommentLink? {
+    guard let fragment else { return nil }
+    for (prefix, make) in [("rv-thread-", CommentLink.thread), ("rv-reply-", CommentLink.reply)]
+    where fragment.hasPrefix(prefix) {
+      let id = String(fragment.dropFirst(prefix.count))
+      return ArtifactLink.isToken(id) ? make(id) : nil
+    }
+    return nil
+  }
+}
+
 struct ArtifactLink: Equatable, Sendable {
   let ref: ArtifactLinkRef
   var pageID: String?
   var fragment: String?
   var version: Int?
+  var comment: CommentLink?
 
   private static let notIDs: Set<String> = ["handoff", "design-systems", "open"]
 
@@ -26,7 +43,7 @@ struct ArtifactLink: Equatable, Sendable {
     let parts = url.path.split(separator: "/").map(String.init)
     let fragment = components.percentEncodedFragment.flatMap { $0.isEmpty ? nil : $0 }
     if parts.count >= 2, parts[0] == "p", isToken(parts[1]) {
-      return readerLink(share: parts[1], rest: Array(parts.dropFirst(2)), fragment: fragment)
+      return readerLink(share: parts[1], rest: Array(parts.dropFirst(2)), fragment: fragment, version: queryVersion(components))
     }
     guard let origin, RedirectGuard.sameOrigin(url, origin) else { return nil }
     if parts.count == 2, parts[0] == "a", isWords(parts[1]) {
@@ -36,21 +53,35 @@ struct ArtifactLink: Equatable, Sendable {
     func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
     let page = value("page").flatMap { isToken($0) ? $0 : nil }
     let version = versionNumber(value(page == nil ? "version" : "page_version"))
+    let linked = CommentLink.inFragment(fragment)
+    let comment = linked ?? (value("comments") == "1" ? .list : nil)
+    let section = linked == nil ? fragment : nil
     if parts.count == 2, parts[0] == "artifacts", parts[1] == "open", let share = value("share"), isToken(share) {
-      return ArtifactLink(ref: .share(share), pageID: page, fragment: fragment, version: version)
+      return ArtifactLink(
+        ref: .share(share), pageID: page, fragment: section, version: version, comment: comment)
     }
     if parts.count == 2, parts[0] == "artifacts", !notIDs.contains(parts[1]), isToken(parts[1]) {
-      return ArtifactLink(ref: .id(parts[1]), pageID: page, fragment: fragment, version: version)
+      return ArtifactLink(ref: .id(parts[1]), pageID: page, fragment: section, version: version, comment: comment)
     }
     return nil
   }
 
-  private static func readerLink(share: String, rest: [String], fragment: String?) -> ArtifactLink? {
+  private static func queryVersion(_ components: URLComponents) -> Int? {
+    versionNumber(components.queryItems?.first { $0.name == "v" }?.value)
+  }
+
+  private static func readerLink(
+    share: String, rest: [String], fragment: String?, version reviewed: Int?
+  ) -> ArtifactLink? {
     var rest = rest
     var page: String?
     if rest.count >= 2, rest[0] == "pages", isToken(rest[1]) {
       page = rest[1]
       rest.removeFirst(2)
+    }
+    if rest == ["review"] {
+      return ArtifactLink(
+        ref: .share(share), pageID: page, version: reviewed, comment: CommentLink.inFragment(fragment) ?? .list)
     }
     var version: Int?
     if rest.count == 2, rest[0] == "v" {
@@ -67,7 +98,7 @@ struct ArtifactLink: Equatable, Sendable {
     return number
   }
 
-  private static func isToken(_ value: String) -> Bool {
+  static func isToken(_ value: String) -> Bool {
     !value.isEmpty && value.count <= 128
       && value.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "-" || $0 == "_" }
   }
@@ -107,7 +138,7 @@ enum ArtifactLinkResolver {
   static func route(for link: ArtifactLink, info: ArtifactInfo, homeIsIndex: Bool) -> ArtifactRoute {
     ArtifactRoute(
       id: info.id, title: info.title, pageID: link.pageID, fragment: link.fragment, version: link.version,
-      spaceIndex: homeIsIndex && link.pageID == nil && link.version == nil)
+      spaceIndex: homeIsIndex && link.pageID == nil && link.version == nil, comment: link.comment)
   }
 }
 

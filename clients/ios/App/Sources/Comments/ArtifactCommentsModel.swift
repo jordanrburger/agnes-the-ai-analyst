@@ -21,7 +21,7 @@ final class ArtifactCommentsModel: Identifiable {
   @ObservationIgnored private let backend: any CommentsBackend
   @ObservationIgnored private let drafts: CommentDraftScope?
   @ObservationIgnored private let onUnauthorized: () -> Void
-  @ObservationIgnored private var composers: [String?: CommentComposer] = [:]
+  @ObservationIgnored private var composers: [ComposerKey: CommentComposer] = [:]
   @ObservationIgnored private var generation = 0
 
   init(
@@ -42,15 +42,54 @@ final class ArtifactCommentsModel: Identifiable {
     CommentAction.available(thread, mayModerate: listing?.mayModerate ?? false)
   }
 
-  func composer(threadID: String?) -> CommentComposer {
-    if let composer = composers[threadID] { return composer }
+  private struct ComposerKey: Hashable {
+    let threadID: String?
+    let anchor: PassageAnchor?
+  }
+
+  func unsentPassages() -> [PassageAnchor] {
+    drafts?.passages(artifactID: target.artifactID, pageID: target.pageID) ?? []
+  }
+
+  func threads(on selection: PassageSelection) -> [CommentThread] {
+    (listing?.threads ?? []).filter {
+      $0.status == .open && ($0.anchor == selection.anchor || selection.threadIDs.contains($0.id))
+    }
+  }
+
+  func moveToDocument(_ composer: CommentComposer) -> Bool {
+    guard composer.passageRefused, let anchor = composer.shown.anchor,
+      self.composer(threadID: nil).receive(quote: anchor.exact, text: composer.text, mentions: composer.mentions)
+    else { return false }
+    composer.discard()
+    return true
+  }
+
+  func thread(of link: CommentLink) async -> CommentThread? {
+    if let id = listing?.threadID(for: link) { return thread(id) }
+    guard case .thread(let id) = link else { return nil }
+    do {
+      return try await backend.comment(artifactID: target.artifactID, threadID: id)
+    } catch APIError.unauthorized {
+      onUnauthorized()
+      return nil
+    } catch {
+      return nil
+    }
+  }
+
+  func composer(threadID: String?, anchor: PassageAnchor? = nil) -> CommentComposer {
+    let key = ComposerKey(threadID: threadID, anchor: anchor)
+    if let composer = composers[key] { return composer }
+    var target = target
+    target.anchor = anchor
     let composer = CommentComposer(
       shown: target, threadID: threadID, backend: backend, drafts: drafts,
       ready: { [weak self] in self?.listing != nil },
       onPosted: { [weak self] in await self?.reload() },
       onRefused: { [weak self] in await self?.reload() },
       onUnauthorized: onUnauthorized)
-    composers[threadID] = composer
+    composers[key] = composer
     return composer
   }
 

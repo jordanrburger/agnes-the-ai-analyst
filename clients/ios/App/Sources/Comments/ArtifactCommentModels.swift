@@ -52,8 +52,11 @@ struct CommentThread: Identifiable, Equatable, Sendable {
   let mine: Bool
   var stale: Bool
   let replies: [CommentReply]
+  var prefix = ""
+  var suffix = ""
 
   var isPassage: Bool { quote != nil }
+  var anchor: PassageAnchor? { quote.map { PassageAnchor(exact: $0, prefix: prefix, suffix: suffix) } }
   var shelf: CommentStatus { status ?? .open }
 
   static func decode(_ value: JSONValue) -> CommentThread? {
@@ -75,7 +78,9 @@ struct CommentThread: Identifiable, Equatable, Sendable {
       origin: commentText(value["origin"]),
       mine: value["mine"]?.boolValue ?? false,
       stale: value["anchor_stale"]?.boolValue ?? false,
-      replies: (value["replies"]?.arrayValue ?? []).compactMap(CommentReply.decode))
+      replies: (value["replies"]?.arrayValue ?? []).compactMap(CommentReply.decode),
+      prefix: value["selector"]?["prefix"]?.stringValue ?? "",
+      suffix: value["selector"]?["suffix"]?.stringValue ?? "")
   }
 }
 
@@ -84,6 +89,21 @@ struct CommentListing: Equatable, Sendable {
   let seesEveryone: Bool
   let mayComment: Bool
   let mayModerate: Bool
+
+  var passageMarks: [PassageMark] {
+    threads.compactMap { thread in
+      thread.anchor.map { PassageMark(id: thread.id, anchor: $0, open: thread.status == .open) }
+    }
+    .sorted { $0.open && !$1.open }
+  }
+
+  func threadID(for link: CommentLink) -> String? {
+    switch link {
+    case .list: nil
+    case .thread(let id): threads.first { $0.id == id }?.id
+    case .reply(let id): threads.first { $0.replies.contains { $0.id == id } }?.id
+    }
+  }
 
   var openCount: Int { threads.filter { $0.status == .open }.count }
 
@@ -123,9 +143,10 @@ struct CommentTarget: Equatable, Sendable {
   let pageID: String?
   let pageTitle: String
   var version: Int
+  var anchor: PassageAnchor? = nil
 
   func matches(_ thread: CommentThread) -> Bool {
-    guard !thread.isPassage, thread.mine, thread.version == version else { return false }
+    guard thread.anchor == anchor, thread.mine, thread.version == version else { return false }
     guard let pageID else { return thread.pageID == nil || thread.pageID == "home" }
     return thread.pageID == pageID || thread.pageCanonicalID == pageID
   }

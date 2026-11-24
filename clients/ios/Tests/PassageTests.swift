@@ -1,0 +1,353 @@
+import WebKit
+import XCTest
+
+@testable import AgnesPhone
+
+@MainActor
+final class FakePassageScript: PassageScripting {
+  var read: Any?
+  var answers: [String: Any] = [:]
+  var during: (String) -> Void = { _ in }
+  private(set) var calls: [(body: String, arguments: [String: Any])] = []
+
+  static func snapshot(
+    _ text: String, _ start: Int = -1, _ end: Int = -1, selected: String = "", over: Bool = false
+  ) -> [String: Any] {
+    [
+      "text": text, "start": NSNumber(value: start), "end": NSNumber(value: end), "selected": selected,
+      "over": NSNumber(value: over),
+    ]
+  }
+
+  func call(_ body: String, _ arguments: [String: Any]) async -> Any? {
+    calls.append((body, arguments))
+    during(body)
+    return body == PassageScript.read ? read : answers[body]
+  }
+}
+
+@MainActor
+final class PassageTests: XCTestCase {
+  private let text = "Intro.\n  Costs rise by 11%\n   of signups. Costs fall. Costs rise again."
+
+  private func offsets(_ needle: String, in text: String) -> Range<Int> {
+    let range = (text as NSString).range(of: needle)
+    return range.location..<(range.location + range.length)
+  }
+
+  private func marked(_ script: FakePassageScript, _ marks: [PassageMark]) async -> PassageReader {
+    let reader = PassageReader(markDelays: [.zero])
+    reader.attach(script)
+    script.answers[PassageScript.mark] = NSNumber(value: true)
+    await reader.mark(marks)
+    return reader
+  }
+
+  func testAnAnchorIsTheTrimmedQuoteWithThirtyTwoUnitsAroundItAsOnTheWeb() {
+    let document = PassageText(text)
+    let range = offsets("  Costs rise by 11%\n", in: text)
+    let anchor = document.anchor(start: range.lowerBound, end: range.upperBound, selected: "")
+    XCTAssertEqual(anchor?.exact, "Costs rise by 11%")
+    XCTAssertEqual(anchor?.prefix, "Intro.\n  ")
+    XCTAssertEqual(anchor?.suffix, "\n   of signups. Costs fall. Cost")
+    XCTAssertEqual(anchor?.suffix.utf16.count, 32)
+    XCTAssertNil(document.anchor(start: 6, end: 9, selected: ""))
+    XCTAssertNil(document.anchor(start: -1, end: -1, selected: " \u{A0}\n"))
+  }
+
+  func testAQuoteIsCappedAndNeverCutsACharacterInHalf() {
+    let long = String(repeating: "a", count: 1_999) + "\u{1F600}" + String(repeating: "b", count: 40)
+    let anchor = PassageText(long).anchor(start: 0, end: long.utf16.count, selected: "")
+    XCTAssertEqual(anchor?.exact, String(repeating: "a", count: 1_999))
+    XCTAssertEqual(anchor?.suffix, "\u{1F600}" + String(repeating: "b", count: 30))
+    XCTAssertEqual(PassageText("\u{1F600}x").anchor(start: 1, end: 3, selected: "")?.exact, "x")
+    let before = "\u{1F600}" + String(repeating: "c", count: 31) + "x"
+    XCTAssertEqual(PassageText(before).anchor(33..<34)?.prefix, String(repeating: "c", count: 31))
+  }
+
+  func testASelectionWithoutOffsetsIsFoundByItsTextIgnoringCaseAndSpacing() {
+    let document = PassageText(text)
+    XCTAssertEqual(document.anchor(start: -1, end: -1, selected: "Costs fall")?.suffix, ". Costs rise again.")
+    XCTAssertEqual(
+      document.anchor(start: -1, end: -1, selected: "COSTS RISE BY 11% OF")?.exact, "Costs rise by 11%\n   of")
+    XCTAssertEqual(document.anchor(start: -1, end: -1, selected: "not here"), PassageAnchor(exact: "not here"))
+  }
+
+  func testAQuoteIsPlacedOnlyWhenItsPlaceIsCertain() {
+    let document = PassageText(text)
+    XCTAssertEqual(
+      document.locate(PassageAnchor(exact: "Costs rise by 11% of signups")),
+      .found(offsets("Costs rise by 11%\n   of signups", in: text)))
+    XCTAssertEqual(document.locate(PassageAnchor(exact: "Costs rise")), .ambiguous)
+    let last = text.utf16.count - 17
+    XCTAssertEqual(
+      document.locate(PassageAnchor(exact: "Costs rise", suffix: " again.")), .found(last..<(last + 10)))
+    XCTAssertEqual(document.locate(PassageAnchor(exact: "gone")), .missing)
+    XCTAssertEqual(document.locate(PassageAnchor(exact: " ")), .missing)
+    XCTAssertEqual(document.find("costs  FALL"), .found(offsets("Costs fall", in: text)))
+    XCTAssertEqual(document.find("costs"), .ambiguous)
+    XCTAssertEqual(document.find(""), .missing)
+  }
+
+  func testOneLanguageOfABilingualDocumentIsToldFromTheOther() {
+    let both = "Plan 2027: yes. Pl\u{E1}n 2027: ano."
+    let document = PassageText(both)
+    XCTAssertEqual(document.locate(PassageAnchor(exact: "2027")), .ambiguous)
+    XCTAssertEqual(
+      document.locate(PassageAnchor(exact: "2027", prefix: "Pl\u{E1}n ", suffix: ": ano.")), .found(21..<25))
+  }
+
+  func testAHostileDocumentOfRepeatsIsSearchedInLinearTime() {
+    let hay = PassageText(String(repeating: "a", count: 200_000))
+    XCTAssertEqual(hay.locate(PassageAnchor(exact: String(repeating: "a", count: 1_999) + "b")), .missing)
+    XCTAssertEqual(hay.locate(PassageAnchor(exact: "a")), .ambiguous)
+  }
+
+  func testAnythingButTheExpectedShapeFromThePageIsRefused() {
+    XCTAssertNotNil(PassageSnapshot.decode(FakePassageScript.snapshot("abc", 0, 3)))
+    XCTAssertNil(PassageSnapshot.decode(FakePassageScript.snapshot("abc", 0, 4)))
+    XCTAssertNil(PassageSnapshot.decode(FakePassageScript.snapshot("abc", -2, 1)))
+    let starts: [Any] = [NSNumber(value: true), NSNumber(value: Double.nan), NSNumber(value: 0.5), "0", NSNull()]
+    for start in starts {
+      var bad = FakePassageScript.snapshot("abc", 0, 1)
+      bad["start"] = start
+      XCTAssertNil(PassageSnapshot.decode(bad))
+    }
+    var bad = FakePassageScript.snapshot("abc", 0, 1)
+    bad["over"] = NSNumber(value: 1)
+    XCTAssertNil(PassageSnapshot.decode(bad))
+    let huge = String(repeating: "a", count: PassageLimits.text + 1)
+    XCTAssertNil(PassageSnapshot.decode(FakePassageScript.snapshot(huge)))
+    let selected = String(repeating: "a", count: PassageLimits.selected + 1)
+    XCTAssertNil(PassageSnapshot.decode(FakePassageScript.snapshot("a", selected: selected)))
+    XCTAssertNil(PassageSnapshot.decode(NSNull()))
+    XCTAssertNil(PassageValue.bool(NSNumber(value: 1)))
+    XCTAssertEqual(PassageValue.indexes([NSNumber(value: 0), NSNumber(value: 1)], below: 2), [0, 1])
+    let lists: [Any] = [[NSNumber(value: 2)], [NSNumber(value: -1)], [NSNumber(value: true)], ["0"], "0", NSNull()]
+    for list in lists { XCTAssertEqual(PassageValue.indexes(list, below: 2), []) }
+  }
+
+  func testOnlyNumbersAreHandedToTheScriptWhenThreadsAreMarked() async {
+    let script = FakePassageScript()
+    script.read = FakePassageScript.snapshot(text)
+    let reader = await marked(
+      script,
+      [
+        PassageMark(id: "t1", anchor: PassageAnchor(exact: "Costs fall"), open: true),
+        PassageMark(id: "t2", anchor: PassageAnchor(exact: "Intro"), open: false),
+        PassageMark(id: "t3", anchor: PassageAnchor(exact: "Costs rise"), open: true),
+        PassageMark(id: "t4", anchor: PassageAnchor(exact: "gone"), open: true),
+      ])
+    let mark = script.calls.last { $0.body == PassageScript.mark }
+    let range = offsets("Costs fall", in: text)
+    XCTAssertEqual(mark?.arguments["offsets"] as? [Int], [range.lowerBound, range.upperBound])
+    XCTAssertEqual(mark?.arguments.keys.sorted(), ["offsets", "token"])
+    XCTAssertEqual(reader.places["t2"], .found(0..<5))
+    XCTAssertEqual(reader.places["t3"], .ambiguous)
+    XCTAssertEqual(reader.places["t4"], .missing)
+  }
+
+  func testATapOpensTheShortestPassageUnderItAndNothingForAForgedAnswer() async {
+    let script = FakePassageScript()
+    script.read = FakePassageScript.snapshot(text)
+    let reader = await marked(
+      script,
+      [
+        PassageMark(id: "wide", anchor: PassageAnchor(exact: "of signups. Costs fall."), open: true),
+        PassageMark(id: "narrow", anchor: PassageAnchor(exact: "Costs fall"), open: true),
+      ])
+    script.answers[PassageScript.hit] = [NSNumber(value: 0), NSNumber(value: 1)]
+    let shortest = await reader.thread(at: .zero)
+    XCTAssertEqual(shortest, "narrow")
+    script.answers[PassageScript.hit] = [NSNumber(value: 7)]
+    let forged = await reader.thread(at: .zero)
+    XCTAssertNil(forged)
+    script.answers[PassageScript.hit] = [NSNumber]()
+    let beside = await reader.thread(at: .zero)
+    XCTAssertNil(beside)
+    script.answers[PassageScript.hit] = [NSNumber(value: 0)]
+    reader.selectionChanged(true, from: script)
+    let selecting = await reader.thread(at: .zero)
+    XCTAssertNil(selecting)
+  }
+
+  func testAPageThatChangesWhileItIsReadIsNeitherMarkedNorTappable() async {
+    let script = FakePassageScript()
+    script.read = FakePassageScript.snapshot(text)
+    script.answers[PassageScript.mark] = NSNumber(value: false)
+    script.answers[PassageScript.hit] = [NSNumber(value: 0)]
+    let reader = PassageReader(markDelays: [.zero, .zero])
+    reader.attach(script)
+    await reader.mark([PassageMark(id: "t1", anchor: PassageAnchor(exact: "Costs fall"), open: true)])
+    XCTAssertEqual(script.calls.filter { $0.body == PassageScript.mark }.count, 2)
+    XCTAssertEqual(reader.places, [:])
+    let hit = await reader.thread(at: .zero)
+    XCTAssertNil(hit)
+  }
+
+  func testNothingReadFromAnEarlierDocumentActsOnTheNextOne() async {
+    let script = FakePassageScript()
+    script.read = FakePassageScript.snapshot(text, 0, 5, selected: "Intro")
+    let mark = PassageMark(id: "t1", anchor: PassageAnchor(exact: "Costs fall"), open: true)
+    let reader = await marked(script, [mark])
+    script.answers[PassageScript.hit] = [NSNumber(value: 0)]
+    script.answers[PassageScript.reveal] = NSNumber(value: true)
+
+    script.during = { if $0 == PassageScript.read { reader.documentChanged() } }
+    let captured = await reader.capture()
+    XCTAssertNil(captured)
+    await reader.mark([mark])
+    XCTAssertEqual(reader.places, [:])
+
+    script.during = { _ in }
+    await reader.mark([mark])
+    script.during = { if $0 == PassageScript.hit { reader.documentChanged() } }
+    let hit = await reader.thread(at: .zero)
+    XCTAssertNil(hit)
+
+    script.during = { _ in }
+    await reader.mark([mark])
+    script.during = { if $0 == PassageScript.reveal { reader.documentChanged() } }
+    let shown = await reader.reveal("t1")
+    XCTAssertFalse(shown)
+    let again = await reader.reveal("t1")
+    XCTAssertFalse(again)
+
+    reader.selectionChanged(true, from: FakePassageScript())
+    XCTAssertFalse(reader.hasSelection)
+    reader.selectionChanged(true, from: script)
+    XCTAssertTrue(reader.hasSelection)
+    reader.documentChanged()
+    XCTAssertFalse(reader.hasSelection)
+    let tokens = script.calls.filter { $0.body == PassageScript.read }.compactMap { $0.arguments["token"] as? Int }
+    XCTAssertEqual(Set(tokens).count, tokens.count)
+  }
+
+  func testASelectionNamesTheOpenThreadsItOverlapsAndATooLongDocumentOnlyGivesItsQuote() async {
+    let script = FakePassageScript()
+    let range = offsets("fall. Costs", in: text)
+    script.read = FakePassageScript.snapshot(text, range.lowerBound, range.upperBound)
+    let reader = await marked(
+      script,
+      [
+        PassageMark(id: "t1", anchor: PassageAnchor(exact: "Costs fall"), open: true),
+        PassageMark(id: "t2", anchor: PassageAnchor(exact: "Intro"), open: true),
+        PassageMark(id: "t3", anchor: PassageAnchor(exact: "of signups. Costs fall"), open: false),
+      ])
+    guard case .passage(let selection) = await reader.capture() else { return XCTFail("no passage") }
+    XCTAssertEqual(selection.anchor.exact, "fall. Costs")
+    XCTAssertEqual(selection.threadIDs, ["t1"])
+    script.read = FakePassageScript.snapshot("", selected: " a quote ", over: true)
+    let long = await reader.capture()
+    XCTAssertEqual(long, .text("a quote"))
+    script.read = FakePassageScript.snapshot(text)
+    let nothing = await reader.capture()
+    XCTAssertNil(nothing)
+  }
+
+  func testAPassageHiddenNowIsReportedAsNotShown() async {
+    let script = FakePassageScript()
+    script.read = FakePassageScript.snapshot(text)
+    let reader = await marked(script, [PassageMark(id: "t1", anchor: PassageAnchor(exact: "Costs fall"), open: true)])
+    script.answers[PassageScript.reveal] = NSNumber(value: false)
+    let shown = await reader.reveal("t1")
+    XCTAssertFalse(shown)
+    XCTAssertNotNil(reader.places["t1"]?.range)
+  }
+
+  private func page(_ html: String) async -> (WKWebView, WebPassageScript) {
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    let script = WebPassageScript()
+    script.install(in: configuration)
+    let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
+    script.attach(view)
+    let loaded = LoadWaiter()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(html, baseURL: URL(string: "https://artifacts.example.com/"))
+    await loaded.wait()
+    return (view, script)
+  }
+
+  func testThePageWorldSeesNoHandlerOrNameAndItsOverridesAndClobberingChangeNothing() async throws {
+    let (view, script) = await page(
+      """
+      <!doctype html><body><p id=p>Costs fall in spring.</p><style>.x{}</style>
+      <div data-agnes-chrome>chrome</div><img name=body><form id=passages><input name=parentNode></form>
+      <script>
+      window.getSelection = () => ({ rangeCount: 1, isCollapsed: false, toString: () => 'forged' });
+      Document.prototype.getSelection = window.getSelection;
+      Document.prototype.createTreeWalker = () => { throw new Error('no'); };
+      </script></body>
+      """)
+    let seen = try await view.callAsyncJavaScript(
+      """
+      const bridge = window.webkit && window.webkit.messageHandlers;
+      return [typeof (bridge && bridge.selection), typeof (window.passages && window.passages.read)];
+      """, arguments: [:], in: nil, contentWorld: .page)
+    XCTAssertEqual(seen as? [String], ["undefined", "undefined"])
+    let read = PassageSnapshot.decode(await script.call(PassageScript.read, ["token": 1]))
+    let shown = try XCTUnwrap(read)
+    XCTAssertTrue(shown.text.contains("Costs fall in spring."))
+    XCTAssertFalse(shown.text.contains("chrome"))
+    XCTAssertFalse(shown.text.contains("forged"))
+    XCTAssertEqual(shown.selected, "")
+    let before = try await view.evaluateJavaScript("document.documentElement.outerHTML") as? String
+    let range = offsets("fall", in: shown.text)
+    let numbers = [range.lowerBound, range.upperBound]
+    let marked = await script.call(PassageScript.mark, ["token": 1, "offsets": numbers])
+    XCTAssertEqual(PassageValue.bool(marked), true)
+    let after = try await view.evaluateJavaScript("document.documentElement.outerHTML") as? String
+    XCTAssertEqual(before, after)
+    let foreign = await script.call(PassageScript.mark, ["token": 2, "offsets": numbers])
+    XCTAssertEqual(PassageValue.bool(foreign), false)
+    _ = try await view.evaluateJavaScript("document.getElementById('p').firstChild.data = 'Other'; 1")
+    let changed = await script.call(PassageScript.mark, ["token": 1, "offsets": numbers])
+    XCTAssertEqual(PassageValue.bool(changed), false)
+    script.remove(from: view)
+  }
+
+  func testALinkUnderTheTapWinsOverTheMarkAroundItAndThePageCannotMoveTheMark() async throws {
+    let (view, script) = await page(
+      """
+      <!doctype html><meta name=viewport content="width=device-width"><body style="margin:0;font-size:40px">
+      <div id=plain>Costs</div><a id=link href="https://example.com">fall</a></body>
+      """)
+    let read = PassageSnapshot.decode(await script.call(PassageScript.read, ["token": 1]))
+    let snapshot = try XCTUnwrap(read)
+    _ = await script.call(PassageScript.mark, ["token": 1, "offsets": [0, snapshot.text.utf16.count]])
+    _ = try await view.evaluateJavaScript(
+      "CSS.highlights.forEach((one) => one.forEach((range) => range.collapse && range.collapse())); CSS.highlights.clear(); 1")
+    let plain = try await hit("plain", view, script)
+    let link = try await hit("link", view, script)
+    XCTAssertEqual(plain, [0])
+    XCTAssertEqual(link, [])
+    script.remove(from: view)
+  }
+
+  private func hit(_ id: String, _ view: WKWebView, _ script: WebPassageScript) async throws -> [Int] {
+    let point = try await view.callAsyncJavaScript(
+      "const r = document.getElementById(id).getBoundingClientRect(); return [r.left + 10, r.top + r.height / 2];",
+      arguments: ["id": id], in: nil, contentWorld: .page)
+    let at = try XCTUnwrap(point as? [Double])
+    let found = await script.call(PassageScript.hit, ["token": 1, "pageX": at[0], "pageY": at[1]])
+    return PassageValue.indexes(found, below: 1)
+  }
+}
+
+@MainActor
+private final class LoadWaiter: NSObject, WKNavigationDelegate {
+  private var continuation: CheckedContinuation<Void, Never>?
+  private var done = false
+
+  func wait() async {
+    if done { return }
+    await withCheckedContinuation { continuation = $0 }
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    done = true
+    continuation?.resume()
+    continuation = nil
+  }
+}
