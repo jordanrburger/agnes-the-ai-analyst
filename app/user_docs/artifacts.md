@@ -964,7 +964,7 @@ current link; a link that was rotated no longer works for this.
 
 An admin can open the page of an artifact that is not shared with them to
 manage it, but cannot read its content. The artifact page, the quick look and
-the version comparison then say it isn't shared with you and offer
+the version comparison (**Side by side**) then say it isn't shared with you and offer
 **Request access**, which opens the same request page.
 
 When your administrator has turned on the Request access context, the page also
