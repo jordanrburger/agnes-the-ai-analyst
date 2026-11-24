@@ -18,6 +18,8 @@ ACCESS_BOUND_KINDS = frozenset(
         "artifact_mention",
         "artifact_expiry",
         "artifact_access_end",
+        "artifact_data_approval",
+        "artifact_data_approval_revoked",
         "artifact_public_link_admin_off",
         "artifact_code_review",
         "report_action_outcome",

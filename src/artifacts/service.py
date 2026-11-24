@@ -3003,7 +3003,7 @@ class ArtifactsService:
         identity_user_id: str,
         actor: Any = None,
     ) -> None:
-        from src.artifacts.audience import audience_covers, live_reach
+        from src.artifacts.audience import artifact_part, audience_covers, data_approvals_enabled, live_reach
         from src.repositories import users_repo
 
         audience = users_repo().artifact_audience(identity_user_id)
@@ -3015,6 +3015,8 @@ class ArtifactsService:
                 hint="an admin sets a service account's artifact audience in /admin/service-accounts",
             )
         reach = live_reach(artifact, groups, users)
+        if data_approvals_enabled():
+            reach = artifact_part(reach)
         if not audience_covers(artifact, **reach, identity_user_id=identity_user_id, data_mode="shared"):
             from src.artifacts.audience import audience_exceeded, audience_gap
 

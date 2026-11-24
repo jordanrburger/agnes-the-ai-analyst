@@ -790,12 +790,16 @@ def test_people_are_judged_separately_from_a_widened_group(world):
     assert _share(world, group_ids=[world.second, uncovered]).status_code == 409
 
 
-def test_data_settings_and_offers_stay_strict(world):
-    settings = world.c.put(
-        f"/api/artifacts/{world.id}/data-settings",
-        json={"data_mode": "shared", "data_identity_user_id": world.account},
-        headers=world.owner,
-    )
-    assert settings.status_code == 409 and settings.json()["detail"]["error"] == "audience_exceeded"
+def test_data_settings_count_the_artifact_part_and_offers_stay_strict(world):
+    for on, status in ((True, 200), (False, 409)):
+        _switch(on)
+        settings = world.c.put(
+            f"/api/artifacts/{world.id}/data-settings",
+            json={"data_mode": "shared", "data_identity_user_id": world.account},
+            headers=world.owner,
+        )
+        assert settings.status_code == status, settings.text
+    assert settings.json()["detail"]["error"] == "audience_exceeded"
+    _switch(True)
     offer = world.c.post(f"/api/artifacts/{world.id}/ownership-transfer", json={"to_user_id": BOB}, headers=world.owner)
     assert offer.status_code == 409 and offer.json()["detail"]["error"] == "audience_exceeded"
