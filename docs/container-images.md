@@ -130,9 +130,11 @@ platform names, replaces steps 1-3 above:
   and push under an explicit tag.
 - Verify that `crane digest <registry>/<name>:<tag>` returns the top-level
   digest the push reported (an index's digest when the push publishes an
-  index), then run that digest once with a fresh data directory and check that
-  `postgres --version` and, after `CREATE EXTENSION vector`, the extension's
-  `extversion` are the versions the tag names.
+  index), then run that digest once for the same platform
+  (`docker run --platform linux/amd64`) and check that it reports the versions
+  the tag names. For the pgvector Postgres: with a fresh data directory,
+  `postgres --version`, and the extension's `extversion` after
+  `CREATE EXTENSION vector`.
 
 The register's Source column names the base and the pinned source; the build
 toolchain the recipe installs is not pinned.
