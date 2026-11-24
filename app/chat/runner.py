@@ -733,8 +733,6 @@ _BROWSER_HELD_MESSAGE = (
 
 
 async def _browser_held() -> bool:
-    if _screens_active():
-        return False
     computer_id = os.environ.get("AGNES_COMPUTER_ID", "").strip()
     server = os.environ.get("AGNES_SERVER", "").strip()
     if not computer_id or not server:
@@ -751,9 +749,14 @@ async def _browser_held() -> bool:
     if resp.status_code != 200:
         return False
     try:
-        return bool(resp.json().get("held"))
+        body = resp.json()
     except ValueError:
         return False
+    if not body.get("held"):
+        return False
+    if _screens_active():
+        return body.get("held_profile") == _profile_key()
+    return True
 
 
 def _browser_active() -> bool:
