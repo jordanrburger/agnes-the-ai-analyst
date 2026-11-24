@@ -249,3 +249,61 @@ def test_a_temporary_path_held_by_another_document_is_refused_without_writing(re
 
     assert result.failed["c"].startswith("PathTaken") and sources.resolve(CORPUS_ID, "c") is None
     assert (sources.resolve(CORPUS_ID, "a"), sources.resolve(CORPUS_ID, "d")) == (id_a, id_d)
+
+
+class Sequence:
+    def __init__(self, documents: list[IncomingDocument]) -> None:
+        self.documents = list(documents)
+
+    def changes(self, cursor):
+        for position, document in enumerate(self.documents, 1):
+            yield SourceChange(document.stable_id, cursor=str(position))
+
+    def download(self, stable_id):
+        return self.documents.pop(0)
+
+
+def test_a_blank_older_revision_is_skipped_as_stale_and_does_not_block_the_cursor(repos, indexed):
+    newer = _doc("p1", "# New\n\nText.", modified_at=EARLIER + timedelta(hours=2))
+    assert sync_documents(Sequence([newer]), CORPUS_ID).added == 1
+
+    result = sync_documents(Sequence([_doc("p1", "", modified_at=EARLIER)]), CORPUS_ID)
+
+    assert (result.unchanged, result.failed, result.cursor) == (1, {}, "1")
+
+
+def test_a_stale_revision_does_not_clear_the_failure_of_the_same_document(repos, monkeypatch):
+    def unfinished(file_id, *, preloaded_text=None, image_count=0):
+        repos.corpus_files_repo().set_status(file_id, status="needs_review")
+        return "needs_review"
+
+    monkeypatch.setattr("src.ingest.runner.ingest_file", unfinished)
+    newer = _doc("p1", "# New\n\nText.", modified_at=EARLIER + timedelta(hours=2))
+    older = _doc("p1", "# Old\n\nText.", modified_at=EARLIER)
+
+    result = sync_documents(Sequence([newer, older]), CORPUS_ID)
+
+    assert list(result.failed) == ["p1"] and result.cursor is None
+
+
+def test_a_document_adopts_a_hand_uploaded_row_on_its_path_but_keeps_its_own_source_id(repos, indexed):
+    from app.api.collections import _upsert_corpus_file
+
+    manual_id, _, _ = _upsert_corpus_file(
+        CORPUS_ID,
+        path="ENG/p9",
+        stable_id=None,
+        source_doc_id=None,
+        source_sha256_meta=None,
+        filename="p9.md",
+        sha256="manual",
+        file_type="md",
+        size_bytes=5,
+        storage_path="/blobs/manual.md",
+        sources_repo=None,
+    )
+
+    result = sync_documents(Sequence([_doc("p9", "# Synced\n\nText.")]), CORPUS_ID)
+
+    assert result.failed == {}
+    assert repos.corpus_file_sources_repo().resolve(CORPUS_ID, "p9") == manual_id

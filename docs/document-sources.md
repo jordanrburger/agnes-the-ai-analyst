@@ -50,7 +50,8 @@ rows, orphaned graph subjects).
   second, keeps its row id, and an unchanged indexed document is left alone, so a rerun is safe.
 - A document counts as synced only when the index finishes it (`indexed`). A `rejected` or
   `needs_review` document, and one with no text, is a failure of that document.
-- A path belongs to one document. When another document holds the path a document now has, the
+- A revision older than the stored one is skipped before anything else, a blank one included, and it never clears an earlier failure of that document.
+- A path belongs to one document, except that a row with no source mapping (a hand upload) on the same path is adopted by the first document that arrives there. When another document holds the path a document now has, the
   document is stored under `<path>~<stable_id>` and reported as `PathTaken`, so no row is taken
   over and nothing is lost; the next run moves it to its real path once the holder has moved. Two
   documents that swap paths converge in two runs.

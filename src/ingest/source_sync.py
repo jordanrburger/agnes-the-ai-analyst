@@ -113,13 +113,13 @@ class CollectionSink:
         from src.file_storage import store_corpus_bytes
 
         self._require_collection(collection_id)
-        if not document.markdown.strip():
-            raise EmptyDocument(f"{document.stable_id} has no text")
         content_hash = document.content_hash
         with self._sources.document_write_lock(collection_id, document.stable_id, fenced=False) as stored_modified_at:
             current_id = self._sources.resolve(collection_id, document.stable_id)
             if current_id is not None and is_older_revision(document.modified_at, stored_modified_at):
                 return IngestOutcome(current_id, "stale")
+            if not document.markdown.strip():
+                raise EmptyDocument(f"{document.stable_id} has no text")
             filename = document.markdown_filename
             path, moved_aside = self._free_path(collection_id, document, current_id)
             stored = store_corpus_bytes(collection_id, filename, document.markdown.encode("utf-8"))
@@ -162,13 +162,12 @@ class CollectionSink:
             return IngestOutcome(file_id, "added")
         return IngestOutcome(file_id, "updated" if needs_processing else "unchanged")
 
-    @staticmethod
-    def _free_path(collection_id: str, document: IncomingDocument, current_id: str | None) -> tuple[str, bool]:
+    def _free_path(self, collection_id: str, document: IncomingDocument, current_id: str | None) -> tuple[str, bool]:
         from src.repositories import corpus_files_repo
 
         files = corpus_files_repo()
         holder = files.get_by_path(collection_id, document.path)
-        if holder is None or holder["id"] == current_id:
+        if holder is None or holder["id"] == current_id or self._sources.get(holder["id"]) is None:
             return document.path, False
         aside = f"{document.path}~{document.stable_id}"
         aside_holder = files.get_by_path(collection_id, aside)
@@ -204,12 +203,14 @@ def sync_documents(
     result = SyncResult(cursor=cursor)
     last_cursor = cursor
     for change in source.changes(cursor):
+        stale = False
         try:
             if change.deleted:
                 if sink.delete(collection_id, change.stable_id):
                     result.deleted += 1
             else:
                 outcome = sink.ingest(collection_id, source.download(change.stable_id)).outcome
+                stale = outcome == "stale"
                 if outcome == "added":
                     result.added += 1
                 elif outcome == "updated":
@@ -220,7 +221,8 @@ def sync_documents(
             logger.warning("document source: %s failed (%s)", change.stable_id, type(exc).__name__)
             result.failed[change.stable_id] = f"{type(exc).__name__}: {exc}"[:MAX_ERROR_CHARS]
             continue
-        result.failed.pop(change.stable_id, None)
+        if not stale:
+            result.failed.pop(change.stable_id, None)
         if change.cursor is not None:
             last_cursor = change.cursor
     if not result.failed:
