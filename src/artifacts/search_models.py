@@ -272,6 +272,7 @@ class _Call:
         self._worker: _Worker | None = None
         self._guard = guard
         self._recorded = False
+        self._counted = False
         self.closed = False
         self.started_at = time.monotonic()
         self.finished_at: float | None = None
@@ -295,12 +296,13 @@ class _Call:
             return
         clipped = timeout and not guard.counts_timeouts
         with self._lock:
-            if self._recorded:
-                return
-            self._recorded = True
-        if not clipped:
+            count = guard.closes and not self._counted
+            self._counted = self._counted or count
+            record = not clipped and not self._recorded
+            self._recorded = self._recorded or record
+        if record:
             guard.breaker.failed(error, guard.threshold, guard.pause)
-        if guard.closes:
+        if count:
             _count_call(guard.endpoint, "timeout" if timeout else "error")
 
     def succeeded(self) -> None:

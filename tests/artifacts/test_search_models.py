@@ -404,3 +404,21 @@ def test_search_model_calls_are_counted_by_result_and_a_paused_model_counts_as_p
     assert _model_calls("embeddings", "error") - failed == search_models.BREAKER_FAILURES_DEFAULT + 1
     assert _model_calls("embeddings", "paused") - paused == 1
     assert _model_calls("embeddings", "ok") - ok == 1
+
+
+def test_a_timeout_clipped_by_the_search_deadline_is_counted_but_does_not_hide_the_same_calls_later_failure(
+    flaky_model,
+):
+    config, _ = flaky_model
+    guard = search_models._Guard(search_models._breaker(config.url), "embeddings", 5, 30.0, False, True, None)
+    call = search_models._Call(guard)
+    timeouts, errors = (_model_calls("embeddings", r) for r in ("timeout", "error"))
+
+    call.failed("timed out", timeout=True)
+    assert search_models.breaker_state(config.url)["failures"] == 0
+    call.failed("answered 500")
+    call.failed("answered 500 again")
+
+    assert search_models.breaker_state(config.url)["failures"] == 1
+    assert _model_calls("embeddings", "timeout") - timeouts == 1
+    assert _model_calls("embeddings", "error") - errors == 0
