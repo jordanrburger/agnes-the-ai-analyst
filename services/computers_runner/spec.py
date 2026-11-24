@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import re
 from typing import Literal
@@ -86,7 +87,8 @@ def _user_data(spec: ComputerSpec) -> str:
                 "path": "/etc/agnes-computer/brand",
                 "permissions": "0644",
                 "owner": "root:root",
-                "content": spec.brand + "\n",
+                "encoding": "b64",
+                "content": base64.b64encode((spec.brand + "\n").encode()).decode(),
             }
         )
     document = {"write_files": files}

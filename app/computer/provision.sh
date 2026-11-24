@@ -10,7 +10,7 @@ apt-get update
 apt-get install -y --no-install-recommends \
     ca-certificates curl git jq gnupg openssl sudo tini \
     xvfb openbox x11vnc websockify novnc x11-utils tint2 feh python3-pil \
-    fonts-liberation fonts-dejavu-core fonts-noto-color-emoji
+    fonts-liberation fonts-dejavu-core fonts-noto-color-emoji fonts-wqy-zenhei fontconfig
 
 install -m 0755 -d /etc/apt/keyrings
 curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc

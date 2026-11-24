@@ -24,7 +24,9 @@ export COMPUTER_ACCESS_TOKEN
 
 rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
 
+pids=()
 Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -ac &
+pids+=($!)
 for _ in $(seq 1 100); do
     if xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then
         break
@@ -33,18 +35,22 @@ for _ in $(seq 1 100); do
 done
 
 openbox &
-python3 /opt/agnes-computer/wallpaper.py "$WALLPAPER" || true
-feh --no-fehbg --bg-fill "$WALLPAPER" || true
+pids+=($!)
+x11vnc -display "$DISPLAY" -forever -shared -nopw -localhost -rfbport 5900 -quiet -noxdamage &
+pids+=($!)
+websockify --web /usr/share/novnc --web-auth --auth-plugin BasicHTTPAuth --auth-source "agnes:${COMPUTER_ACCESS_TOKEN}" \
+    "0.0.0.0:6080" "127.0.0.1:5900" &
+pids+=($!)
+python3 /opt/agnes-computer/computer-agent.py &
+pids+=($!)
 (
+    timeout 20 python3 /opt/agnes-computer/wallpaper.py "$WALLPAPER" || true
+    timeout 5 feh --no-fehbg --bg-fill "$WALLPAPER" || true
     while true; do
         tint2 -c /opt/agnes-computer/tint2rc >/dev/null 2>&1 || true
         sleep 2
     done
 ) &
-x11vnc -display "$DISPLAY" -forever -shared -nopw -localhost -rfbport 5900 -quiet -noxdamage &
-websockify --web /usr/share/novnc --web-auth --auth-plugin BasicHTTPAuth --auth-source "agnes:${COMPUTER_ACCESS_TOKEN}" \
-    "0.0.0.0:6080" "127.0.0.1:5900" &
-python3 /opt/agnes-computer/computer-agent.py &
 
-wait -n || true
+wait -n "${pids[@]}" || true
 exit 1

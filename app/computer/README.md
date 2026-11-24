@@ -16,7 +16,7 @@ native chat runner (`app/chat/runner.py`) executes an owner's agents. It is buil
 | Chromium | `/ms-playwright` | Chrome for Testing from `playwright install --with-deps chromium`, world-readable; it is not started here, the browser desk plan wires it |
 | Saved-logins filler | `/usr/local/lib/agnes-vault-extension` | the Chromium extension from `app/computer/vault-extension/`; the chat runner copies it into the agent's home with the computer's credential and loads it into the browser when the `computer_logins` switch is on (see [`docs/computers.md`](../../docs/computers.md#saved-logins)) |
 | Desktop | `agnes-computer-agent.service` runs `desktop.sh` | Xvfb `:99`, openbox, the wallpaper, a `tint2` panel (window list and clock, config `tint2rc`), x11vnc on 127.0.0.1:5900, websockify + noVNC on 0.0.0.0:6080 behind basic auth `agnes:<COMPUTER_ACCESS_TOKEN>` |
-| Wallpaper | `wallpaper.py`, `feh` | `desktop.sh` renders `/run/agnes-computer/wallpaper.png` once per desktop start with the system Python and Pillow (`python3-pil`): a monitor glyph, `<brand> Computer` and one line saying nothing is open. The brand is the first line of `/etc/agnes-computer/brand`, which Agnes writes from `instance.brand` when it creates or resets a computer; without the file the title is `Computer`. `feh` sets it on `:99` and on every agent display |
+| Wallpaper | `wallpaper.py`, `feh` | `desktop.sh` renders `/run/agnes-computer/wallpaper.png` once per desktop start with the system Python and Pillow (`python3-pil`): a monitor glyph, `<brand> Computer` and one line saying nothing is open. The brand is the first line of `/etc/agnes-computer/brand`, which Agnes writes from `instance.brand` when it creates or resets a computer; without the file the title is `Computer`. Characters outside Latin are drawn with the first installed font that has them, found with `fc-list` (`fonts-wqy-zenhei` covers Chinese and Japanese); a character no loadable font has, such as an emoji, is left out. `feh` sets it on `:99` and on every agent display |
 | `computer-agent.py` | 127.0.0.1:8900 | `GET /health` returns `{"ok": <display answers and :6080 accepts connections>, "display": ":99", "docker": <docker info succeeds>}` |
 | Screens for each agent | `computer-agent.py`, `owner-browser.py` | with the `computer_screens` switch the same service allocates up to eight extra displays `:100` to `:107` (`POST /screens`, `GET /screens`, `DELETE /screens/<key>?owner=`, loopback only), each with openbox, the same wallpaper (no panel, so an agent's browser keeps the whole 1280x800), x11vnc on `5901`-`5908` and websockify on `6081`-`6088`; `owner-browser.py` opens the owner's browser on `:99` with the helper extension (see [`docs/computers.md`](../../docs/computers.md#screens)) |
 
@@ -27,8 +27,9 @@ file with its own token when it creates a computer.
 
 `desktop.sh` runs Xvfb, openbox, x11vnc, websockify and the agent as children and exits non-zero
 as soon as any of them dies, so `agnes-computer-agent.service` (`Restart=always`) brings the whole
-desktop back. The wallpaper and the panel are decoration and never take the desktop down: a failed
-render or `feh` is ignored, and `tint2` runs in a loop that starts it again two seconds after it exits.
+desktop back. The wallpaper and the panel are decoration and never take the desktop down: they run in one
+background subshell that `desktop.sh` does not wait on, started after the screen relay, with the render and `feh`
+under `timeout`, and `tint2` in a loop that starts it again two seconds after it exits.
 The panel reserves the bottom 32 pixels of `:99`, so openbox places windows in 1280x768 and
 `owner-browser.py` opens the owner's browser at that size. The unit requires `agnes-computer-firstboot.service`, which refuses an invalid or
 taken `user.agnes.uid` and fails the boot of the desktop instead of starting it with the wrong uid.
