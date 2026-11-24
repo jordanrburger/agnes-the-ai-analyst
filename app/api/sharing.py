@@ -85,7 +85,7 @@ from src.artifacts.access_ends import (
     parse_access_end,
     plan_ends,
 )
-from src.artifacts.data_approvals import DataTables, grant_in, lock_people
+from src.artifacts.data_approvals import DataTables, grant_in
 from src.artifacts.errors import ArtifactError
 from src.artifacts.events import enqueue_sequencer, record_share_events
 from src.artifacts.follows import follow_recipients
@@ -1752,8 +1752,6 @@ def _validate_and_write_artifact_shares(
         # direct grants and the share-generation bump commit or roll back
         # together, so a failure part-way can never leave half a share.
         with repo.engine.begin() as conn:
-            if found is not None:
-                lock_people(conn, resource_id, [*share.approving, str(artifact["data_identity_user_id"])])
             if group_ids is not None:
                 result = set_shares(
                     resource_type="artifact",

@@ -2073,10 +2073,11 @@ the approved list too.
   all of them are in the approved list; one without them reads as not computed
   until the next refresh. Other readers are not affected. A filtered result
   closed this way answers as failed and is not computed again.
-- *Lock order.* Reach lock, access end rows of the people, users (`FOR SHARE`,
-  rechecked: active, audience not empty), artifact row (`FOR NO KEY UPDATE`) on the writing connection, approval
-  rows by id. Deactivation takes the user row first; user deletion takes the access
-  end rows, then group membership, then the user row, and no artifact row.
+- *Lock order.* Reach lock, access end rows, artifact row (`FOR NO KEY UPDATE`) on
+  the writing connection, users (`FOR SHARE`, rechecked: active, audience not
+  empty), approval rows by id. Deactivation takes the user row, then approval rows,
+  and no artifact row; user deletion takes the access end rows, then group
+  membership, then the user row, and no artifact row.
 - *History.* The admin list keeps every decided approval. One a newer approval
   took the place of reads not valid, `replaced`, and cannot be revoked. A title
   shows only where that admin may read the artifact.

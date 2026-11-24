@@ -82,6 +82,7 @@ def lapse_in(
     user_ids: list[str] | None = None,
     within_tables: list[str] | None = None,
     identity: str | None = None,
+    lock_artifact: bool = True,
 ) -> int:
     from src.repositories.audit_pg import insert_audit_row
 
@@ -96,7 +97,8 @@ def lapse_in(
     if within_tables is not None:
         where += " AND NOT (tables @> CAST(:tables AS JSONB))"
         params["tables"] = json.dumps(sorted(within_tables))
-    conn.execute(sa.text("SELECT id FROM artifacts WHERE id = :a FOR NO KEY UPDATE"), {"a": artifact_id})
+    if lock_artifact:
+        conn.execute(sa.text("SELECT id FROM artifacts WHERE id = :a FOR NO KEY UPDATE"), {"a": artifact_id})
     rows = (
         conn.execute(
             sa.text(
@@ -154,7 +156,8 @@ def _lapse_where_in(conn: Connection, column: str, user_id: str, reason: str) ->
     )
     for artifact_id in artifact_ids:
         people = [user_id] if column == "user_id" else None
-        lapse_in(conn, artifact_id, reason, user_ids=people, identity=None if people else user_id)
+        identity = None if people else user_id
+        lapse_in(conn, artifact_id, reason, user_ids=people, identity=identity, lock_artifact=False)
 
 
 def lapse_for_settings_in(conn: Connection, artifact_id: str, fields: dict[str, Any]) -> None:

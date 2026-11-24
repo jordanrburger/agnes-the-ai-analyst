@@ -296,9 +296,6 @@ def create_artifact_data_approvals(
             found = data_approvals.expected_tables(artifact, body.expected_tables)
             data_approvals.require_needed(artifact, body.user_ids)
             with repo.engine.begin() as conn:
-                data_approvals.lock_people(
-                    conn, body.artifact_id, [*body.user_ids, str(artifact["data_identity_user_id"])]
-                )
                 granted = data_approvals.grant_in(
                     conn,
                     artifact,

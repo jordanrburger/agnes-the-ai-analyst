@@ -1019,14 +1019,14 @@ def test_an_account_lost_after_the_preflight_is_never_approved(world, monkeypatc
 
     lock = data_approvals.lock_people
 
-    def lost(conn, artifact_id, user_ids):
+    def lost(conn, user_ids):
         target = world.account if who == "account" else CAROL
         _run(
             lambda repo, other: other.execute(
                 sa.text(f"UPDATE users SET {column} = :v WHERE id = :u"), {"v": value, "u": target}
             )
         )
-        return lock(conn, artifact_id, user_ids)
+        return lock(conn, user_ids)
 
     monkeypatch.setattr(data_approvals, "lock_people", lost)
     refused = _grant(world)
@@ -1057,17 +1057,48 @@ def test_deleting_a_person_and_allowing_them_at_once_does_not_deadlock(world, sh
 
     deleting = threading.Thread(target=remove)
     with artifacts_repo().engine.begin() as conn:
-        data_approvals.lock_people(conn, world.id, [CAROL, world.account])
+        if share_ends:
+            moved = later + timedelta(days=1)
+            artifact_access_ends_repo().set_in(conn, world.id, "user", CAROL, moved, set_by=OWNER)
+        data_approvals.grant_in(conn, artifact, {CAROL: None}, found, decided_by="admin1")
         deleting.start()
         waited = threading.Event()
         for _ in range(100):
             if _rows("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"):
                 break
             waited.wait(0.05)
-        if share_ends:
-            moved = later + timedelta(days=1)
-            artifact_access_ends_repo().set_in(conn, world.id, "user", CAROL, moved, set_by=OWNER)
-        data_approvals.grant_in(conn, artifact, {CAROL: None}, found, decided_by="admin1")
     deleting.join(10)
     assert failures == [] and not deleting.is_alive()
     assert users_repo().get_by_id(CAROL) is None and _rows() == []
+
+
+@pytest.mark.parametrize("who", ["person", "account"])
+def test_deactivating_and_allowing_at_once_does_not_deadlock_or_approve(world, who):
+    import threading
+
+    from src.artifacts import data_approvals
+    from src.artifacts.errors import ArtifactError
+    from src.repositories import artifacts_repo, users_repo
+
+    assert _grant(world).status_code == 201
+    artifact = _artifact(world)
+    found = data_approvals.data_tables(artifact)
+    target = world.account if who == "account" else CAROL
+    failures: list[BaseException] = []
+
+    def deactivate() -> None:
+        try:
+            users_repo().update(target, active=False)
+        except BaseException as exc:
+            failures.append(exc)
+
+    deactivating = threading.Thread(target=deactivate)
+    with pytest.raises(ArtifactError) as refused:
+        with artifacts_repo().engine.begin() as conn:
+            conn.execute(sa.text("SELECT id FROM artifacts WHERE id = :a FOR NO KEY UPDATE"), {"a": world.id})
+            deactivating.start()
+            deactivating.join(10)
+            data_approvals.grant_in(conn, artifact, {CAROL: None}, found, decided_by="admin1")
+    assert refused.value.code == "approval_account_inactive"
+    assert failures == [] and not deactivating.is_alive()
+    assert [r["status"] for r in _rows()] == ["lapsed"]
