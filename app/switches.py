@@ -659,6 +659,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_schedule_browser_timezone",
+        purpose="rollout",
+        issue=8035,
+        introduced="2026-11-23",
+        config_keys=("features", "chat_schedule_browser_timezone"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A schedule an agent sets or proposes from the web chat for a person with no time zone of their own "
+            "uses the time zone of the browser they are chatting from, for that change only; it is never saved "
+            "to their profile. A schedule set in a time zone other than the person's own keeps that zone, so the "
+            "card and the schedule say, for example, Mondays at 09:00 Europe/Prague. Off: such a schedule uses "
+            "the instance default time zone and is stored in UTC, as before."
+        ),
+    ),
+    Switch(
         name="settings_follow_approval_level",
         purpose="rollout",
         issue=7614,

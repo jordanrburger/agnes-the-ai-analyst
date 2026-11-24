@@ -31,3 +31,12 @@ export const Loading: Story = {
 export const CouldNotLoad: Story = {
   args: { load: () => Promise.resolve(null) },
 }
+
+const noAccessDoc = `<script>parent.postMessage({ type: 'agnes-artifact-embed-gate', reason: 'no_access' }, '*')</script>`
+
+export const NoAccess: Story = {
+  args: {
+    accessHref: '/artifacts-access?share=q3',
+    load: () => Promise.resolve(`data:text/html;charset=utf-8,${encodeURIComponent(noAccessDoc)}`),
+  },
+}

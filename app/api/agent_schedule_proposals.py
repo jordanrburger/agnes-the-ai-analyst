@@ -417,8 +417,13 @@ def propose_schedule(
     principal: tuple[str, str, str] = Depends(require_posting_session),
 ) -> dict:
     """Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`), `pause`, `resume` or `delete` (each needs `schedule_id`). Nothing changes: the proposal is inert until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one."""
+    from app.chat.browser_zone import chat_schedule_zone
+
     caller_user_id = principal[1]
     session_id, agent_id, agent = _admit(principal, body.action)
+    if body.action == "create":
+        zone = chat_schedule_zone(body.timezone, str(caller_user_id), session_id, principal[2])
+        body = body if zone == body.timezone else body.model_copy(update={"timezone": zone})
     planned = _plan(body, agent_id, str(caller_user_id))
     try:
         row, reused = agent_schedule_proposals_repo().create(
