@@ -5171,6 +5171,28 @@ link**; the created thread and reply carry `url`. A link grants no access.
   page. A comparison frame (a plain code) records and measures nothing.
   When a password blocks a code, the gate says `password` rather than
   `sign_in`. Only `ask` is refused for a Page.
+  A signed-in browser open of `/artifacts/{id}` is answered with one `view`
+  code already in the page (`app/web/artifact_open.py`, through the same
+  `authorize_and_mint_embed_codes` as the endpoint, audited as
+  `artifact.embed_code.create` with `via: page_open`; the response is
+  `Cache-Control: no-store`), and the page starts the frame before its own
+  requests. It is minted only for a top-level `GET` navigation by the person's
+  own browser session with no query besides `lang`, `utm_*` and `return`, and never for a
+  prefetch or prerender, an `Authorization` header, a personal access token, an
+  agent or data-app credential, view-as, an embedded page, an active password,
+  an artifact that opens full page, a Space whose home is the index, a page that
+  opens under a notice (the draft bar, an end of validity that is close, an
+  ownership offer, the editor's unpublished changes), or an editor whose own
+  working copy opens instead. Anything else, and any failure,
+  opens as before. Minting records nothing; the read is recorded when the frame
+  spends the code, after the same checks. The viewer moves the running frame
+  into its canvas (`Element.moveBefore`; a browser without it spends the
+  prepared address once in its own frame). Until then the page keeps only that
+  the frame is ready, that its bridge answered and that its data changed; a
+  request to navigate, edit, copy, present or play sent earlier is dropped. The
+  page also carries whether Contents opens beside the document for this reader
+  (its Pages, its Space, or a Space it appears in that the reader can see), so
+  the frame starts beside it instead of moving when Contents opens.
   The viewer's chrome states live-data facts only from the main origin, never
   from the framed document: `GET /api/artifacts/{id}/data-status?version=N`
   answers, for the person in their own browser session, what the reader host

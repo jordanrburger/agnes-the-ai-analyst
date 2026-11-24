@@ -30,7 +30,7 @@ from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
 from app.services.package_overview import named_package_tables
 from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
-from src.data_package_quality import QualityReport, report_summary, stored_report
+from src.data_package_quality import QualityReport, report_summary, reports_shown, shown_report
 from src.rbac import get_accessible_ids
 from src.request_memo import request_memo_scope
 from src.repositories import (
@@ -136,7 +136,7 @@ def package_detail_payload(pkg_id: str) -> dict | None:
         "color": pkg.get("color"),
         "tables": tables,
         "related_tools": related_tools,
-        "quality": report_summary(stored_report(pkg_id)),
+        "quality": report_summary(shown_report(pkg_id)),
     }
 
 
@@ -233,6 +233,7 @@ class DataPackageDetail(BaseModel):
     badges: list[str]
     definitions: list[DataPackageDefinition] = []
     quality_report: QualityReport | None = None
+    quality_reports_shown: bool = False
 
 
 def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
@@ -308,7 +309,8 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
         "total_size_bytes": total_size,
         "badges": badges,
         "definitions": definitions,
-        "quality_report": stored_report(pkg["id"]),
+        "quality_report": shown_report(pkg["id"]),
+        "quality_reports_shown": reports_shown(),
     }
 
 

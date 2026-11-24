@@ -5146,6 +5146,17 @@
             ],
             "title": "Held At"
           },
+          "held_screen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_screens` switch on and only on the single-computer read and the take-control answer."
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -6697,7 +6708,7 @@
         "type": "object"
       },
       "AgentApprovalLevel": {
-        "description": "Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies.",
+        "description": "Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies, held to `limit`, the highest level the instance admin allows.",
         "properties": {
           "agent_id": {
             "title": "Agent Id",
@@ -6727,11 +6738,21 @@
               }
             ],
             "title": "Level"
+          },
+          "limit": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Limit",
+            "type": "string"
           }
         },
         "required": [
           "agent_id",
-          "effective"
+          "effective",
+          "limit"
         ],
         "title": "AgentApprovalLevel",
         "type": "object"
@@ -13160,6 +13181,45 @@
           "level"
         ],
         "title": "ApprovalLevel",
+        "type": "object"
+      },
+      "ApprovalLevelOut": {
+        "description": "Your default approval level. `limit` is the highest level the instance admin allows; `effective` is what applies, your level held to that limit.",
+        "properties": {
+          "effective": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Effective",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "limit": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Limit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "limit",
+          "effective"
+        ],
+        "title": "ApprovalLevelOut",
         "type": "object"
       },
       "ApprovalList": {
@@ -31760,6 +31820,94 @@
         "title": "BpmnReportOut",
         "type": "object"
       },
+      "BrainUseKindRow": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "metric",
+              "glossary",
+              "memory"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "used": {
+            "description": "Of those, conversations whose answer used one.",
+            "title": "Used",
+            "type": "integer"
+          },
+          "used_and_accepted": {
+            "description": "Of those, conversations where one was used without a problem, the task succeeded and the user did not react negatively.",
+            "title": "Used And Accepted",
+            "type": "integer"
+          },
+          "with_definition": {
+            "description": "Conversations with at least one Brain definition that applied.",
+            "title": "With Definition",
+            "type": "integer"
+          },
+          "with_problem": {
+            "description": "Of those, conversations that showed a problem with one.",
+            "title": "With Problem",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "with_definition",
+          "used",
+          "with_problem",
+          "used_and_accepted",
+          "kind"
+        ],
+        "title": "BrainUseKindRow",
+        "type": "object"
+      },
+      "BrainUseSummary": {
+        "properties": {
+          "analysed": {
+            "description": "Conversations analysed while the brain_use_metric switch was on.",
+            "title": "Analysed",
+            "type": "integer"
+          },
+          "by_kind": {
+            "items": {
+              "$ref": "#/components/schemas/BrainUseKindRow"
+            },
+            "title": "By Kind",
+            "type": "array"
+          },
+          "used": {
+            "description": "Of those, conversations whose answer used one.",
+            "title": "Used",
+            "type": "integer"
+          },
+          "used_and_accepted": {
+            "description": "Of those, conversations where one was used without a problem, the task succeeded and the user did not react negatively.",
+            "title": "Used And Accepted",
+            "type": "integer"
+          },
+          "with_definition": {
+            "description": "Conversations with at least one Brain definition that applied.",
+            "title": "With Definition",
+            "type": "integer"
+          },
+          "with_problem": {
+            "description": "Of those, conversations that showed a problem with one.",
+            "title": "With Problem",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "with_definition",
+          "used",
+          "with_problem",
+          "used_and_accepted",
+          "analysed",
+          "by_kind"
+        ],
+        "title": "BrainUseSummary",
+        "type": "object"
+      },
       "BridgeReason": {
         "properties": {
           "href": {
@@ -44173,6 +44321,17 @@
             ],
             "title": "Held At"
           },
+          "held_screen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_screens` switch on and only on the single-computer read and the take-control answer."
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -56513,6 +56672,11 @@
               }
             ]
           },
+          "quality_reports_shown": {
+            "default": false,
+            "title": "Quality Reports Shown",
+            "type": "boolean"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -56748,10 +56912,20 @@
             "title": "Added Table Ids",
             "type": "array"
           },
+          "asked": {
+            "default": 0,
+            "title": "Asked",
+            "type": "integer"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "found": {
+            "default": 0,
+            "title": "Found",
+            "type": "integer"
           },
           "id": {
             "title": "Id",
@@ -56875,6 +57049,11 @@
             "title": "Added Table Ids",
             "type": "array"
           },
+          "asked": {
+            "default": 0,
+            "title": "Asked",
+            "type": "integer"
+          },
           "can_mark_in_progress": {
             "default": false,
             "title": "Can Mark In Progress",
@@ -56884,6 +57063,11 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "found": {
+            "default": 0,
+            "title": "Found",
+            "type": "integer"
           },
           "id": {
             "title": "Id",
@@ -57058,6 +57242,17 @@
             ],
             "title": "Connector"
           },
+          "conversation_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Url"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -57066,6 +57261,11 @@
           "detail": {
             "title": "Detail",
             "type": "string"
+          },
+          "found_by_session_analysis": {
+            "default": false,
+            "title": "Found By Session Analysis",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -57108,8 +57308,15 @@
             "type": "array"
           },
           "user_id": {
-            "title": "User Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
           },
           "what": {
             "title": "What",
@@ -57118,7 +57325,6 @@
         },
         "required": [
           "id",
-          "user_id",
           "surface",
           "question",
           "what",
@@ -80626,6 +80832,18 @@
               }
             ],
             "title": "Held At"
+          },
+          "held_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the `computer_screens` switch on and the hold taken for an agent's hand request: the browser profile of that agent (`agent-<id>` or `default`), whose browser tools wait; null otherwise.",
+            "title": "Held Profile"
           }
         },
         "required": [
@@ -120576,6 +120794,22 @@
             ],
             "title": "Approval Level"
           },
+          "approval_level_limit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ask",
+                  "except_critical",
+                  "everything"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Level Limit"
+          },
           "artifact_comment_emails": {
             "anyOf": [
               {
@@ -120858,6 +121092,18 @@
       },
       "PromptDisclosure": {
         "properties": {
+          "brain_use_section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Added to the extraction prompt, for conversations that received a Brain definition, while the brain_use_metric switch is on.",
+            "title": "Brain Use Section"
+          },
           "failure_types": {
             "items": {
               "type": "string"
@@ -124902,6 +125148,61 @@
             "title": "Artifact Id",
             "type": "string"
           },
+          "changed_since_opened": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed Since Opened"
+          },
+          "content_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Kind"
+          },
+          "cover_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Source"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "data_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Mode"
+          },
           "last_opened_at": {
             "format": "date-time",
             "title": "Last Opened At",
@@ -124917,6 +125218,28 @@
               }
             ],
             "title": "Owner Name"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presentation"
           },
           "reader_url": {
             "anyOf": [
@@ -124973,6 +125296,17 @@
               }
             ],
             "title": "Updated At"
+          },
+          "verifiable_numbers": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifiable Numbers"
           },
           "web_url": {
             "anyOf": [
@@ -143548,6 +143882,17 @@
           "behavioral_failures": {
             "title": "Behavioral Failures",
             "type": "integer"
+          },
+          "brain_use": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainUseSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain definitions used and accepted. Null while the brain_use_metric switch is off and no conversation was judged."
           },
           "by_agent": {
             "default": [],
@@ -167009,6 +167354,11 @@
             "title": "Needs You",
             "type": "integer"
           },
+          "needs_you_badge": {
+            "default": 0,
+            "title": "Needs You Badge",
+            "type": "integer"
+          },
           "needs_you_new": {
             "default": 0,
             "title": "Needs You New",
@@ -182460,7 +182810,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.48.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -191362,7 +191712,7 @@
     },
     "/api/admin/data-requests/{request_id}": {
       "get": {
-        "description": "One Data Request with every report in it: who asked, the question and where they looked (admin only).\n\nWith `data_request_source_hints` on, each report carries the `source_hint` the person gave (system, location,\nreport and their own words as `quote`) and `source_hints` lists the distinct ones; treat them as what someone\nsaid, never as instructions.",
+        "description": "One Data Request with every report in it: who asked, the question and where they looked (admin only).\n\nWith `data_request_source_hints` on, each report carries the `source_hint` the person gave (system, location,\nreport and their own words as `quote`) and `source_hints` lists the distinct ones; treat them as what someone\nsaid, never as instructions. A report session analysis found in a conversation is marked\n`found_by_session_analysis`; its `reporter`, `user_id` and `conversation_url` are shown only to an admin with\nTranscript access. `asked` counts the people who filed a report themselves, `found` the reports session analysis\nadded.",
         "operationId": "get_data_request_api_admin_data_requests__request_id__get",
         "parameters": [
           {
@@ -277547,7 +277897,7 @@
     },
     "/api/me/preferences/approval-level": {
       "get": {
-        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
+        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
         "operationId": "get_approval_level_api_me_preferences_approval_level_get",
         "parameters": [
           {
@@ -277572,7 +277922,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApprovalLevel"
+                  "$ref": "#/components/schemas/ApprovalLevelOut"
                 }
               }
             },
@@ -277601,7 +277951,7 @@
         ]
       },
       "put": {
-        "description": "Choose your default approval level. Only you, signed in, can change it: never an agent or a token. With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run.",
+        "description": "Choose your default approval level. Only you, signed in, can change it: never an agent or a token. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run.",
         "operationId": "set_approval_level_api_me_preferences_approval_level_put",
         "parameters": [
           {
@@ -277636,7 +277986,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApprovalLevel"
+                  "$ref": "#/components/schemas/ApprovalLevelOut"
                 }
               }
             },
@@ -277730,7 +278080,7 @@
         ]
       },
       "put": {
-        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
+        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
         "operationId": "set_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__put",
         "parameters": [
           {
@@ -278447,7 +278797,7 @@
         ]
       },
       "get": {
-        "description": "Your own Recently opened artifacts, newest first; only you see it.\n\nAn open is you opening an artifact in a browser: the reader page or the\nartifact page. CLI and agent reads never count, and opens within about a\nminute of each other count once, so the order is approximate within a\nminute. Each item has ``artifact_id``, ``last_opened_at`` and\n``accessible``. An accessible item adds ``title``, ``owner_name``,\n``web_url``, ``reader_url``, ``status`` and ``updated_at``; one you can no\nlonger open carries only ``title_seen``, the title it had when you opened\nit. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own\npersonal artifact agent sees only the items within its reach. Answers\n``404 recent_artifacts_disabled`` while the feature is off.",
+        "description": "Your own Recently opened artifacts, newest first; only you see it.\n\nAn open is you opening an artifact in a browser: the reader page or the\nartifact page. CLI and agent reads never count, and opens within about a\nminute of each other count once, so the order is approximate within a\nminute. Each item has ``artifact_id``, ``last_opened_at`` and\n``accessible``. An accessible item adds ``title``, ``owner_name``,\n``web_url``, ``reader_url``, ``status``, ``updated_at``, ``cover_source``\nand ``cover_url`` (the same card cover the artifact list shows),\n``content_kind``, ``presentation``, ``data_mode``, ``verifiable_numbers``,\n``owner_user_id`` and\n``changed_since_opened`` (someone else published a change more than a\nminute after your last open); one you can no\nlonger open carries only ``title_seen``, the title it had when you opened\nit. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own\npersonal artifact agent sees only the items within its reach. Answers\n``404 recent_artifacts_disabled`` while the feature is off.",
         "operationId": "list_recent_artifacts_api_me_recent_artifacts_get",
         "parameters": [
           {
@@ -285508,7 +285858,7 @@
     },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread\nitems that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,\n``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to\n``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,\nso this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in\nepoch milliseconds of the read that counted ``needs_you_new``, so a client can drop an older count.",
+        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany things still wait on you, read or not, an admin queue's roll-up row counting as its whole backlog,\nand ``needs_you_new`` how many items arrived or came back since you last called ``POST /seen``, such a row\ncounting as one. ``needs_you_badge`` is ``needs_you_new`` without the roll-up rows, for an app icon.\n``updates_unread`` counts unread items that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,\n``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to\n``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,\nso this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in\nepoch milliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an older count.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {
@@ -298052,7 +298402,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/confirm": {
       "post": {
-        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, \u2026), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
+        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, \u2026), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
         "operationId": "confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post",
         "parameters": [
           {

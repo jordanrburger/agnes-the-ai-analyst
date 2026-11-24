@@ -303,6 +303,12 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "Session analysis filed an issue report for a recurring tool failure or capability gap.",
     ),
+    "session_analysis.data_request.filed": AuditEvent(
+        "session_analysis.data_request.filed",
+        "system",
+        "Session analysis found a conversation the assistant could not answer because the data is not in Agnes, "
+        "and added it to a Data Request.",
+    ),
     "session_analysis.failure_issue.evidence_appended": AuditEvent(
         "session_analysis.failure_issue.evidence_appended",
         "system",
@@ -4689,7 +4695,8 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.embed_code.create": AuditEvent(
         "artifact.embed_code.create",
         "auth",
-        "One-time read-only embed codes were minted for an artifact's side-by-side version preview.",
+        "One-time embed codes were minted to frame an artifact: a version preview, the companion page, the viewer, "
+        "or the viewer's page as it opened (via page_open). A code is not a read; spending it is.",
     ),
     "artifact.working_copy.create": AuditEvent(
         "artifact.working_copy.create",

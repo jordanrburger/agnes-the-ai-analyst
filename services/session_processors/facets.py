@@ -24,7 +24,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 
@@ -39,6 +39,7 @@ from services.session_pipeline.lib import (
     thread_id_of,
 )
 from services.session_processors.telemetry_merge import held_by_another_owner, marked_private, store_owns_file
+from src.corporate_memory.brain_links import definitions_for_record
 from src.corporate_memory.capture import (
     CaptureStatus,
     analyst_mark_held,
@@ -190,6 +191,7 @@ def _tool_result(carrier: dict, tool_use_id: str, names: dict[str, str], inputs:
         tool_name=names.get(tool_use_id, "unknown"),
         output=_content_text(carrier.get("content")),
         input=inputs.get(tool_use_id, ""),
+        is_error=bool(carrier.get("is_error")),
     )
 
 
@@ -451,6 +453,7 @@ class FacetsProcessor:
         force: bool = False,
         arrived_at: datetime | None = None,
         capture_memory: bool = True,
+        brain_definitions: tuple | None | Literal["resolve"] = "resolve",
     ) -> ProcessorResult:
         thread_id = record.thread_id
         if not record.has_conversation:
@@ -496,6 +499,7 @@ class FacetsProcessor:
 
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
+        definitions = definitions_for_record(record) if brain_definitions == "resolve" else brain_definitions
         try:
             facets = extract_facets(
                 record,
@@ -503,6 +507,7 @@ class FacetsProcessor:
                 model=self._model,
                 timeout_s=_call_budget(),
                 knowledge_signals=self._knowledge_signals,
+                **({} if definitions is None else {"brain_definitions": definitions}),
             )
         except FacetExtractionError as exc:
             refusal = provider_refusal(exc, self._model)
@@ -554,7 +559,7 @@ def _sensitivity_readiness(thread_id: str, owner_id: str | None) -> str:
     return analysis_readiness(thread_id, owner_id)
 
 
-def facets_config_fingerprint() -> "tuple | None":
+def facets_config_fingerprint() -> tuple | None:
     """What :func:`build_facets_processor` bakes into the processor it builds,
     or ``None`` when it would refuse to build one (feature off, or the analyst
     corpus not enabled).

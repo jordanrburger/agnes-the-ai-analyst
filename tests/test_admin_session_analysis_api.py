@@ -316,6 +316,11 @@ class _FakeRepo:
     def audience(self, since, source, **_audience):
         return {}
 
+    def brain_use(self, since, source, **_audience):
+        from src.session_analysis.brain_use import summarise
+
+        return summarise([])
+
     def list_facets(
         self,
         *,

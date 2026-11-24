@@ -9,6 +9,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.inbox_roll_up import asks_person_sql
 from src.push.statuses import (
     ALERT_NEEDS_YOU,
     BURST_WINDOW_S,
@@ -43,7 +44,7 @@ _OPEN_BURST = (
     "JOIN notifications n ON n.id = d.notification_id AND n.user_id = d.user_id AND n.push_generation = d.generation "
     "WHERE d.summarized = false AND d.expires_at > :now AND n.read_at IS NULL AND n.resolved_at IS NULL "
     "AND (n.expires_at IS NULL OR n.expires_at > :now) "
-    f"AND (p.alert_level <> '{ALERT_NEEDS_YOU}' OR n.kind = ANY(CAST(:nyk AS text[])))"
+    f"AND (p.alert_level <> '{ALERT_NEEDS_YOU}' OR {asks_person_sql('n', 'nyk')})"
 )
 
 
@@ -351,7 +352,7 @@ class SendScope:
     def open_burst(self, needs_you_kinds: Sequence[str]) -> tuple[list[str], int]:
         rows = self._conn.execute(
             sa.text(
-                "SELECT d.id, n.kind = ANY(CAST(:nyk AS text[])) AS asks FROM push_deliveries d "
+                f"SELECT d.id, {asks_person_sql('n', 'nyk')} AS asks FROM push_deliveries d "
                 f"{_OPEN_BURST} AND d.device_id = :d"
             ),
             {"now": datetime.now(UTC), "nyk": list(needs_you_kinds), "d": self.row["device_id"]},

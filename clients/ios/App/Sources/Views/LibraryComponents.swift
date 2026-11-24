@@ -200,12 +200,9 @@ struct AccountToolbar: ToolbarContent {
             Button {
               app.select(account.origin)
             } label: {
-              Label {
-                Text(account.session.displayHost)
-                Text(PhoneText.serverStatus(email: account.session.email, newCount: app.counts[account.origin]))
-              } icon: {
-                Image(systemName: account.origin == session.origin ? "checkmark" : "server.rack")
-              }
+              Label(
+                PhoneText.serverTitle(account.session.displayHost, newCount: app.shownCounts[account.origin]),
+                systemImage: account.origin == session.origin ? "checkmark" : "server.rack")
             }
           }
           Button {

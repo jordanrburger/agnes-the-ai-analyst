@@ -214,7 +214,7 @@ class TestDataAppSecretsSmoke:
 
 @pytest.mark.pg_only
 class TestDataPackageQualityReportSmoke:
-    def test_report_is_stored_shown_and_removed(self, seeded_app_both, registered_table_both):
+    def test_report_is_stored_shown_and_removed(self, seeded_app_both, registered_table_both, monkeypatch):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         table_id = registered_table_both["table_id"]
         pkg = c.post("/api/admin/data-packages", json={"slug": "quality-smoke", "name": "Quality"}, headers=h)
@@ -247,11 +247,18 @@ class TestDataPackageQualityReportSmoke:
         nan = c.put(url, json={**doc, "score": {"value": "NaN", "max": 100}}, headers=h)
         assert nan.status_code == 422 and "score" in nan.text
         assert c.put(url, json={**doc, "summary": "x" * 300_000}, headers=h).status_code == 413
+        from app import switches
+        from app.api.stack_views import package_detail_payload
+
+        hidden = c.get("/api/data-packages/quality-smoke/detail", headers=h).json()
+        assert hidden["quality_report"] is None and hidden["quality_reports_shown"] is False
+        assert package_detail_payload(pkg_id)["quality"] is None
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "package_quality_report" or real(name))
         detail = c.get("/api/data-packages/quality-smoke/detail", headers=h)
         assert detail.status_code == 200, detail.text
         assert detail.json()["quality_report"]["score"] == {"value": 87.6, "max": 100}
-        from app.api.stack_views import package_detail_payload
-
+        assert detail.json()["quality_reports_shown"] is True
         assert package_detail_payload(pkg_id)["quality"]["notice"]["label"] == "Held"
         assert c.delete(url, headers=h).status_code == 204
         assert c.get(f"/api/admin/data-packages/{pkg_id}", headers=h).json()["quality_report"] is None
@@ -828,9 +835,10 @@ class TestApprovalLevelSmoke:
         if seeded_app_both["backend"] == "duckdb":
             assert read.status_code == 501
             return
-        assert read.json() == {"level": "ask"}
+        assert read.json() == {"level": "ask", "limit": "except_critical", "effective": "ask"}
         write = c.put("/api/me/preferences/approval-level", json={"level": "except_critical"}, headers=h)
-        assert write.json() == {"level": "except_critical"}
+        assert write.json() == {"level": "except_critical", "limit": "except_critical", "effective": "except_critical"}
+        assert c.put("/api/me/preferences/approval-level", json={"level": "everything"}, headers=h).status_code == 400
         assert c.put("/api/me/preferences/approval-level", json={"level": "yolo"}, headers=h).status_code == 422
         missing = c.put("/api/me/preferences/approval-level/agents/nope", json={"level": "everything"}, headers=h)
         assert missing.status_code == 404
@@ -7035,7 +7043,7 @@ class TestNotificationInboxSmoke:
         assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
         counts = count.json()
         assert isinstance(counts.pop("needs_you_new_as_of"), int)
-        assert counts == {"count": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
+        assert counts == {"count": 0, "needs_you": 0, "needs_you_new": 0, "needs_you_badge": 0, "updates_unread": 0}
         assert read_all.json() == {"marked": 0}
         assert seen.status_code == 204
         assert one.status_code == 404

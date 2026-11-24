@@ -19,7 +19,7 @@ const settings = (overrides: Partial<AgentSettings> = {}): AgentSettings => ({
   role: 'Finds leads',
   instructions: 'x',
   boundPath: null,
-  asksBefore: { level: null, effective: 'ask' },
+  asksBefore: { level: null, effective: 'ask', limit: 'except_critical' },
   ...overrides,
 })
 
@@ -93,6 +93,30 @@ describe('useSettingsSave', () => {
     await waitFor(() => expect(pending).toHaveLength(4))
     expect(pending[3]?.field).toBe('name')
     expect(pending[3]?.value.name).toBe('A')
+  })
+
+  it.each([
+    ['the limit the save answered with still allows it', 'everything', 1],
+    ['the limit the save answered with is lower', 'except_critical', 0],
+  ] as const)('offers Undo of an override only when %s', async (_case, savedLimit, undoOffered) => {
+    const requestLimit = savedLimit === 'everything' ? 'except_critical' : 'everything'
+    const api = {
+      saveSetting: async (_id: string, _field: SettingField, value: AgentSettings) =>
+        settings({ ...value, asksBefore: { level: 'ask', effective: 'ask', limit: savedLimit } }),
+    } as unknown as CompactPanelApi
+    const start = settings({
+      asksBefore: { level: 'everything', effective: 'everything', limit: requestLimit },
+    })
+    const { save } = mount(api, start)
+
+    await act(() =>
+      save.current(
+        'asksBefore',
+        settings({ asksBefore: { level: 'ask', effective: 'ask', limit: requestLimit } }),
+      ),
+    )
+
+    expect(undoActions).toHaveLength(undoOffered)
   })
 
   it('saves a field on its own and Undo writes the earlier value back', async () => {

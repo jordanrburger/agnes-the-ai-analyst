@@ -181,6 +181,10 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 # the exception text, per the security playbook's "no internals to the
 # client" rule; the traceback goes to the server log instead.
 _DELIVERY_FAILED_MESSAGE = "Your message could not be delivered. Please try again."
+_CONVERSATION_LIMIT_UNDELIVERED_MESSAGE = (
+    "Your message was saved but not sent: you already have as many conversations running as you can at once. "
+    "Once one of them finishes, or you stop it, ask again."
+)
 
 
 def chat_is_available(app: Any) -> bool:
@@ -4408,6 +4412,7 @@ async def _answer_delivery_failed(
     persisted: bool = False,
     client_msg_id: str | None = None,
     message_id: str | None = None,
+    reason: str | None = None,
 ) -> None:
     """TEAG-126 ("submitted prompts silently disappear"): a ``user_msg``
     that raised something other than the cases ``reader_loop`` already
@@ -4424,15 +4429,22 @@ async def _answer_delivery_failed(
     The traceback goes to the server log; the client gets fixed copy
     only — never the exception text, per the security playbook's "no
     internals to the client" rule."""
-    logger.exception("undelivered user_msg for chat %s (persisted=%s)", chat_id, persisted)
+    if reason == "concurrency_cap":
+        logger.warning(
+            "user_msg for chat %s saved but not delivered: the sender's conversation limit was reached", chat_id
+        )
+        message = _CONVERSATION_LIMIT_UNDELIVERED_MESSAGE
+    else:
+        logger.exception("undelivered user_msg for chat %s (persisted=%s)", chat_id, persisted)
+        message = DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE
     frame: dict[str, Any] = {
         "type": "error",
-        "kind": "delivery_failed",
+        "kind": reason or "delivery_failed",
         # ``persisted`` tells the client whether the row exists: only a
         # submit that never got that far goes back into the composer for a
         # retry (a retry of a persisted one would land a second row).
         "persisted": persisted,
-        "message": DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE,
+        "message": message,
     }
     if client_msg_id:
         frame["client_msg_id"] = client_msg_id
@@ -4934,7 +4946,12 @@ async def _deliver_user_msg(
             if outcome is not None:
                 outcome["persisted"] = True
             await _answer_delivery_failed(
-                ws, chat_id, persisted=True, client_msg_id=exc.client_msg_id, message_id=exc.message_id
+                ws,
+                chat_id,
+                persisted=True,
+                client_msg_id=exc.client_msg_id,
+                message_id=exc.message_id,
+                reason=exc.reason,
             )
             return
         except CompanionRefused as refused:
@@ -5598,8 +5615,14 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         supported = await asyncio.to_thread(steering_supported, mgr, ws.app.state.chat_repo, chat_id_v, user_email)
         await _send_answer_frame(ws, chat_id_v, {"type": "ready", "steering_supported": supported})
 
+    from src.computers import config as computers_config
+
     computer_stop = asyncio.Event()
-    computer_heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, computer_stop))
+    computer_heartbeat = (
+        asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, computer_stop))
+        if await asyncio.to_thread(computers_config.enabled)
+        else None
+    )
     try:
         if admission_advertised:
             await _send_answer_frame(ws, chat_id_v, {"type": "admission_ready", "protocol": 1})
@@ -5638,5 +5661,6 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await ws.close(code=1013, reason="takeover_deferred")
     finally:
         computer_stop.set()
-        await computer_heartbeat
+        if computer_heartbeat is not None:
+            await computer_heartbeat
         await mgr.detach_sink(chat_id_v, gate)

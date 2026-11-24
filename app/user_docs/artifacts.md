@@ -1870,6 +1870,11 @@ starts from its own, empty set of filters. **Shared with me** leaves out what
 everyone on {{ brand }} can open; those are in **All**. Search sits in the page
 header, and the tab row stays at the top of the page while you scroll.
 
+Artifacts opens on the view you used last, among **All**, **Mine**, **Shared
+with me**, **Recent** and **All on instance**. A link that names a view, such as
+**All artifacts** on Home, opens that view instead. The choice is kept in this
+browser only.
+
 An admin's extra reach over other people's artifacts belongs to the browser and
 to a full-surface personal token. A chat agent, an MCP connector and the token
 `agnes auth login` stores see artifacts as any other person would, so someone

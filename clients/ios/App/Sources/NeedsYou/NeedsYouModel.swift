@@ -15,6 +15,11 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
   var targetID: String? = nil
   var resolved = false
   var read = false
+  var visibleAfter: String? = nil
+
+  var arrivedAt: Date? {
+    [createdAt, visibleAfter].compactMap { $0.flatMap(RelativeStamp.parse) }.max()
+  }
 
   static let questionKind = "agent_question"
   static let chatApprovalKind = "chat_approval"
@@ -60,24 +65,31 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
       targetType: text("target_type"),
       targetID: text("target_id"),
       resolved: resolved,
-      read: text("read_at") != nil)
+      read: text("read_at") != nil,
+      visibleAfter: text("visible_after"))
   }
 }
 
 struct NeedsYouCountReading: Equatable, Sendable {
   let count: Int
   var asOf: Int64? = nil
+  var unseen: Int? = nil
+  var reportsBadge = false
+
+  var hasUnseen: Bool { max(count, unseen ?? 0) > 0 }
 }
 
 enum NeedsYouCount {
   static func newItems(_ value: JSONValue) -> Int? {
-    value["needs_you_new"]?.intValue.map { max($0, 0) }
+    (value["needs_you_badge"]?.intValue ?? value["needs_you_new"]?.intValue).map { max($0, 0) }
   }
 
   static func reading(_ value: JSONValue) -> NeedsYouCountReading? {
     guard let count = newItems(value) else { return nil }
     let asOf = value["needs_you_new_as_of"]?.intValue.flatMap { $0 > 0 ? Int64($0) : nil }
-    return NeedsYouCountReading(count: count, asOf: asOf)
+    return NeedsYouCountReading(
+      count: count, asOf: asOf, unseen: value["needs_you_new"]?.intValue,
+      reportsBadge: value["needs_you_badge"]?.intValue != nil)
   }
 }
 
@@ -95,6 +107,41 @@ struct NeedsYouPage: Equatable, Sendable {
   static func appending(_ items: [NeedsYouItem], to existing: [NeedsYouItem]) -> [NeedsYouItem] {
     var known = Set(existing.map(\.id))
     return existing + items.filter { known.insert($0.id).inserted }
+  }
+}
+
+enum NeedsYouMarks {
+  static let queueKind = "admin_queue"
+
+  static func isRollUp(_ item: NeedsYouItem) -> Bool {
+    guard item.kind == queueKind else { return false }
+    return item.targetType == queueKind || (item.targetType != nil && item.targetType == item.targetID)
+  }
+
+  static func rows(_ items: [NeedsYouItem], count: Int, lastSeen: Date) -> Set<String> {
+    let arrivals = items.compactMap { item -> (id: String, at: Date)? in
+      guard !isRollUp(item), let at = item.arrivedAt, at > lastSeen else { return nil }
+      return (item.id, at)
+    }
+    return Set(arrivals.sorted { $0.at > $1.at }.prefix(max(0, count)).map(\.id))
+  }
+}
+
+struct NeedsYouSeenStore {
+  static let prefix = "needsYouSeen."
+  let defaults: UserDefaults
+
+  private func key(_ session: AuthSession) -> String {
+    Self.prefix + session.origin + "|" + session.email.lowercased()
+  }
+
+  func load(_ session: AuthSession) -> Date? {
+    defaults.object(forKey: key(session)) as? Date
+  }
+
+  func save(_ date: Date, for session: AuthSession) {
+    if let stored = load(session), stored >= date { return }
+    defaults.set(date, forKey: key(session))
   }
 }
 
@@ -140,6 +187,8 @@ final class NeedsYouModel {
   private(set) var phase: Phase = .loading
   private(set) var count = 0
   private(set) var loadingMore = false
+  private(set) var marked: Set<String> = []
+  @ObservationIgnored private var marksSeen = false
   @ObservationIgnored private var nextCursor: String?
   @ObservationIgnored private var pagesLoaded = 1
   @ObservationIgnored private var generation = 0
@@ -147,6 +196,32 @@ final class NeedsYouModel {
 
   init(knownCount: Int = 0) {
     count = max(0, knownCount)
+  }
+
+  func isNew(_ item: NeedsYouItem) -> Bool {
+    marked.contains(item.id)
+  }
+
+  func mark(_ reading: NeedsYouCountReading, lastSeen: Date?) {
+    guard reading.count > 0, reading.reportsBadge, let lastSeen else { return }
+    let rows = NeedsYouMarks.rows(items, count: reading.count, lastSeen: lastSeen)
+    marked = marksSeen ? marked.union(rows) : rows
+    marksSeen = false
+  }
+
+  func accept(_ reading: NeedsYouCountReading) {
+    count = max(0, reading.count)
+    if count == 0, !marksSeen { marked = [] }
+  }
+
+  func marksWereSeen() {
+    marksSeen = true
+  }
+
+  func clearSeenMarks() {
+    guard marksSeen else { return }
+    marked = []
+    marksSeen = false
   }
 
   var hasMore: Bool { nextCursor != nil }
@@ -207,7 +282,6 @@ final class NeedsYouModel {
     do {
       let reading = try await api.needsYouNewCountReading()
       guard current == countSerial, let reading else { return nil }
-      count = reading.count
       return reading
     } catch APIError.unauthorized {
       guard current == countSerial else { return nil }
