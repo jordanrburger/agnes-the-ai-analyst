@@ -318,11 +318,11 @@ def reader_request_states(package: dict, user: dict, access_by_table: dict[str, 
     for row in rows:
         if row["status"] not in SHOWN_STATUSES:
             continue
-        if row["status"] == "opened" and not counts_as_open(row, mode):
-            continue
         tables = list(row["tables"] or [])
         if not tables or all(access_by_table.get(t) is None for t in tables if t in access_by_table):
             repo.clear(row["id"])
+            continue
+        if row["status"] == "opened" and not counts_as_open(row, mode):
             continue
         for tid in tables:
             if tid in access_by_table and tid not in shown:

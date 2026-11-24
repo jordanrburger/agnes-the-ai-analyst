@@ -107,7 +107,9 @@ def create_access_request(
     except RequestRefused as exc:
         raise _refuse(exc) from None
     states = [
-        service.public_request(r, link if i == 0 else service.form_url(r, package, str(user.get("email") or "")))
+        service.public_request(
+            r, link if created and i == 0 else service.form_url(r, package, str(user.get("email") or ""))
+        )
         for i, r in enumerate(rows)
     ]
     return {"request": states[0], "requests": states, "created": created, "url": link}
