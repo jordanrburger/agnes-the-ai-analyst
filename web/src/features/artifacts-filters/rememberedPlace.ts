@@ -1,5 +1,7 @@
 import type { Place } from './state'
 
+export const ALL_ARTIFACTS_HREF = '/artifacts?view=all'
+
 export type HomePlace = Extract<Place, 'all' | 'mine' | 'shared' | 'recent' | 'instance'>
 
 const HOME_PLACES: readonly HomePlace[] = ['all', 'mine', 'shared', 'recent', 'instance']

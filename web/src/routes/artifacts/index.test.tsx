@@ -175,7 +175,7 @@ function mount(
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return { history }
+  return { history, router }
 }
 
 function listRequests() {
@@ -547,6 +547,38 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Rough notes')
     expect(history.location.search).toBe('')
     expect(activeView()).toHaveTextContent(/^All(?! on)/)
+  })
+
+  it('a plain Artifacts link from another view still opens the place you used last', async () => {
+    const user = userEvent.setup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const { history, router } = mount({}, '/artifacts?watching=true')
+    await waitFor(() => expect(activeView()).toHaveTextContent('Watching'))
+    await router.navigate({ to: '/artifacts' })
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'))
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('mine')
+    const views = screen.getByRole('navigation', { name: 'Views' })
+    const all = within(views).getByRole('link', { name: /^All(?! on)/ })
+    expect(all.getAttribute('href')).toBe('/artifacts?view=all')
+    await user.click(all)
+    await waitFor(() => expect(activeView()).toHaveTextContent(/^All(?! on)/))
+    await router.navigate({ to: '/artifacts', search: { watching: true } })
+    await router.navigate({ to: '/artifacts' })
+    await waitFor(() => expect(activeView()).toHaveTextContent(/^All(?! on)/))
+    expect(history.location.search).toBe('')
+  })
+
+  it('an All link opens All, and a create-only visit leaves your place alone', async () => {
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const linked = mount({}, '/artifacts?view=all')
+    await screen.findByText('Rough notes')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+    expect(linked.history.location.search).toBe('?view=all')
+    cleanup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const { history } = mount({}, '/artifacts?new=1')
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'))
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('mine')
   })
 
   it('Back returns to the previous place', async () => {
