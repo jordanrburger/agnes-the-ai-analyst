@@ -186,6 +186,7 @@ import {
   type FiltersSearch,
   type Place,
 } from './state'
+import { ALL_ARTIFACTS_HREF } from './rememberedPlace'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const NARROW_QUERY = '(max-width: 760px)'
@@ -1860,7 +1861,9 @@ export function ArtifactsFiltersPage({
       activePlace={place}
       activeViewId={activeView?.id ?? null}
       views={savedViews.views}
-      hrefFor={(target) => searchHref(placeSearch(target))}
+      hrefFor={(target) =>
+        target === 'all' ? ALL_ARTIFACTS_HREF : searchHref(placeSearch(target))
+      }
       viewHref={(view) => searchHref({ ...view.search, v: view.id })}
       onPlace={openPlace}
       onView={(view) => leaveDraft(() => openView(view))}
