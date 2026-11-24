@@ -861,12 +861,12 @@ def _surface(request: Request) -> str:
 
 def _public_base_url(request: Request) -> str:
     try:
-        from app.instance_config import get_value
+        from app.instance_config import absolute_http_origin, get_public_url
 
-        configured = str(get_value("server", "public_url", default="") or "").strip()
+        configured = absolute_http_origin(get_public_url())
     except Exception:  # noqa: BLE001 - a missing/broken config must not fail the mirror
         configured = ""
-    return configured.rstrip("/") or str(request.base_url).rstrip("/")
+    return configured or str(request.base_url).rstrip("/")
 
 
 def _reporter(user: Any) -> tuple[str, str | None]:
