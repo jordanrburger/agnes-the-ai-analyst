@@ -511,12 +511,6 @@ say that instead.
 """
 
 
-def _cant_answer_rails() -> str:
-    from app.switches import switch_value
-
-    return CANT_ANSWER_RAILS if switch_value("cant_answer_reports") else ""
-
-
 #: File-delivery rails appended after :data:`DATA_ACCESS_RAILS`, ungated.
 #:
 #: Same failure shape as :data:`FACTS_ACCESS_RAILS`, one section over:
@@ -1166,7 +1160,7 @@ def build_profile(
         claude_md += FACTS_ACCESS_RAILS
     claude_md += DOCUMENT_SEARCH_RAILS
     claude_md += GENERAL_QUESTION_RAILS
-    claude_md += _cant_answer_rails()
+    claude_md += CANT_ANSWER_RAILS
     claude_md += FILE_DELIVERY_RAILS
     claude_md += _views_rails()
     claude_md += ARTIFACT_OR_APP_RAILS
@@ -1229,7 +1223,7 @@ def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
     prompt += WRITING_LOCALE_RAILS + CHECKED_FACTS_RAILS + PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
         prompt += FACTS_ACCESS_RAILS
-    prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + _cant_answer_rails()
+    prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + CANT_ANSWER_RAILS
     prompt += ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS
     prompt += _semantic_layer_section(user_email)
     return prompt + _toolset_section(agent_row, user_email, None, Surface.API)

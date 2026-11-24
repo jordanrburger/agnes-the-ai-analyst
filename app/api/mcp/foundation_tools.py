@@ -2212,18 +2212,6 @@ INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
 _RESERVED_TOOL_NAMES: frozenset[str] = frozenset(FOUNDATION_TOOL_NAMES) | RETIRED_TOOL_NAMES
 
 
-CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
-    {
-        "report_cant_answer",
-        "cant_answer_reports_list",
-        "data_request_list",
-        "data_request_get",
-        "data_request_resolve",
-        "data_request_start",
-    }
-)
-
-
 ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "activity",
@@ -3147,15 +3135,11 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not quiet_on:
         hidden.update(("admin_telemetry_quiet", "telemetry_status"))
     try:
-        from app.api.cant_answer import enabled as cant_answer_enabled
         from app.api.cant_answer import hints_enabled as data_request_hints_enabled
 
-        cant_answer_on = cant_answer_enabled()
         data_request_hints_on = data_request_hints_enabled()
     except Exception:  # noqa: BLE001
-        cant_answer_on = data_request_hints_on = False
-    if not cant_answer_on:
-        hidden.update(CANT_ANSWER_TOOL_NAMES)
+        data_request_hints_on = False
     if not data_request_hints_on:
         hidden.add("data_request_start")
     try:

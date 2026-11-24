@@ -16,11 +16,7 @@ def _h(token: str) -> dict:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch, pg_engine):
-    from app import switches
-
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
     from app.auth.jwt import create_access_token
     from src.repositories import table_registry_repo, users_repo
 

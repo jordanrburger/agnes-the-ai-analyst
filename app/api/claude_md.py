@@ -45,7 +45,6 @@ _VALIDATION_STUB_CONTEXT = {
         "cache_ttl_hours": 24,
     },
     "graph": {"enabled": True},
-    "cant_answer_reports": {"enabled": True},
     "metric_governance": {"enabled": True},
     "short_answers": {"enabled": True},
     "texting_style": {"enabled": True},
