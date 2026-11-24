@@ -67,3 +67,25 @@ def test_a_diacritic_query_ranks_the_matching_candidate():
     fiscal_cs = Candidate("item", "mem_cs", "Účetní období", "Účetní období začíná v červenci.")
     ranked = CandidateIndex([BENCH, fiscal_cs]).rank("účetní období")
     assert [c.id for c, _ in ranked] == ["mem_cs"]
+
+
+def test_default_embedder_embeds_each_text_once_per_model(monkeypatch):
+    from src.corporate_memory import retrieval
+    from src.ingest import embeddings
+
+    calls: list[list[str]] = []
+
+    def embed(texts):
+        calls.append(list(texts))
+        return [[float(len(t)), 1.0] for t in texts]
+
+    monkeypatch.setattr(retrieval, "_embedding_cache", retrieval.OrderedDict())
+    monkeypatch.setattr(embeddings, "builtin_available", lambda: True)
+    monkeypatch.setattr(embeddings, "builtin_model_name", lambda: "m1")
+    monkeypatch.setattr(embeddings, "embed_builtin_texts", embed)
+    embedder = retrieval.default_embedder()
+    assert embedder(["aa", "bbb"]) == [[2.0, 1.0], [3.0, 1.0]]
+    assert embedder(["bbb", "c"]) == [[3.0, 1.0], [1.0, 1.0]]
+    monkeypatch.setattr(embeddings, "builtin_model_name", lambda: "m2")
+    embedder(["aa"])
+    assert calls == [["aa", "bbb"], ["c"], ["aa"]]
