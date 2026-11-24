@@ -135,10 +135,10 @@ replaces steps 1-3 above:
   `postgres --version` and the extension's `extversion` after
   `CREATE EXTENSION vector` against the tag.
 - Push under the tag `<postgres version>-alpine-pgvector<pgvector version>`,
-  the only form the fleet accepts, and only when it does not exist yet: a
-  registered tag is never moved. Verify that
-  `crane digest <registry>/<name>:<tag>` returns the top-level digest the push
-  reported (an index's digest when the push publishes an index).
+  the only form the fleet accepts, and only when neither the registry nor the
+  register below has it: a registered tag is never moved or reused. Verify that
+  `crane digest <registry>/<name>:<tag>` returns the digest the push
+  reported and that it is a single `linux/amd64` manifest, not an index.
 
 For a pgvector build the register's Source column names the base, the
 pgvector commit and the recipe's revision; the build toolchain the recipe installs is not pinned.
