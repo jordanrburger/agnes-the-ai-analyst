@@ -704,7 +704,7 @@ def _embed_gate_response(request: Request, share_id: str, reason: str) -> Respon
     refuses to be framed. The reader signs in by opening the artifact once.
     """
     parent = main_origin()
-    status = 404 if reason == "unavailable" else 401
+    status = 404 if reason in ("unavailable", "no_access") else 401
     response = HTMLResponse(pages.embed_gate_page(share_id, reason=reason, parent_origin=parent), status_code=status)
     if reason == "sign_in":
         response.headers["www-authenticate"] = _WWW_AUTHENTICATE
@@ -4503,7 +4503,7 @@ def _embed_code_context(
         return refused
     level = reader_level(user, artifact)
     if level is None:
-        return refused
+        return "no_access"
     if password_active(artifact) and not at_least(level, "manage") and not _password_satisfied(request, artifact):
         return "password"
     # Ask mode needs the gate to hold NOW, not only when the code was
@@ -6172,6 +6172,7 @@ async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DAT
         requested_by=ctx.user_id,
         http_request=request,
         raw_params=body.get("params"),
+        reader=ctx.user,
     )
     log_safe(
         user_id=ctx.user_id,
@@ -6200,7 +6201,7 @@ def data_filtered_run_result(
         from src.artifacts.code_review import hold_error
 
         raise hold_error(hold)
-    payload = runs.result(ctx.artifact, name, run_key, viewer=ctx.user, http_request=request)
+    payload = runs.result(ctx.artifact, name, run_key, viewer=ctx.user, http_request=request, reader=ctx.user)
     return _data_json(
         {**payload, "result_url": _run_result_url(ctx, name, run_key)},
         status_code=202 if payload["status"] == "running" else 200,
@@ -6373,7 +6374,7 @@ def numbers(
     items: list[dict] = []
     data_mode = artifact.get("data_mode") or "none"
     if data_mode == "shared":
-        require_audience(artifact)
+        require_audience(artifact, reader=ctx.user)
         if result:
             items = [runs.numbers_item(artifact, result, ctx.user)]
         else:

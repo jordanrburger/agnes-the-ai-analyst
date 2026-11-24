@@ -1417,13 +1417,13 @@ def test_data_accepted_over_an_ended_broad_audience_reads_until_that_audience_is
     assert accepted.status_code == 200, accepted.text
     read = world.client.get(f"{base}/data", headers=headers)
     assert read.status_code == 200, read.text
-    live_data_service()._require_audience(artifacts_repo().get(artifact["id"]))
+    live_data_service()._require_audience(artifacts_repo().get(artifact["id"]), reader={"id": OWNER})
 
     artifact_access_ends_repo().delete(artifact["id"], kind)
     blocked = world.client.get(f"{base}/data", headers=headers)
     assert blocked.status_code == 409 and _error(blocked) == "audience_exceeded", blocked.text
     with pytest.raises(ArtifactError) as refused:
-        live_data_service()._require_audience(artifacts_repo().get(artifact["id"]))
+        live_data_service()._require_audience(artifacts_repo().get(artifact["id"]), reader={"id": OWNER})
     assert refused.value.code == "audience_exceeded"
 
 

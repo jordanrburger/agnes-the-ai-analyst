@@ -2,7 +2,7 @@ import { Button } from '@keboola/design'
 import type { ApiClient } from '../../api/client'
 import { AppLink, ArtifactFrame, QuickLook } from '../../patterns'
 import { formatTimestamp } from '../../patterns/timeFormat'
-import { embedSrc } from '../artifact-viewer/embed'
+import { accessRequestHref, embedSrc } from '../artifact-viewer/embed'
 import { ownerName } from './columns'
 import type { ArtifactRowData } from './types'
 
@@ -61,6 +61,7 @@ export function ArtifactQuickLook({
           title={title}
           seed={row.id}
           openHref={row.url}
+          accessHref={accessRequestHref(row.url)}
           loadKey={`${row.id}@${version}`}
           load={() => embedSrc(api, { id: row.id, url: row.url }, version)}
         />

@@ -19,6 +19,18 @@
       loaded: false,
       snapshot: { bridge: null, ready: false, hint: null },
     };
+    const shell = () => {
+      const wide = window.innerWidth >= 1025;
+      const topbar = {{ (nav_style == 'topbar') | tojson }};
+      const gap = wide && !topbar && document.documentElement.dataset.look === 'next' ? 8 : 0;
+      let rail = 0;
+      if (wide && !topbar) {
+        rail = 240;
+        try { if (localStorage.getItem('agnes.rail.collapsed') === '1') rail = 56; } catch (_) {}
+      }
+      const header = wide ? (topbar ? 56 : gap) : window.innerWidth <= 600 ? 75 : 89;
+      return { rail, gap, top: header + (window.innerWidth <= 767 ? 49 : 48) };
+    };
     const leadWidth = () => {
       if (!early.contents || window.innerWidth <= 767) return 0;
       let width = 280;
@@ -27,7 +39,8 @@
         const saved = Number(localStorage.getItem('viewer-page:lead-width'));
         if (saved) width = Math.round(Math.min(480, Math.max(200, saved)));
       } catch (_) {}
-      return width;
+      const { rail, gap } = shell();
+      return Math.max(0, Math.min(width, window.innerWidth - rail - gap - 360));
     };
     const onMessage = (event) => {
       const data = event.data;
@@ -88,16 +101,7 @@
     iframe.referrerPolicy = 'no-referrer';
     iframe.addEventListener('load', () => { early.loaded = true; });
     iframe.src = early.src + early.hash;
-    const wide = window.innerWidth >= 1025;
-    const topbar = {{ (nav_style == 'topbar') | tojson }};
-    const gap = wide && !topbar && document.documentElement.dataset.look === 'next' ? 8 : 0;
-    let rail = 0;
-    if (wide && !topbar) {
-      rail = 240;
-      try { if (localStorage.getItem('agnes.rail.collapsed') === '1') rail = 56; } catch (_) {}
-    }
-    const header = wide ? (topbar ? 56 : gap) : window.innerWidth <= 600 ? 75 : 89;
-    const top = header + (window.innerWidth <= 767 ? 49 : 48);
+    const { rail, gap, top } = shell();
     const left = rail + leadWidth();
     iframe.style.cssText = `position:fixed;top:${top}px;left:${left}px;width:calc(100vw - ${left + gap}px);`
       + `height:calc(100dvh - ${top}px);border:0;visibility:hidden`;

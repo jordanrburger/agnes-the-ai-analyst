@@ -3036,7 +3036,9 @@ def get_data(
 
     A ``shared`` artifact answers only while its backing account's audience
     covers the artifact's current audience — the same rule the reader host's
-    data token enforces (``409 audience_exceeded`` otherwise)."""
+    data token enforces (``409 audience_exceeded`` otherwise; with
+    ``artifact_data_approvals`` on, ``reason`` says ``reader`` or
+    ``artifact``)."""
     from app.artifacts.access import at_least
     from src.artifacts.audience import require_audience
     from src.artifacts.code_review import as_seen_at
@@ -3045,7 +3047,7 @@ def get_data(
     user, pub, level = ctx
     pub = as_seen_at(pub, level)
     try:
-        require_audience(pub)
+        require_audience(pub, reader=user)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     live = live_data_service()
@@ -3126,7 +3128,7 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
     user, pub, _level = ctx
     live = live_data_service()
     try:
-        require_audience(pub)
+        require_audience(pub, reader=user)
         pending = shared_refresh_pending(live, pub)
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -3227,7 +3229,7 @@ def _require_reader_data_parity(user: Any, pub: dict) -> None:
         return
     if not access.at_least(reader_auth.reader_level(user, pub), "read"):
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
-    audience.require_audience(pub, status_code=403)
+    audience.require_audience(pub, reader=user, status_code=403)
 
 
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
@@ -3327,6 +3329,7 @@ def create_filtered_run(
             requested_by=human_id(user),
             http_request=request,
             raw_params=body.params,
+            reader=user,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -3375,7 +3378,12 @@ def get_filtered_run(
         _require_reader_data_parity(user, pub)
         _hold_filtered_viewer_data(pub)
         payload = filtered_runs().result(
-            pub, name, run_key, viewer=user if isinstance(user, dict) else None, http_request=request
+            pub,
+            name,
+            run_key,
+            viewer=user if isinstance(user, dict) else None,
+            http_request=request,
+            reader=user,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

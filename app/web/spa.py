@@ -162,10 +162,9 @@ def _corporate_memory_available() -> bool:
 
 
 def _cant_answer_reports_available() -> bool:
-    from app.api.cant_answer import enabled
     from src.repositories import use_pg
 
-    return bool(use_pg()) and enabled()
+    return bool(use_pg())
 
 
 def _topic_findings_available() -> bool:

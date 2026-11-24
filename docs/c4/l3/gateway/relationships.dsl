@@ -44,7 +44,7 @@ gwChatManager -> apiLlmObservability "Hydrates routed turns from actual call rec
 gwChatManager -> gwSlackBot "Streams a Slack-started turn back through SlackSinkBridge" "in-process"
 gwChatManager -> gwSlackBot "Streams a Teams-started turn back through TeamsSinkBridge, built from the reply origin on a forwarded message" "in-process"
 gwChatManager -> apiBroker "Checks the token budget; mints kai-agent engine session tokens" "in-process"
-gwChatManager -> appState "chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs and unseen agent-post cursors" "SQL"
+gwChatManager -> appState "chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs, unseen agent-post cursors and one chat_card_facts row per card a person could answer" "SQL"
 gwChatManager -> coordination "Per-user session status pub/sub; push presence for the person's open chat" "in-process or Redis"
 gwChatManager -> apiNotify "Queues a push notification when an answer completes or an approval or question is left unanswered, and a retract when that card closes; lists an open card in its sender's Needs you and closes it with the card" "in-process"
 gwChatManager -> anthropic "Auto-title, called directly and not through the broker" "HTTPS"

@@ -136,16 +136,26 @@ describe('early artifact frame', () => {
     expect(early.state).toBe('gone')
   })
 
-  it('loads afresh when the prepared code turns out to be spent', async () => {
+  it.each(['sign_in', 'no_access'])('loads afresh once on a prepared gate (%s)', async (reason) => {
     const early = prepare()
     const load = vi.fn(() => Promise.resolve('https://reader.example/fresh'))
     const { container } = render(
       <ArtifactFrame title="R" seed="a1" loadKey="3" load={load} prepared={asProp(early)} />,
     )
-    say(early, { type: 'agnes-artifact-embed-gate', reason: 'sign_in' })
+    say(early, { type: 'agnes-artifact-embed-gate', reason })
     await waitFor(() => expect(container.querySelector('iframe')?.src).toContain('/fresh'))
     expect(load).toHaveBeenCalledTimes(1)
-    expect(screen.queryByText(/sign in on the reader/)).toBeNull()
+    expect(screen.queryByText(/sign in on the reader|shared with you/)).toBeNull()
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'agnes-artifact-embed-gate', reason: 'no_access' },
+          source: container.querySelector('iframe')!.contentWindow,
+        }),
+      )
+    })
+    expect(await screen.findByText(/isn’t shared with you/)).toBeTruthy()
+    expect(load).toHaveBeenCalledTimes(1)
   })
 
   it('keeps only the bounded state of the frame, never an action', () => {
@@ -217,6 +227,16 @@ describe('early artifact frame', () => {
       window.localStorage.removeItem('viewer-page:lead-width')
     },
   )
+
+  it('leaves the document its smallest width beside a wide Contents', () => {
+    window.localStorage.setItem('viewer-page:lead-width', '480')
+    vi.stubGlobal('innerWidth', 800)
+    const early = prepare(true)
+    const slot = document.querySelector<HTMLElement>('.artifact-open')!
+    expect(slot.style.getPropertyValue('--artifact-open-lead')).toBe('440px')
+    early.dispose()
+    window.localStorage.removeItem('viewer-page:lead-width')
+  })
 
   it('matches only its own artifact, language and section', () => {
     prepare()

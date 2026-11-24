@@ -214,12 +214,12 @@ def test_the_persona_rail_says_it_holds_regardless_of_the_persona():
     assert "holds regardless of the persona" in _collapse_ws(agent_profile.GENERAL_QUESTION_RAILS)
 
 
-def test_a_persona_is_told_to_file_and_tell_only_while_the_switch_is_on(monkeypatch):
-    from app import switches
+def test_a_persona_is_told_to_file_and_tell_only_on_postgres(monkeypatch):
+    from src import repositories
 
     monkeypatch.setenv("AGNES_FACTS_ENABLED", "0")
     row = _agent_row(system_prompt="You write poems.")
+    monkeypatch.setattr(repositories, "use_pg", lambda: False)
     assert "report_cant_answer" not in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
+    monkeypatch.setattr(repositories, "use_pg", lambda: True)
     assert agent_profile.CANT_ANSWER_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md

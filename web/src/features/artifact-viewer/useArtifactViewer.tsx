@@ -33,7 +33,7 @@ import { toast } from '../../patterns/toast'
 import { settleFrame, useAfterFrame } from '../../afterFrame'
 import { earlyFrame } from '../../artifactOpen'
 import { adoptEarlyFrame, matchEarlyFrame, spareEarlySrc, takeSnapshot } from './earlyFrame'
-import { embedSrc, pageFrameKey, readingFrameKey } from './embed'
+import { accessRequestHref, embedSrc, pageFrameKey, readingFrameKey } from './embed'
 import { GuestsDialog } from './GuestsDialog'
 import { READING_FRAME_SANDBOX, readerOrigin } from './frames'
 import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
@@ -2428,6 +2428,7 @@ export function useArtifactViewer(
                 `${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`,
                 lang,
               )}
+              accessHref={accessRequestHref(a.url)}
               loadKey={pageFrameKey(viewedPage.id, pageVersion, reloadTick, lang)}
               load={() =>
                 embedSrc(api, { id: a.id, url: a.url }, pageVersion, null, {
@@ -2547,6 +2548,7 @@ export function useArtifactViewer(
             title={`${a.title || 'Untitled artifact'}, version ${showing}`}
             seed={a.id}
             openHref={a.url ? withLanguage(a.url, lang) : a.url}
+            accessHref={accessRequestHref(a.url)}
             loadKey={readingKey}
             prepared={readingKey === preparedKey ? prepared : null}
             onState={(next) => {
