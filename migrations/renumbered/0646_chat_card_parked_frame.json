@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0646_artifact_data_approvals"
+    "0646_artifact_data_approvals",
+    "0647_cq_recertified_notices"
   ],
-  "stamp": "0647_chat_card_parked_frame"
+  "stamp": "0648_chat_card_parked_frame"
 }
