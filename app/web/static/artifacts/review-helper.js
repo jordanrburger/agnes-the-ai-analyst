@@ -669,18 +669,23 @@
   }
 
   var LINE_TAGS = { br: true, hr: true, img: true };
-  var POSITIONED = ["x", "y", "dy"];
+  function moved(el) {
+    if (el.hasAttribute("x") || el.hasAttribute("y")) { return true; }
+    var dy = String(el.getAttribute("dy") || "").trim();
+    return !!dy && (/[\s,]/.test(dy) || parseFloat(dy) !== 0);
+  }
 
   function breaksText(el, leaving) {
     var name = String(el.localName || "");
-    if (LINE_TAGS[name]) { return true; }
     if (inSvg(el)) {
-      if (name === "tspan") { return !leaving && POSITIONED.some(function (key) { return el.hasAttribute(key); }); }
+      if (name === "tspan") { return !leaving && moved(el); }
       return name !== "a" && name !== "textPath";
     }
     var display = "";
     try { display = String(window.getComputedStyle(el).display || ""); } catch (err) { return false; }
-    return !!display && display !== "inline" && display !== "contents" && display !== "none";
+    if (display === "none") { return false; }
+    if (LINE_TAGS[name]) { return true; }
+    return !!display && display !== "inline" && display !== "contents";
   }
 
   function brokenBetween(before, after) {
@@ -1183,7 +1188,7 @@
     }, true);
   }
 
-  function bestTies(hay, needle, prefix, suffix) {
+  function bestTies(hay, needle, prefix, suffix, hidden) {
     var best = -1;
     var ties = 0;
     var from = 0;
@@ -1192,18 +1197,25 @@
       if (at < 0) { break; }
       var score = overlap(hay.slice(Math.max(0, at - CTX), at), prefix, true) +
         overlap(hay.slice(at + needle.length, at + needle.length + CTX), suffix, false);
-      if (score > best) { best = score; ties = 1; } else if (score === best) { ties += 1; }
+      if (!hidden(at, at + needle.length)) {
+        if (score > best) { best = score; ties = 1; } else if (score === best) { ties += 1; }
+      }
       from = at + 1;
     }
     return ties;
   }
 
-  function tiedBest(text, spec) {
-    var raw = bestTies(text, spec.exact, String(spec.prefix || ""), String(spec.suffix || ""));
+  function tiedBest(flat, spec) {
+    var raw = bestTies(flat.text, spec.exact, String(spec.prefix || ""), String(spec.suffix || ""), function (from, to) {
+      return inMeta(flat.parts, from, to);
+    });
     if (raw > 0) { return raw > 1; }
     var needle = collapseText(spec.exact).replace(/^ +/, "").replace(/ +$/, "");
     if (!needle) { return false; }
-    return bestTies(collapseFlat(text).text, needle, collapseText(spec.prefix), collapseText(spec.suffix)) > 1;
+    var packed = collapseFlat(flat.text);
+    return bestTies(packed.text, needle, collapseText(spec.prefix), collapseText(spec.suffix), function (from, to) {
+      return inMeta(flat.parts, packed.starts[from], packed.ends[to - 1]);
+    }) > 1;
   }
 
   function preselectPassage(data) {
@@ -1217,7 +1229,7 @@
       var flat = flatten();
       var span = locate(flat.text, spec, flat.parts);
       range = span && span.end > span.start ? rangeFor(flat, span.start, span.end) : null;
-      if (range && tiedBest(flat.text, spec)) {
+      if (range && tiedBest(flat, spec)) {
         post({ type: "pub-preselect-ambiguous" });
         return;
       }
