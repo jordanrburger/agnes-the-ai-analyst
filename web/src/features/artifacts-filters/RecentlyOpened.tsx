@@ -55,12 +55,10 @@ export function matchesHistory(row: RecentArtifact, query: string): boolean {
 
 const THUMB = { wide: { width: 96, height: 72 }, narrow: { width: 64, height: 48 } } as const
 const SKETCH_SCALE = 3
-const SAME_OPEN_MS = 60_000
 
 export function updatedSinceOpened(row: RecentArtifact, me: string | null): boolean {
-  if (!row.accessible || !row.edited_at) return false
-  if (me && row.owner_user_id === me) return false
-  return Date.parse(row.edited_at) - Date.parse(row.last_opened_at) > SAME_OPEN_MS
+  if (!row.accessible || row.changed_since_opened !== true) return false
+  return !(me && row.owner_user_id === me)
 }
 
 function updatedMark(label: string): ReactNode {
@@ -101,7 +99,9 @@ function RecentByline({
             className="tw:inline-flex tw:min-w-0 tw:shrink tw:items-center tw:gap-1.5"
           >
             <PersonAvatar aria-hidden user={{ name: row.owner_name ?? owner }} size={16} />
-            <span className="tw:truncate">{owner}</span>
+            <span className="tw:truncate" title={owner}>
+              {owner}
+            </span>
           </span>,
         ]
       : []),
@@ -113,7 +113,7 @@ function RecentByline({
       {parts.map((part, index) => (
         <span
           key={index}
-          className={`tw:inline-flex tw:items-center tw:gap-2 ${index === 0 ? 'tw:min-w-0 tw:shrink' : 'tw:flex-none'}`}
+          className={`tw:inline-flex tw:items-center tw:gap-2 ${index === 0 ? 'tw:min-w-0 tw:shrink' : 'tw:shrink-0'}`}
         >
           {index > 0 && (
             <span aria-hidden className="tw:text-muted-foreground">
@@ -172,7 +172,8 @@ function RecentThumb({ row, narrow }: { row: RecentArtifact; narrow: boolean }) 
           height={THUMB_HEIGHT}
           loading="lazy"
           decoding="async"
-          className="tw:block tw:h-full tw:w-full tw:object-cover tw:object-top"
+          className="tw:block tw:h-full tw:w-full tw:object-cover"
+          style={{ objectPosition: 'top' }}
         />
       ) : cover ? (
         <>
@@ -209,6 +210,7 @@ function RecentThumb({ row, narrow }: { row: RecentArtifact; narrow: boolean }) 
               content_kind: row.content_kind === 'sheet' ? 'sheet' : undefined,
               presentation: row.presentation,
               data_mode: row.data_mode,
+              verifiable_numbers: row.verifiable_numbers ?? undefined,
             })}
             seed={row.artifact_id}
             title={row.title ?? undefined}
@@ -240,11 +242,7 @@ function RecentRow({
       <Timestamp
         value={row.last_opened_at}
         focusable={false}
-        label={
-          isRecent(row.last_opened_at)
-            ? undefined
-            : formatAbsolute(row.last_opened_at, { dateOnly: true })
-        }
+        label={isRecent(row.last_opened_at) ? undefined : formatAbsolute(row.last_opened_at)}
       />
     </>
   )

@@ -144,15 +144,15 @@ describe('updatedSinceOpened', () => {
     last_opened_at: '2026-11-20T10:00:00Z',
     owner_user_id: 'u-dana',
   } as RecentArtifact
-  it('flags a change someone else made after you last opened it', () => {
-    expect(updatedSinceOpened({ ...opened, edited_at: '2026-11-21T09:00:00Z' }, 'u-me')).toBe(true)
+  it('flags what the server says someone else changed since you last opened it', () => {
+    expect(updatedSinceOpened({ ...opened, changed_since_opened: true }, 'u-me')).toBe(true)
   })
-  it('ignores your own artifacts, edits from the same visit, and rows you cannot open', () => {
-    const edited = { ...opened, edited_at: '2026-11-21T09:00:00Z' }
-    expect(updatedSinceOpened({ ...edited, owner_user_id: 'u-me' }, 'u-me')).toBe(false)
-    expect(updatedSinceOpened({ ...opened, edited_at: '2026-11-20T10:00:30Z' }, 'u-me')).toBe(false)
-    expect(updatedSinceOpened({ ...opened, edited_at: '2026-11-19T09:00:00Z' }, 'u-me')).toBe(false)
-    expect(updatedSinceOpened({ ...edited, accessible: false }, 'u-me')).toBe(false)
+  it('ignores your own artifacts, unchanged rows, and rows you cannot open', () => {
+    const changed = { ...opened, changed_since_opened: true }
+    expect(updatedSinceOpened({ ...changed, owner_user_id: 'u-me' }, 'u-me')).toBe(false)
+    expect(updatedSinceOpened({ ...opened, changed_since_opened: false }, 'u-me')).toBe(false)
+    expect(updatedSinceOpened(opened, 'u-me')).toBe(false)
+    expect(updatedSinceOpened({ ...changed, accessible: false }, 'u-me')).toBe(false)
   })
 })
 

@@ -46022,11 +46022,11 @@ export interface components {
         RecentArtifact: {
             accessible: boolean;
             artifact_id: string;
+            changed_since_opened?: boolean | null;
             content_kind?: string | null;
             cover_source?: string | null;
             cover_url?: string | null;
             data_mode?: string | null;
-            edited_at?: string | null;
             last_opened_at: string;
             owner_name?: string | null;
             owner_user_id?: string | null;
@@ -46036,6 +46036,7 @@ export interface components {
             title?: string | null;
             title_seen?: string | null;
             updated_at?: string | null;
+            verifiable_numbers?: number | null;
             web_url?: string | null;
         };
         RecentArtifactRemove: {

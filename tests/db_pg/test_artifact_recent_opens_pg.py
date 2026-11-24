@@ -129,8 +129,60 @@ def test_open_from_the_artifact_page_lists_with_details(env, pg_engine):
     assert item["cover_source"] == "generated"
     assert item["cover_url"].startswith(f"/api/artifacts/{pub['id']}/cover?h=")
     assert item["content_kind"] == "document"
-    assert item["owner_user_id"] == OWNER_ID and item["edited_at"]
+    assert item["owner_user_id"] == OWNER_ID and item["changed_since_opened"] is False
     assert _list(env, "owner")["items"] == []
+
+
+def _age(pg_engine, artifact_id: str, *, opened_minutes: int, published_minutes: int) -> None:
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_recent_opens SET last_opened_at = now() - make_interval(mins => :m) "
+                "WHERE artifact_id = :a"
+            ),
+            {"a": artifact_id, "m": opened_minutes},
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_versions SET finalized_at = now() - make_interval(mins => :m) WHERE artifact_id = :a"
+            ),
+            {"a": artifact_id, "m": published_minutes},
+        )
+
+
+def test_only_a_change_by_someone_else_counts_as_updated_since_you_opened(env, pg_engine):
+    pub = _create(env)
+    env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"])
+    _age(pg_engine, pub["id"], opened_minutes=10, published_minutes=20)
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
+    _age(pg_engine, pub["id"], opened_minutes=10, published_minutes=5)
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is True
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET author_user_id = :u WHERE artifact_id = :a"),
+            {"a": pub["id"], "u": READER_ID},
+        )
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
+    _age(pg_engine, pub["id"], opened_minutes=10, published_minutes=10)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET author_user_id = :u WHERE artifact_id = :a"),
+            {"a": pub["id"], "u": OWNER_ID},
+        )
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
+
+
+def test_a_captured_screenshot_is_the_recent_preview(env, pg_engine, monkeypatch):
+    from tests.db_pg.test_artifact_previews_pg import _render_next
+
+    monkeypatch.setattr("app.render.previews.kick", lambda: None)
+    pub = _create(env)
+    assert _render_next() == "rendered"
+    env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"])
+    [item] = _list(env, "reader")["items"]
+    assert item["cover_source"] == "rendered"
+    image = env["c"].get(item["cover_url"], headers=env["reader"])
+    assert image.status_code == 200 and image.headers["content-type"] == "image/jpeg"
 
 
 def test_clear_wins_over_an_open_that_started_before_it(env, pg_engine):

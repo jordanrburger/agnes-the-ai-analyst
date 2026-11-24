@@ -231,6 +231,28 @@ class ArtifactRecentOpensPgRepository:
         with self._engine.connect() as conn:
             return [dict(row) for row in conn.execute(sa.text(sql), params).mappings().all()]
 
+    def changed_by_others(self, user_id: str, artifact_ids: list[str], *, grace_seconds: int = 60) -> set[str]:
+        if not artifact_ids:
+            return set()
+        sql = """
+            SELECT r.artifact_id
+              FROM artifact_recent_opens r
+             WHERE r.user_id = :uid
+               AND r.artifact_id = ANY(CAST(:ids AS TEXT[]))
+               AND (EXISTS (SELECT 1 FROM artifact_versions v
+                             WHERE v.artifact_id = r.artifact_id
+                               AND v.finalized_at > r.last_opened_at + make_interval(secs => :grace)
+                               AND v.author_user_id IS DISTINCT FROM r.user_id)
+                    OR EXISTS (SELECT 1 FROM artifact_page_versions pv
+                                 JOIN artifact_pages cp ON cp.id = pv.page_id
+                                WHERE cp.artifact_id = r.artifact_id AND cp.kind = 'page'
+                                  AND pv.finalized_at > r.last_opened_at + make_interval(secs => :grace)
+                                  AND pv.author_user_id IS DISTINCT FROM r.user_id))
+        """
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), {"uid": user_id, "ids": artifact_ids, "grace": grace_seconds})
+            return {str(row[0]) for row in rows}
+
     def prune_older_than(self, server_days: int, *, batch: int = 5000) -> int:
         effective = _EFFECTIVE_DAYS.format(user_days="p.recent_opens_retention_days")
         recheck = _EFFECTIVE_DAYS.format(
