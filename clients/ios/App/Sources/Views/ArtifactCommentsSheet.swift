@@ -93,6 +93,11 @@ private struct CommentListView: View {
   @Binding var status: CommentStatus
   @State private var unsent: [PassageAnchor] = []
 
+  private func title(of status: CommentStatus) -> String {
+    let open = model.listing?.openCount ?? 0
+    return status == .open && open > 0 ? "\(status.title) (\(open))" : status.title
+  }
+
   var body: some View {
     List {
       Section {
@@ -101,7 +106,7 @@ private struct CommentListView: View {
         }
         Picker(CommentText.filter, selection: $status) {
           ForEach(CommentStatus.allCases) { status in
-            Text(status.title).tag(status)
+            Text(title(of: status)).tag(status)
           }
         }
         .pickerStyle(.segmented)
