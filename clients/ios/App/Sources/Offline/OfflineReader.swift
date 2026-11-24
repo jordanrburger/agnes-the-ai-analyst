@@ -502,9 +502,9 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
     preflight = nil
     phase = .loading
     view.load(URLRequest(url: url))
-    Task { [weak self, loadLimit] in
+    Task { [weak self, weak view, loadLimit] in
       try? await Task.sleep(for: loadLimit)
-      guard let self, self.isLive, self.webView === view, self.phase == .loading else { return }
+      guard let self, let view, self.isLive, self.webView === view, self.phase == .loading else { return }
       if self.committed { self.phase = .shown } else { self.end(.failed) }
     }
   }
@@ -564,6 +564,7 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
     webView?.navigationDelegate = nil
     webView?.uiDelegate = nil
     webView?.configuration.userContentController.removeAllUserScripts()
+    webView?.loadHTMLString("", baseURL: nil)
     webView?.removeFromSuperview()
     webView = nil
     content = nil
@@ -633,7 +634,8 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
       settlePreflight(true)
       return
     }
-    Task { [weak self] in
+    Task { [weak self, weak webView] in
+      guard let webView else { return }
       let origin = try? await webView.callAsyncJavaScript(
         "return self.origin", arguments: [:], in: nil, contentWorld: OfflineLockdown.mediaWorld)
       guard let self, self.isLive, self.webView === webView else { return }

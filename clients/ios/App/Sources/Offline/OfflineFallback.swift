@@ -20,7 +20,7 @@ final class OfflineFallback {
   private(set) var reader: OfflineReader?
   private(set) var online: Online?
   @ObservationIgnored private var openTask: Task<Void, Never>?
-  @ObservationIgnored private var work: Task<Void, Never>?
+  @ObservationIgnored private var work: (attempt: Int, task: Task<Void, Never>)?
   @ObservationIgnored private var holders = 0
   @ObservationIgnored private var library: OfflineLibrary?
   @ObservationIgnored private var artifactID = ""
@@ -48,7 +48,7 @@ final class OfflineFallback {
     _ library: OfflineLibrary?, artifactID: String, origin: String?, pageID: String?, pinned: Int?, patient: Bool
   ) async -> Int {
     timer?.cancel()
-    work?.cancel()
+    work?.task.cancel()
     online = nil
     drop()
     confirming = false
@@ -78,14 +78,19 @@ final class OfflineFallback {
 
   func forgetOnline() { online = nil }
 
-  func run(_ body: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+  func run(_ attempt: Int, _ body: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
     let task = Task { await body() }
-    work = task
+    if attempt == opening.attempt {
+      work = (attempt, task)
+    } else {
+      task.cancel()
+    }
     return task
   }
 
-  func leave() {
-    if !showsSaved { work?.cancel() }
+  func leave(_ attempt: Int) {
+    guard let work, work.attempt == attempt, attempt == opening.attempt, !showsSaved else { return }
+    work.task.cancel()
   }
 
   func hold() { holders += 1 }
@@ -212,7 +217,7 @@ final class OfflineFallback {
   func close() {
     timer?.cancel()
     check?.cancel()
-    work?.cancel()
+    work?.task.cancel()
     online = nil
     confirming = false
     onSaved = {}

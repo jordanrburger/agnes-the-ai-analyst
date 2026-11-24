@@ -131,11 +131,11 @@ struct ArtifactScreen: View {
       let running = await offline.begin(
         app.offline, artifactID: route.id, origin: offlineOrigin, pageID: pageID, pinned: pinnedVersion, patient: eager)
       guard !Task.isCancelled else { return }
-      let online = offline.run { if await load(running) { shown = key } }
+      let online = offline.run(running) { if await load(running) { shown = key } }
       await withTaskCancellationHandler {
         await online.value
       } onCancel: {
-        Task { @MainActor in offline.leave() }
+        Task { @MainActor in offline.leave(running) }
       }
       if !Task.isCancelled, comments == nil { closeComments() }
     }

@@ -99,6 +99,7 @@ enum OfflineAccess: Equatable, Sendable {
 enum OfflineStoreError: Error, Equatable {
   case closed
   case changed
+  case superseded
   case missingBlob
   case invalid
   case unavailable
@@ -430,14 +431,14 @@ struct OfflineScope: Sendable {
 
   func commit(_ manifest: OfflineManifest, capture: String, replacing base: String?, policy: Int) throws {
     try store.write(self) {
-      guard store.policy(manifest.artifactID, path) == policy else { throw OfflineStoreError.changed }
+      guard store.policy(manifest.artifactID, path) == policy else { throw OfflineStoreError.superseded }
       try store.commit(manifest, capture: capture, replacing: base, path)
     }
   }
 
   func update(_ manifest: OfflineManifest, policy: Int) throws {
     try store.write(self) {
-      guard store.policy(manifest.artifactID, path) == policy else { throw OfflineStoreError.changed }
+      guard store.policy(manifest.artifactID, path) == policy else { throw OfflineStoreError.superseded }
       let shelf = store.loadAll(path)
       guard shelf.manifests.contains(where: { $0.copyID == manifest.copyID }) else {
         throw shelf.complete ? OfflineStoreError.changed : OfflineStoreError.unavailable

@@ -90,6 +90,7 @@ enum OfflineText {
     case .noVersion: PhoneText.artifactNoVersion
     case .unknownServer: "This server describes the artifact in a way this app does not know, so it was not saved."
     case .changed: "The artifact changed while it was being saved. Try again."
+    case .superseded: "Saving stopped because this artifact or who can read it may have changed. Try again."
     case .reader: "The server did not let the app read this artifact for saving. Try again."
     case .credential: "The artifact contains something that looks like a sign-in token, so it was not saved."
     case .tooLarge: "This artifact is too large to save on this phone."

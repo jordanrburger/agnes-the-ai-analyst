@@ -11,6 +11,7 @@ enum OfflineRefusal: String, Codable, Error, Equatable, Sendable {
   case noVersion
   case unknownServer
   case changed
+  case superseded
   case reader
   case credential
   case tooLarge

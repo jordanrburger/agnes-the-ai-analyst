@@ -340,6 +340,7 @@ final class OfflineLibrary {
         shelf.scope.remove(artifactID: artifactID)
       } else {
         adopt(manifest, origin: origin)
+        if shelf.scope.policy(artifactID) != capture.policy { await suspend(artifactID, origin: origin) }
       }
     case .failure(let error):
       guard !cancelled else { return }
@@ -512,12 +513,22 @@ final class OfflineLibrary {
   func suspend(_ artifactID: String, origin: String) async {
     guard let shelf = shelves[origin], var manifest = shelf.manifests[artifactID] else { return }
     shelf.scope.advancePolicy(artifactID)
-    guard !manifest.suspended else { return }
     manifest.suspended = true
     shelves[origin]?.manifests[artifactID] = manifest
-    switch await write(manifest, shelf: shelf, policy: shelf.scope.policy(artifactID)) {
-    case .written, .closed, .changed: break
-    case .failed: forget(artifactID, shelf: shelf)
+    while true {
+      let generation = shelf.scope.policy(artifactID)
+      switch await write(manifest, shelf: shelf, policy: generation) {
+      case .written, .closed:
+        return
+      case .changed:
+        guard shelf.scope.policy(artifactID) != generation, let latest = shelves[origin]?.manifests[artifactID],
+          latest.suspended
+        else { return }
+        manifest = latest
+      case .failed:
+        forget(artifactID, shelf: shelf)
+        return
+      }
     }
   }
 
@@ -536,7 +547,7 @@ final class OfflineLibrary {
         return .written
       } catch OfflineStoreError.closed {
         return .closed
-      } catch OfflineStoreError.changed {
+      } catch OfflineStoreError.changed, OfflineStoreError.superseded {
         return .changed
       } catch {
         return .failed

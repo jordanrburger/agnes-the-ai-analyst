@@ -58,6 +58,8 @@ struct OfflineCapture {
       throw OfflineFailure.closed
     } catch OfflineStoreError.changed {
       throw OfflineFailure.closed
+    } catch OfflineStoreError.superseded {
+      throw OfflineRefusal.superseded
     } catch OfflineStoreError.unavailable {
       throw OfflineRefusal.storage
     } catch is OfflineStoreError {

@@ -1046,12 +1046,12 @@ final class OfflineArtifactTests: XCTestCase {
       let url = URL(string: "https://reader.example.com/p/share1/v/3/embed?c=1")!
       fallback.ask(url, attempt: attempt)
       var finished = false
-      let work = fallback.run {
+      let work = fallback.run(attempt) {
         try? await Task.sleep(for: .milliseconds(150))
         finished = !Task.isCancelled
       }
       for _ in 0..<200 where !fallback.showsSaved { await Task.yield() }
-      fallback.leave()
+      fallback.leave(attempt)
       XCTAssertTrue(fallback.showPage("pg_1"))
       XCTAssertEqual(fallback.online, OfflineFallback.Online(url: url, attempt: attempt))
       await work.value
@@ -1102,6 +1102,19 @@ final class OfflineArtifactTests: XCTestCase {
     fallback.reassess()
     XCTAssertFalse(fallback.showsSaved)
     XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .open)
+  }
+
+  func testAClosedReaderReleasesItsPage() async throws {
+    let library = await saved()
+    let content = try XCTUnwrap(library.content("art_1", pageID: nil, origin: origin))
+    let reader = OfflineReader()
+    await reader.open(content, fragment: nil)
+    for _ in 0..<200 where reader.phase == .loading { try await Task.sleep(for: .milliseconds(50)) }
+    weak let view = reader.webView
+    XCTAssertNotNil(view)
+    reader.close()
+    for _ in 0..<100 where view != nil { try await Task.sleep(for: .milliseconds(30)) }
+    XCTAssertNil(view)
   }
 
   func testACancelledSetupNeverLoadsTheDocument() async throws {
@@ -1171,6 +1184,72 @@ final class OfflineArtifactTests: XCTestCase {
     hold.open()
     await library.waitForCaptures()
     XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .suspended)
+    XCTAssertEqual(library.activity("art_1", origin: origin), .refused(.superseded))
+  }
+
+  func testTwoSuspensionsAtOnceBothReachTheDisk() async throws {
+    _ = await saved()
+    stores.forEach { $0.flush() }
+    let blocked = Flag()
+    let entered = Flag()
+    let gate = DispatchSemaphore(value: 0)
+    let store = OfflineStore(
+      root: root,
+      readData: {
+        if blocked.value {
+          entered.value = true
+          gate.wait()
+        }
+        return try? Data(contentsOf: $0)
+      })
+    let library = makeLibrary(store: store)
+    await begin(library)
+    blocked.value = true
+    let scope = store.scope(for: session())
+    let holder = Task.detached { _ = try? scope.load() }
+    while !entered.value { await Task.yield() }
+    let first = Task { await library.suspend("art_1", origin: origin) }
+    while library.copy("art_1", origin: origin)?.access != .suspended { await Task.yield() }
+    let second = Task { await library.suspend("art_1", origin: origin) }
+    for _ in 0..<20 { await Task.yield() }
+    blocked.value = false
+    gate.signal()
+    await holder.value
+    await first.value
+    await second.value
+    let relaunched = makeLibrary()
+    store.flush()
+    await begin(relaunched)
+    XCTAssertEqual(relaunched.copy("art_1", origin: origin)?.access, .suspended)
+  }
+
+  func testLeavingAnOldAttemptNeverCancelsTheNextOne() async {
+    let library = makeLibrary()
+    await begin(library)
+    let fallback = OfflineFallback(sleep: { _ in })
+    func open(_ pageID: String?) async -> Int {
+      await fallback.begin(library, artifactID: "art_1", origin: origin, pageID: pageID, pinned: nil, patient: false)
+    }
+    let first = await open(nil)
+    var cancelled: [Int] = []
+    func work(_ attempt: Int) -> Task<Void, Never> {
+      fallback.run(attempt) {
+        try? await Task.sleep(for: .milliseconds(100))
+        if Task.isCancelled { cancelled.append(attempt) }
+      }
+    }
+    let old = work(first)
+    let second = await open("pg_1")
+    let next = work(second)
+    fallback.leave(first)
+    let stale = work(first)
+    for task in [old, next, stale] { await task.value }
+    XCTAssertEqual(cancelled, [first, first])
+    XCTAssertTrue(fallback.opening.isWaiting(second))
+    let last = work(second)
+    fallback.leave(second)
+    await last.value
+    XCTAssertEqual(cancelled, [first, first, second])
   }
 
   func testAnUnchangedBlobIsNeverReplacedAndADamagedOneIsRepaired() async throws {
