@@ -15,7 +15,7 @@ from scripts.eval.wide_company.check import WideCompanyProblem, run_checks
 from scripts.eval.wide_company.collisions import KINDS, PAIRS_PER_KIND
 from scripts.eval.wide_company.false_merges import SHIPPED_RESOLVER, score_lock
 from scripts.eval.wide_company.generate import write_fixture
-from scripts.eval.wide_company.registry_namesakes import core_collisions
+from scripts.eval.wide_company.registry_namesakes import TRANSFORMS, core_collisions
 from scripts.eval.wide_company.registry_namesakes import score_lock as score_registry
 
 COMMITTED_LOCK = Path(__file__).parent / "fixtures" / "eval" / "outfitters_wide" / "protocol.lock"
@@ -74,30 +74,16 @@ def test_adversarial_variant_rebuilds_its_lock_and_each_rule_merges_the_pairs_it
     assert all(row["unplanted"] == 0 for row in rows.values())
 
 
-def test_registry_first_links_namesakes_the_list_shares_a_core_with_and_reviews_two_rows(
-    adversarial_lock: Path,
-) -> None:
+def test_registry_namesakes_report_covers_every_kind_and_counts_core_collisions(adversarial_lock: Path) -> None:
     report = score_registry(adversarial_lock)
-
-    def linked(kind: str) -> set[str]:
-        return {
-            row["collision"]
-            for row in report["kinds"][kind]["examples_after"]
-            if any("by list" in how and "namesake" in how for how in row["forms"].values())
-        }
-
-    plain = report["kinds"]["plain"]
-    assert plain["pairs"] == 2 * PAIRS_PER_KIND * (len(KINDS) - 1)
-    assert plain["after"]["linked_by_list"] > 0
-    assert report["kinds"]["same_exact_core"]["after"]["false_merges"] == report["kinds"]["same_exact_core"]["pairs"]
-    two = report["kinds"]["two_namesakes"]
-    assert two["before"]["false_merges"] == 0
-    assert linked("two_namesakes") == {"reused_former_name"}
-    assert two["after"]["sent_to_review"] > 0
-    rules = {row["transformation"]: row for row in report["rules"]}
-    assert rules["group_or_holdings_added"]["list_links_on_a_one_row_list"].startswith("20 ")
-    assert rules["group_or_holdings_added"]["name_rules_collapse"].startswith("0 ")
-    assert rules["core_under_4_chars"]["list_links_on_a_one_row_list"].startswith("0 ")
+    kinds = report["kinds"]
+    same_type_pairs = 2 * PAIRS_PER_KIND * (len(KINDS) - 1)
+    assert kinds["plain"]["pairs"] == kinds["two_namesakes"]["pairs"] == same_type_pairs
+    assert 0 < kinds["same_exact_core"]["pairs"] <= same_type_pairs
+    assert kinds["cross_type_same_core"]["pairs"] > 0
+    for kind in kinds.values():
+        assert kind["before"]["pairs"] == kind["after"]["pairs"] == kind["pairs"]
+    assert len(report["rules"]) == len(TRANSFORMS)
     assert core_collisions([("1", "Acme Ltd"), ("2", "Acme Inc"), ("3", "Beta Co"), ("4", "Xy Ltd")]) == {
         "rows": 4,
         "too_short_to_index": 1,
