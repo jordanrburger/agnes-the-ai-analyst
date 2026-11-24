@@ -1281,7 +1281,7 @@ user is satisfied. It is behind the `brain_use_metric` rollout switch
 (`session_analysis.brain_use.enabled`, off).
 
 **Per conversation** (stored as `session_facets.brain_definitions`, migration
-`0643`; JSON `null` while the switch was off, an empty array when the switch
+`0644`; JSON `null` while the switch was off, an empty array when the switch
 was on and nothing was found):
 
 1. *Which definitions it got*, found with no model call
