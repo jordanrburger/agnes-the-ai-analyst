@@ -94,7 +94,7 @@ describe('DecisionOfferCard', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Ask Dana Novak' }))
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'Sent to Dana Novak on their chat app. Agnes tells you when they answer.',
+      'Agnes asks Dana Novak in their chat app and in their next Agnes conversation. It tells you here when they answer.',
     )
     expect(client.askDecisionOffer).toHaveBeenCalledWith(
       'off_1',
