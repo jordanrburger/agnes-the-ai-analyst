@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import subprocess
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
@@ -14,6 +15,7 @@ MUTED = (139, 147, 167)
 ACCENT = (104, 134, 235)
 FONT_DIR = "/usr/share/fonts/truetype/dejavu"
 BRAND_MAX = 48
+LATIN_END = 0x250
 
 
 def brand():
@@ -27,18 +29,60 @@ def brand():
 
 def font(name, size):
     try:
-        return ImageFont.truetype(os.path.join(FONT_DIR, name), size)
+        return ImageFont.truetype(name if os.path.isabs(name) else os.path.join(FONT_DIR, name), size)
     except OSError:
-        return ImageFont.load_default()
+        return None
+
+
+def covering(char):
+    try:
+        result = subprocess.run(
+            ["fc-list", "-f", "%{file}\n", f":charset={ord(char):x}"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return sorted(line for line in result.stdout.splitlines() if line)
+
+
+def runs(text, name, size):
+    base = font(name, size) or ImageFont.load_default()
+    faces = {}
+    out = []
+    for char in text:
+        if ord(char) < LATIN_END or char.isspace():
+            face = base
+        else:
+            if char not in faces:
+                faces[char] = next((made for made in (font(file, size) for file in covering(char)) if made), None)
+            face = faces[char]
+        if face is None or (char.isspace() and (not out or out[-1][1][-1].isspace())):
+            continue
+        if out and out[-1][0] is face:
+            out[-1][1] += char
+        else:
+            out.append([face, char])
+    return out
 
 
 def fitted(draw, text, name, size, width):
-    while size > 18:
-        candidate = font(name, size)
-        if draw.textlength(text, font=candidate) <= width:
-            return candidate
-        size -= 2
-    return font(name, size)
+    while True:
+        parts = runs(text, name, size)
+        total = sum(draw.textlength(chunk, font=face) for face, chunk in parts)
+        if total <= width or size <= 18:
+            return parts, total
+        size -= 4
+
+
+def draw_centred(draw, parts, total, middle, y, fill):
+    x = middle - total / 2
+    for face, chunk in parts:
+        draw.text((x, y), chunk, font=face, fill=fill, anchor="lm")
+        x += draw.textlength(chunk, font=face)
 
 
 def render(path):
@@ -61,15 +105,10 @@ def render(path):
 
     name = brand()
     title = f"{name} Computer" if name else "Computer"
-    title_font = fitted(draw, title, "DejaVuSans-Bold.ttf", 46, width - 160)
-    draw.text((middle, centre + 4), title, font=title_font, fill=INK, anchor="mm")
-    draw.text(
-        (middle, centre + 56),
-        "Nothing is open on this screen yet",
-        font=font("DejaVuSans.ttf", 18),
-        fill=MUTED,
-        anchor="mm",
-    )
+    parts, total = fitted(draw, title, "DejaVuSans-Bold.ttf", 46, width - 160)
+    draw_centred(draw, parts, total, middle, centre + 4, INK)
+    parts, total = fitted(draw, "Nothing is open on this screen yet", "DejaVuSans.ttf", 18, width - 160)
+    draw_centred(draw, parts, total, middle, centre + 56, MUTED)
 
     os.makedirs(os.path.dirname(path), exist_ok=True)
     temporary = f"{path}.{os.getpid()}.tmp"

@@ -370,15 +370,14 @@ def test_render_keeps_the_spec_uid_over_labels():
 
 
 def test_render_writes_the_brand_as_one_line_in_its_own_file():
-    rendered = render(ComputerSpec(**spec(brand="Acme\nLD_PRELOAD=x $(id)")), NAME)
-    document = json.loads(rendered["config"]["cloud-init.user-data"].split("\n", 1)[1])
-    env, brand = document["write_files"]
-    assert brand == {
-        "path": "/etc/agnes-computer/brand",
-        "permissions": "0644",
-        "owner": "root:root",
-        "content": "AcmeLD_PRELOAD=x $(id)\n",
-    }
+    import base64
+
+    import yaml
+
+    rendered = render(ComputerSpec(**spec(brand="Acme 🌍\nLD_PRELOAD=x $(id)")), NAME)
+    env, brand = yaml.safe_load(rendered["config"]["cloud-init.user-data"])["write_files"]
+    assert (brand["path"], brand["permissions"], brand["encoding"]) == ("/etc/agnes-computer/brand", "0644", "b64")
+    assert base64.b64decode(brand["content"]).decode() == "Acme 🌍LD_PRELOAD=x $(id)\n"
     assert "Acme" not in env["content"]
 
 
