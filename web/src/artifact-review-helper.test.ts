@@ -153,6 +153,39 @@ function loadWithAnchors(html: string, anchors: { tid: string; exact: string }[]
   return send
 }
 
+describe('artifact review helper word reach', () => {
+  it('stops at a paragraph edge and continues through inline markup', () => {
+    document.body.innerHTML =
+      '<div>Sonnet 5</div><p id="p"><b id="b">Vzn</b>ikne tvrzení</p><p>Za rohem</p>'
+    const range = document.createRange()
+    range.setStart(document.querySelector('#b')!.firstChild!, 0)
+    range.setEnd(document.querySelector('#b')!.firstChild!, 3)
+    const sent: { type: string; before?: number; after?: number }[] = []
+    vi.spyOn(window, 'postMessage').mockImplementation((message: unknown) => {
+      sent.push(message as { type: string })
+    })
+    vi.spyOn(window, 'getSelection').mockReturnValue({
+      isCollapsed: false,
+      rangeCount: 1,
+      getRangeAt: () => range,
+      toString: () => 'Vzn',
+    } as unknown as Selection)
+    vi.spyOn(window, 'setTimeout').mockImplementation(((fn: () => void) => {
+      fn()
+      return 0
+    }) as unknown as typeof window.setTimeout)
+    const script = document.createElement('script')
+    script.setAttribute('data-origin', 'https://reader.example')
+    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(script)
+    track(document)
+    track(window)
+    new Function(HELPER)()
+    document.dispatchEvent(new Event('mouseup'))
+    const picked = sent.find((m) => m.type === 'pub-select')!
+    expect([picked.before, picked.after]).toEqual([0, 'ikne tvrzení'.length])
+  })
+})
+
 describe('artifact review helper highlights', () => {
   it('keeps a highlight inside a flex item in the same flex item as its sentence', () => {
     const original = 'Every system connected: ERP, CRM and banks'

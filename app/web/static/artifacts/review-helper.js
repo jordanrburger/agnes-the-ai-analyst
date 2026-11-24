@@ -652,6 +652,57 @@
     });
   }
 
+  var LINE_TAGS = { br: true, hr: true, img: true };
+  var POSITIONED = ["x", "y", "dy"];
+
+  function breaksText(el) {
+    var name = String(el.localName || "");
+    if (LINE_TAGS[name]) { return true; }
+    if (inSvg(el)) {
+      if (name === "tspan") { return POSITIONED.some(function (key) { return el.hasAttribute(key); }); }
+      return name !== "a" && name !== "textPath";
+    }
+    var display = "";
+    try { display = String(window.getComputedStyle(el).display || ""); } catch (err) { return false; }
+    return !!display && display !== "inline" && display !== "contents" && display !== "none";
+  }
+
+  function brokenBetween(before, after) {
+    for (var up = before.parentNode; up && up.nodeType === 1 && !up.contains(after); up = up.parentNode) {
+      if (breaksText(up)) { return true; }
+    }
+    var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_ELEMENT, null);
+    walker.currentNode = before;
+    var el;
+    while ((el = walker.nextNode())) {
+      if (!(el.compareDocumentPosition(after) & 4)) { return false; }
+      if (breaksText(el)) { return true; }
+    }
+    return false;
+  }
+
+  function joined(flat, offset, forward) {
+    var parts = flat.parts;
+    var at = -1;
+    for (var i = 0; i < parts.length; i++) {
+      if (forward ? (offset > parts[i].start && offset <= parts[i].end) : (offset >= parts[i].start && offset < parts[i].end)) {
+        at = i;
+        break;
+      }
+    }
+    if (at < 0) { return 0; }
+    var reach = forward ? parts[at].end - offset : offset - parts[at].start;
+    while (reach < CTX) {
+      var next = forward ? at + 1 : at - 1;
+      if (!parts[next]) { break; }
+      var apart = forward ? brokenBetween(parts[at].node, parts[next].node) : brokenBetween(parts[next].node, parts[at].node);
+      if (apart) { break; }
+      reach += parts[next].end - parts[next].start;
+      at = next;
+    }
+    return Math.min(reach, CTX);
+  }
+
   function readQuote() {
     var selection = window.getSelection();
     if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
@@ -700,6 +751,7 @@
     }
     return onPage({
       type: "pub-select", exact: exact, prefix: prefix, suffix: suffix,
+      before: start >= 0 ? joined(flat, start, false) : 0, after: start >= 0 ? joined(flat, end, true) : 0,
       text: String(selection.toString()).slice(0, MAX_COPY)
     });
   }
@@ -785,7 +837,7 @@
       item.style.textAlign = "left";
       return chipAction(item, function () {
         hideChip();
-        post(onPage({ type: "pub-ask", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, quick: key }));
+        post(onPage({ type: "pub-ask", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, before: quote.before, after: quote.after, quick: key }));
       });
     });
     items.forEach(function (item) { menu.appendChild(item); });
@@ -862,7 +914,7 @@
       if (askLabel) {
         group.appendChild(chipAction(chipButton(askLabel, askLabel), function () {
           hideChip();
-          post(onPage({ type: "pub-ask", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
+          post(onPage({ type: "pub-ask", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, before: quote.before, after: quote.after }));
         }));
       }
       if (quickKeys.length) { group.appendChild(quickMenu(quote, opensUp)); }
@@ -871,7 +923,7 @@
     if (mayComment) {
       bar.appendChild(chipAction(chipButton("Comment", "Comment on the selected text"), function () {
         hideChip();
-        post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
+        post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, before: quote.before, after: quote.after }));
       }));
     }
     if (fragment) {
@@ -2017,7 +2069,7 @@
     var quote = mayComment ? quoteAround(node, offset) : null;
     var actions = quote ? [{ label: "Comment", run: function () {
       hidePop();
-      post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
+      post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, before: quote.before, after: quote.after }));
     } }] : [];
     showPop("reader", rect, quote ? "You can view and comment. Only editors change this page." :
       "Only editors change this page.", actions, "View only", READER_NOTE_MS, false);
