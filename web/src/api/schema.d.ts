@@ -45710,6 +45710,7 @@ export interface components {
             } | null;
         };
         PromptDisclosure: {
+            brain_use_section?: string | null;
             failure_types: string[];
             outcome_types: string[];
             prompt_version: number;

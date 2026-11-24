@@ -35,6 +35,7 @@ _METRIC_TOOLS = frozenset({"metric_get"})
 _CONTEXT_TOOLS = frozenset({"get_semantic_context"})
 _GLOSSARY_TOOLS = frozenset({"glossary_get"})
 _SHELL_TOOLS = frozenset({"Bash", "bash", "shell"})
+_COMPOUND = re.compile(r"[;&|\n`]|\$\(")
 _QUERY_TOOLS = frozenset({"query", "query_local", "query_data", "certified_query_run", "validate_semantic_query"})
 _SHELL_QUERY = re.compile(r"\bagnes\s+query\b|\bselect\b[\s\S]*\bfrom\b", re.IGNORECASE)
 _WORD = re.compile(r"[^\W_]{%d,}" % MIN_TERM_CHARS, re.UNICODE)
@@ -116,20 +117,20 @@ def _is_metric_type(value: Any) -> bool:
 
 
 def _shell_refs(command: str) -> list[tuple[str, str]]:
+    if _COMPOUND.search(command):
+        return []
     try:
         words = shlex.split(command)
     except ValueError:
         return []
-    found: list[tuple[str, str]] = []
-    for start, word in enumerate(words):
-        if word != "agnes":
-            continue
-        rest = words[start + 1 :]
-        if rest[:2] == ["glossary", "show"] and len(rest) > 2:
-            found.append((GLOSSARY, rest[2]))
-        if rest[:1] == ["catalog"] and "--metrics" in rest:
-            found.extend((METRIC, rest[i + 1]) for i, w in enumerate(rest[:-1]) if w == "--show")
-    return found
+    if words[:1] != ["agnes"]:
+        return []
+    rest = words[1:]
+    if rest[:2] == ["glossary", "show"] and len(rest) > 2:
+        return [(GLOSSARY, rest[2])]
+    if rest[:1] == ["catalog"] and "--metrics" in rest:
+        return [(METRIC, rest[i + 1]) for i, w in enumerate(rest[:-1]) if w == "--show"]
+    return []
 
 
 def _from_tool(result: ToolResult) -> list[BrainDefinition]:
@@ -144,9 +145,10 @@ def _from_tool(result: ToolResult) -> list[BrainDefinition]:
         refs.append((GLOSSARY, _ref(args.get("term_id"))))
     elif name in _CONTEXT_TOOLS and _is_metric_type(args.get("semantic_type")):
         ids = args.get("ids")
-        refs.extend((METRIC, _ref(i)) for i in (ids if isinstance(ids, list) else []) if isinstance(i, str))
+        requested = [_ref(i) for i in (ids if isinstance(ids, list) else []) if isinstance(i, str)]
+        refs.extend((METRIC, ref) for ref in requested if ref and ref in result.output)
     elif name in _SHELL_TOOLS and isinstance(args.get("command"), str):
-        refs.extend((kind, _ref(ref)) for kind, ref in _shell_refs(args["command"]))
+        refs.extend((kind, _ref(ref)) for kind, ref in _shell_refs(args["command"]) if ref in result.output)
     return [
         BrainDefinition(kind=kind, ref=ref, how=LOOKED_UP, name=ref[:NAME_CHARS], excerpt=_excerpt(result.output, ref))
         for kind, ref in refs

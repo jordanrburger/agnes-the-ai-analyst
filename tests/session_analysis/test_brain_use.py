@@ -22,23 +22,29 @@ def _arr_conversation(**overrides):
     return _record(
         messages=(Message("user", "What is ARR in Czechia?"), Message("assistant", "ARR in Czechia is 1.2M.")),
         tool_results=(
-            _tool("mcp__agnes__metric_get", {"metric_id": "revenue/arr"}, "ARR: sum of active annual contracts"),
+            _tool(
+                "mcp__agnes__metric_get", {"metric_id": "revenue/arr"}, "revenue/arr: sum of active annual contracts"
+            ),
             _tool("mcp__agnes__glossary_get", {"term_id": "churn"}, "", is_error=True),
             _tool(
-                "Bash", {"command": "agnes glossary show active-customer && agnes catalog --metrics --show revenue/mrr"}
+                "mcp__agnes__get_semantic_context",
+                {"semantic_type": "metric", "ids": ["revenue/mrr", "revenue/margin"]},
+                '{"results": [{"objects": [{"id": "revenue/mrr"}]}]}',
             ),
+            _tool("Bash", {"command": "agnes glossary show active-customer"}, "active-customer: bought in 90 days"),
+            _tool("Bash", {"command": "agnes glossary show missing; agnes glossary show other"}, "other: x"),
             _tool("mcp__agnes__query", {"sql": "SELECT sum(arr) FROM contracts WHERE country = 'CZ'"}),
         ),
         **overrides,
     )
 
 
-def test_lookups_from_mcp_and_cli_count_and_a_failed_call_does_not():
+def test_lookups_count_only_definitions_that_came_back():
     found = {(d.kind, d.ref, d.how) for d in looked_up(_arr_conversation())}
     assert found == {
         ("metric", "revenue/arr", LOOKED_UP),
-        ("glossary", "active-customer", LOOKED_UP),
         ("metric", "revenue/mrr", LOOKED_UP),
+        ("glossary", "active-customer", LOOKED_UP),
     }
 
 

@@ -10,6 +10,7 @@ from typing import Any
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult, SessionNotSettled
 from services.session_pipeline.runner import _DEFAULT_TIME_BUDGET_SECONDS, run_processor
 from services.session_processors.facets import FacetsProcessor, record_from_turns
+from src.corporate_memory.brain_links import definitions_for_record
 from src.repositories import (
     client_sessions_repo,
     session_facets_repo,
@@ -82,6 +83,7 @@ def _analyse_store(
         knowledge_signals=processor.knowledge_signals,
         model=processor.model,
         owner_source=session.get("owner_source"),
+        brain_definitions=definitions_for_record(record),
     )
     analysed_as = f"{fingerprint}{_TEXT_MARK}{text}"
     facets = session_facets_repo()

@@ -39,6 +39,7 @@ from services.session_pipeline.lib import (
     thread_id_of,
 )
 from services.session_processors.telemetry_merge import held_by_another_owner, marked_private, store_owns_file
+from src.corporate_memory.brain_links import definitions_for_record
 from src.corporate_memory.capture import (
     CaptureStatus,
     analyst_mark_held,
@@ -504,7 +505,7 @@ class FacetsProcessor:
                 model=self._model,
                 timeout_s=_call_budget(),
                 knowledge_signals=self._knowledge_signals,
-                brain_definitions=_brain_definitions(record),
+                brain_definitions=definitions_for_record(record),
             )
         except FacetExtractionError as exc:
             refusal = provider_refusal(exc, self._model)
@@ -548,13 +549,6 @@ class FacetsProcessor:
         if get_session_sensitivity_config() is None:
             return False
         return thread_id in session_classification_repo().held_back("analyst", [thread_id], fail_safe=True)
-
-
-def _brain_definitions(record: ConversationRecord) -> tuple | None:
-    from src.corporate_memory.brain_links import definitions_for
-
-    linked = definitions_for([record])
-    return None if linked is None else linked.get(record.thread_id, ())
 
 
 def _sensitivity_readiness(thread_id: str, owner_id: str | None) -> str:

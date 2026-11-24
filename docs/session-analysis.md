@@ -1295,7 +1295,10 @@ was on and nothing was found):
      (`delivered`) whose title or entity words of four letters or more occur in
      the user and assistant messages, at most four per conversation.
    A tool call that errored or returned nothing does not count; search-style
-   calls (`glossary_search`, `metrics_list`) do not count. At most eight
+   calls (`glossary_search`, `metrics_list`) do not count. A
+   `get_semantic_context` id counts only when the tool's output contains it,
+   and a shell lookup only when the command is a single `agnes` command (no
+   `;`, `&&`, `|` or subshell) whose output contains the id. At most eight
    definitions go to the model, delivered items last. A memory item is judged
    against the title and statement of the revision the conversation got.
 2. *Whether each was used*, in the same facet call, no extra call. When the
@@ -1308,6 +1311,10 @@ was on and nothing was found):
    `user_corrected`, `wrong`, `incomplete`); a definition it did not answer is
    stored with `answered: false` and does not count. A conversation with no
    definition sends today's prompt byte for byte.
+   A re-extraction of the same conversation state that carries no judgment
+   (the switch off) keeps the stored one; a new state replaces it. The
+   telemetry store's prompt hash includes the definitions block, so a lookup
+   result that arrives later is analysed again.
 
 **The rate.** Of the analysed non-probe conversations (Correct Refusals left
 out) with at least one definition that `applies`, the share where one was

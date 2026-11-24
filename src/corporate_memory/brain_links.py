@@ -41,3 +41,8 @@ def definitions_for(records: Sequence[ConversationRecord]) -> dict[str, tuple[Br
         kinds = {str(row["id"]): set(row["kinds"]) for row in rows}
         linked[record.thread_id] = select([*looked_up(record), *memory_definitions(record, rows, kinds)])
     return linked
+
+
+def definitions_for_record(record: ConversationRecord) -> tuple[BrainDefinition, ...] | None:
+    linked = definitions_for([record])
+    return None if linked is None else linked.get(record.thread_id, ())

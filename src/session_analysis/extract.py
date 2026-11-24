@@ -220,9 +220,20 @@ class Facets:
 
 
 def rendered_prompt_hash(
-    record: ConversationRecord, *, knowledge_signals: bool, model: str, owner_source: str | None
+    record: ConversationRecord,
+    *,
+    knowledge_signals: bool,
+    model: str,
+    owner_source: str | None,
+    brain_definitions: Sequence[BrainDefinition] | None = None,
 ) -> str:
-    prompt = build_prompt(record, compute_deterministic(record), knowledge_signals=knowledge_signals)
+    definitions = tuple(brain_definitions or ())
+    prompt = build_prompt(
+        record,
+        compute_deterministic(record),
+        knowledge_signals=knowledge_signals,
+        brain_definitions=render(definitions, queries_after_lookup(record)) if definitions else "",
+    )
     return hashlib.sha256(f"{model}\n{owner_source or ''}\n{prompt}".encode()).hexdigest()[:32]
 
 

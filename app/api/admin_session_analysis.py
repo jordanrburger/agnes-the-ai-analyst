@@ -75,6 +75,7 @@ from src.session_analysis.facet_text import EMBEDDING_VERSION
 from src.session_analysis.fit import clustering_available
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import (
+    BRAIN_USE_SECTION,
     abridgement_note,
     ending_is_shortened,
     messages_for_model,
@@ -389,6 +390,11 @@ class PromptDisclosure(BaseModel):
     outcome_types: list[str]
     failure_types: list[str]
     sentiments: list[str]
+    brain_use_section: str | None = Field(
+        default=None,
+        description="Added to the extraction prompt, for conversations that received a Brain definition, while "
+        "the brain_use_metric switch is on.",
+    )
 
 
 class FaithfulExtraction(BaseModel):
@@ -1224,6 +1230,7 @@ def prompt_disclosure(_user: dict = Depends(require_transcript_access)) -> dict:
         "outcome_types": list(OUTCOME_TYPES),
         "failure_types": list(FAILURE_TYPES),
         "sentiments": list(SENTIMENTS),
+        "brain_use_section": BRAIN_USE_SECTION if brain_use_on() else None,
     }
 
 
@@ -1600,7 +1607,7 @@ def reextract(
         timeout_s=120.0,
         knowledge_signals=knowledge_signals,
         personal_signals=personal_signals,
-        brain_definitions=_brain_definitions(record),
+        brain_definitions=_brain_definitions_for(record),
     )
     if source == "analyst" and not _feeds_memory(thread_id):
         facets = replace(facets, knowledge_signals=())
@@ -1625,17 +1632,16 @@ def reextract(
     return {"row": _with_run_ends([fresh])[0] if fresh else None}
 
 
+def _brain_definitions_for(record: Any) -> tuple | None:
+    from src.corporate_memory.brain_links import definitions_for_record
+
+    return definitions_for_record(record)
+
+
 def brain_use_on() -> bool:
     from src.corporate_memory.brain_links import brain_use_on as switched_on
 
     return switched_on()
-
-
-def _brain_definitions(record: Any) -> tuple | None:
-    from src.corporate_memory.brain_links import definitions_for
-
-    linked = definitions_for([record])
-    return None if linked is None else linked.get(record.thread_id, ())
 
 
 CAPTURE_SECONDS = 240.0

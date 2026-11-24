@@ -52,14 +52,23 @@ k AS (
 ),
 n AS (
     SELECT day, source, count(*) AS analysed FROM f GROUP BY day, source
+),
+c AS (
+    SELECT day, source, kind,
+           count(*) FILTER (WHERE applies) AS with_definition,
+           count(*) FILTER (WHERE used) AS used,
+           count(*) FILTER (WHERE accepted) AS used_and_accepted
+    FROM k GROUP BY day, source, kind
 )
-SELECT k.day, k.source, k.kind,
-       max(n.analysed) AS analysed,
-       count(*) FILTER (WHERE k.applies) AS with_definition,
-       count(*) FILTER (WHERE k.used) AS used,
-       count(*) FILTER (WHERE k.accepted) AS used_and_accepted
-FROM k JOIN n ON n.day = k.day AND n.source = k.source
-GROUP BY k.day, k.source, k.kind
+SELECT n.day, n.source, 'all' AS kind, n.analysed,
+       COALESCE(c.with_definition, 0) AS with_definition,
+       COALESCE(c.used, 0) AS used,
+       COALESCE(c.used_and_accepted, 0) AS used_and_accepted
+FROM n LEFT JOIN c ON c.day = n.day AND c.source = n.source AND c.kind = 'all'
+UNION ALL
+SELECT c.day, c.source, c.kind, n.analysed, c.with_definition, c.used, c.used_and_accepted
+FROM c JOIN n ON n.day = c.day AND n.source = c.source
+WHERE c.kind <> 'all'
 """
 
 
