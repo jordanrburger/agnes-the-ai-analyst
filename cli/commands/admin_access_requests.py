@@ -7,7 +7,7 @@ import typer
 from cli.client import api_delete, api_get, api_put, error_detail
 
 admin_access_requests_app = typer.Typer(
-    help="Data package access requests: the webhook's signing secret (write-only, vault-backed)",
+    help="Set up the signing secret of the access request webhook.",
     no_args_is_help=True,
 )
 
@@ -21,10 +21,10 @@ def _fail(resp, context: str) -> None:
 
 @admin_access_requests_app.command("webhook-secret-status")
 def webhook_secret_status():
-    """Show whether the access request webhook has a signing secret. Never shows it.
+    """Show whether the access request webhook has a signing secret.
 
-    Calls `GET /api/admin/access-requests/webhook-secret`. Server-only: the secret lives in the server's vault,
-    so there is no local copy and no --scope. Output ends with `source: server`.
+    Never shows the secret. Calls `GET /api/admin/access-requests/webhook-secret`. Server-only: the secret lives in
+    the server's vault, so there is no local copy and no --scope. Output ends with `source: server`.
     """
     resp = api_get(_API)
     if resp.status_code != 200:
@@ -35,9 +35,9 @@ def webhook_secret_status():
 
 @admin_access_requests_app.command("webhook-secret-set")
 def webhook_secret_set():
-    """Store or rotate the signing secret from a hidden prompt or stdin, never an argument.
+    """Store or rotate the signing secret.
 
-    At least 16 characters. Reads one line of stdin when piped. Calls `PUT /api/admin/access-requests/webhook-secret`.
+    Read from a hidden prompt or stdin, never an argument. At least 16 characters. Reads one line of stdin when piped. Calls `PUT /api/admin/access-requests/webhook-secret`.
     The receiver verifies the `x-agnes-signature` header of each delivery with it.
     """
     value = (
@@ -54,9 +54,9 @@ def webhook_secret_set():
 
 @admin_access_requests_app.command("webhook-secret-clear")
 def webhook_secret_clear():
-    """Remove the signing secret. Webhook deliveries fail until a new one is stored.
+    """Remove the signing secret.
 
-    Calls `DELETE /api/admin/access-requests/webhook-secret`.
+    Webhook deliveries fail until a new one is stored. Calls `DELETE /api/admin/access-requests/webhook-secret`.
     """
     resp = api_delete(_API)
     if resp.status_code != 204:

@@ -112,7 +112,7 @@ export const PageErrorSchema = z.object({
         kind: z.literal('not_shared'),
         object_kind: z.string(),
         name: z.string(),
-        request_destination: z.enum(['url', 'webhook']).optional(),
+        request_destination: z.enum(['url', 'webhook']).nullish(),
       }),
       z.object({ kind: z.literal('bridge'), href: z.string(), name: z.string() }),
       z.object({ kind: z.literal('view_as_self') }),

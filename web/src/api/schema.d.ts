@@ -43868,6 +43868,7 @@ export interface components {
             kind: "not_shared";
             name: string;
             object_kind: string;
+            request_destination?: ("url" | "webhook") | null;
         };
         NoteCreateRequest: {
             client?: ("claude_code" | "codex") | null;

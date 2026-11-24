@@ -108097,6 +108097,21 @@
           "object_kind": {
             "title": "Object Kind",
             "type": "string"
+          },
+          "request_destination": {
+            "anyOf": [
+              {
+                "enum": [
+                  "url",
+                  "webhook"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Destination"
           }
         },
         "required": [

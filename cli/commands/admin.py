@@ -258,7 +258,7 @@ admin_app.add_typer(
 admin_app.add_typer(
     admin_access_requests_app,
     name="access-requests",
-    help="Manage the data package access request webhook's signing secret, kept in the server's vault.",
+    help="Set up the access request webhook's signing secret.",
     rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(

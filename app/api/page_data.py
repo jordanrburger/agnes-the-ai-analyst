@@ -114,6 +114,7 @@ class NotSharedReason(BaseModel):
     kind: Literal["not_shared"]
     object_kind: str
     name: str
+    request_destination: Literal["url", "webhook"] | None = None
 
 
 class ArtifactUnavailableReason(BaseModel):

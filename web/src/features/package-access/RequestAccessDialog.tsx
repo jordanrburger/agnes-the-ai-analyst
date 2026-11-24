@@ -53,8 +53,11 @@ export function RequestAccessDialog({
     onSuccess: (created) => {
       onRequested(created)
       if (!created.url) return onClose()
-      const tab = window.open(created.url, '_blank', 'noopener,noreferrer')
-      if (tab) return onClose()
+      const tab = window.open(created.url, '_blank')
+      if (tab) {
+        tab.opener = null
+        return onClose()
+      }
       setOpened(created)
     },
   })
