@@ -228,6 +228,7 @@ class TestDataPackageQualityReportSmoke:
             "grade": {"label": "Good", "tone": "good"},
             "notices": [{"severity": "warning", "label": "Held", "text": "No glossary"}],
             "tables": [{"table_id": table_id, "score": {"value": 94, "max": 100}}, {"table_id": "not-in-package"}],
+            "findings": [{"text": "Docs disagree with the data", "link": "https://example.org/f"}],
             "measured_at": "2026-11-05T06:00:00Z",
         }
         url = f"/api/admin/data-packages/{pkg_id}/quality-report"
@@ -236,11 +237,13 @@ class TestDataPackageQualityReportSmoke:
         stored = put.json()["quality_report"]
         assert stored["source"]["url"] is None
         assert [t["table_id"] for t in stored["tables"]] == [table_id]
+        assert stored["findings"] == [{"text": "Docs disagree with the data", "link": "https://example.org/f"}]
         older = c.put(url, json={**doc, "measured_at": "2026-11-01T06:00:00Z"}, headers=h)
         assert older.status_code == 409
         bad = c.put(url, json={k: v for k, v in doc.items() if k != "schema"}, headers=h)
         assert bad.status_code == 422 and "schema" in bad.text
         assert c.put(url, json=doc, headers=_analyst_headers(seeded_app_both)).status_code == 403
+        assert c.put(url, json={**doc, "findings": ["plain text"]}, headers=h).status_code == 422
         nan = c.put(url, json={**doc, "score": {"value": "NaN", "max": 100}}, headers=h)
         assert nan.status_code == 422 and "score" in nan.text
         assert c.put(url, json={**doc, "summary": "x" * 300_000}, headers=h).status_code == 413
