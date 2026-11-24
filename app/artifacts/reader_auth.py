@@ -613,10 +613,45 @@ def origin_credential(request: Request) -> dict | None:
         return {"k": "pat", "jti": str(payload["jti"]), **ancestry}
     if typ in (None, "session") and payload.get("iat"):
         try:
-            return {"k": "session", "iat": int(payload["iat"]), "exp": int(payload.get("exp") or 0)}
+            origin = {"k": "session", "iat": int(payload["iat"]), "exp": int(payload.get("exp") or 0)}
         except (TypeError, ValueError):
             return None
+        return origin if _drives_a_chat(payload) else {**origin, "person": True}
     return None
+
+
+def _drives_a_chat(payload: dict) -> bool:
+    from app.auth.session_binding import CARRIED_SESSION_CLAIM
+
+    return bool(payload.get("chat_session_id") or payload.get(CARRIED_SESSION_CLAIM))
+
+
+def person_origin(origin: Any) -> bool:
+    return interactive_origin(origin) and (origin.get("k") == "dev" or origin.get("person") is True)
+
+
+def browser_reader(request: Request, user: Any) -> Any:
+    from src.artifacts.audience import READER_SESSION_KEY, data_approvals_enabled
+    from src.artifacts.session_readers import BrowserReader
+
+    if request is None or not data_approvals_enabled():
+        return user
+    if interactive_self(request, user) is None or user.get(READER_SESSION_KEY) is not None:
+        return user
+    if getattr(request.state, "chat_session_id", None) or not person_origin(origin_credential(request)):
+        return user
+    return BrowserReader(user)
+
+
+def bound_reader(user: Any, binding: Any, *, view_as: bool = False) -> Any:
+    from src.artifacts.session_readers import BrowserReader
+
+    if view_as or not isinstance(user, dict) or not isinstance(binding, dict):
+        return user
+    admin = {"cookie": "sadm", "code": "cadm"}.get(str(binding.get("sb")))
+    if admin is None or not user.get("id") or str(binding.get(admin) or "") != str(user["id"]):
+        return user
+    return BrowserReader(user) if person_origin(binding.get("org")) else user
 
 
 def interactive_origin(origin: Any) -> bool:
@@ -1336,6 +1371,10 @@ class DataContext:
     def user_id(self) -> str:
         return str(self.user["id"])
 
+    @property
+    def reader(self) -> Any:
+        return bound_reader(self.user, self.claims.get("bnd"), view_as=bool(self.claims.get("vas")))
+
 
 def mint_data_token(
     artifact: dict,
@@ -1531,7 +1570,8 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
 
     from src.artifacts.audience import require_audience
 
-    require_audience(artifact, reader=user, status_code=403)
+    viewing_as = bool(claims.get("vas"))
+    require_audience(artifact, reader=bound_reader(user, claims["bnd"], view_as=viewing_as), status_code=403)
     reader = dict(user)
     if claims.get("vas"):
         reader = _marked_view_as(reader)
