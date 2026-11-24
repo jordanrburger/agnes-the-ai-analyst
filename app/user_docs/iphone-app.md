@@ -306,8 +306,8 @@ What a saved copy cannot do:
 - A saved copy cannot send data to a network, even when the phone is online; a script
   may make an empty connection inside the phone. A link to another saved artifact or Page opens the
   saved one; a link to one that is not saved says so. A link to another site always
-  asks first and shows the whole address, and only after a real touch, so it does not
-  open with VoiceOver, Switch Control or a keyboard alone.
+  asks first and shows the whole address; it asks only after you touched the page, or
+  while VoiceOver, Switch Control or a hardware keyboard is in use.
 - Comments are not shown in a saved copy. A comment you were writing stays as a
   draft and nothing is posted by itself.
 

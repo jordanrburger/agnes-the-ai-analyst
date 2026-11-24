@@ -83,6 +83,14 @@ final class OfflineOpening {
     }
   }
 
+  func recovered(to copy: OfflineCopy?) {
+    guard let copy, copy.access == .open else { return }
+    switch phase {
+    case .closed, .locked: phase = .saved(copy.manifest.copyID)
+    default: break
+    }
+  }
+
   func copyChanged(to copy: OfflineCopy?, showing pageID: String?) {
     guard case .saved = phase else { return }
     guard let copy, copy.manifest.document(pageID: pageID) != nil else {

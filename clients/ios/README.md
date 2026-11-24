@@ -688,7 +688,9 @@ before the commit and must be identical.
 proxy without failover, WebRTC and WebTransport removed in the page world, no media capture and no message
 handler in the page world. Before any author bytes a blank document of the same scheme and configuration proves an opaque origin and that WebRTC, WebTransport and
 bridges are absent; a layer that fails is *unsafe* and refuses the save, a timeout only makes the copy partial. Media is `media-src 'none'`
-and hidden behind a note; there is no Range support. The handler serves one document and its own resources by exact path, two
+and hidden behind a note; there is no Range support. A link to a saved Page or artifact is followed natively without a touch; an external one needs a recent touch or an
+assistive technology, always asks, and not again while asking or within 2 seconds of Cancel. After a definitive refusal the screen returns to
+the saved copy by itself once a check clears it. The handler serves one document and its own resources by exact path, two
 blob reads at a time, shared and bounded. A displayed copy closes at its deadline, on a clock change and on sign-out.
 
 **Checks** run on foreground and on reconnect, one after another, a copy at most hourly, and on every open of a saved

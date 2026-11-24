@@ -365,22 +365,47 @@ enum OfflineLink: Equatable {
 }
 
 struct OfflineLinkGate {
-  private var gate: ReaderLinkGate
+  static let rest: TimeInterval = 2
+
+  private let now: () -> TimeInterval
+  private var touchedAt: TimeInterval?
+  private var heldAt: TimeInterval?
+  private var cancelledAt: TimeInterval?
+  private(set) var asking = false
 
   init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
-    gate = ReaderLinkGate(now: now)
+    self.now = now
   }
 
-  mutating func tapped(at point: CGPoint) { gate.tapped(at: point) }
+  mutating func tapped() {
+    touchedAt = now()
+    heldAt = nil
+  }
 
-  mutating func held() { gate.held() }
+  mutating func held() {
+    heldAt = now()
+    touchedAt = nil
+  }
 
-  mutating func confirmationEnded(declined: Bool) { gate.confirmationEnded(declined: declined) }
+  mutating func ask(assistive: Bool) -> Bool {
+    let touched = Self.isRecent(touchedAt, within: ReaderLinkGate.touchLifetime, now: now())
+    let fromMenu = Self.isRecent(heldAt, within: ReaderLinkGate.menuLifetime, now: now())
+    touchedAt = nil
+    heldAt = nil
+    guard touched || fromMenu || assistive, !asking, !Self.isRecent(cancelledAt, within: Self.rest, now: now()) else {
+      return false
+    }
+    asking = true
+    return true
+  }
 
-  mutating func decide(url: URL, mainFrame: Bool, policy: ReaderPolicy) -> ReaderVerdict {
-    let verdict = gate.decide(url: url, mainFrame: mainFrame, linkActivated: true, assistive: false, policy: policy)
-    guard case .check(let navigation, _) = verdict else { return verdict }
-    return gate.resolve(navigation, matchesTouchedLink: false)
+  mutating func answered(opens: Bool) {
+    asking = false
+    if !opens { cancelledAt = now() }
+  }
+
+  private static func isRecent(_ stamp: TimeInterval?, within lifetime: TimeInterval, now: TimeInterval) -> Bool {
+    stamp.map { (0..<lifetime).contains(now - $0) } ?? false
   }
 }
 
@@ -409,11 +434,18 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
   @ObservationIgnored private var gate = OfflineLinkGate()
   @ObservationIgnored private let lockdown: OfflineLockdown
   @ObservationIgnored private let loadLimit: Duration
+  @ObservationIgnored private let assistive: () -> Bool
+  @ObservationIgnored private let ask: (@MainActor (URL, @escaping @MainActor (Bool) -> Void) -> Void)?
   @ObservationIgnored private var started = false
   @ObservationIgnored var instance: URL?
   @ObservationIgnored var onLink: (OfflineLink) -> Void = { _ in }
 
-  init(lockdown: OfflineLockdown? = nil, loadLimit: Duration = .seconds(15)) {
+  init(
+    lockdown: OfflineLockdown? = nil, loadLimit: Duration = .seconds(15), assistive: (() -> Bool)? = nil,
+    ask: (@MainActor (URL, @escaping @MainActor (Bool) -> Void) -> Void)? = nil
+  ) {
+    self.assistive = assistive ?? { ReaderAssistance.active }
+    self.ask = ask
     self.lockdown = lockdown ?? .system
     self.loadLimit = loadLimit
   }
@@ -495,9 +527,9 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
     view.backgroundColor = .clear
     let touches = ReaderTouchRecognizer()
     touches.onTouch = { [weak self, weak view] outcome, touch in
-      guard let self, let view, let point = TouchedLink.pagePoint(touch, in: view) else { return }
+      guard let self, let view, TouchedLink.pagePoint(touch, in: view) != nil else { return }
       switch outcome {
-      case .tap: self.gate.tapped(at: point)
+      case .tap: self.gate.tapped()
       case .hold: self.gate.held()
       case .none: break
       }
@@ -558,40 +590,29 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
   private func consider(_ raw: URL, mainFrame: Bool, content: OfflineContent, in webView: WKWebView) {
     guard let url = OfflineLink.readerURL(raw, manifest: content.manifest) else { return }
     let policy = ReaderPolicy(readerURL: content.manifest.facts.readerURL, initial: nil, origin: instance)
-    switch gate.decide(url: url, mainFrame: mainFrame, policy: policy) {
-    case .proceed(let navigation), .check(let navigation, _):
-      if let link = OfflineLink.of(navigation, manifest: content.manifest) { follow(link, in: webView) }
-    case .confirm(let navigation):
-      guard let link = OfflineLink.of(navigation, manifest: content.manifest) else {
-        gate.confirmationEnded(declined: false)
-        return
-      }
-      if link == .notSaved {
-        gate.confirmationEnded(declined: false)
-        onLink(link)
-      } else {
-        confirm(url, in: webView) { $0.onLink(link) }
-      }
+    let navigation = policy.decide(ReaderNavigationRequest(url: url, mainFrame: mainFrame, userActivated: true))
+    guard let link = OfflineLink.of(navigation, manifest: content.manifest) else { return }
+    guard case .outside = link else {
+      onLink(link)
+      return
     }
-  }
-
-  private func follow(_ link: OfflineLink, in webView: WKWebView) {
-    if case .outside = link { return }
-    onLink(link)
+    if gate.ask(assistive: assistive()) { confirm(url, in: webView) { $0.onLink(link) } }
   }
 
   private func confirm(_ url: URL, in webView: WKWebView, then proceed: @escaping @MainActor (OfflineReader) -> Void) {
+    let answer: @MainActor (Bool) -> Void = { [weak self] opens in
+      guard let self else { return }
+      self.gate.answered(opens: opens)
+      if opens, self.isLive { proceed(self) }
+    }
+    if let ask { return ask(url, answer) }
     var presenter = webView.window?.rootViewController
     while let presented = presenter?.presentedViewController, !presented.isBeingDismissed { presenter = presented }
     guard let presenter else {
-      gate.confirmationEnded(declined: false)
+      gate.answered(opens: true)
       return
     }
-    let question = OfflineLinkQuestion.controller(url) { [weak self] opens in
-      guard let self else { return }
-      self.gate.confirmationEnded(declined: !opens)
-      if opens, self.isLive { proceed(self) }
-    }
+    let question = OfflineLinkQuestion.controller(url, answer: answer)
     presenter.present(question, animated: true)
   }
 

@@ -20,6 +20,7 @@ final class OfflineFallback {
   @ObservationIgnored private var pinned: Int?
   @ObservationIgnored private var timer: Task<Void, Never>?
   @ObservationIgnored private(set) var check: Task<Void, Never>?
+  @ObservationIgnored private var confirming = false
   @ObservationIgnored private let sleep: @Sendable (Duration) async -> Void
   @ObservationIgnored private let makeReader: @MainActor () -> OfflineReader
   @ObservationIgnored var onSaved: () -> Void = {}
@@ -39,6 +40,7 @@ final class OfflineFallback {
   ) async -> Int {
     timer?.cancel()
     drop()
+    confirming = false
     let attempt = opening.start()
     self.library = origin == nil ? nil : library
     self.artifactID = artifactID
@@ -116,6 +118,7 @@ final class OfflineFallback {
     }
     if definitive {
       opening.denied(attempt)
+      confirming = true
       settle()
     } else {
       opening.loaded(attempt)
@@ -125,8 +128,10 @@ final class OfflineFallback {
     check = Task { [weak self] in
       if definitive { await library.suspend(artifactID, origin: origin) }
       let outcome = await library.verify(artifactID, origin: origin)
-      self?.opening.checked(attempt, outcome)
-      self?.settle()
+      guard let self, self.opening.attempt == attempt else { return }
+      self.confirming = false
+      self.opening.checked(attempt, outcome)
+      self.reassess()
     }
   }
 
@@ -148,7 +153,9 @@ final class OfflineFallback {
     guard let library else { return }
     library.tick(origin)
     opening.copyChanged(to: library.copy(artifactID, origin: origin), showing: pageID)
+    if !confirming { opening.recovered(to: copy) }
     settle()
+    present()
   }
 
   func retryReader() {

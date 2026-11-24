@@ -37,6 +37,7 @@ struct OfflineCapture {
   let fetcher: any OfflineFetching
   let device: OfflineDevice
   let replay: OfflineReplay
+  var total = OfflineLimits.total
   let id = UUID().uuidString
 
   struct Policy: Equatable {
@@ -86,7 +87,8 @@ struct OfflineCapture {
     wanted += policy.pages.filter(\.savable).map { (page: Optional($0.id), title: $0.title, version: $0.version) }
     var shelf = OfflineResources(
       owner: OfflineOwner(artifactID: artifactID, share: policy.facts.shareID), origin: readerOrigin, scope: scope,
-      capture: id, fetcher: fetcher, now: device.now(), library: scope.library(readerOrigin.absoluteString))
+      capture: id, fetcher: fetcher, now: device.now(), library: scope.library(readerOrigin.absoluteString),
+      total: total)
     var documents: [OfflineDocument] = []
     var reused: Set<String?> = []
     let sharing = base.map { $0.facts.sameSharing(as: policy.facts) } ?? false
@@ -130,7 +132,7 @@ struct OfflineCapture {
     guard confirmed == policy else { return nil }
     try Task.checkCancellation()
     let final = manifest(diagnosed, checkedAt: device.now(), facts: confirmed.facts)
-    guard final.size <= OfflineLimits.total else { throw OfflineRefusal.tooLarge }
+    guard final.size <= total else { throw OfflineRefusal.tooLarge }
     try scope.commit(final, capture: id, replacing: base?.copyID)
     return final
   }
@@ -209,6 +211,7 @@ struct OfflineResources {
   let fetcher: any OfflineFetching
   let now: Date
   let library: [String: OfflineEntry]
+  let total: Int
   private var known: [OfflineResource: Outcome] = [:]
   private var credentials: [OfflineResource: String] = [:]
   private var counted: [String: Int] = [:]
@@ -221,7 +224,7 @@ struct OfflineResources {
 
   init(
     owner: OfflineOwner, origin: URL, scope: OfflineScope, capture: String, fetcher: any OfflineFetching, now: Date,
-    library: [String: OfflineEntry]
+    library: [String: OfflineEntry], total: Int
   ) {
     self.owner = owner
     self.origin = origin
@@ -230,6 +233,7 @@ struct OfflineResources {
     self.fetcher = fetcher
     self.now = now
     self.library = library
+    self.total = total
   }
 
   var host: String {
@@ -245,7 +249,7 @@ struct OfflineResources {
 
   mutating func count(_ entries: [OfflineEntry]) throws {
     for entry in entries { counted[entry.sha256] = entry.size }
-    guard counted.values.reduce(0, +) <= OfflineLimits.total else { throw OfflineRefusal.tooLarge }
+    guard counted.values.reduce(0, +) <= total else { throw OfflineRefusal.tooLarge }
   }
 
   mutating func collect(

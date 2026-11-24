@@ -160,7 +160,8 @@ final class OfflineArtifactTests: XCTestCase {
   }
 
   private func makeLibrary(
-    hasPasscode: Bool = true, freeBytes: Int64? = 1 << 40, replay: OfflineReplay? = nil, store: OfflineStore? = nil
+    hasPasscode: Bool = true, freeBytes: Int64? = 1 << 40, replay: OfflineReplay? = nil, store: OfflineStore? = nil,
+    total: Int = OfflineLimits.total
   ) -> OfflineLibrary {
     let clock = clock
     let backend = backend
@@ -169,7 +170,7 @@ final class OfflineArtifactTests: XCTestCase {
     return OfflineLibrary(
       store: store ?? newStore(),
       device: OfflineDevice(now: { clock.now }, hasPasscode: { hasPasscode }, freeBytes: { freeBytes }),
-      backend: { _ in backend }, fetcher: { fetcher }, replay: replay ?? { _ in .complete }, lowPower: { lowPower.value })
+      backend: { _ in backend }, fetcher: { fetcher }, replay: replay ?? { _ in .complete }, lowPower: { lowPower.value }, total: total)
   }
 
   final class Flag: @unchecked Sendable { var value = false }
@@ -740,22 +741,10 @@ final class OfflineArtifactTests: XCTestCase {
     XCTAssertEqual(opening.phase, .closed)
   }
 
-  func testAnExternalLinkAlwaysAsksAndSavedLinksStayInTheCopy() async throws {
-    var uptime: TimeInterval = 100
-    var gate = OfflineLinkGate(now: { uptime })
+  func testSavedLinksStayInTheCopy() async throws {
     let library = await saved()
     let manifest = try XCTUnwrap(library.copy("art_1", origin: origin)).manifest
     let policy = ReaderPolicy(readerURL: manifest.facts.readerURL, initial: nil, origin: URL(string: origin))
-    let outside = URL(string: "https://evil.example.com/?d=secret")!
-    XCTAssertEqual(gate.decide(url: outside, mainFrame: true, policy: policy), .proceed(.cancel))
-    gate.tapped(at: .zero)
-    XCTAssertEqual(gate.decide(url: outside, mainFrame: true, policy: policy), .confirm(.openOutside(outside)))
-    gate.tapped(at: .zero)
-    XCTAssertEqual(gate.decide(url: outside, mainFrame: true, policy: policy), .proceed(.cancel))
-    gate.confirmationEnded(declined: true)
-    uptime += 1
-    XCTAssertEqual(gate.decide(url: outside, mainFrame: true, policy: policy), .proceed(.cancel))
-
     func link(_ path: String) -> OfflineLink? {
       let saved = URL(string: OfflineScheme.origin(manifest.copyID) + path)!
       guard let url = OfflineLink.readerURL(saved, manifest: manifest) else { return nil }
@@ -771,6 +760,122 @@ final class OfflineArtifactTests: XCTestCase {
       OfflineLink.readerURL(URL(string: "agnes-saved://\(OfflineStore.newCopyID())/p/share1")!, manifest: manifest), nil)
     XCTAssertEqual(library.route(for: ArtifactLink(ref: .share("share1")), origin: origin)?.id, "art_1")
     XCTAssertNil(library.route(for: ArtifactLink(ref: .share("share2")), origin: origin))
+  }
+
+  func testAnExternalLinkAsksAfterATouchOrForAssistanceAndNeverTwice() {
+    var uptime: TimeInterval = 100
+    var gate = OfflineLinkGate(now: { uptime })
+    XCTAssertFalse(gate.ask(assistive: false))
+    gate.tapped()
+    XCTAssertTrue(gate.ask(assistive: false))
+    gate.tapped()
+    XCTAssertFalse(gate.ask(assistive: false))
+    XCTAssertFalse(gate.ask(assistive: true))
+    gate.answered(opens: false)
+    uptime += 1.9
+    gate.tapped()
+    XCTAssertFalse(gate.ask(assistive: false))
+    XCTAssertFalse(gate.ask(assistive: true))
+    uptime += 0.2
+    XCTAssertFalse(gate.ask(assistive: false))
+    XCTAssertTrue(gate.ask(assistive: true))
+    gate.answered(opens: true)
+    gate.held()
+    uptime += 20
+    XCTAssertTrue(gate.ask(assistive: false))
+    gate.answered(opens: true)
+    gate.tapped()
+    uptime += 3
+    XCTAssertFalse(gate.ask(assistive: false))
+  }
+
+  func testAssistanceFollowsSavedLinksAtOnceAndExternalOnesOnlyThroughTheQuestion() async throws {
+    backend.setPages([("pg_1", 1)])
+    servePage("pg_1", version: 1)
+    serveHome(
+      extra: "<a id=page href='/p/share1/pages/pg_1#x'>p</a><a id=out href='https://example.com/?d=1'>o</a>")
+    let library = await saved()
+    let content = try XCTUnwrap(library.content("art_1", pageID: nil, origin: origin))
+    for assistive in [false, true] {
+      var asked: [URL] = []
+      var answer: ((Bool) -> Void)?
+      let reader = OfflineReader(
+        assistive: { assistive },
+        ask: {
+          asked.append($0)
+          answer = $1
+        })
+      var links: [OfflineLink] = []
+      reader.onLink = { links.append($0) }
+      await reader.open(content, fragment: nil)
+      for _ in 0..<200 where reader.phase == .loading { try await Task.sleep(for: .milliseconds(50)) }
+      func click(_ id: String) async throws {
+        _ = try await reader.webView?.callAsyncJavaScript(
+          "document.getElementById(id).click()", arguments: ["id": id], in: nil, contentWorld: .page)
+        try await Task.sleep(for: .milliseconds(300))
+      }
+      try await click("page")
+      XCTAssertEqual(links, [.page("pg_1", fragment: "x")])
+      try await click("out")
+      try await click("out")
+      XCTAssertEqual(asked.map(\.absoluteString), assistive ? ["https://example.com/?d=1"] : [])
+      XCTAssertEqual(links.count, 1)
+      answer?(true)
+      XCTAssertEqual(links.count, assistive ? 2 : 1)
+      reader.close()
+    }
+  }
+
+  func testACheckThatClearsTheCopyBringsTheScreenBackByItself() async throws {
+    let library = await saved()
+    for shownFirst in [true, false] {
+      let fallback = OfflineFallback(sleep: { _ in })
+      var presented = 0
+      fallback.onSaved = { presented += 1 }
+      let attempt = await fallback.begin(
+        library, artifactID: "art_1", origin: origin, pageID: nil, pinned: nil, patient: !shownFirst)
+      if shownFirst { for _ in 0..<200 where !fallback.showsSaved { await Task.yield() } }
+      XCTAssertFalse(fallback.readerAnswered(attempt, status: 403, signIn: false))
+      XCTAssertFalse(fallback.showsSaved)
+      fallback.reassess()
+      XCTAssertFalse(fallback.showsSaved)
+      await fallback.check?.value
+      XCTAssertTrue(fallback.showsSaved)
+      XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .open)
+      XCTAssertEqual(presented, shownFirst ? 2 : 1)
+      fallback.close()
+    }
+    let fallback = OfflineFallback(sleep: { _ in })
+    let attempt = await fallback.begin(
+      library, artifactID: "art_1", origin: origin, pageID: nil, pinned: nil, patient: true)
+    backend.fail(OfflineFailure.unavailable)
+    XCTAssertFalse(fallback.readerAnswered(attempt, status: 403, signIn: false))
+    await fallback.check?.value
+    XCTAssertFalse(fallback.showsSaved)
+    backend.fail(nil)
+    _ = await library.verify("art_1", origin: origin)
+    fallback.reassess()
+    XCTAssertTrue(fallback.showsSaved)
+  }
+
+  func testAnArtifactOverTheTotalLimitIsRefusedWithItsReusedPages() async throws {
+    backend.setPages([("pg_1", 1)])
+    servePage("pg_1", version: 1)
+    let measured = await saved()
+    let size = try XCTUnwrap(measured.copy("art_1", origin: origin)?.manifest.size)
+    let exact = makeLibrary(total: size)
+    await begin(exact)
+    exact.save("art_1", origin: origin)
+    await exact.waitForCaptures()
+    XCTAssertNil(exact.activity("art_1", origin: origin))
+    let growing = makeLibrary(total: size + 10)
+    await begin(growing)
+    backend.setPages([("pg_1", 1), ("pg_2", 1)])
+    servePage("pg_2", version: 1)
+    _ = await growing.verify("art_1", origin: origin)
+    await growing.waitForCaptures()
+    XCTAssertEqual(growing.activity("art_1", origin: origin), .refused(.tooLarge))
+    XCTAssertEqual(growing.copy("art_1", origin: origin)?.manifest.documents.count, 2)
   }
 
   func testOnlyTheDocumentItselfAndItsFragmentsEverNavigate() {
@@ -1212,8 +1317,11 @@ final class OfflineFetcherTests: XCTestCase {
     XCTAssertEqual(page.status, 200)
     XCTAssertEqual(page.policy, "sandbox")
     _ = try await ask("/page?c=2")
-    let redirected = try? await ask("/redirect")
-    XCTAssertNotEqual(redirected?.status, 200)
+    let redirected = try await ask("/redirect")
+    XCTAssertEqual(redirected.status, 302)
+    XCTAssertTrue(redirected.data.isEmpty)
+    XCTAssertEqual(Reader.seen.last?.url?.absoluteString, "https://reader.example.com/redirect")
+    XCTAssertFalse(Reader.seen.contains { $0.url?.host == "evil.example.com" })
     for (path, expected) in [("/large", OfflineFetchError.tooLarge), ("/script", .type("text/javascript"))] {
       do {
         _ = try await ask(path)

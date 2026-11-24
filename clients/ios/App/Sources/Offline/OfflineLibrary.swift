@@ -86,6 +86,7 @@ final class OfflineLibrary {
   @ObservationIgnored private var deadline: Task<Void, Never>?
   @ObservationIgnored private var notices: [any NSObjectProtocol] = []
   @ObservationIgnored private let sleep: @Sendable (TimeInterval) async -> Void
+  @ObservationIgnored private let total: Int
   @ObservationIgnored private let lowPower: () -> Bool
   @ObservationIgnored var onLoaded: (Account) -> Void = { _ in }
   @ObservationIgnored var onUnauthorized: (Account) -> Void = { _ in }
@@ -94,10 +95,11 @@ final class OfflineLibrary {
   init(
     store: OfflineStore = OfflineStore(), device: OfflineDevice = .system,
     backend: ((AgnesAPI) -> any OfflineBackend)? = nil, fetcher: (() -> any OfflineFetching)? = nil,
-    replay: OfflineReplay? = nil, lowPower: (() -> Bool)? = nil,
+    replay: OfflineReplay? = nil, lowPower: (() -> Bool)? = nil, total: Int = OfflineLimits.total,
     sleep: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
   ) {
     self.sleep = sleep
+    self.total = total
     self.lowPower = lowPower ?? { ProcessInfo.processInfo.isLowPowerModeEnabled }
     self.store = store
     self.device = device
@@ -316,7 +318,8 @@ final class OfflineLibrary {
     let base = shelves[origin]?.manifests[artifactID]
     let capture = OfflineCapture(
       artifactID: artifactID, origin: origin, kind: base?.kind == .manual ? .manual : kind, base: base, reuse: reuse,
-      scope: shelf.scope, backend: backend(shelf.api), fetcher: fetcher, device: device, replay: replay)
+      scope: shelf.scope, backend: backend(shelf.api), fetcher: fetcher, device: device, replay: replay,
+      total: total)
     let outcome: Result<OfflineManifest, Error>
     do {
       outcome = .success(try await Task.detached { [capture] in try await capture.run() }.cancellable())
