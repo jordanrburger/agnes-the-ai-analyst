@@ -1091,6 +1091,9 @@ def test_a_team_lesson_from_an_author_in_several_groups_waits_unless_one_group_h
     assert policy_decision({**lessons[picked], "status": "verified"}, config) == "auto"
     _capture(signals, "c4", [_team(0, picked, "multi_user")])
     assert _run(Scripted())["attached"] == 1
+    review.decide(lessons[picked]["id"], decision="reject", actor_id=None, note="not ours")
+    _capture(signals, "c5", [_team(0, picked, "multi_user")])
+    assert _run(Scripted())["matched_rejected"] == 1
 
     resource_grants_repo().ensure_grant(team_groups["Support"], "memory_domain", "md_finance")
     with pg_engine_with_schema.begin() as conn:

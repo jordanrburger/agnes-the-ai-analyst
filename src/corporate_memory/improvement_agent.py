@@ -470,9 +470,20 @@ class _Run:
         scopes = author.matching_scopes() if any_choice else (ALL, author.scope)
         groups = set(self._groups_of(signal.get("user_id")))
         readable = {d["id"] for d in self.domains if EVERYONE in d["readers"] or groups & set(d["readers"])}
-        return lambda candidate: candidate.scope in scopes and (
+
+        def in_scope(candidate: Candidate) -> bool:
+            return candidate.scope in scopes or candidate.scope == self._picked_scope(author, candidate.domain_ids)
+
+        return lambda candidate: in_scope(candidate) and (
             not candidate.domain_ids or bool(readable & set(candidate.domain_ids))
         )
+
+    def _picked_scope(self, author: AuthorScope, domain_ids: tuple[str, ...]) -> str | None:
+        if len(domain_ids) != 1 or not author.choices:
+            return None
+        readers = next((set(d["readers"]) for d in self.domains if d["id"] == domain_ids[0]), set())
+        fitting = [group_id for group_id, name in author.choices if name in readers]
+        return f"group:{fitting[0]}" if len(fitting) == 1 else None
 
     def _matching_scopes(self, signal: dict) -> tuple[str, ...] | None:
         if not self._scoped(signal):
