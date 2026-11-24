@@ -36202,6 +36202,7 @@ export interface components {
             when_to_use: string[];
         };
         DataPackageDetailTable: {
+            access?: components["schemas"]["DataPackageTableAccess"] | null;
             description?: string | null;
             display_name?: string | null;
             gotchas: components["schemas"]["TableGotcha"][];
@@ -36217,6 +36218,11 @@ export interface components {
             sample_questions: string[];
             size_bytes: number;
             source_type?: string | null;
+        };
+        DataPackageTableAccess: {
+            hidden_columns: string[];
+            reason: string;
+            state: "no_access" | "partial" | "passthrough";
         };
         DataPackagesOverview: {
             domains: components["schemas"]["InventoryDomain"][];

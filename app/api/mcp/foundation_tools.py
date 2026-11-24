@@ -8384,7 +8384,14 @@ def register_foundation_tools(
         access policy applied — the result is YOUR scoped slice, not the
         whole table. When present, state that qualification in your answer;
         never present an aggregate over the result as an organization-wide
-        figure.
+        figure. When ``row_scope`` carries ``restricted_tables``, they are tables an access policy
+        hides from this person (``restricted_by="policy"``, with ``state``
+        ``no_access`` or ``partial`` and any ``hidden_columns``). Start the answer
+        with that the table is restricted for them and give the
+        ``request_access_packages`` link; never state, bold or present its empty,
+        zero or masked result as a figure, and never answer "no data". A 403 whose
+        detail has ``restricted_by="source"`` means the data source refused this
+        person's own permission: say so the same way and give the link.
 
         ``semantic_validation`` is present only when the semantic layer has
         something to say about the statement — an error-severity constraint
