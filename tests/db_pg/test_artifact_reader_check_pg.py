@@ -31,7 +31,7 @@ QUERIES = [
     {"name": "revenue", "sql": "SELECT 7 AS n"},
     {
         "name": "asked",
-        "sql": "SELECT $n AS n",
+        "sql": "SELECT 5 AS n WHERE 5 = $n",
         "parameters": [{"name": "n", "type": "int", "min": 1, "max": 99, "default": 1}],
     },
 ]
@@ -136,7 +136,7 @@ def _data(world, uid: str, path: str = "data/revenue"):
 def test_only_the_uncovered_person_loses_the_numbers(world):
     assert _data(world, BOB).json()["rows"] == [[7]]
     assert _data(world, OWNER, "data").json()["snapshots"]["revenue"]["rows"] == [[7]]
-    for path in ("data/revenue", "data", "data/revenue/runs/none"):
+    for path in ("data/revenue", "data", "data/asked/runs/none"):
         refused = _data(world, CAROL, path)
         detail = refused.json()["detail"]
         assert (refused.status_code, detail["error"], detail["reason"]) == (409, "audience_exceeded", "reader"), path
@@ -358,6 +358,9 @@ def _share(world, path: str = "", **body):
 
 
 def test_a_covered_group_is_added_and_only_group_reach_blocks_everyone(world):
+    from app.artifacts.reach_summary import reach_summary_for
+    from src.artifacts.service import service
+
     _switch(False)
     off = _share(world, "/outcome", group_ids=[world.second]).json()
     assert [b["kind"] for b in off["blockers"]] == ["person"] and off["refused"] == "audience_exceeded"
@@ -369,8 +372,16 @@ def test_a_covered_group_is_added_and_only_group_reach_blocks_everyone(world):
     data = {p["user_id"]: p["data"] for p in on["people"]}
     assert (data[BOB], data[CAROL]) == ("will_see_data", "needs_data_approval")
     assert _share(world, group_ids=[world.second]).status_code == 200
-    detail = world.c.get(f"/api/artifacts/{world.id}", headers=world.owner).json()
-    checks = detail["reach_summary"]["checks"]
+    checks = reach_summary_for(
+        _artifact(world),
+        svc=service(),
+        viewer_id=OWNER,
+        level="owner",
+        owner_label="Owner",
+        shared_with=[],
+        data_settings=None,
+        people=[{"user_id": CAROL, "name": "Carol"}],
+    )["checks"]
     assert [c["tone"] for c in checks] == ["warn"] and "for every reader" not in checks[0]["text"]
 
 

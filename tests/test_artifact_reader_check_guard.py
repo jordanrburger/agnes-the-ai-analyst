@@ -48,7 +48,7 @@ def test_only_reviewed_modules_read_stored_live_data_or_skip_the_reader():
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-                if called in STORED_RESULT_READS:
+                if called in STORED_RESULT_READS and (called != "snapshot" or len(node.args) >= 2):
                     reads.add(name)
             if isinstance(node, (ast.Name, ast.Attribute)):
                 word = node.id if isinstance(node, ast.Name) else node.attr

@@ -452,17 +452,6 @@ def _run(scenario: str) -> dict:
     return json.loads(run.stdout.strip().splitlines()[-1])
 
 
-def test_an_audience_refusal_drops_cached_rows_and_late_answers():
-    dropped = _run("audience_refusal_drops_rows")
-    assert dropped["kept"] == {"status": "kept"}
-    assert dropped["bySibling"] == "audience_exceeded"
-    assert dropped["after"] == "audience_exceeded"
-    assert dropped["offReads"] == 0
-    late = _run("late_answer_after_refusal")
-    assert late["outcomes"] == ["audience_exceeded", "audience_exceeded", "audience_exceeded"]
-    assert late["again"] == [[1]]
-
-
 def test_parallel_cold_panels_share_one_refresh():
     result = _run("parallel_cold_panels")
     assert result["a"] == [["a"]] and result["b"] == [["b"]]
@@ -488,7 +477,15 @@ def test_a_refused_token_is_renewed_once_and_the_call_retried():
     assert result["disconnected"] is False
 
 
-def test_a_refused_renewal_disconnects_and_asks_for_a_reload():
+def test_a_refusal_drops_rows_and_a_refused_renewal_disconnects_and_asks_for_a_reload():
+    dropped = _run("audience_refusal_drops_rows")
+    assert dropped["kept"] == {"status": "kept"}
+    assert dropped["bySibling"] == "audience_exceeded"
+    assert dropped["after"] == "audience_exceeded"
+    assert dropped["offReads"] == 0
+    late = _run("late_answer_after_refusal")
+    assert late["outcomes"] == ["audience_exceeded", "audience_exceeded", "audience_exceeded"]
+    assert late["again"] == [[1]]
     result = _run("renewal_refused_disconnects")
     assert result["error"] == "invalid_data_token"
     assert result["disconnected"] is True
