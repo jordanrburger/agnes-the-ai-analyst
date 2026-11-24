@@ -116,6 +116,15 @@ enum OfflineBytes {
     return Cleaned(data: bytes, tokens: tokens)
   }
 
+  static func pageRefs(_ data: Data, share: String) -> [String] {
+    guard let text = String(data: data, encoding: .isoLatin1),
+      let pattern = try? NSRegularExpression(pattern: "/p/\(share)/pages/([A-Za-z0-9_-]{1,128})")
+    else { return [] }
+    let plain = OfflineEscapes.full(text)
+    return pattern.matches(in: plain, range: NSRange(location: 0, length: (plain as NSString).length))
+      .map { (plain as NSString).substring(with: $0.range(at: 1)) }
+  }
+
   static func screen(_ data: Data) throws {
     guard let text = String(data: data, encoding: .isoLatin1) else { throw OfflineRefusal.credential }
     try screen(text, code: nil)

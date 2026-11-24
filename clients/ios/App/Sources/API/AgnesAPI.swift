@@ -375,10 +375,10 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     try OfflineTerms.decode(try await offlineRead("/api/artifacts/\(Self.segment(id))"), requested: id)
   }
 
-  func offlinePages(id: String) async throws -> [OfflinePageRef] {
+  func offlinePages(id: String) async throws -> OfflinePageList {
     let value = try await offlineRead(
       "/api/artifacts/\(Self.segment(id))/pages", empty: "artifact_knowledge_spaces_disabled")
-    return value.isNull ? [] : try OfflinePageRef.decodeList(value)
+    return value.isNull ? OfflinePageList(pages: []) : try OfflinePageList.decode(value)
   }
 
   private func offlineRead(_ path: String, empty: String? = nil) async throws -> JSONValue {

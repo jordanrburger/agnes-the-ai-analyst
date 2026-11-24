@@ -85,6 +85,8 @@ final class OfflineSchemeHandler: NSObject, WKURLSchemeHandler {
   private(set) var misses: Set<String> = []
   private(set) var requests = 0
 
+  var reading: Int { running.count }
+
   var outstanding: Int { queue.count + running.values.reduce(0) { $0 + $1.count } }
 
   init(
@@ -331,7 +333,7 @@ enum OfflineNavigation: Equatable {
 }
 
 enum OfflineLink: Equatable {
-  case page(String?, fragment: String?)
+  case page(String?, fragment: String?, version: Int?)
   case artifact(ArtifactLink)
   case outside(URL)
   case notSaved
@@ -353,10 +355,10 @@ enum OfflineLink: Equatable {
     case .allow, .cancel:
       return nil
     case .showPage(let pageID, let fragment, let version):
-      guard let document = manifest.document(pageID: pageID), version == nil || version == document.version else {
+      guard let document = manifest.document(ref: pageID), version == nil || version == document.version else {
         return .notSaved
       }
-      return .page(pageID, fragment: fragment)
+      return .page(document.pageID, fragment: fragment, version: version)
     case .openArtifact(let link):
       return .artifact(link)
     case .openOutside(let url):

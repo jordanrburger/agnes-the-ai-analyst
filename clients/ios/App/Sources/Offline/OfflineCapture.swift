@@ -6,6 +6,7 @@ enum OfflineLimits {
   static let images = 50 * 1024 * 1024
   static let pages = 200
   static let resources = 500
+  static let aliases = 50
   static let total = 200 * 1024 * 1024
   static let libraryAge: TimeInterval = 24 * 60 * 60
   static let freeSpace: Int64 = 500 * 1024 * 1024
@@ -44,6 +45,7 @@ struct OfflineCapture {
   struct Policy: Equatable {
     let facts: OfflineFacts
     let offered: Bool
+    var homeID: String?
     let pages: [OfflinePageRef]
   }
 
@@ -73,7 +75,8 @@ struct OfflineCapture {
 
   static func policy(_ artifactID: String, backend: any OfflineBackend) async throws -> Policy {
     let terms = try await backend.offlineFacts(id: artifactID)
-    return Policy(facts: terms.facts, offered: terms.offered, pages: try await backend.offlinePages(id: artifactID))
+    let list = try await backend.offlinePages(id: artifactID)
+    return Policy(facts: terms.facts, offered: terms.offered, homeID: list.homeID, pages: list.pages)
   }
 
   private func attempt() async throws -> OfflineManifest? {
@@ -114,10 +117,11 @@ struct OfflineCapture {
       }
     }
     let copyID = OfflineStore.newCopyID()
+    let aliases = try await aliases(documents, policy: policy)
     func manifest(_ documents: [OfflineDocument], checkedAt: Date, facts: OfflineFacts) -> OfflineManifest {
       OfflineManifest(
         copyID: copyID, kind: kind, facts: facts, readerOrigin: readerOrigin.absoluteString, savedAt: checkedAt,
-        checkedAt: checkedAt, documents: documents, gaps: gaps)
+        checkedAt: checkedAt, documents: documents, gaps: gaps, homeID: policy.homeID, aliases: aliases)
     }
     let draft = manifest(documents, checkedAt: device.now(), facts: policy.facts)
     var diagnosed: [OfflineDocument] = []
@@ -139,8 +143,42 @@ struct OfflineCapture {
     try Task.checkCancellation()
     let final = manifest(diagnosed, checkedAt: device.now(), facts: confirmed.facts)
     guard final.size <= total else { throw OfflineRefusal.tooLarge }
+    if let base, final.isPartial, !base.isPartial, sharing, !base.suspended, final.follows(base) {
+      throw OfflineRefusal.lessComplete
+    }
     try scope.commit(final, capture: id, replacing: base?.copyID, policy: self.policy)
     return final
+  }
+
+  private func aliases(_ documents: [OfflineDocument], policy: Policy) async throws -> [String: String] {
+    let listed = Set(documents.compactMap(\.pageID)).union([OfflineManifest.home, policy.homeID].compactMap { $0 })
+    var refs: [String] = []
+    for document in documents {
+      guard let data = scope.read(document.html.sha256, capture: id) else { throw OfflineStoreError.closed }
+      for ref in OfflineBytes.pageRefs(data, share: policy.facts.shareID) where !listed.contains(ref) && !refs.contains(ref) {
+        refs.append(ref)
+      }
+    }
+    var found: [String: String] = [:]
+    for ref in refs.prefix(OfflineLimits.aliases) {
+      try Task.checkCancellation()
+      do {
+        switch try await backend.linkedPage(artifactID: artifactID, ref: ref) {
+        case .home: found[ref] = OfflineManifest.home
+        case .page(let target) where listed.contains(target): found[ref] = target
+        case .page, .missing: continue
+        }
+      } catch APIError.unauthorized {
+        throw OfflineFailure.unauthorized
+      } catch APIError.rateLimited(let seconds) {
+        throw OfflineFailure.rateLimited(seconds)
+      } catch APIError.transport {
+        throw OfflineFailure.unavailable
+      } catch {
+        continue
+      }
+    }
+    return found
   }
 
   private func capture(
@@ -192,6 +230,15 @@ enum OfflinePath {
   static func document(share: String, pageID: String?, version: Int) -> String {
     let page = pageID.map { "/pages/\($0)" } ?? ""
     return "/p/\(share)\(page)/v/\(version)/embed"
+  }
+}
+
+extension OfflineManifest {
+  func follows(_ base: OfflineManifest) -> Bool {
+    base.documents.allSatisfy { old in
+      guard let next = document(pageID: old.pageID) else { return false }
+      return next.version >= old.version
+    }
   }
 }
 

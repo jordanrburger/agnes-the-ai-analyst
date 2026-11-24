@@ -76,6 +76,8 @@ final class OfflineLibrary {
     var outdated: Set<String> = []
     var loaded = false
     var offered: Bool?
+    var signInEnds: Date?
+    var restUntil: [String: Date] = [:]
     var turnedOff = 0
 
     var ask: OfflineAsk { OfflineAsk(origin: account.origin, opening: opening, turnedOff: turnedOff) }
@@ -127,7 +129,8 @@ final class OfflineLibrary {
     guard let api = AppModel.api(for: account) else { return }
     cancelCaptures(account.origin)
     let shelf = Shelf(
-      account: account, api: api, scope: store.scope(for: account.session), opening: UUID(), manifests: [:], marks: [:])
+      account: account, api: api, scope: store.scope(for: account.session), opening: UUID(), manifests: [:], marks: [:],
+      signInEnds: AppModel.expiry(account.session))
     shelves[account.origin] = shelf
     load(shelf)
   }
@@ -209,7 +212,9 @@ final class OfflineLibrary {
   private func arm() {
     deadline?.cancel()
     let now = device.now()
-    let next = shelves.values.flatMap { $0.manifests.values.map(OfflineAccess.deadline) }.filter { $0 > now }.min()
+    let next = shelves.values
+      .flatMap { $0.manifests.values.map(OfflineAccess.deadline) + [$0.signInEnds].compactMap { $0 } }
+      .filter { $0 > now }.min()
     guard let next else { return }
     let sleep = sleep
     deadline = Task { [weak self] in
@@ -229,8 +234,15 @@ final class OfflineLibrary {
     _ = revision
     guard let shelf = shelves[origin], let manifest = shelf.manifests[artifactID] else { return nil }
     return OfflineCopy(
-      manifest: manifest, access: OfflineAccess.of(manifest, seen: shelf.marks[manifest.copyID], now: device.now()),
+      manifest: manifest, access: access(manifest, shelf: shelf),
       outdated: shelf.outdated.contains(artifactID))
+  }
+
+  private func access(_ manifest: OfflineManifest, shelf: Shelf) -> OfflineAccess {
+    let now = device.now()
+    let mark = shelf.marks[manifest.copyID]
+    if let ends = shelf.signInEnds, ends <= max(now, mark ?? now) { return .signIn }
+    return OfflineAccess.of(manifest, seen: mark, now: now)
   }
 
   func copies(origin: String) -> [OfflineCopy] {
@@ -298,19 +310,18 @@ final class OfflineLibrary {
     case .share(let share): manifest = shelf.manifests.values.first { $0.facts.shareID == share }
     case .words: manifest = nil
     }
-    let pageID = link.pageID == "home" ? nil : link.pageID
-    guard let manifest, let document = manifest.document(pageID: pageID),
+    guard let manifest, let document = manifest.document(ref: link.pageID),
       link.version == nil || link.version == document.version,
       copy(manifest.artifactID, origin: origin)?.access == .open
     else { return nil }
     return ArtifactRoute(
-      id: manifest.artifactID, title: manifest.facts.title, pageID: pageID, fragment: link.fragment,
+      id: manifest.artifactID, title: manifest.facts.title, pageID: document.pageID, fragment: link.fragment,
       version: link.version, comment: link.comment)
   }
 
   func save(_ artifactID: String, origin: String) {
     guard let shelf = shelves[origin], shelf.loaded, shelf.offered == true, shelf.activity[artifactID] != .saving else { return }
-    startCapture(artifactID, shelf: shelf, kind: .manual, reuse: false)
+    startCapture(artifactID, shelf: shelf, kind: .manual, reuse: false, asked: true)
   }
 
   func stopSaving(_ artifactID: String, origin: String) {
@@ -346,7 +357,7 @@ final class OfflineLibrary {
     shelves[shelf.account.origin]?.opening == shelf.opening && shelf.scope.isOpen
   }
 
-  private func startCapture(_ artifactID: String, shelf: Shelf, kind: OfflineKind, reuse: Bool) {
+  private func startCapture(_ artifactID: String, shelf: Shelf, kind: OfflineKind, reuse: Bool, asked: Bool) {
     let origin = shelf.account.origin
     guard captures[origin]?[artifactID] == nil else { return }
     guard !backedOff(shelf) else {
@@ -355,17 +366,16 @@ final class OfflineLibrary {
     }
     shelves[origin]?.activity[artifactID] = .saving
     let previous = tail
-    let id = UUID()
     let task = Task { [weak self] in
       await previous?.value
       guard !Task.isCancelled else { return }
-      await self?.runCapture(artifactID, shelf: shelf, kind: kind, reuse: reuse, id: id)
+      await self?.runCapture(artifactID, shelf: shelf, kind: kind, reuse: reuse, asked: asked)
     }
     captures[origin, default: [:]][artifactID] = task
     tail = task
   }
 
-  private func runCapture(_ artifactID: String, shelf: Shelf, kind: OfflineKind, reuse: Bool, id: UUID) async {
+  private func runCapture(_ artifactID: String, shelf: Shelf, kind: OfflineKind, reuse: Bool, asked: Bool) async {
     guard current(shelf) else { return }
     let origin = shelf.account.origin
     guard let latest = shelves[origin], !backedOff(latest) else {
@@ -406,7 +416,12 @@ final class OfflineLibrary {
       let failure = OfflineFailure.of(error)
       if failure == .refused(.turnedOff) { await heard(false, ask) }
       guard !cancelled, current(shelf) else { return }
-      shelves[origin]?.activity[artifactID] = failure.refusal.map(OfflineActivity.refused)
+      if failure == .refused(.lessComplete) {
+        shelves[origin]?.outdated.insert(artifactID)
+        shelves[origin]?.restUntil[artifactID] = device.now().addingTimeInterval(Self.checkInterval)
+      }
+      let quiet = failure == .refused(.lessComplete) && !asked
+      shelves[origin]?.activity[artifactID] = quiet ? nil : failure.refusal.map(OfflineActivity.refused)
       handle(failure, artifactID: artifactID, shelf: shelf)
       if failure == .refused(.notOffered) { await heard(nil, ask) }
     }
@@ -478,7 +493,7 @@ final class OfflineLibrary {
     let now = device.now()
     for copy in copies(origin: origin) {
       let age = now.timeIntervalSince(copy.manifest.checkedAt)
-      let refresh = copy.outdated && mayRefresh
+      let refresh = copy.outdated && mayRefresh && !rests(copy.manifest.artifactID, origin: origin)
       guard copy.access != .open || age >= Self.checkInterval || age < 0 || refresh else { continue }
       guard shelves[origin]?.opening == opening else { return }
       switch await verify(copy.manifest.artifactID, origin: origin) {
@@ -645,11 +660,16 @@ final class OfflineLibrary {
 
   private func refresh(_ artifactID: String, origin: String, kind: OfflineKind, reuse: Bool) {
     guard let shelf = shelves[origin] else { return }
-    guard mayRefresh, !backedOff(shelf) else {
+    let locked = shelf.manifests[artifactID]?.suspended ?? false
+    guard mayRefresh, !backedOff(shelf), locked || !rests(artifactID, origin: origin) else {
       shelves[origin]?.outdated.insert(artifactID)
       return
     }
-    startCapture(artifactID, shelf: shelf, kind: kind, reuse: reuse)
+    startCapture(artifactID, shelf: shelf, kind: kind, reuse: reuse, asked: false)
+  }
+
+  private func rests(_ artifactID: String, origin: String) -> Bool {
+    shelves[origin]?.restUntil[artifactID].map { device.now() < $0 } ?? false
   }
 
   func waitForCaptures() async {

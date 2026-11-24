@@ -37,7 +37,6 @@ final class ArtifactListModel {
   private var generation = 0
 
   var hasMore: Bool { nextOffset < total }
-  var isLoaded: Bool { phase == .loaded }
 
   func shows(scope: ListScope, query: String) -> Bool {
     phase == .loaded && self.scope == scope && self.query == query
@@ -104,8 +103,7 @@ struct ArtifactListView: View {
   let loader: CoverLoader?
   @State private var model = ArtifactListModel()
   @State private var path: [ScreenRoute] = []
-  @State private var scope: ArtifactScope = .list(.all)
-  @State private var scopeBeforeOffline: ArtifactScope?
+  @State private var shelf = ArtifactShelf()
   @State private var query = ""
   @State private var confirmingSignOut = false
   @State private var signingOut = false
@@ -137,11 +135,10 @@ struct ArtifactListView: View {
         await reload()
       }
       .onChange(of: app.offline.listsSaved(session.origin)) { _, lists in
-        if !lists, scope == .saved { choose(scopeBeforeOffline ?? .list(.all)) }
+        if !lists, scope == .saved { scopeBeforeOffline == nil ? choose(.list(.all)) : shelf.retry() }
       }
       .onChange(of: app.offline.network.reachable) { _, reachable in
-        if reachable, let before = scopeBeforeOffline { choose(before) }
-        if !reachable, !model.isLoaded { showSavedWhileOffline() }
+        if reachable { shelf.recovered() } else { showSavedWhileOffline() }
       }
       .task(id: RecoveryKey(waiting: scopeBeforeOffline != nil, active: app.sceneActive)) { await waitForServer() }
       .toolbar {
@@ -174,7 +171,7 @@ struct ArtifactListView: View {
       do {
         _ = try await api.artifacts(scope: .all, query: "", offset: 0, limit: 1)
         guard !Task.isCancelled, scopeBeforeOffline == before else { return }
-        choose(before)
+        shelf.recovered()
         return
       } catch APIError.unauthorized {
         app.expire(rejecting: api)
@@ -185,15 +182,14 @@ struct ArtifactListView: View {
     }
   }
 
-  private func choose(_ next: ArtifactScope) {
-    scopeBeforeOffline = nil
-    scope = next
-  }
+  private var scope: ArtifactScope { shelf.scope }
+
+  private var scopeBeforeOffline: ArtifactScope? { shelf.before }
+
+  private func choose(_ next: ArtifactScope) { shelf.choose(next) }
 
   private func showSavedWhileOffline() {
-    guard scope != .saved, !app.offline.copies(origin: session.origin).isEmpty else { return }
-    scopeBeforeOffline = scope
-    scope = .saved
+    shelf.dropped(hasCopies: !app.offline.copies(origin: session.origin).isEmpty)
   }
 
   @ViewBuilder
@@ -282,20 +278,48 @@ struct ArtifactListView: View {
   private func reload() async {
     guard let api = app.api else { return }
     guard case .list(let listed) = scope else {
-      if let before = scopeBeforeOffline {
-        choose(before)
+      if scopeBeforeOffline != nil {
+        shelf.retry()
       } else {
         await app.offline.verifyDue()
       }
       return
     }
     await model.reload(api: api, scope: listed, query: query, onUnauthorized: { app.expire(rejecting: api) })
-    if model.unreachable, query.isEmpty { showSavedWhileOffline() }
+    if model.unreachable { showSavedWhileOffline() } else { shelf.recovered() }
   }
 
   private func loadMore() async {
     guard let api = app.api else { return }
     await model.loadMore(api: api, onUnauthorized: { app.expire(rejecting: api) })
+  }
+}
+
+struct ArtifactShelf: Equatable {
+  private(set) var scope: ArtifactScope = .list(.all)
+  private(set) var before: ArtifactScope?
+  private var declined = false
+
+  mutating func choose(_ next: ArtifactScope) {
+    if before != nil { declined = true }
+    before = nil
+    scope = next
+  }
+
+  mutating func dropped(hasCopies: Bool) {
+    guard hasCopies, scope != .saved, !declined else { return }
+    before = scope
+    scope = .saved
+  }
+
+  mutating func retry() {
+    if let before { scope = before }
+    before = nil
+  }
+
+  mutating func recovered() {
+    retry()
+    declined = false
   }
 }
 

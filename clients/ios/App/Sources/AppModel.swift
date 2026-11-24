@@ -1186,12 +1186,15 @@ final class AppModel {
   }
 
   static func isExpired(_ session: AuthSession, now: Date = Date()) -> Bool {
-    guard let raw = session.expiresAt else { return false }
+    expiry(session).map { $0 <= now } ?? false
+  }
+
+  static func expiry(_ session: AuthSession) -> Date? {
+    guard let raw = session.expiresAt else { return nil }
     let normalized = raw.replacingOccurrences(of: " ", with: "T")
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     let plain = ISO8601DateFormatter()
-    guard let date = formatter.date(from: normalized) ?? plain.date(from: normalized) else { return false }
-    return date <= now
+    return formatter.date(from: normalized) ?? plain.date(from: normalized)
   }
 }

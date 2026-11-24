@@ -32,6 +32,7 @@ enum OfflineText {
   static let emptyBody =
     "Open an artifact and choose \(save) to read it without a connection."
   static let offlineList = "No connection to the server. These are the artifacts saved on this phone."
+  static let onlyCurrent = "You are reading an older version. Only the current version can be saved."
   static let noMatches = "No saved artifacts match your search."
 
   static func banner(version: Int, checkedAt: Date) -> String {
@@ -75,6 +76,7 @@ enum OfflineText {
       "The app could not check this saved copy for 7 days, so it is locked. Connect to the server to open it."
     case .suspended:
       "This artifact or who can read it has changed, so its saved copy is locked. Connect to the server to save it again."
+    case .signIn: "Your sign-in to this server has expired, so its saved copies are locked. Connect and sign in again."
     case .expired: "This artifact has expired, so its saved copy is locked."
     case .clock:
       "The phone's clock went back, so this saved copy is locked. Connect to the server to open it."
@@ -84,6 +86,7 @@ enum OfflineText {
   static func refused(_ refusal: OfflineRefusal) -> String {
     switch refusal {
     case .turnedOff: "Saving artifacts on the phone is turned off on this server."
+    case .lessComplete: "The current version could not be saved completely, so the copy you have was kept. \(updateAvailable)."
     case .notOffered: "This server does not offer saving artifacts on the phone."
     case .password: "Artifacts protected with a password cannot be saved on this phone."
     case .liveData: "Artifacts with live data cannot be saved on this phone."

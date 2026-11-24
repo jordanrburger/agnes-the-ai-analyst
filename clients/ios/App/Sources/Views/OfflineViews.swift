@@ -107,6 +107,7 @@ struct OfflineControl: View {
   @Environment(AppModel.self) private var app
   let artifactID: String
   let origin: String
+  var historical = false
 
   var body: some View {
     let copy = app.offline.copy(artifactID, origin: origin)
@@ -116,13 +117,15 @@ struct OfflineControl: View {
         Section(status(copy)) {
           if saving {
             Button(OfflineText.stop) { app.offline.stopSaving(artifactID, origin: origin) }
-          } else if app.offline.offered(origin) == true {
+          } else if app.offline.offered(origin) == true, !historical {
             Button(OfflineText.saveAgain) { app.offline.save(artifactID, origin: origin) }
           }
           Button(OfflineText.remove, role: .destructive) { app.offline.remove(artifactID, origin: origin) }
         }
       } else if saving {
         Button(OfflineText.stop) { app.offline.stopSaving(artifactID, origin: origin) }
+      } else if app.offline.offered(origin) == true, historical {
+        Text(OfflineText.onlyCurrent)
       } else if app.offline.offered(origin) == true {
         Section(refusal ?? "") {
           Button(OfflineText.save) { app.offline.save(artifactID, origin: origin) }
@@ -139,7 +142,8 @@ struct OfflineControl: View {
   private func status(_ copy: OfflineCopy) -> String {
     metaLine([
       OfflineText.state(copy), OfflineText.size(copy.manifest.size),
-      copy.manifest.isPartial ? OfflineText.gaps(copy.manifest.allGaps) : nil, refusal,
+      copy.manifest.isPartial ? OfflineText.gaps(copy.manifest.allGaps) : nil,
+      historical ? OfflineText.onlyCurrent : nil, refusal,
     ])
   }
 }

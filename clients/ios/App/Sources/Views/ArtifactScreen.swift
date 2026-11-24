@@ -121,7 +121,7 @@ struct ArtifactScreen: View {
     .task(id: loadKey) {
       let key = loadKey
       guard shown != key else { return }
-      if pinnedVersion == nil, offline.showPage(pageID) {
+      if offline.showPage(pageID, pinned: pinnedVersion) {
         shown = key
         return
       }
@@ -186,6 +186,12 @@ struct ArtifactScreen: View {
     return app.offline.offersSaving(route.id, origin: offlineOrigin)
   }
 
+  private var showsHistory: Bool {
+    guard let pinnedVersion else { return false }
+    let head = pageID.map { id in pages.first { $0.id == id }?.headVersion } ?? info?.headVersion
+    return head != pinnedVersion
+  }
+
   private var closedText: String {
     offlineOrigin.flatMap { app.offline.offered($0) } == false ? OfflineText.turnedOff : OfflineText.closed
   }
@@ -232,7 +238,9 @@ struct ArtifactScreen: View {
   private func readerAnswered(_ bound: Int, _ status: Int, _ signIn: Bool) -> Bool {
     if (200..<300).contains(status) {
       switch offline.answered(bound) {
-      case .show: return true
+      case .show:
+        fragment = nil
+        return true
       case .keepSaved, .stale: return false
       }
     }
@@ -272,7 +280,7 @@ struct ArtifactScreen: View {
 
   private var moreMenu: some View {
     Menu {
-      if let offlineOrigin, offersSaving { OfflineControl(artifactID: route.id, origin: offlineOrigin) }
+      if let offlineOrigin, offersSaving { OfflineControl(artifactID: route.id, origin: offlineOrigin, historical: showsHistory) }
       if let link = currentReaderLink {
         Section {
           ShareLink(item: link) { Label(PhoneText.share, systemImage: "square.and.arrow.up") }
@@ -290,8 +298,9 @@ struct ArtifactScreen: View {
 
   private func openSavedLink(_ link: OfflineLink) {
     switch link {
-    case .page(let id, let fragment):
+    case .page(let id, let fragment, let version):
       self.fragment = fragment
+      pinnedVersion = version
       pageID = id
     case .artifact(let link):
       guard let offlineOrigin, let route = app.offline.route(for: link, origin: offlineOrigin), let push else {
@@ -656,7 +665,6 @@ struct ArtifactScreen: View {
         failure = PhoneText.artifactFailed
         return false
       }
-      self.fragment = nil
       offline.ask(url, attempt: running)
       return true
     } catch APIError.unauthorized {

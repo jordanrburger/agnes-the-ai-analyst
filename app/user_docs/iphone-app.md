@@ -291,7 +291,9 @@ chart libraries. The menu's icon is then an arrow; the menu says whether the sav
 is complete, how large it is, what is missing, and offers **Save again** and **Remove from
 this phone**. **On this phone** above the list shows everything you saved; swipe a
 row to remove it. When the list cannot reach the server, the app switches to **On
-this phone** by itself and back once there is a connection.
+this phone** by itself, with your search, and back once there is a connection; if you
+choose another list meanwhile, it stays on it. While you read an older version, saving is not offered: only the
+current version can be saved.
 
 With a connection the app always opens the current version. When the server
 cannot be reached, or does not answer within 4 seconds (a page that is already loading
@@ -326,11 +328,13 @@ When you open the app or the connection returns, it checks the saved copies with
 server, each at most once an hour. A copy of an artifact you can no longer read, that went to
 the trash, got a password or live data, is removed; when its sharing changed or it went
 back to an older version, the copy is locked until it is saved again; a newer version replaces
-the old one once it is complete. On mobile data, in Low Data Mode and in Low Power Mode the copy
+the old one once it is complete. When the current version cannot be saved completely, the complete copy you
+have stays and says **Update available**. On mobile data, in Low Data Mode and in Low Power Mode the copy
 only says **Update available**, and you choose **Save again** yourself. An answer that is not from the
 server, such as the sign-in page of a Wi-Fi network, neither counts as a check nor removes anything. A
 Page that was removed is removed from the copy. A copy that could not be checked for
-7 days, or whose artifact has expired, is locked; after 30 days it is removed. Moving
+7 days, or whose artifact has expired, is locked, and so are all copies of a server as soon as your
+sign-in to it has ended; after 30 days it is removed. Moving
 the phone's clock back by more than an hour from the latest time the app noted (while it runs, and
 when it goes to the background) locks the copies until the next check. This is a rule the app
 keeps, not a technical guarantee against someone who controls the phone.

@@ -3,6 +3,7 @@ import Foundation
 
 enum OfflineRefusal: String, Codable, Error, Equatable, Sendable {
   case turnedOff
+  case lessComplete
   case notOffered
   case password
   case liveData
@@ -154,6 +155,17 @@ struct OfflineTerms: Equatable, Sendable {
   }
 }
 
+struct OfflinePageList: Equatable, Sendable {
+  var homeID: String?
+  var pages: [OfflinePageRef]
+
+  static func decode(_ value: JSONValue) throws -> OfflinePageList {
+    let home = value["data"]?.arrayValue?.first { $0["kind"]?.stringValue == "home" }?["canonical_id"]?.stringValue
+    return OfflinePageList(
+      homeID: home.flatMap { ArtifactLink.isToken($0) ? $0 : nil }, pages: try OfflinePageRef.decodeList(value))
+  }
+}
+
 struct OfflinePageRef: Equatable, Sendable {
   let id: String
   let title: String
@@ -198,7 +210,8 @@ extension ReaderOrigin {
 
 protocol OfflineBackend: Sendable {
   func offlineFacts(id: String) async throws -> OfflineTerms
-  func offlinePages(id: String) async throws -> [OfflinePageRef]
+  func offlinePages(id: String) async throws -> OfflinePageList
+  func linkedPage(artifactID: String, ref: String) async throws -> LinkedPage
   func spaceHomeIsIndex(id: String) async throws -> Bool
   func plainEmbedCode(artifactID: String, version: Int, pageID: String?) async throws -> String
 }

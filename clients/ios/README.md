@@ -686,17 +686,20 @@ before the commit and must be identical.
 **The reader** (`OfflineLockdown`) needs all of: the handler's CSP, a rule list blocking everything but
 `agnes-saved:`, `data:` and `blob:`, a default-deny navigation delegate, a non-persistent store behind a dead SOCKS
 proxy without failover, WebRTC and WebTransport removed in the page world, no media capture and no message
-handler in the page world. Before any author bytes a blank document of the same scheme and configuration proves an opaque origin and that WebRTC, WebTransport and
+handler in the page world. The proxy stops requests and lookups by host name; iOS does not send IP literals of the loopback and local network through it (measured), so those are stopped by the CSP and the rule list alone.
+Before any author bytes a blank document of the same scheme and configuration proves an opaque origin and that WebRTC, WebTransport and
 bridges are absent; a layer that fails is *unsafe* and refuses the save, a timeout only makes the copy partial. Media is `media-src 'none'`
-and hidden behind a note; there is no Range support. A link to a saved Page or artifact is followed natively without a touch; an external one needs a recent touch or an
+and hidden behind a note; there is no Range support. A Page link resolves from the manifest: `home`, the Home Page's canonical id, a saved Page, and the aliases the capture asked the server about (at most 50 ids found in the document).
+A link to a saved Page or artifact is followed natively without a touch; an external one needs a recent touch or an
 assistive technology, always asks, and not again while asking or within 2 seconds of Cancel. After a definitive refusal the screen returns to
 the saved copy by itself once a check clears it. The handler serves one document and its own resources by exact path, two
-blob reads at a time, shared, at most 300 requests outstanding. Leaving the screen (`OfflineOwnerView`) closes the reader and ends the attempt; switching saved Pages does not. A displayed copy closes at its deadline, on a clock change and on sign-out.
+blob reads at a time, shared, at most 300 requests outstanding. Leaving the screen (`OfflineOwnerView`) closes the reader and ends the attempt; switching saved Pages does not. An ended sign-in (`expires_at`) locks its copies at once. A displayed copy closes at its deadline, on a clock change and on sign-out.
 
 **Checks** run on foreground and on reconnect, one after another, a copy at most hourly, and on every open of a saved
 artifact. Opening checks only when the last check is over 5 minutes old. Only a readable answer counts; an unreadable one rests the copy for an hour. A `403` or `404` is a denial only from the instance origin with
 `detail.error` or `detail.code`. A denial, trash, password, live data, a sheet or an expiry remove the
-copy; a changed share or a lower version, or a definitive refusal of the running open, locks it (`suspended`) first; Pages are compared one by one. Newer content is captured on an unmetered
+copy; a changed share or a lower version, or a definitive refusal of the running open, locks it (`suspended`) first; Pages are compared one by one. A capture that comes out partial never replaces a complete copy unless that copy is locked or no longer current: the old one stays, marked outdated, and an automatic retry waits an hour.
+Newer content is captured on an unmetered
 network outside Low Data and Low Power Mode, else the copy is marked outdated.
 The instance switch `artifact_offline_copies` (default off) arrives as `offline_copies` in `GET /api/artifacts/{id}`, so every
 open, check and capture reads it, the capture once more just before its commit. It is kept in memory per server, never on

@@ -48,6 +48,8 @@ struct OfflineManifest: Codable, Equatable, Sendable {
   let documents: [OfflineDocument]
   let gaps: [OfflineGap: Int]
   var suspended = false
+  var homeID: String?
+  var aliases: [String: String] = [:]
 
   var artifactID: String { facts.artifactID }
 
@@ -65,6 +67,15 @@ struct OfflineManifest: Codable, Equatable, Sendable {
   }
 
   func document(pageID: String?) -> OfflineDocument? { documents.first { $0.pageID == pageID } }
+
+  static let home = "home"
+
+  func document(ref: String?) -> OfflineDocument? {
+    guard let ref, ref != Self.home, ref != homeID else { return document(pageID: nil) }
+    if let listed = document(pageID: ref) { return listed }
+    guard let target = aliases[ref] else { return nil }
+    return document(pageID: target == Self.home ? nil : target)
+  }
 }
 
 enum OfflineAccess: Equatable, Sendable {
@@ -72,6 +83,7 @@ enum OfflineAccess: Equatable, Sendable {
   case unchecked
   case expired
   case clock
+  case signIn
   case suspended
   case overdue
 

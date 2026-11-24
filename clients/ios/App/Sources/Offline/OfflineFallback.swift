@@ -191,9 +191,12 @@ final class OfflineFallback {
     present()
   }
 
-  func showPage(_ pageID: String?) -> Bool {
-    guard let content, opening.savedCopyID != nil, content.manifest.document(pageID: pageID) != nil else { return false }
+  func showPage(_ pageID: String?, pinned: Int? = nil) -> Bool {
+    guard let content, opening.savedCopyID != nil, let document = content.manifest.document(pageID: pageID),
+      pinned == nil || pinned == document.version
+    else { return false }
     self.pageID = pageID
+    self.pinned = pinned
     if content.document.pageID == pageID { return true }
     guard let library, let next = library.content(artifactID, pageID: pageID, origin: origin) else { return false }
     replace(next)
