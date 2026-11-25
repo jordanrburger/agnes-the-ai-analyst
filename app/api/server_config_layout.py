@@ -6262,6 +6262,15 @@ FIELDS: dict[str, _Field] = {
         "help": "How long an app stays in trash before a daily cleanup deletes it permanently, freeing its slug. "
         "Zero keeps apps in trash until someone deletes them. The cleanup never deletes the data an app collected.",
     },
+    "data_apps.max_apps_per_user": {
+        "label": "Apps per person",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "apps",
+        "help": "How many apps one person may own at once. Drafts and apps in trash do not count, "
+        "and admins are not limited.",
+    },
     "artifacts.enabled": {
         "label": "Artifacts on",
         "area": "integrations",

@@ -1541,7 +1541,7 @@ data_apps:
   default_sleep_mode: recreate  # recreate | pause
   default_mem_limit: 1g
   default_cpus: 1.0
-  max_apps_per_user: 3
+  max_apps_per_user: 3   # apps one person may own; also editable in /admin/server-config, no restart
   # Code tab limits, read on every call.
   code_open_max_bytes: 524288          # largest file the Code tab opens as text
   code_tree_max_entries: 5000          # files listed before the tree says it was cut
