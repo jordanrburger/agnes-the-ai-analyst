@@ -1060,10 +1060,12 @@ def test_a_revoked_elevation_falls_back_to_the_sign_in_and_a_new_login_revokes_i
 
     save_elevation("elevated", (datetime.now(UTC) + timedelta(minutes=30)).isoformat(), "t1")
     client._close_shared_client()
-    pooled = client._get_shared_client()
-    assert pooled.get("/api/data/part").status_code == 401
-    assert pooled.get("/api/data/part").status_code == 200
-    client._close_shared_client()
+    try:
+        pooled = client._get_shared_client()
+        assert pooled.get("/api/data/part").status_code == 401
+        assert pooled.get("/api/data/part").status_code == 200
+    finally:
+        client._close_shared_client()
     assert elevation_token() is None
 
     save_elevation("elevated", (datetime.now(UTC) + timedelta(minutes=30)).isoformat(), "t1")
