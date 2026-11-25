@@ -54,6 +54,7 @@ def test_exact_scope_selects_current_versions_and_needs_every_requested_value():
         "invoice,campaign,amount,amount_unit,version",
         "a,First,10,USD,1",
         "b,Second,20,USD,1",
+        "blank,,40,USD,1",
         "change,First,50,USD,1",
         "change,Other,55,USD,2",
     )

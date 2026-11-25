@@ -368,6 +368,8 @@ def _filter_rows(rows: dict[str, _Row], field: str, values: WhereValues) -> dict
     found: set[str] = set()
     selected = {}
     for key, row in rows.items():
+        if row.values.get(field) == "":
+            continue
         value = _identity(row, field, "invalid_evidence_filter_value")
         if value in wanted:
             selected[key] = row

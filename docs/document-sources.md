@@ -112,8 +112,9 @@ Use `--also COL2` to include another published pilot Collection.
 
 To restrict the left table to named subjects, use `--where-field` and repeat
 `--where-value` for every exact value. Agnes resolves record revisions first,
-then checks that every requested value has a current matching record. A missing
-value produces an incomplete result without partial values. REST and MCP take
+then checks that every requested value has a current matching record. Blank
+cells in the selection column match none of the requested values. A missing
+match produces an incomplete result without partial values. REST and MCP take
 the same `where_field` and `where_values` array of at most 32 values.
 
 Directly downloaded XLSX files and attachments keep a separate evidence projection
