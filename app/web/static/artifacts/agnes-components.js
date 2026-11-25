@@ -64,9 +64,9 @@
     "agnes-table th.agnes-num,agnes-table td.agnes-num{text-align:right;font-variant-numeric:tabular-nums}",
     ".agnes-chart-box{position:relative;height:var(--agnes-chart-height,320px);width:100%;max-width:100%;min-width:0;overflow:hidden}",
     ".agnes-chart-box canvas{max-width:100%}",
-    "agnes-provenance dl{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:.2rem .8rem}",
+    "agnes-provenance dl{margin:0;display:grid;grid-template-columns:fit-content(45%) minmax(0,1fr);gap:.2rem .8rem}",
     "agnes-provenance dt{color:var(--agnes-muted,var(--ds-muted,#667085))}",
-    "agnes-provenance dd{margin:0}",
+    "agnes-provenance dd{margin:0;overflow-wrap:anywhere}",
     "agnes-action{display:inline-block;margin:0 1rem 1rem 0}",
     ".agnes-action-link{display:inline-block;padding:.45rem .9rem;border:1px solid var(--agnes-border,var(--ds-border,#d0d5dd));border-radius:var(--agnes-radius,var(--ds-radius,8px));font:inherit;font-weight:600;text-decoration:none;color:var(--agnes-text,var(--ds-text,inherit))}"
   ].join("\n");

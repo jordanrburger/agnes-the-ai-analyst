@@ -255,7 +255,9 @@ export function useReportActionPage({
                       {
                         label: 'Input columns missing in every row',
                         value: Object.entries(input.verification.missing_columns)
-                          .flatMap(([name, columns]) => columns.map((column) => `${name}.${column}`))
+                          .flatMap(([name, columns]) =>
+                            columns.map((column) => `${name}.${column}`),
+                          )
                           .join(', '),
                         tone: 'warn' as const,
                       },
