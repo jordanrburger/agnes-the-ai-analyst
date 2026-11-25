@@ -190,6 +190,7 @@ from app.api.admin_sharepoint_models import (
     ScopeRemovalOut,
 )
 
+from app.api._plain_name import plain_name
 from app.auth.access import require_admin, require_graph_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
@@ -448,7 +449,7 @@ class CloneConnectionBody(BaseModel):
     credential references, site/host discovery bookkeeping) is copied from
     the source (see :func:`clone_connection`)."""
 
-    name: str = Field(..., min_length=1)
+    name: str
 
 
 class ConsolidateTargetSpec(BaseModel):
@@ -2594,12 +2595,11 @@ async def clone_connection(
     ``secret_copied`` reports whether a vault row existed to copy (``False``
     is not an error — it just means the source's credential comes from an
     env var, which every clone already resolves on its own). ``404`` for an
-    unknown/non-SharePoint connection id; ``409 connection_name_exists`` if
-    ``name`` is already taken (same rule as ``POST
-    /api/admin/source-connections``).
+    unknown/non-SharePoint connection id; ``name`` follows the rule of ``POST
+    /api/admin/source-connections`` (``409 connection_name_exists`` if taken).
     """
     row = _sharepoint_connection_or_404(connection_id)
-
+    body = body.model_copy(update={"name": plain_name(body.name)})
     repo = source_connections_repo()
     if repo.get_by_name(body.name) is not None:
         raise HTTPException(status_code=409, detail="connection_name_exists")

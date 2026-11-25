@@ -113,6 +113,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict
 
+from app.api._plain_name import is_plain_name, plain_name
 from app.auth.access import require_admin
 from app.keboola_identity import project_identity
 from app.resource_types import ResourceType
@@ -1216,6 +1217,7 @@ async def create_connection(
     ``confirm_connection_change: true`` to apply. See
     :func:`_guard_default_repoint`.
     """
+    body = body.model_copy(update={"name": plain_name(body.name)})
     repo = await run_in_threadpool(source_connections_repo)
     if await run_in_threadpool(repo.get_by_name, body.name) is not None:
         raise HTTPException(status_code=409, detail="connection_name_exists")
@@ -1381,6 +1383,15 @@ def _update_connection_under_lease(
     existing_row = repo.get(connection_id)
     if existing_row is None:
         raise HTTPException(status_code=404, detail="connection_not_found")
+    if body.name is not None:
+        stored = existing_row.get("name") or ""
+        try:
+            name = None if body.name == stored else plain_name(body.name)
+        except HTTPException:
+            if body.name.strip() != stored.strip() or is_plain_name(stored):
+                raise
+            name = None
+        body = body.model_copy(update={"name": name})
     if body.name is not None:
         existing = repo.get_by_name(body.name)
         if existing is not None and existing["id"] != connection_id:

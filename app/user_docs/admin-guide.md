@@ -38,7 +38,9 @@ no group is invisible to analysts.
 
 Open [Data sources](/admin/data-sources) and choose **+ Add source**. A
 guided flow walks you through four steps: connect, choose tables, bundle
-and share. You can stop after any step and come back later.
+and share. You can stop after any step and come back later. A connection's
+name is plain text of at most 200 characters: line breaks, tabs and
+invisible formatting characters are refused.
 
 If the button is disabled, the page shows a **Vault key not configured**
 notice. Source credentials are stored encrypted, so whoever runs the server

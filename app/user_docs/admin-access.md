@@ -359,7 +359,9 @@ where they are.
 
 A person's page, reached from [People](/admin/users), lists their groups,
 their effective access and their access tokens, so you can offboard someone
-from one place. The same page lets you correct the person's display name.
+from one place. The same page lets you correct the person's display name
+(plain text of at most 120 characters: line breaks, tabs and invisible
+formatting characters are refused).
 Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens): its
 counts cover every token, the list shows the newest first and loads older

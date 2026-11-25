@@ -5212,6 +5212,10 @@ class TestConnectionClone:
         )
         assert confirmed.status_code == 201, confirmed.text
 
+        bad = {"x" * 201: 422, "clone\u202etarget": 422, "clone\ntarget": 422, " \u200d ": 400, "": 400}
+        refused = {n: c.post(f"{BASE}/{conn_id}/clone", json={"name": n}, headers=_auth(token)) for n in bad}
+        assert {n: r.status_code for n, r in refused.items()} == bad
+
         r = c.post(f"{BASE}/{conn_id}/clone", json={"name": "clone-target"}, headers=_auth(token))
         assert r.status_code == 201, r.text
         new_id = r.json()["id"]
