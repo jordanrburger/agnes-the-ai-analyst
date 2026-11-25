@@ -130,6 +130,16 @@ def test_the_fixed_core_holds_with_every_category_allowed(admin_change_world, at
     assert not chat_admin_changes_repo().list_for_session(admin_change_world.session_id, "admin1")
 
 
+@pytest.mark.parametrize("kind", ["brain-fast-path", "session-sensitivity-rate"])
+def test_a_job_a_chat_may_never_queue_is_refused_with_every_category_allowed(admin_change_world, kind):
+    _allow_everything(admin_change_world)
+    response = admin_change_world.client.post(
+        "/api/jobs", headers=admin_change_world.chat_headers(), json={"kind": kind, "payload": {}}
+    )
+    assert response.status_code == 403 and "admin_change_fixed" in response.text
+    assert not chat_admin_changes_repo().list_for_session(admin_change_world.session_id, "admin1")
+
+
 def test_a_config_patch_touching_a_protected_key_is_refused_whole(admin_change_world):
     from app.instance_config import get_value
 
