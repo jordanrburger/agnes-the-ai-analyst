@@ -684,7 +684,7 @@ class Walk:
                 )
             return self.fail_step(sr, f"{tool} has no action contract")
         pinned = (self.info.contract_fingerprints or {}).get(contract.name)
-        if pinned is not None and pinned != contract.fingerprint():
+        if pinned is not None and not contract.pin_matches(pinned):
             return S.blocked(
                 f"the contract {contract.name} changed since this version was saved",
                 self.co.after(S.BLOCKED_RECHECK_SECONDS),
@@ -892,11 +892,14 @@ class Walk:
                     return S.waiting("approval", self.co.after(S.POLL_HUMAN_SECONDS), approval=True)
                 if gate.status in ("denied", "expired"):
                     feedback = self.denial_feedback(name, sctx, gate, plan) if gate.status == "denied" else None
-                    rejected = {"error": f"approval {gate.status}", "rejected": True}
+                    reason = (gate.detail or {}).get("reason")
+                    because = f": {reason}" if isinstance(reason, str) and reason else ""
+                    rejected = {"error": f"approval {gate.status}{because}", "rejected": True}
                     if feedback is not None:
                         rejected["rework"] = feedback
                     self.finish(sr, "failed", rejected)
-                    return S.rejected(f"approval {gate.status} for step {sr['step_path']}", feedback)
+                    shown = "" if self.run["parent_run_id"] is not None else because
+                    return S.rejected(f"approval {gate.status} for step {sr['step_path']}{shown}", feedback)
                 approval_ids = gate.approval_ids
             stopped = self.guard()
             if stopped is not None:

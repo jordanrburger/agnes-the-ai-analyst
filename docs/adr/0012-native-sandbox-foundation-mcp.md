@@ -26,7 +26,7 @@ so the stdio server is not extended for either client and decision 8 stands.
 The forwarded request runs as the chat's own user, with the identity the
 `agnes-api` replay already gives it (`scope=chat`, stack data surface): a
 scope-limited agent session or an all-`'all'` agent whose session user is not
-its owner runs as the live `AgentPrincipal`, a co-session is refused. One
+its owner runs as the live `AgentPrincipal`. One
 thing differs from the kai path: the brokered token carries no admin
 authority at all. The native broker has never replayed an admin mutation for
 a sandbox, whoever the user is; the tools call REST directly and would

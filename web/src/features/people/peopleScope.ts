@@ -24,6 +24,7 @@ const CHART_LENS: Partial<Record<PeopleHighlight, PeopleGroup>> = {
   agents: 'agents',
   questions: 'operations',
   gaps: 'coverage',
+  away: 'away',
   fixing: 'needs_fixing',
 }
 
@@ -60,6 +61,7 @@ const LIST_VIEW: Partial<Record<PeopleHighlight, PeopleView>> = {
   agents: 'agents',
   questions: 'operations',
   gaps: 'coverage',
+  away: 'away',
 }
 
 export type ClientSource = 'groups' | 'fixing'

@@ -58,7 +58,7 @@ def _note_subjects(session: Any) -> list[str]:
 def _push_not_tracked(session: Any) -> bool:
     from src.corporate_memory.check_sessions import is_check_runner
 
-    return bool(getattr(session, "is_co_session", False)) or is_check_runner(getattr(session, "user_email", None))
+    return is_check_runner(getattr(session, "user_email", None))
 
 
 def pushed_content(session: Any) -> PushedContent:
@@ -121,9 +121,7 @@ def _linked_session_ids(user_email: str) -> list[str]:
     repo = chat_session_repo()
     since = datetime.now(UTC) - timedelta(seconds=TURN_TTL_SECONDS + 3600)
     linked = []
-    for session_id, agent_id, is_co_session in repo.recently_active_session_ids(user_email, since):
-        if is_co_session:
-            continue
+    for session_id, agent_id in repo.recently_active_session_ids(user_email, since):
         try:
             if turn_marks.open_turn_id(str(session_id)) is None:
                 continue

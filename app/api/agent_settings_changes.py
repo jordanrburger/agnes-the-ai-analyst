@@ -41,6 +41,7 @@ from app.auth.agent_surface_parity import (
     require_session_or_person_credential,
 )
 from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
+from app.chat import approval_level
 from app.chat.tool_runtime import RUN_REVIEWS, RUNTIMES
 from src.agent_chat_setup.check_before import CHECK_BEFORE, check_before_of, with_check_before
 from src.agent_chat_setup.switch import enabled as chat_setup_enabled
@@ -140,6 +141,7 @@ LABELS = {
 }
 MESSAGES = {
     "agent_not_found": "This agent is not available to you.",
+    "approval_level_above_instance_limit": "Your admin no longer allows this approval level on this instance.",
     "nothing_to_change": "Nothing to change: every value is already set or was not accepted.",
     "too_many_pending_changes": f"{MAX_PENDING_PER_AGENT} proposed changes already wait for the owner.",
     "change_not_found": "Settings change not found.",
@@ -1193,11 +1195,13 @@ def change_agent_settings(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`; a schedule sent back with its stored cadence, or the one shown in the owner's time zone, keeps its own time zone), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `responsibilities` is the full list (at most 10 items of 1 to 300 characters) of what the agent answers for and replaces its list; `capabilities` is a list of `{name, description?}` (at most 10) added to the agent's Capabilities as declared (`400 capability_name_invalid`, `capability_description_invalid`, `409 capability_limit`; `409 people_disabled` while the People section is off). `reason` (up to 300 characters) is shown to the owner with a proposal. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. With `settings_follow_approval_level` on, the owner's approval level for the agent decides in their live turn: `ask` makes every change a proposal, `except_critical` applies it at once unless it is critical, and `everything` applies it at once, critical changes and schedules too; adding or changing a schedule and changing a `check_before` that is set are critical, and deleting the agent, a looser `my_approval_level`, more `unattended_tools`, sharing with everyone and removing every allowed-action limit always wait for the owner. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
-    session_id, owner_id, _email = principal
+    session_id, owner_id, email = principal
     session = chat_session_repo().get_session(session_id)
     shared_owner = _shared_org_owner(authenticated, body)
     if shared_owner is not None:
         owner_id = shared_owner
+    else:
+        body = _with_chat_zone(body, owner_id, session_id, email)
     owner = _owner(owner_id)
     agent = _target_agent(body.agent_id or str(getattr(session, "agent_id", None) or ""), owner_id)
     human = shared_owner is None and _human_turn(session_id, owner)
@@ -1229,6 +1233,19 @@ def change_agent_settings(
         ctx=ctx,
     )
     return change_view(row, agent, ignored, _not_secret(ctx.reveals))
+
+
+def _with_chat_zone(
+    body: AgentSettingsChangeRequest, owner_id: str, session_id: str, email: str
+) -> AgentSettingsChangeRequest:
+    from app.chat.browser_zone import chat_schedule_zone
+
+    if body.patch.schedules is None:
+        return body
+    zone = chat_schedule_zone(body.patch.timezone, owner_id, session_id, email)
+    if zone == body.patch.timezone:
+        return body
+    return body.model_copy(update={"patch": body.patch.model_copy(update={"timezone": zone})})
 
 
 def _owner_may_add(owner: dict[str, Any], conn: Any, values: dict[str, Any], current: dict[str, Any]) -> None:
@@ -1349,7 +1366,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: 
             for item in (knowledge_sources_for(users_repo().get_by_id(owner_id) or {"id": owner_id}) if human else [])
         ],
         "execution_profile": {key: value for key, value in policy.items() if key != "egress_warnings"},
-        "my_approval_level": [*APPROVAL_LEVELS, "default"],
+        "my_approval_level": [*(level for level in APPROVAL_LEVELS if approval_level.within_limit(level)), "default"],
         "lifecycle": ["duplicate", "save_as_template", "delete"],
     }
 
@@ -1547,7 +1564,7 @@ def confirm_settings_change(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
+    """Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
     user_id = str(user["id"])
     row = _owned_change(change_id, user_id)
     _schedules_in_browser(row, request, user)
@@ -1587,6 +1604,9 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     if not _unchanged_since(row, current, row["before"]):
         raise _err(409, "changed_since")
     proposed = row["patch"].get("values", {})
+    proposed_level = proposed.get("my_approval_level")
+    if proposed_level is not None and not approval_level.within_limit(proposed_level):
+        raise _err(400, "approval_level_above_instance_limit", limit=approval_level.instance_limit())
     revalidated = _revalidated_place(agent, proposed, user_id, ctx.admin)
     if any(key not in proposed and not _same(key, current.get(key), revalidated[key]) for key in revalidated):
         raise _err(409, "changed_since")

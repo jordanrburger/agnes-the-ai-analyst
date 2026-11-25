@@ -1,2 +1,0 @@
-### Added
-- **The telemetry export reports how far vector search is adopted.** A new `search_index` table (one row a day per instance) says whether the `vector` extension is installed, the Postgres major version, the embedding model and dimension, an estimate of the document chunks that carry an embedding, and the share of artifact search sections that do. Counts and a model name only. The destination table is added in the fleet repository; until it exists the export reports the table as missing.

@@ -42,7 +42,8 @@ export const isAsleep = (row: Pick<Computer, 'status'>): boolean =>
   row.status === 'hibernated' || row.status === 'stopped'
 
 export function capacityLine(capacity: ComputerCapacity): string {
-  const used = `${formatNumber(capacity.running)} of ${formatNumber(capacity.max)} running`
+  if (capacity.max <= 0) return `${formatNumber(capacity.running)} running`
+  const used = `${formatNumber(capacity.running)} of ${formatNumber(capacity.max)} running on this host`
   return capacity.running >= capacity.max ? `${used} · new starts wait for an idle one` : used
 }
 
@@ -161,8 +162,13 @@ export const SCREEN_HELD_SHORT = 'Your keyboard and mouse go to the computer'
 export const SCREEN_DRIVING_SHORT = 'An agent is driving · Take control any time'
 export const OWN_ASLEEP_LINE = 'Starts on first use. Its logins, files and services are its own.'
 
+export function heldScreenLine(name: string | null | undefined): string {
+  return `You have control of ${name ? `${name}’s` : 'the agent’s'} screen. Your keyboard and mouse go to it. Hand back when you are done; the run continues from there.`
+}
+
 export function screenLine(computer: Computer, short = false): string {
   if (isAsleep(computer) || computer.status === 'error') return SCREEN_ASLEEP_LINE
+  if (computer.held && computer.held_screen) return heldScreenLine(computer.held_screen.agent_name)
   if (computer.held) return short ? SCREEN_HELD_SHORT : SCREEN_HELD_LINE
   return short ? SCREEN_DRIVING_SHORT : SCREEN_DRIVING_LINE
 }

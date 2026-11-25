@@ -67,6 +67,14 @@ class NotEligible(WorkflowError):
     code = "not_eligible"
 
 
+class OwnerFixed(WorkflowError):
+    code = "instance_workflow_owner_fixed"
+
+
+class OwnerNotPerson(WorkflowError):
+    code = "workflow_owner_not_person"
+
+
 class ApprovalClosed(WorkflowError):
     code = "approval_closed"
 
@@ -77,6 +85,10 @@ class ReasonRequired(WorkflowError):
 
 class TaskClosed(WorkflowError):
     code = "task_closed"
+
+
+class IdempotencyConflict(WorkflowError):
+    code = "idempotency_key_reused"
 
 
 class InvalidAnswer(WorkflowError):

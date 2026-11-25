@@ -94,6 +94,8 @@ def _nested_loop_limit(d: dict) -> None:
         (lambda d: d["do"][0]["read"].update(bogus=1), "schema"),
         (lambda d: d["do"][0]["read"].update(call="slack.post_message"), "ambiguous_step"),
         (lambda d: d["do"][1]["assess"].update(profile={"sandbox_template": "big"}), "sandbox_template_not_allowed"),
+        (lambda d: _notify(d).update(approval="agent"), "invalid_approval"),
+        (lambda d: _notify(d)["input"].update(text="Problem: $assess.output.quote"), "unknown_output_field"),
         (lambda d: d.pop("goal"), "schema"),
         (lambda d: _notify(d).update(retry={"max_attempts": 2}), "retry_not_allowed"),
         (lambda d: d["do"][0]["read"].update(retry={"max_attempts": 9}), "schema"),
@@ -103,6 +105,18 @@ def test_each_rejection_class_is_reported_with_its_code(mutate, code):
     raw = _base()
     mutate(raw)
     assert code in _codes(raw)
+
+
+def test_a_check_may_test_its_own_steps_output():
+    raw = _base()
+    raw["do"][1]["assess"]["checks"].append({"validate": "$assess.output.problem == true"})
+    raw["do"][1]["assess"]["checks"].append({"validate": "$assess.output.severity == '$assess.output.nope'"})
+    assert _codes(raw) == []
+    raw["do"][1]["assess"]["checks"].append({"validate": "$assess.output.problme == true"})
+    assert _codes(raw) == ["unknown_output_field"]
+    long_check = " or ".join(["$assess.output.problem == true"] * 10) + " or $assess.output.problme == true"
+    raw["do"][1]["assess"]["checks"][-1] = {"validate": long_check}
+    assert len(long_check) > 300 and _codes(raw) == ["unknown_output_field"]
 
 
 def test_a_step_profile_may_only_narrow_its_agent():
@@ -671,8 +685,9 @@ def test_a_stored_definition_validates_and_updates_unchanged():
     assert (again.normalized, again.digest) == (first.normalized, first.digest)
 
     multi = _base()
-    _notify(multi)["approval"] = ["agent", "person"]
+    _notify(multi)["approval"] = ["agent($bindings.reviewer)", "person"]
     stored = validate_definition(multi).normalized
+    assert stored is not None
     assert validate_definition(stored).normalized == stored
 
 
@@ -1040,7 +1055,7 @@ def test_phone_call_is_unknown_while_voice_calls_are_off():
 
 def test_phone_call_validates_with_a_person_approving(phone_on):
     assert _codes(_phone_definition()) == []
-    assert _codes(_phone_definition(approval=["agent", "person($bindings.approver)"])) == []
+    assert _codes(_phone_definition(approval=["agent($bindings.caller)", "person($bindings.approver)"])) == []
 
 
 @pytest.mark.parametrize("approval", ["none", "agent", "agent($bindings.approver)"])
@@ -1154,3 +1169,101 @@ def test_reading_outside_content_makes_every_outside_write_need_a_person(phone_o
     assert _codes(hook) == ["outside_write_needs_person"]
     hook["do"] = [_post("A new order arrived")]
     assert _codes(hook) == []
+
+
+def _title_every_step(steps: list, kinds: set) -> None:
+    for item in steps:
+        ((name, body),) = item.items()
+        kinds.update(k for k in ("agent", "call", "action", "by", "switch", "for") if k in body)
+        body["title"] = f"Step {name}"
+        if "switch" in body:
+            for case in body["switch"]:
+                if isinstance(case.get("do"), list):
+                    _title_every_step(case["do"], kinds)
+        if "for" in body:
+            _title_every_step(body["for"]["do"], kinds)
+
+
+def test_a_title_is_accepted_on_every_kind_and_kept_in_the_normalized_form():
+    raw = _base()
+    raw["do"].append(
+        {"again": {"for": {"max_iterations": 2, "in": "$assess.output.quotes", "do": [{"x": {"by": "$item"}}]}}}
+    )
+    kinds: set = set()
+    _title_every_step(raw["do"], kinds)
+    assert {"agent", "action", "by", "switch", "for"} <= kinds
+    result = validate_definition(raw)
+    assert result.valid, [i.public() for i in result.errors]
+    assert result.normalized["do"][0]["read"]["title"] == "Step read"
+    assert result.normalized["do"][3]["route"]["title"] == "Step route"
+
+
+@pytest.mark.parametrize("title", ["", "   ", "x" * 81])
+def test_a_blank_or_long_title_is_refused(title):
+    raw = _base()
+    raw["do"][0]["read"]["title"] = title
+    assert _codes(raw) == ["step_title_invalid"]
+
+
+def test_a_definition_without_titles_keeps_its_digest():
+    plain = validate_definition(_base())
+    titled = _base()
+    titled["do"][0]["read"]["title"] = "Read comments"
+    assert "title" not in plain.normalized["do"][0]["read"]
+    assert validate_definition(titled).digest != plain.digest
+
+
+def test_an_empty_required_field_is_named_in_plain_words():
+    result = validate_definition(
+        {"workflow": "w", "goal": "g", "trigger": "manual", "do": [{"ask": {"human": "", "task": ""}}]}
+    )
+    messages = {issue.path: issue.message for issue in result.errors}
+    assert messages == {
+        "do[0].ask.human": "Pick the person who answers this step",
+        "do[0].ask.task": "Say what this step does",
+    }
+
+
+@pytest.mark.parametrize(
+    ("trigger", "path", "message"),
+    [
+        ({"schedule": ""}, "trigger.schedule", "Write when it runs, for example every 3h or cron 0 8 * * 1-5"),
+        (
+            {"schedule": "every 3h " + "x" * 100},
+            "trigger.schedule",
+            "Write when it runs in at most 100 characters, for example every 3h",
+        ),
+        ({"webhook": False}, "trigger.webhook", "A webhook start is written as webhook: true"),
+        ({"manual": 1}, "trigger.manual", "A manual start is written as manual: true"),
+        (
+            {"event": {"jira": "issue_created"}},
+            "trigger.event",
+            "A Jira event names jira: issue_created, the site (name.atlassian.net) and the project key",
+        ),
+        (
+            {"form": {"fields": {}}},
+            "trigger.form",
+            "A start form lists 1 to 20 fields, and who may submit it as $bindings.<name> of people",
+        ),
+        (
+            {},
+            "trigger",
+            "Choose how a run starts: by hand, on a schedule, from a webhook, on a Jira event or from a start form",
+        ),
+        (
+            "weekly",
+            "trigger",
+            "Choose how a run starts: by hand, on a schedule, from a webhook, on a Jira event or from a start form",
+        ),
+        (
+            {"schedule": "every 3h", "webhook": True},
+            "trigger",
+            "A run starts one way: keep one of schedule and webhook",
+        ),
+    ],
+)
+def test_a_trigger_of_the_wrong_shape_is_named_in_plain_words(trigger, path, message):
+    raw = _base()
+    raw["trigger"] = trigger
+    messages = {issue.path: issue.message for issue in validate_definition(raw).errors}
+    assert messages == {path: message}

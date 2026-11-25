@@ -18,6 +18,7 @@ import {
   type LinesNode,
   type LinesTree,
 } from './model'
+import { awayLine } from './away'
 import { AgentBadge, PersonFace } from './PeopleTable'
 import type { PeopleGroup } from './peopleView'
 import type { LayerGroup } from './useGroupsLayer'
@@ -53,6 +54,7 @@ export const LENS_NOUNS: Record<PeopleGroup | 'unit', readonly [string, string]>
   needs_fixing: ['card to fix', 'cards to fix'],
   operations: ['person agents asked', 'people agents asked'],
   coverage: ['gap', 'gaps'],
+  away: ['person away', 'people away'],
   unit: ['person', 'people'],
 }
 
@@ -194,7 +196,9 @@ function chartNode(
         ? coverageWords(node)
         : lens?.group === 'operations'
           ? questionsWord(node)
-          : undefined
+          : lens?.group === 'away'
+            ? awayLine(node.away)
+            : undefined
   const [one, many] = lensNoun(lens)
   const below =
     on && (node.highlight_below ?? 0) > 0
@@ -216,6 +220,7 @@ function chartNode(
         : memberOf.length > 0 || layer.membership.size === 0
     : undefined
   const dotsLabel = groupsLabel(memberOf)
+  const away = awayLine(node.away)
   const missing = linesMissing(node, tree)
   const shown = tree.children.get(node.id)?.length ?? 0
   const base = {
@@ -230,6 +235,7 @@ function chartNode(
       <>
         {node.kind === 'agent' && !unit && <AgentBadge />}
         {word && <StatusMark quiet tone="needs-you" label={word} />}
+        {node.away?.today && <StatusMark quiet tone="paused" label="Away" />}
       </>
     ),
     avatar: <Mark node={node} />,
@@ -239,7 +245,7 @@ function chartNode(
     subtitle: sub,
     note,
     noteTone:
-      lens?.group === 'operations'
+      lens?.group === 'operations' || (lens?.group === 'away' && fix)
         ? undefined
         : fix || personStatusLabel(node)
           ? 'warning'
@@ -249,7 +255,9 @@ function chartNode(
     dots: groupDots(memberOf),
     dotsLabel,
     matchesBelow: on ? (node.highlight_below ?? 0) : undefined,
-    tooltip: [name, sub, note, dotsLabel].filter(Boolean).join(' · '),
+    tooltip: [name, sub, note, note === away ? undefined : away, dotsLabel]
+      .filter(Boolean)
+      .join(' · '),
     ...(node.kind === 'person' && node.email && lens?.onOpenPerson
       ? { onOpen: () => lens.onOpenPerson?.(node.email ?? '') }
       : node.kind === 'agent' && lens?.onOpenAgent

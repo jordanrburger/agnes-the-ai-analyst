@@ -76,8 +76,6 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = True) -> s
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
-    if getattr(session, "is_co_session", False):
-        raise HTTPException(status_code=403, detail="mcp_not_available_to_co_session")
     agent = None
     agent_id = getattr(session, "agent_id", None)
     if agent_id:

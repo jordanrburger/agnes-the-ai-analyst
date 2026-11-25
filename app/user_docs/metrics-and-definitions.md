@@ -140,6 +140,8 @@ A metric written in a language {{ brand }} cannot run itself, such as DAX, is ke
 
 Admins can also add a Power BI model directly: with Ossie 0.3.0 turned on, a `model.bim` file, or a Power BI project folder in TMDL format (from a git repository or uploaded), becomes a semantic model with its tables, columns, measures and active relationships. Pick the format when you add a semantic source. Roles, including row-level security, perspectives, hierarchies and partitions are kept next to the model but are not applied, so {{ brand }} does not enforce a Power BI role on anyone's answer.
 
+The web form shows the Power BI formats only when Ossie 0.3.0 is on. The admin API can register Power BI sources while the switch is off, but they cannot sync until you turn it on.
+
 ### Glossary terms
 
 A glossary term is a short, authoritative definition of a business word. When your question uses such a word, the agent looks it up before writing a query, so "active customer" means the same thing in your answer as it does in everyone else's.

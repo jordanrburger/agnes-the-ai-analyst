@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
+import { routeLinkClick } from '../../../clientLinks'
 import { createAppRouter } from '../../../router'
+import { stringifySearch } from '../../../searchParams'
 
 const group = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -14,6 +16,7 @@ const group = (id: string, name: string, extra: Record<string, unknown> = {}) =>
   is_everyone: false,
   is_system: false,
   is_google_managed: false,
+  service_managed: false,
   member_count: 2,
   grant_count: 1,
   ...extra,
@@ -51,6 +54,13 @@ const OVERVIEW = {
   account_total: 5,
 }
 
+const MANAGED_GROUP = group('g-import', 'Imported finance', {
+  service_managed: true,
+  description: 'Imported for "Finance"',
+})
+
+const OWNED_GROUPS_ON = { plugins_destination: false, agents_inbox_next: false, owned_groups: true }
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
@@ -84,11 +94,13 @@ const SUPER_ADMINS = {
 
 let overview: unknown = OVERVIEW
 let groupList: unknown[] = []
+let memberSearch: Promise<Response> | undefined
 const calls: { url: string; body: unknown }[] = []
 
 beforeEach(() => {
   overview = OVERVIEW
   groupList = []
+  memberSearch = undefined
   calls.length = 0
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const request =
@@ -136,7 +148,14 @@ beforeEach(() => {
       )
     if (url.pathname === '/api/admin/access-overview') return json(overview)
     if (url.pathname === '/api/admin/super-admins') return json(SUPER_ADMINS)
-    if (url.pathname === '/api/admin/groups/g-adm/members') return json([])
+    if (url.pathname === '/api/admin/groups/member-search')
+      return memberSearch ?? json({ matches: [] })
+    if (
+      ['/api/admin/groups/g-adm/members', '/api/admin/groups/g-import/members'].includes(
+        url.pathname,
+      )
+    )
+      return json([])
     if (url.pathname === '/api/admin/groups/g-fin/members')
       return json([
         { user_id: 'u1', email: 'ada@example.com', name: 'Ada', active: true, source: 'admin' },
@@ -170,7 +189,7 @@ function mount(url = '/admin/access', switches: Bootstrap['switches'] = undefine
       <RouterProvider router={createAppRouter(bootstrap, api, history)} />
     </QueryClientProvider>,
   )
-  return { history }
+  return { bootstrap, history }
 }
 
 describe('/admin/access by group', () => {
@@ -198,6 +217,119 @@ describe('/admin/access by group', () => {
     expect(await screen.findByRole('heading', { name: 'Finance' })).toBeInTheDocument()
   })
 
+  it('keeps a grant bound to its group when member search finishes', async () => {
+    const user = userEvent.setup()
+    let finishSearch!: (response: Response) => void
+    memberSearch = new Promise<Response>((resolve) => {
+      finishSearch = resolve
+    })
+    const { history } = mount('/admin/access?q=Finance', OWNED_GROUPS_ON)
+    await user.click(await screen.findByRole('button', { name: 'Grant access' }))
+    expect(
+      await screen.findByRole('dialog', { name: 'Grant access to Finance' }),
+    ).toBeInTheDocument()
+
+    finishSearch(json({ matches: [{ group_id: 'g-all' }], matched_people: 1 }))
+    expect(await screen.findByText('Everyone', { exact: true })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Grant access to Finance' })).toBeInTheDocument()
+    expect(history.location.search).toContain('open=g-fin')
+  })
+
+  it.each(['grant', 'edit'])(
+    'does not open a %s dialog without an explicit group',
+    async (dialog) => {
+      mount(`/admin/access?dialog=${dialog}`)
+      await screen.findByText('Finance', { exact: true })
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    },
+  )
+
+  it('keeps one full group list with the owned groups switch off', async () => {
+    overview = { ...OVERVIEW, groups: [...OVERVIEW.groups, MANAGED_GROUP] }
+    mount('/admin/access?view=service-managed')
+    expect(await screen.findByRole('link', { name: /^Imported finance/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Finance/ })).toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'Group views' })).not.toBeInTheDocument()
+  })
+
+  it('keeps Delete bound to the search match when the owned groups switch is off', async () => {
+    const user = userEvent.setup()
+    const { history } = mount('/admin/access?q=Finance')
+    await user.click(await screen.findByRole('button', { name: 'More actions for Finance' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete group' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete “Finance”?' })
+    expect(new URLSearchParams(history.location.search).get('open')).toBe('g-fin')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(calls).toEqual([])
+  })
+
+  it('leaves the detail closed when no group matches with the owned groups switch off', async () => {
+    const user = userEvent.setup()
+    mount('/admin/access?q=Finance')
+    expect(await screen.findByRole('heading', { name: 'Finance' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^Finance/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Grant access' })).toBeInTheDocument()
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search groups' }), ' no-match')
+    await waitFor(() => {
+      expect(screen.queryByRole('link', { name: /^Finance/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Finance' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Grant access' })).not.toBeInTheDocument()
+    })
+  })
+
+  it('restores the managed view and a literal quoted search on mobile Back', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      matches: media === '(max-width: 1023px)',
+      media,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    overview = { ...OVERVIEW, groups: [...OVERVIEW.groups, MANAGED_GROUP] }
+    const q = '"Finance"'
+    const { bootstrap, history } = mount(
+      '/admin/access' + stringifySearch({ open: MANAGED_GROUP.id, q }),
+      OWNED_GROUPS_ON,
+    )
+    const back = await screen.findByRole('link', { name: 'Access' })
+    window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, history), {
+      once: true,
+    })
+    await user.click(back)
+    expect(await screen.findByRole('searchbox', { name: 'Search groups' })).toHaveValue(q)
+    expect(screen.getByRole('radio', { name: /Service-managed/ })).toBeChecked()
+    expect(screen.getByRole('link', { name: /^Imported finance/ })).toBeInTheDocument()
+  })
+
+  it('offers app-building grants for matching groups in the active view', async () => {
+    const user = userEvent.setup()
+    overview = {
+      ...OVERVIEW,
+      groups: [...OVERVIEW.groups, MANAGED_GROUP],
+      resources: [
+        ...OVERVIEW.resources,
+        {
+          ...OVERVIEW.resources[0],
+          type_key: 'data_app_authoring',
+          type_display: 'Build apps',
+          blocks: [],
+        },
+      ],
+    }
+    mount('/admin/access?capability=data_app_authoring&q=Imported', OWNED_GROUPS_ON)
+    const managedView = await screen.findByRole('radio', { name: /Service-managed/ })
+    expect(
+      screen.queryByRole('button', { name: 'Let Imported finance build apps' }),
+    ).not.toBeInTheDocument()
+    await user.click(managedView)
+    expect(
+      await screen.findByRole('button', { name: 'Let Imported finance build apps' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Search groups' })).toHaveValue('Imported')
+  })
+
   it('shows Admin as Content admin and leaves its members to a super admin', async () => {
     overview = SUPER_ADMIN_OVERVIEW
     mount('/admin/access?open=g-adm')
@@ -218,7 +350,8 @@ describe('/admin/access by group', () => {
     expect(screen.getByRole('combobox', { name: 'Make someone a super admin' })).toBeInTheDocument()
   })
 
-  it('shows the members of a unit group as read-only and offers to change its unit', async () => {
+  it('shows read-only unit group members and keeps Change unit bound to that group', async () => {
+    const user = userEvent.setup()
     groupList = [
       {
         ...group('g-fin', 'Finance'),
@@ -227,13 +360,19 @@ describe('/admin/access by group', () => {
         include_below: true,
       },
     ]
-    mount('/admin/access?open=g-fin')
+    const { history } = mount('/admin/access?q=Finance')
     expect(await screen.findByText('ada@example.com')).toBeInTheDocument()
     expect(
       screen.getByText(/Members follow the directory: Sales and everything below it/),
     ).toBeInTheDocument()
     expect(screen.queryByPlaceholderText('Add people by name or email')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Change unit' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Change unit' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Change unit' })
+    expect(within(dialog).getByText(/^Members of Finance follow the directory/)).toBeInTheDocument()
+    expect(new URLSearchParams(history.location.search).get('open')).toBe('g-fin')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { name: 'Finance' })).toBeInTheDocument()
   })
 
   it('creates a group from a unit after showing who would join', async () => {

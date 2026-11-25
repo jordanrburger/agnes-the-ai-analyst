@@ -108,7 +108,26 @@ export const PageErrorSchema = z.object({
   tone: z.enum(['gone', 'locked', 'broken', 'wait']),
   reason: z
     .discriminatedUnion('kind', [
-      z.object({ kind: z.literal('not_shared'), object_kind: z.string(), name: z.string() }),
+      z.object({
+        kind: z.literal('not_shared'),
+        object_kind: z.string(),
+        name: z.string(),
+        request_destination: z.enum(['url', 'webhook']).nullish(),
+        request: z
+          .object({
+            id: z.string(),
+            status: z.string(),
+            destination: z.string(),
+            tables: z.array(z.string()),
+            requested_at: z.string().nullish(),
+            decided_at: z.string().nullish(),
+            receiver_request_id: z.string().nullish(),
+            status_url: z.string().nullish(),
+            decision_note: z.string().nullish(),
+            form_url: z.string().nullish(),
+          })
+          .nullish(),
+      }),
       z.object({ kind: z.literal('bridge'), href: z.string(), name: z.string() }),
       z.object({ kind: z.literal('view_as_self') }),
       z.object({ kind: z.literal('view_as'), target_email: z.string() }),
@@ -254,11 +273,13 @@ export const BootstrapSchema = z.object({
   switches: z
     .object({
       plugins_destination: z.boolean(),
+      artifact_viewer: z.boolean().optional(),
       knowledge: z.boolean().optional(),
       company_decisions: z.boolean().optional(),
       metric_governance: z.boolean().optional(),
       agents_inbox_next: z.boolean(),
-      data_app_discuss_chat: z.boolean().optional(),
+      agent_data_app_access: z.boolean().optional(),
+      data_app_viewer: z.boolean().optional(),
       semantic_source_vault_token: z.boolean().optional(),
       semantic_ossie_0_3: z.boolean().optional(),
       data_app_trash: z.boolean().optional(),
@@ -271,6 +292,7 @@ export const BootstrapSchema = z.object({
       learned_check_results: z.boolean().optional(),
       watch_channel_edit: z.boolean().optional(),
       inline_agent_output: z.boolean().optional(),
+      texting_style: z.boolean().optional(),
       agent_first_prompts: z.boolean().optional(),
       simple_agents_list: z.boolean().optional(),
       compact_agent_panel: z.boolean().optional(),
@@ -281,6 +303,7 @@ export const BootstrapSchema = z.object({
       person_initials_avatars: z.boolean().optional(),
       artifact_embeds: z.boolean().optional(),
       artifact_recently_opened: z.boolean().optional(),
+      artifact_agnes_panel: z.boolean().optional(),
       artifact_space_reader: z.boolean().optional(),
       data_app_service_identity: z.boolean().optional(),
       claude_enterprise_analytics: z.boolean().optional(),
@@ -288,6 +311,9 @@ export const BootstrapSchema = z.object({
       unit_groups: z.boolean().optional(),
       synced_row_rules: z.boolean().optional(),
       sharepoint_site_registration: z.boolean().optional(),
+      connect_page: z.boolean().optional(),
+      diagram_full_screen: z.boolean().optional(),
+      computer_site_link: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),

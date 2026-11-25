@@ -37,10 +37,12 @@ class Agents:
     def __init__(self):
         self.rows = {
             "mine": {"id": "mine", "name": "Mine", "owner_user_id": OWNER},
+            "a-a": {"id": "a-a", "name": "Ann", "owner_user_id": OWNER},
+            "a-b": {"id": "a-b", "name": "Bee", "owner_user_id": OWNER},
             "theirs": {"id": "theirs", "name": "Theirs", "owner_user_id": OTHER},
         }
 
-    def get_by_id(self, agent_id):
+    def get_by_id(self, agent_id, include_managed=False):
         return self.rows.get(agent_id)
 
     def get_by_slug(self, owner_user_id, slug):
@@ -229,14 +231,143 @@ def test_an_agent_asks_for_the_hand_the_owner_takes_control_and_hands_back(world
     assert resolved == ["Handed back"] and resumed[0][0] == "s-1" and resumed[0][1].endswith("Done.")
 
 
-def test_an_agents_computer_is_created_on_start_and_shown_with_its_source(world):
+def _screens_world(world, monkeypatch, request_session):
+    from app.chat.types import Surface
+    from src.computers import config, hand, logins, screens
+    from src.repositories import chat_session_repo
+
+    live = [
+        {"index": 2, "agent_id": "a-b", "session_id": "s-b", "display": ":101"},
+        {"index": 1, "agent_id": "a-a", "session_id": "s-a", "display": ":100"},
+    ]
+    guest_calls = []
+
+    def guest(computer, cmd, timeout):
+        guest_calls.append(cmd)
+        return 0, json.dumps(live).encode(), b""
+
+    monkeypatch.setattr(computers_api, "browser_enabled", lambda: True)
+    monkeypatch.setattr(computers_api, "screens_enabled", lambda: True)
+    monkeypatch.setattr(config, "screens_enabled", lambda: True)
+    monkeypatch.setattr(hand, "computers_repo", lambda: world.repo)
+    monkeypatch.setattr(hand, "write_audit", lambda **kw: None)
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: world.agents)
+    monkeypatch.setattr(logins, "extension_token", lambda computer_id: "tok")
+    monkeypatch.setattr(screens, "_guest", guest)
+    monkeypatch.setattr(world.client, "write_file", lambda *args: {}, raising=False)
+    monkeypatch.setattr("src.computers.runner_client.runner_client", lambda: world.client)
+    row = make(world, status="running")
+    session = chat_session_repo().create_session(
+        user_email="analyst@test.com", surface=Surface("web"), agent_id="a-a", session_id=f"s-a-{uuid.uuid4().hex[:6]}"
+    )
+    world.session_id = session.id
+    live[1]["session_id"] = session.id
+    if request_session:
+        row = request(world, row, session.id if request_session == "s-a" else request_session)
+    world.live, world.guest_calls = live, guest_calls
+    return row
+
+
+def request(world, row, session_id):
+    from src.computers import hand
+
+    return world.repo.update(
+        row["id"],
+        hand_request_reason="Sign in",
+        hand_request_session_id=session_id,
+        hand_requested_at=hand.datetime.now(hand.UTC).isoformat(),
+    )
+
+
+def owner_browser_started(world):
+    from src.computers import screens
+
+    return any(screens.OWNER_BROWSER_SCRIPT in cmd for cmd in world.guest_calls)
+
+
+def _capture_pending(row, monkeypatch):
+    from app.coordination.memory import MemoryCoordinationBackend
+    from src.computers import login_store
+
+    bus = MemoryCoordinationBackend()
+    monkeypatch.setattr(login_store, "_coordination", lambda: bus)
+    return lambda: login_store._pending(row["id"])
+
+
+def test_a_hand_request_hold_is_the_asking_agents_screen_and_its_sign_ins_are_captured(world, monkeypatch):
+    from app.api import computers as computers_api
+    from src.computers import config, teach
+    from src.computers.errors import ComputerError
+
+    row = _screens_world(world, monkeypatch, "s-a")
+    monkeypatch.setattr("src.computers.hand._resolve", lambda *a, **k: None)
+    monkeypatch.setattr("src.computers.hand._stop_recording", lambda *a, **k: None)
+    capture_pending = _capture_pending(row, monkeypatch)
+    base = f"/api/v1/computers/{row['id']}"
+    held = world.http.post(f"{base}/take-control", headers=world.owner).json()
+    assert held["held_screen"]["view_path"].startswith(f"/computers/{row['id']}/view/screen-1/")
+    assert held["held_screen"]["agent_id"] == "a-a"
+    assert not owner_browser_started(world)
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] == "agent-a-a"
+    one = world.http.get(base, headers=world.owner).json()
+    assert one["held_screen"]["display"] == ":100"
+    assert [screen["display"] for screen in one["screens"]] == [":101", ":100"]
+    with pytest.raises(ComputerError) as refused:
+        teach.start(world.repo.get(row["id"]), {"id": world.repo.get(row["id"])["held_by_user_id"]})
+    assert (refused.value.status_code, refused.value.code) == (409, "teach_needs_own_screen")
+    monkeypatch.setattr(config, "screens_enabled", lambda: False)
+    monkeypatch.setattr(computers_api, "screens_enabled", lambda: False)
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
+    assert world.http.get(base, headers=world.owner).json()["held_screen"] is None
+    monkeypatch.setattr(config, "screens_enabled", lambda: True)
+    monkeypatch.setattr(computers_api, "screens_enabled", lambda: True)
+    assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
+    assert capture_pending() is None
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
+    assert world.repo.get(row["id"])["held_profile"] is None
+
+
+def test_a_manual_hold_keeps_the_owners_browser_even_when_a_request_opens_later(world, monkeypatch):
+    row = _screens_world(world, monkeypatch, None)
+    monkeypatch.setattr("src.computers.hand._resolve", lambda *a, **k: None)
+    monkeypatch.setattr("src.computers.hand._stop_recording", lambda *a, **k: None)
+    capture_pending = _capture_pending(row, monkeypatch)
+    base = f"/api/v1/computers/{row['id']}"
+    held = world.http.post(f"{base}/take-control", headers=world.owner).json()
+    assert (held["held"], held["held_screen"]) == (True, None)
+    assert owner_browser_started(world)
+    request(world, world.repo.get(row["id"]), world.session_id)
+    one = world.http.get(base, headers=world.owner).json()
+    assert (one["held"], one["held_screen"]) == (True, None)
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
+    assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
+    assert capture_pending()
+
+
+def test_a_hand_request_whose_agent_has_no_screen_falls_back_to_the_owners_screen(world, monkeypatch):
+    row = _screens_world(world, monkeypatch, "s-a")
+    world.live[:] = [item for item in world.live if item["agent_id"] != "a-a"]
+    base = f"/api/v1/computers/{row['id']}"
+    held = world.http.post(f"{base}/take-control", headers=world.owner).json()
+    assert (held["held"], held["held_screen"]) == (True, None)
+    assert owner_browser_started(world)
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
+    world.live.append({"index": 3, "agent_id": "a-a", "session_id": world.session_id, "display": ":102"})
+    assert world.http.get(base, headers=world.owner).json()["held_screen"] is None
+
+
+def test_an_agent_starts_its_owners_computer_and_shows_its_source(world):
     base = "/api/v1/agents/mine/computer"
     before = world.http.get(base, headers=world.owner).json()
     assert (before["computer"], before["source"]) == (None, "owner_default")
     started = world.http.post(f"{base}/start", headers=world.owner)
     assert started.status_code == 200, started.text
     body = started.json()
-    assert (body["computer"]["name"], body["computer"]["status"], body["source"]) == ("Mine", "running", "own")
+    assert (body["computer"]["name"], body["computer"]["status"], body["source"]) == (
+        "My computer",
+        "running",
+        "owner_default",
+    )
     assert body["view_path"] == body["computer"]["view_path"]
     shown = world.http.get(base, headers=world.owner).json()
     assert (shown["computer"]["id"], shown["computer"]["ready"]) == (body["computer"]["id"], True)
@@ -495,3 +626,116 @@ def test_the_screen_socket_keeps_the_computer_awake_while_it_runs(world, monkeyp
 def test_the_screen_touch_interval_is_half_the_idle_window_with_a_minute_floor(monkeypatch, idle_minutes, expected):
     monkeypatch.setattr(computers_view, "settings", lambda: make_settings(idle_stop_minutes=idle_minutes))
     assert computers_view._ws_touch_seconds() == expected
+
+
+def test_login_token_reads_but_cannot_change_a_computer(world):
+    import hashlib
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    row = make(world)
+    token_id = str(uuid.uuid4())
+    token = create_access_token(
+        user_id=OWNER, email=f"{OWNER}@test.com", token_id=token_id, typ="pat", extra_claims={"scope": "cli-login"}
+    )
+    access_token_repo().create(
+        id=token_id,
+        user_id=OWNER,
+        name="login",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id[:8],
+        surface="stack",
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    listed = world.http.get("/api/v1/computers", headers=headers)
+    assert listed.status_code == 200
+    assert [c["id"] for c in listed.json()] == [row["id"]]
+    assert world.repo.get_default(OWNER) is None
+    assert world.http.get(f"/api/v1/computers/{row['id']}", headers=headers).status_code == 200
+    refused = world.http.post(f"/api/v1/computers/{row['id']}/start", headers=headers)
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["code"] == "stack_surface_credential"
+
+
+def test_the_token_password_login_saves_reads_a_computer(world):
+    row = make(world)
+    minted = world.http.post(
+        "/auth/tokens",
+        json={"name": "Agnes CLI (laptop)", "expires_in_days": 30, "surface": "stack"},
+        headers=world.owner,
+    )
+    assert minted.status_code == 201, minted.text
+    headers = {"Authorization": f"Bearer {minted.json()['token']}"}
+    listed = world.http.get("/api/v1/computers", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert [c["id"] for c in listed.json()] == [row["id"]]
+
+
+@pytest.mark.parametrize("scope", [None, "mcp-headless", "cowork", "cowork-bundle"])
+def test_a_stack_surface_token_issued_to_a_connector_cannot_read_a_computer(world, scope):
+    import hashlib
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    row = make(world)
+    token_id = str(uuid.uuid4())
+    token = create_access_token(
+        user_id=OWNER,
+        email=f"{OWNER}@test.com",
+        token_id=token_id,
+        typ="pat",
+        extra_claims={"scope": scope} if scope else None,
+    )
+    access_token_repo().create(
+        id=token_id,
+        user_id=OWNER,
+        name="Agnes Cowork Setup (auto-generated)",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id[:8],
+        surface="stack",
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    for path in ("/api/v1/computers", f"/api/v1/computers/{row['id']}/files"):
+        refused = world.http.get(path, headers=headers)
+        assert refused.status_code == 403, (path, refused.text)
+        assert refused.json()["detail"]["code"] == "stack_surface_credential"
+
+
+@pytest.mark.parametrize("kind", ["chat-sandbox", "mcp-oauth"])
+def test_stack_surface_non_pat_credentials_cannot_read_a_computer(world, kind):
+    import time
+
+    import jwt
+
+    from app.auth.jwt import ALGORITHM, create_access_token, get_signing_secret
+    from src.repositories import oauth_clients_repo
+
+    row = make(world)
+    email = f"{OWNER}@test.com"
+    if kind == "chat-sandbox":
+        now = int(time.time())
+        payload = {
+            "sub": OWNER,
+            "iat": now,
+            "exp": now + 3600,
+            "scope": "chat",
+            "chat_session_id": "c1",
+            "email": email,
+        }
+        token = jwt.encode(payload, get_signing_secret(), algorithm=ALGORITHM)
+    else:
+        token = create_access_token(OWNER, email, extra_claims={"scope": "mcp-oauth"})
+        oauth_clients_repo().save_access_token(
+            token=token,
+            client_id="test-connector",
+            scopes=[],
+            expires_at=int(time.time()) + 3600,
+            subject=OWNER,
+        )
+    headers = {"Authorization": f"Bearer {token}"}
+    for path in ("/api/v1/computers", f"/api/v1/computers/{row['id']}/files"):
+        refused = world.http.get(path, headers=headers)
+        assert refused.status_code == 403, (path, refused.text)
+        assert refused.json()["detail"]["code"] == "sandbox_credential_not_allowed"

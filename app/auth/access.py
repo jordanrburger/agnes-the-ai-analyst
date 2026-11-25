@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Mapping
 from typing import Any, Optional
 
 import duckdb
@@ -188,13 +189,15 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
     from src.request_memo import memoized
 
     row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
-    return not row or _row_reaches_everyone(row)
+    return reaches_everyone_from_row(row)
 
 
-def _row_reaches_everyone(row: dict) -> bool:
+def reaches_everyone_from_row(row: Optional[Mapping[str, Any]]) -> bool:
     from app.auth.system_users import is_check_runner
     from src.service_accounts import SYSTEM_IDENTITY_KIND, is_person
 
+    if not row:
+        return True
     if is_check_runner(row.get("email")) and row.get("kind") == SYSTEM_IDENTITY_KIND:
         return True
     return is_person(row)
@@ -218,7 +221,7 @@ def everyone_tool_group_for(user_id: str) -> str | None:
     if carrier is None:
         return None
     row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
-    return carrier if row and _row_reaches_everyone(row) else None
+    return carrier if row and reaches_everyone_from_row(row) else None
 
 
 def tool_grant_group_ids(user_id: str) -> set[str]:
@@ -435,6 +438,29 @@ def can_access(
     return _group_grant_reaches(user_id, group_ids, resource_type, resource_id, conn, access_level=access_level)
 
 
+def _memoized_has_grant(
+    group_ids: set[str],
+    resource_type: str,
+    resource_id: str,
+    *,
+    include_everyone: bool,
+    access_level: Optional[str] = None,
+) -> bool:
+    from src.repositories import resource_grants_repo
+    from src.request_memo import memoized_read
+
+    return memoized_read(
+        ("has_grant", frozenset(group_ids), resource_type, resource_id, include_everyone, access_level),
+        lambda: resource_grants_repo().has_grant(
+            list(group_ids),
+            resource_type,
+            resource_id,
+            include_everyone=include_everyone,
+            access_level=access_level,
+        ),
+    )
+
+
 def _group_grant_reaches(
     user_id: str,
     group_ids: set[str],
@@ -444,7 +470,7 @@ def _group_grant_reaches(
     *,
     access_level: Optional[str] = None,
 ) -> bool:
-    from src.repositories import use_pg, resource_grants_repo
+    from src.repositories import use_pg
 
     include_everyone = _reaches_everyone_scope(user_id, conn=conn)
     if conn is not None and not use_pg():
@@ -457,12 +483,8 @@ def _group_grant_reaches(
             include_everyone=include_everyone,
             access_level=access_level,
         )
-    return resource_grants_repo().has_grant(
-        list(group_ids),
-        resource_type,
-        resource_id,
-        include_everyone=include_everyone,
-        access_level=access_level,
+    return _memoized_has_grant(
+        group_ids, resource_type, resource_id, include_everyone=include_everyone, access_level=access_level
     )
 
 
@@ -477,8 +499,8 @@ def _allowed_ids_for_user(
     reports only what was explicitly granted to a group the user belongs
     to. (There is no internal-table carve-out left to skip either: those
     tables are ordinary members of the ``agnes-usage`` package.) This is the single
-    no-short-circuit grant primitive that both ``can_access`` (union/admin
-    path) and ``compute_grant_intersection`` build on, so an admin-leak
+    no-short-circuit grant primitive that ``can_access`` (union/admin
+    path) builds on, so an admin-leak
     cannot reappear by drift.
 
     Routes through the repository factory (same split as ``can_access``) so
@@ -621,7 +643,7 @@ def has_explicit_grant(
     # group model could not express and the reason the scope exists. The
     # repositories answer an empty list correctly; short-circuiting here
     # would deny access the grants say exists.
-    from src.repositories import use_pg, resource_grants_repo
+    from src.repositories import use_pg
 
     include_everyone = _reaches_everyone_scope(user_id, conn=conn)
     if conn is not None and not use_pg():
@@ -633,12 +655,7 @@ def has_explicit_grant(
             resource_id,
             include_everyone=include_everyone,
         )
-    return resource_grants_repo().has_grant(
-        list(group_ids),
-        resource_type,
-        resource_id,
-        include_everyone=include_everyone,
-    )
+    return _memoized_has_grant(group_ids, resource_type, resource_id, include_everyone=include_everyone)
 
 
 def can_access_session(
@@ -648,8 +665,8 @@ def can_access_session(
 ) -> bool:
     """Restricted-principal access: membership in the live intersection.
 
-    Must NOT call is_user_admin / can_access (PR checklist item) — both a
-    ``SessionPrincipal``'s and an ``AgentPrincipal``'s ``intersection`` were
+    Must NOT call is_user_admin / can_access (PR checklist item) — an
+    ``AgentPrincipal``'s ``intersection`` was
     already built without the admin short-circuit, so consulting either here
     would re-introduce god-mode through the back door.
 
@@ -714,8 +731,7 @@ def require_admin(
     convention as before — endpoints write ``Depends(require_admin)`` (no
     parens) and receive the user dict.
 
-    Any restricted principal (``SessionPrincipal`` co-session runner token,
-    ``AgentPrincipal`` agent-session sandbox token) is HARD-DENIED before any
+    Any restricted principal (``AgentPrincipal`` agent-session sandbox token) is HARD-DENIED before any
     ``is_user_admin`` check. This ordering is load-bearing: an
     ``AgentPrincipal`` carries its owner's user id, so a lookup that ran
     first would return True for an admin-owned agent and hand the sandbox
@@ -793,17 +809,17 @@ def require_admin_all_surface(
     from src.rbac import _credential_surface
 
     if _credential_surface(user) != "all":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "This endpoint requires an admin credential with the full "
-                "('all') data-read surface — a surface='stack' PAT (the "
-                "`agnes init` default) is filtered like an analyst here. "
-                "Use a browser session, a regular PAT, or "
-                "`agnes init --as-admin`."
-            ),
-        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=FULL_SURFACE_ADMIN_MESSAGE)
     return user
+
+
+FULL_SURFACE_ADMIN_MESSAGE = (
+    "This endpoint requires an admin credential with the full "
+    "('all') data-read surface — a surface='stack' PAT (the "
+    "`agnes init` default) is filtered like an analyst here. "
+    "Use a browser session, a regular PAT, or "
+    "`agnes init --as-admin`."
+)
 
 
 def require_agent_profiles_enabled(user: Any = Depends(get_current_user)) -> None:
@@ -941,6 +957,12 @@ def wallet_can_manage_notices(user) -> bool:
     return any(has_resource_access(user, ResourceType.WALLET, rid) for rid in WALLET_NOTICE_MANAGE_IDS)
 
 
+def _any_wallet_exists(repo) -> bool:
+    from src.request_memo import memoized_read
+
+    return memoized_read(("any_wallet_exists",), repo.any_wallet_exists)
+
+
 def wallet_page_visible(user: dict | None) -> bool:
     from app.switches import switch_value
     from src.repositories import RequiresPostgresBackend, wallet_repo
@@ -955,7 +977,7 @@ def wallet_page_visible(user: dict | None) -> bool:
         return False
     if switch_value("wallet"):
         return True
-    return repo.any_wallet_exists()
+    return _any_wallet_exists(repo)
 
 
 def wallet_settings_visible(user: dict | None) -> bool:
@@ -970,7 +992,7 @@ def wallet_settings_visible(user: dict | None) -> bool:
         repo = wallet_repo()
     except RequiresPostgresBackend:
         return False
-    if not (switch_value("wallet") or repo.any_wallet_exists()):
+    if not (switch_value("wallet") or _any_wallet_exists(repo)):
         return False
     return repo.get_allowance(user["id"]) is not None or repo.has_addressed_notice(user["id"])
 
@@ -1249,7 +1271,7 @@ def accessible_collection_ids(user, conn=None, *, admin_sees_all: bool = True):
     every collection (admin). The list-surface counterpart to
     :func:`can_access_collection` (My Stack uploads, /library, search).
 
-    A restricted ``Principal`` (co-session or agent-session) has no
+    A restricted ``Principal`` (agent-session) has no
     ``created_by`` identity to union in — its authority is the live
     intersection ``get_accessible_ids`` already returned, full stop.
     Consulting ownership here would either crash (``AgentPrincipal`` is a
@@ -1306,7 +1328,7 @@ def owned_data_app_ids(user, conn=None, *, admin_sees_all: bool = True):
     NOT unioned in here — only ownership. Wider sharing of a data app's
     tables goes through the existing data-package path instead.
 
-    A restricted ``Principal`` (co-session or agent-session) has no
+    A restricted ``Principal`` (agent-session) has no
     ``created_by`` identity to resolve ownership against, so it gets an
     empty set rather than crashing or inheriting its owner's apps.
     """
@@ -1456,7 +1478,7 @@ def mint_session_jwt(user_email: str, chat_id: str, *, ttl_seconds: int = 3600) 
     the ``sub`` claim), so ``sub`` MUST be the user's UUID — not the email.
 
     Encoded with the canonical auth secret (app/auth/jwt) so verify_token
-    decodes it in every env — same contract as ``mint_co_session_jwt``. Not a
+    decodes it in every env — same contract as the other runner tokens. Not a
     bare ``JWT_SECRET_KEY`` env read: that skips the fail-closed resolver,
     signs with the committed dev constant when the var is unset, and under
     local dev misses the auto-generated key (never exported to the env) that
@@ -1486,30 +1508,6 @@ def mint_session_jwt(user_email: str, chat_id: str, *, ttl_seconds: int = 3600) 
     return jwt.encode(payload, get_signing_secret(), algorithm=ALGORITHM)
 
 
-def mint_co_session_jwt(session_id: str, *, ttl: int = 3600) -> str:
-    """Mint a co-session runner token. Carries ONLY chat_session_id +
-    typ='co_session' + a synthetic sub (never a user UUID). No participant
-    email list is baked in (SR-4) — the resolver reads chat_session_participants
-    live as the sole source of truth, eliminating the stale-grant replay window.
-
-    Encoded with the canonical auth secret (app/auth/jwt) so verify_token
-    decodes it in every env.
-    """
-    from datetime import timedelta
-    from app.auth.jwt import create_access_token
-
-    return create_access_token(
-        user_id=f"session:{session_id}",
-        email="",  # no real identity; resolver never reads this
-        expires_delta=timedelta(seconds=ttl),
-        typ="co_session",
-        # scope="chat" triggers the per-session BigQuery budget stash
-        # (`_stash_chat_session_id_from_token`), same as the solo path — a
-        # co-session is a chat session and must be capped too. (#849)
-        extra_claims={"scope": "chat", "chat_session_id": session_id},
-    )
-
-
 def mint_channel_session_jwt(session_id: str, turn_id: str, attempt: int, *, ttl: int = 900) -> str:
     from datetime import timedelta
 
@@ -1532,8 +1530,7 @@ def mint_channel_session_jwt(session_id: str, turn_id: str, attempt: int, *, ttl
 def mint_agent_session_jwt(session_id: str, *, ttl: int = 3600) -> str:
     """Mint an agent-scoped session runner token (V1d). Carries ONLY
     chat_session_id + typ='agent_session' + a synthetic sub (never a user
-    UUID or the agent_id) — the same no-baked-in-authority contract as
-    ``mint_co_session_jwt``: no grants, no real user id, no agent identity.
+    UUID or the agent_id) — the no-baked-in-authority contract: no grants, no real user id, no agent identity.
 
     The resolver (``app.auth.pat_resolver``) rebuilds the agent's resolved
     authority live per request

@@ -40,14 +40,34 @@ export function filesUnavailableMessage(reason: unknown): string {
   )
 }
 
+export function audienceExceededMessage({ message, hint }: Info): string {
+  const reason =
+    typeof message === 'string' && message.trim()
+      ? message.trim()
+      : "The service account for this artifact's live data cannot serve everyone selected."
+  const nextStep =
+    typeof hint === 'string' && hint.trim()
+      ? hint.trim()
+      : "Remove the affected recipients or ask an admin to widen the service account's audience."
+  return `${reason}${/[.!?]$/.test(reason) ? '' : '.'} ${nextStep}`
+}
+
 const MESSAGES: Record<string, Message> = {
+  access_request_delivery_failed: 'The request could not be delivered. Try again in a few minutes.',
+  access_request_destination_invalid:
+    'The request form address is not set up correctly. Ask an admin to fix it.',
+  access_requests_off: 'Requesting access is not turned on for this instance.',
+  reason_too_long: 'The reason is too long. Keep it under 500 characters.',
+  tables_required: 'Pick at least one table to ask access for.',
+  tables_not_restricted: 'One of these tables is no longer restricted for you. Reload the page.',
   computers_disabled: 'Computers are not turned on for this instance. Ask an admin to enable them.',
   computers_runner_unavailable:
     'The host that runs computers is not reachable right now. Try again in a moment.',
   computer_not_ready: 'The computer is still starting. Try again in a moment.',
   computer_capacity:
-    'The host has no room to run another computer: every slot is in use. Hibernate a computer you do not need, or try again later.',
-  computer_limit_per_owner: 'You already have as many computers as allowed. Remove one first.',
+    'The host that runs computers is already running as many as it allows. Try again once one has gone to sleep, or ask an admin to raise the limit.',
+  computer_limit_per_owner:
+    'You have reached your computer limit. Your agents can share the computer you have, or an admin can raise the limit.',
   not_a_directory: 'That is not a folder on this computer. Pick a folder from the list.',
   computers_runner_error:
     'The host that runs computers refused that. Try again, and ask an admin if it keeps failing.',
@@ -160,6 +180,8 @@ const MESSAGES: Record<string, Message> = {
   reserved_secret_name: reservedName,
   secret_value_too_large: 'That secret is too long. A secret value can be at most 8 KiB.',
   too_many_secrets: 'This app has reached its limit of 64 secrets. Remove one first.',
+  token_owner_contains_secret:
+    'This field holds the token itself. Type who owns the token, such as a team or a technical account.',
   secret_not_found: 'That secret no longer exists. Reload the page to see the current list.',
   secrets_unreadable:
     'The stored secrets could not be read. Ask an admin to check the key that protects secrets on this instance.',
@@ -253,6 +275,7 @@ const MESSAGES: Record<string, Message> = {
     "A mapping table cannot be read by this policy's data source. Check its source, query mode and enforcement mode before saving.",
   resource_not_found: 'That item no longer exists, or you no longer have access to it.',
   resource_not_shareable: 'This cannot be shared.',
+  audience_exceeded: audienceExceededMessage,
   group_not_shareable: 'You cannot share with that group. Pick another one.',
   unknown_user: 'No one with that email exists on this instance. Check the address.',
   invalid_level: 'Pick a valid access level.',

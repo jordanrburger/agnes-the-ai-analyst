@@ -236,10 +236,6 @@
       "kind": "not-a-draft",
       "reason": "A search box (role=search); a query is not a draft."
     },
-    "features/login/LogoutPage.tsx": {
-      "kind": "not-a-draft",
-      "reason": "A single Log out button posting to the server; nothing is typed."
-    },
     "features/slack-bind/SlackBindPage.tsx": {
       "kind": "not-a-draft",
       "reason": "A single Link my Slack button; nothing is typed."
@@ -247,6 +243,10 @@
     "features/wallet/reconciliation/PeriodPicker.tsx": {
       "kind": "not-a-draft",
       "reason": "A custom date range filter for the report; a filter is not a draft."
+    },
+    "features/login/LogoutForm.tsx": {
+      "kind": "not-a-draft",
+      "reason": "A single Log out button posting to the server; nothing is typed."
     }
   },
   "numbers": {},
@@ -783,11 +783,6 @@
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
-    "features/agents-list/ConversationPane.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
     "features/agents-list/NewAgentGallery.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1019,11 +1014,6 @@
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
     "features/workflows/DefinitionTab.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
-    "features/workflows/DesignerChat.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
@@ -1495,16 +1485,6 @@
       "count": 3,
       "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
     },
-    "features/login/EmailLoginPage.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
-    },
-    "features/login/PasswordLoginPage.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
-    },
     "features/marketplace-detail/quarantine.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1733,6 +1713,10 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
+    "features/data-app-detail/AgentAccess.tsx": {
+      "kind": "not-a-page",
+      "reason": "The search sits in the More info dialog of one app's agent description; it ends with the dialog, like any dialog search."
+    },
     "features/data-package-builder/GroupPicker.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
@@ -1828,6 +1812,10 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    },
+    "features/workflows/editor/BindingsSection.tsx": {
+      "kind": "not-a-page",
+      "reason": "Filters the recipients of one field inside the workflow step's side panel; the term ends when the panel closes, and the workflow page keeps its own URL."
     },
     "routes/admin/adoption.tsx": {
       "kind": "debt",

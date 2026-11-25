@@ -63,6 +63,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 from src.duckdb_conn import _open_duckdb
+from src.ingest.embeddings import embedding_dimension, embedding_model_name, vector_model_key
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +79,7 @@ SHAREPOINT_EXCLUDED_SUFFIX = ".sp-excluded.duckdb"
 #: no speculative config knob for a value nothing has yet needed to change.
 _DEFAULT_CHUNK_BATCH_SIZE = 500
 _DEFAULT_MAX_CHUNKS = 300_000
+_SQL_BIGINT_MAX = 2**63 - 1
 _MAX_ARTIFACT_BYTES = 2 * 1024**3
 
 
@@ -102,13 +104,19 @@ def _list_chunks(corpus_id: str) -> List[Dict[str, Any]]:
     return corpus_chunks_repo().list_for_corpus(corpus_id)
 
 
-def _list_chunk_batch(corpus_id: str, *, after_id: Optional[str], limit: int) -> List[Dict[str, Any]]:
+def _list_chunk_batch(
+    corpus_id: str, *, after_id: Optional[str], limit: int, outside_sharepoint_only: bool = False
+) -> List[Dict[str, Any]]:
     from src.repositories import corpus_chunks_repo
 
-    return corpus_chunks_repo().list_for_corpus_batch(corpus_id, after_id=after_id, limit=limit)
+    return corpus_chunks_repo().list_for_corpus_batch(
+        corpus_id, after_id=after_id, limit=limit, outside_sharepoint_only=outside_sharepoint_only
+    )
 
 
-def _iter_chunk_batches(corpus_id: str, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZE) -> Iterator[List[Dict[str, Any]]]:
+def _iter_chunk_batches(
+    corpus_id: str, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZE, outside_sharepoint_only: bool = False
+) -> Iterator[List[Dict[str, Any]]]:
     """Yield successive bounded, id-ordered pages of a corpus's chunks.
 
     Never materializes more than ``batch_size`` chunk rows (including their
@@ -120,7 +128,9 @@ def _iter_chunk_batches(corpus_id: str, batch_size: int = _DEFAULT_CHUNK_BATCH_S
     """
     after_id: Optional[str] = None
     while True:
-        batch = _list_chunk_batch(corpus_id, after_id=after_id, limit=batch_size)
+        batch = _list_chunk_batch(
+            corpus_id, after_id=after_id, limit=batch_size, outside_sharepoint_only=outside_sharepoint_only
+        )
         if not batch:
             return
         yield batch
@@ -129,23 +139,18 @@ def _iter_chunk_batches(corpus_id: str, batch_size: int = _DEFAULT_CHUNK_BATCH_S
         after_id = batch[-1]["id"]
 
 
-def _non_sharepoint_file_ids(corpus_id: str) -> set[str]:
+def _has_files_outside_sharepoint(corpus_id: str) -> bool:
     from src.repositories import corpus_files_repo
 
-    return set(corpus_files_repo().list_ids_outside_sharepoint(corpus_id))
+    return corpus_files_repo().has_files_outside_sharepoint(corpus_id)
 
 
 def _package_chunk_batches(corpus_id: str, batch_size: int, exclude_sharepoint: bool) -> Iterator[List[Dict[str, Any]]]:
     if not exclude_sharepoint:
         yield from _iter_chunk_batches(corpus_id, batch_size)
         return
-    other_ids = _non_sharepoint_file_ids(corpus_id)
-    if not other_ids:
-        return
-    for batch in _iter_chunk_batches(corpus_id, batch_size):
-        kept = [ch for ch in batch if ch.get("file_id") in other_ids]
-        if kept:
-            yield kept
+    if _has_files_outside_sharepoint(corpus_id):
+        yield from _iter_chunk_batches(corpus_id, batch_size, outside_sharepoint_only=True)
 
 
 def sharepoint_excluded_now() -> bool:
@@ -183,14 +188,12 @@ def _list_corpora() -> List[Dict[str, Any]]:
     return file_corpora_repo().list_all()
 
 
-def _count_chunks(corpus_id: str) -> int:
+def _count_chunks(corpus_id: str, *, limit: int, outside_sharepoint_only: bool = False) -> int:
     from src.repositories import corpus_chunks_repo
 
-    return corpus_chunks_repo().count_for_corpus(corpus_id)
-
-
-def _sharepoint_free_chunk_count(corpus_id: str, batch_size: int) -> int:
-    return sum(len(batch) for batch in _package_chunk_batches(corpus_id, batch_size, True))
+    return corpus_chunks_repo().count_for_corpus(
+        corpus_id, limit=limit, outside_sharepoint_only=outside_sharepoint_only
+    )
 
 
 def max_chunks() -> int:
@@ -229,7 +232,11 @@ def _save_state(state: Dict[str, Any]) -> None:
 
 
 def corpus_fingerprint(
-    corpus_id: str, *, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZE, exclude_sharepoint: bool = False
+    corpus_id: str,
+    *,
+    batch_size: int = _DEFAULT_CHUNK_BATCH_SIZE,
+    exclude_sharepoint: bool = False,
+    current_vectors_only: bool = True,
 ) -> str:
     """Content fingerprint: flips on any chunk add/remove/edit/embedding change.
 
@@ -241,12 +248,17 @@ def corpus_fingerprint(
     they stream in is equivalent to the old explicit sort-then-hash.
     """
     h = hashlib.md5()
+    dim = embedding_dimension()
+    serving = vector_model_key()
+    if serving is not None:
+        h.update(f"model|{serving}|".encode())
     for batch in _package_chunk_batches(corpus_id, batch_size, exclude_sharepoint):
         for ch in batch:
+            embedding = ch.get("embedding")
             h.update(
                 f"{ch.get('id')}|{ch.get('ordinal')}|"
                 f"{hashlib.md5((ch.get('text') or '').encode()).hexdigest()}|"
-                f"{1 if ch.get('embedding') else 0}|".encode()
+                f"{1 if embedding and (len(embedding) == dim or not current_vectors_only) else 0}|".encode()
             )
     return h.hexdigest()
 
@@ -291,13 +303,14 @@ def build_artifact(
     built_at = datetime.now(timezone.utc).isoformat()
 
     chunk_count = 0
+    dim = embedding_dimension()
     con = _open_duckdb(str(tmp))
     try:
         con.execute(
             "CREATE TABLE chunks ("
             " id VARCHAR PRIMARY KEY, corpus_id VARCHAR, file_id VARCHAR,"
             " filename VARCHAR, ordinal INTEGER, text VARCHAR,"
-            " embedding FLOAT[384], section_path VARCHAR, page INTEGER,"
+            f" embedding FLOAT[{dim}], section_path VARCHAR, page INTEGER,"
             " bbox VARCHAR, metadata VARCHAR)"
         )
         con.execute("CREATE TABLE artifact_meta (key VARCHAR PRIMARY KEY, value VARCHAR)")
@@ -313,7 +326,7 @@ def build_artifact(
                         names.get(ch.get("file_id")),
                         ch.get("ordinal"),
                         ch.get("text"),
-                        list(emb) if emb else None,
+                        list(emb) if emb and len(emb) == dim else None,
                         ch.get("section_path"),
                         ch.get("page"),
                         ch.get("bbox"),
@@ -328,7 +341,8 @@ def build_artifact(
             "corpus_name": (corpus or {}).get("name") or "",
             "built_at": built_at,
             "chunk_count": str(chunk_count),
-            "embed_dim": "384",
+            "embed_dim": str(dim),
+            "embed_model": embedding_model_name(),
         }
         if exclude_sharepoint:
             meta[SHAREPOINT_EXCLUDED_KEY] = "true"
@@ -358,11 +372,13 @@ def _withdraw_oversized(
     chunk_cap: Optional[int] = None,
     fingerprint: Optional[str] = None,
     sharepoint_excluded: bool = False,
+    chunks_at_least: bool = False,
 ) -> None:
     _unlink_artifacts(corpus_id)
+    chunks_key = "chunks_at_least" if chunks_at_least else "chunks"
     entry: Dict[str, Any] = {
         "skipped_reason": "too_large",
-        "chunks": chunks,
+        chunks_key: chunks,
         "checked_at": datetime.now(UTC).isoformat(),
     }
     if chunk_cap is not None:
@@ -377,8 +393,9 @@ def _withdraw_oversized(
     state[corpus_id] = entry
     _save_state(state)
     logger.warning(
-        "knowledge packaging: %s withdrawn as too large (chunks=%s, bytes=%s; max_chunks=%s, max_bytes=%d)",
+        "knowledge packaging: %s withdrawn as too large (%s=%s, bytes=%s; max_chunks=%s, max_bytes=%d)",
         corpus_id,
+        chunks_key,
         chunks,
         size_bytes,
         chunk_cap if chunk_cap is not None else max_chunks(),
@@ -446,11 +463,12 @@ def run_packaging_pass(
         cid = corpus["id"]
         live_ids.add(cid)
         try:
-            chunk_count = 0 if exclude and not _non_sharepoint_file_ids(cid) else _count_chunks(cid)
-            if chunk_count > cap and exclude:
-                chunk_count = _sharepoint_free_chunk_count(cid, batch_size)
+            if exclude and not _has_files_outside_sharepoint(cid):
+                chunk_count = 0
+            else:
+                chunk_count = _count_chunks(cid, limit=min(cap + 1, _SQL_BIGINT_MAX), outside_sharepoint_only=exclude)
             if chunk_count > cap:
-                _withdraw_oversized(cid, state, chunks=chunk_count, chunk_cap=cap)
+                _withdraw_oversized(cid, state, chunks=chunk_count, chunk_cap=cap, chunks_at_least=True)
                 summary["skipped_too_large"].append(cid)
                 continue
             fp = corpus_fingerprint(cid, batch_size=batch_size, exclude_sharepoint=exclude)

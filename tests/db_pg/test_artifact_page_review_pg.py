@@ -149,6 +149,20 @@ def test_page_review_redirects_home_and_aliases(client, world):
     assert client.get(f"/p/{share}/pages/{alias}/review/frame?v=1").status_code == 404
 
 
+def test_page_review_keeps_the_link_language_on_the_home_redirect_and_the_frame(client, world):
+    from urllib.parse import parse_qsl, urlsplit
+
+    share = world["share"]
+    home = client.get(f"/p/{share}/pages/home/v/1/review?lang=en", follow_redirects=False)
+    assert home.status_code == 302 and home.headers["location"] == f"/p/{share}/review?v=1&lang=en"
+    doubled = client.get(f"/p/{share}/pages/home/v/1/review?lang=en&lang=cs", follow_redirects=False)
+    assert doubled.headers["location"] == f"/p/{share}/review?v=1"
+    response = client.get(world["base"] + "/review?lang=pt-BR", headers=world["commenter"])
+    frame = urlsplit(BeautifulSoup(response.text, "html.parser").select_one("#rv-frame")["src"])
+    assert (frame.path, parse_qsl(frame.query)) == (world["base"] + "/review/frame", [("v", "1"), ("lang", "pt-BR")])
+    assert client.get(frame.geturl(), headers=world["commenter"]).status_code == 200
+
+
 def test_a_comment_from_page_review_lands_on_that_page_and_revision_with_its_resolution(client, world):
     _publish(world, JOURNAL.replace("Alpha bravo", "Alpha"), 1)
     created = _comment(client, world, version=2, exact="charlie", prefix="Alpha ")
@@ -438,3 +452,27 @@ def test_a_subpage_and_its_review_frame_follow_the_embeds_switch(client, world, 
         assert "frame-src https://docs.google.com/spreadsheets/ https://docs.google.com/document/;" in csp
         assert f'data-mode="{mode}"' in response.text
         assert 'data-google="on"' in response.text
+
+
+def test_a_comment_says_when_its_passage_no_longer_matches_what_readers_see(client, world):
+    from tests.db_pg.test_artifacts_reader_pg import MARKDOWN, QUOTE
+
+    share = world["share"]
+    created = client.post(
+        f"/p/{share}/comments", headers=world["commenter"], json={"version": 2, "exact": QUOTE, "body": "which?"}
+    )
+    assert created.status_code == 201, created.text
+    before = client.get(f"/p/{share}/comments", headers=world["commenter"]).json()["threads"][0]
+    world["service"].submit_version(
+        actor={"id": OWNER, "level": "owner"},
+        artifact_id=world["member"]["id"],
+        content={"markdown": MARKDOWN.replace("eleven", "twelve")},
+        note=None,
+        base_version=2,
+        title=None,
+        design_system_ref=None,
+    )
+    after = client.get(f"/p/{share}/comments", headers=world["commenter"]).json()["threads"][0]
+
+    assert (before["anchor_stale"], after["anchor_stale"]) == (False, True)
+    assert "resolution" not in after

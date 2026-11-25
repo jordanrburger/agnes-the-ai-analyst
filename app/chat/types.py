@@ -69,7 +69,6 @@ class ChatSession:
     last_message_at: Optional[datetime]
     message_count: int
     archived: bool
-    is_co_session: bool = False
     ephemeral: bool = False
     # Sandbox lifecycle refs (pause/resume). Nullable; cleared on real kill.
     # NOTE: never index these columns — DuckDB 1.5.3 FK+index bug (src/db.py).
@@ -183,17 +182,6 @@ class ConversationHead:
     first_question: str
     questions: int
     last_speaker: str | None
-
-
-@dataclass
-class SessionParticipant:
-    id: str
-    session_id: str
-    user_email: str
-    user_id: str
-    role: str  # 'owner' | 'collaborator'
-    joined_at: Optional[datetime]
-    left_at: Optional[datetime]  # None = active
 
 
 @dataclass

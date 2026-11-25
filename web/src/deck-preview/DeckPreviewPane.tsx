@@ -21,6 +21,7 @@ type Props = {
   onRetry: () => void
   /** Show another deck of the same chat (the header's deck switcher). */
   onSwitch: (deck: DeckRef) => void
+  active?: boolean
 }
 
 /** At most one reload per this long, so a slide that keeps failing cannot
@@ -118,6 +119,13 @@ function inSideScroller(el: Element | null): boolean {
   return false
 }
 
+function popupListbox(list: HTMLElement): boolean {
+  if (list.closest('[data-radix-popper-content-wrapper]')) return true
+  if (!list.id) return false
+  const owner = document.querySelector(`[aria-controls="${CSS.escape(list.id)}"]`)
+  return owner?.getAttribute('aria-expanded') === 'true'
+}
+
 /** Open dialogs and menus keep their keys. The page keeps its overlays in the
  *  DOM, hidden, so only a visible one counts. */
 function overlayOpen(except: Element): boolean {
@@ -125,6 +133,7 @@ function overlayOpen(except: Element): boolean {
     '[aria-modal="true"], dialog[open], [role="menu"], [role="listbox"]',
   )
   for (const o of open) {
+    if (o.getAttribute('role') === 'listbox' && !popupListbox(o)) continue
     if (!except.contains(o) && o.getClientRects().length > 0) return true
   }
   return false
@@ -138,6 +147,7 @@ export function DeckPreviewPane({
   onSlideMissing,
   onRetry,
   onSwitch,
+  active = true,
 }: Props) {
   const [current, setCurrent] = useState(0)
   // Expanded = the pane covers the whole browser viewport, so a slide is read
@@ -309,6 +319,7 @@ export function DeckPreviewPane({
   const latest = useRef({ current, isExpanded, count: slides.length, collapse, close: onClose })
   latest.current = { current, isExpanded, count: slides.length, collapse, close: onClose }
   useEffect(() => {
+    if (!active) return
     // Focus lands on <body> after a click on plain content, so the last
     // pointer-down says where the reader actually is.
     let lastPointer: Element | null = null
@@ -351,7 +362,7 @@ export function DeckPreviewPane({
       document.removeEventListener('pointerdown', onPointer, true)
       document.removeEventListener('keydown', onDocKey)
     }
-  }, [])
+  }, [active])
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (isTypingTarget(e.target)) return

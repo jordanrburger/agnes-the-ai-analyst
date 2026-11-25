@@ -128,11 +128,10 @@ def _diag_identity(user) -> Tuple[Any, Any]:
     """``(user_id, email)`` for the diagnostic ``.agnes/version.json`` /
     ``/marketplace/info`` payloads.
 
-    A restricted principal (co-session or agent-session token) is a frozen
+    A restricted principal (agent-session token) is a frozen
     dataclass with no ``.get`` — and no single user identity to report. An
     ``AgentPrincipal`` reports its owner (the sandbox legitimately runs on
-    the owner's behalf); a ``SessionPrincipal`` reports neither, since a
-    co-session has several participants and naming one would be misleading.
+    the owner's behalf).
     """
     from app.auth.session_principal import PRINCIPAL_TYPES
 

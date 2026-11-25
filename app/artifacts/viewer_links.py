@@ -4,7 +4,7 @@ import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote_plus, urlencode
 
 from starlette.datastructures import QueryParams
 from starlette.requests import Request
@@ -27,6 +27,7 @@ _TAG_KEYS = ("utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_conten
 _SPACE_PATH_MAX = 8
 _SPACE_NUMBERS = (("space_position", 0, 10_000_000), ("space_offset", 0, 100_000), ("space_limit", 1, 100))
 _SPACE_QUERY_MAX = 200
+_LANG_RE = re.compile(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}")
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class Place:
     section: str | None = None
     space: tuple[tuple[str, str], ...] = field(default=())
     screen: bool = False
+    lang: str | None = None
 
     def query(self) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -54,6 +56,8 @@ class Place:
         out.update(self.space)
         if self.screen:
             out["refresh"] = "auto"
+        if self.lang:
+            out["lang"] = self.lang
         return out
 
 
@@ -63,6 +67,27 @@ def screen_from(params: Mapping[str, str]) -> bool:
 
 def tags_from(params: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
     return tuple((key, str(params[key])[:200]) for key in _TAG_KEYS if params.get(key))
+
+
+def lang_from(params: QueryParams) -> str | None:
+    values = params.getlist("lang")
+    if len(values) == 1 and _LANG_RE.fullmatch(values[0]):
+        return values[0]
+    return None
+
+
+def without_lang(target: str) -> str:
+    path, sep, query = target.partition("?")
+    if not sep:
+        return target
+    kept = [piece for piece in query.split("&") if piece and unquote_plus(piece.partition("=")[0]) != "lang"]
+    return path + ("?" + "&".join(kept) if kept else "")
+
+
+def with_lang(target: str, lang: str | None) -> str:
+    if not lang:
+        return target
+    return target + ("&" if "?" in target else "?") + urlencode({"lang": lang})
 
 
 def _only(params: QueryParams, key: str) -> str | None:
@@ -103,6 +128,7 @@ def place_from(
     tags: tuple[tuple[str, str], ...] = (),
     space: tuple[tuple[str, str], ...] = (),
     screen: bool = False,
+    lang: str | None = None,
 ) -> Place:
     def number(value: str) -> int | None:
         return int(value) if value.isdigit() and 0 < int(value) < 1_000_000 else None
@@ -116,6 +142,7 @@ def place_from(
         tags=tags,
         space=space,
         screen=screen,
+        lang=lang,
     )
 
 
@@ -205,4 +232,6 @@ def reader_url(reader_origin: str, share_id: str, place: Place) -> str:
         base += f"/v/{place.version}"
     if place.screen:
         query["refresh"] = "auto"
+    if place.lang:
+        query["lang"] = place.lang
     return f"{base}?{urlencode({**query, **dict(place.tags), **dict(place.space)})}"

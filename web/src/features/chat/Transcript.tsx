@@ -19,6 +19,7 @@ import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
 import { questionBefore } from './answerHandoff'
 import type { PinToHome } from './pinHome'
 import { NoticeRow } from './NoticeRow'
+import { openSetupIndex } from './openSetup'
 import type { OpenDataApp } from './DataAppRows'
 import type { NotesContext } from './notesContext'
 import { END, placeRuns, postedRunId } from './runCards'
@@ -28,11 +29,14 @@ import { standingByMessage } from './standing'
 import { StandingLine } from './StandingLine'
 import { useProgressive } from './useProgressive'
 import { useStickToBottom } from './useStickToBottom'
+import { textingStyleOn } from './textingStyle'
 import { waitingOn } from './waitingOn'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import type { SettingsChangesClient } from '../settings-changes/api'
 import type { ConversationalAgentsClient } from '../conversational-agents/api'
 import type { ChatConnectionsClient } from '../chat-connections/api'
+import type { WorkflowRunCardClient } from '../workflow-run-card/api'
+import type { PackageAccessClient } from '../package-access/api'
 import { UserMessage, type Viewer } from './UserMessage'
 import { PICKED_PREFIX } from '../chat-connections/pickedCards'
 
@@ -53,14 +57,18 @@ export interface TranscriptProps {
   onContinue: (() => void) | null
   onFeedback: SendFeedback
   onAskAgain: (() => void) | null
+  onAskAgainMessage?: ((clientMsgId: string) => void) | null
   decisionHandlers: DecisionHandlers
   notes: NotesContext
   suggest: Suggest | null
+  setupChoices?: boolean
   artifactCards: ArtifactCards | null
   scheduleProposals?: ScheduleProposalsClient
   settingsChanges?: SettingsChangesClient
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
+  workflowRunCards?: WorkflowRunCardClient
+  packageAccess?: PackageAccessClient
   fileChips: FileChipsContext | null
   citations: Citations | null
   paneErrored: ReadonlySet<string>
@@ -70,6 +78,7 @@ export interface TranscriptProps {
   onRunDetails?: (runId: string) => void
   onBadAnswer?: SendBadAnswer
   canFixAnswer?: boolean
+  resultOnly?: boolean
   waitingLabel?: string | null
 }
 
@@ -127,14 +136,18 @@ export const Transcript = ({
   onContinue,
   onFeedback,
   onAskAgain,
+  onAskAgainMessage = null,
   decisionHandlers,
   notes,
   suggest,
+  setupChoices = false,
   artifactCards,
   scheduleProposals,
   settingsChanges,
   conversationalAgents,
   chatConnections,
+  workflowRunCards,
+  packageAccess,
   fileChips,
   citations,
   paneErrored,
@@ -144,6 +157,7 @@ export const Transcript = ({
   onRunDetails,
   onBadAnswer,
   canFixAnswer = false,
+  resultOnly = false,
   waitingLabel = null,
 }: TranscriptProps) => {
   const tail = state.items[state.items.length - 1]
@@ -218,9 +232,19 @@ export const Transcript = ({
       })
   const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
   const waiting = state.activity?.kind === 'tool_input' ? null : waitingLabel
+  const newest = state.items.at(-1)
+  const ownStatus =
+    textingStyleOn() &&
+    newest?.kind === 'message' &&
+    newest.message.role === 'assistant' &&
+    newest.message.streaming === true
   const shown = state.items.slice(from)
   const lastUser = lastIndexOf(state.items, 'user')
   const lastAnswer = lastIndexOf(state.items, 'assistant')
+  const setupAt = useMemo(
+    () => (setupChoices ? openSetupIndex(state.items) : -1),
+    [setupChoices, state.items],
+  )
   const anchor = useRef({ first: '', height: 0 })
   const wasAnswering = useRef(false)
   const answerLive = isAnswering(state)
@@ -238,7 +262,11 @@ export const Transcript = ({
     if (!atBottom || !el || !endsOnAnswer) return
     const answers = el.querySelectorAll<HTMLElement>('[data-answer]')
     const answer = answers[answers.length - 1]
-    reveal(answer?.querySelector<HTMLElement>('[data-answer-text]') ?? answer ?? null)
+    reveal(
+      answer?.querySelector<HTMLElement>('[data-answer-text]:not([data-answer-update])') ??
+        answer ??
+        null,
+    )
   })
 
   useLayoutEffect(() => {
@@ -284,7 +312,9 @@ export const Transcript = ({
               ? null
               : item.notice.resendId
                 ? () => onRetry(item.notice.resendId ?? '')
-                : onAskAgain
+                : item.notice.askAgainId && onAskAgainMessage
+                  ? () => onAskAgainMessage(item.notice.askAgainId ?? '')
+                  : onAskAgain
           }
         />
       )
@@ -333,12 +363,15 @@ export const Transcript = ({
           decisions={state.decisions}
           decisionHandlers={decisionHandlers}
           suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
+          setupSuggest={index === setupAt && suggest ? suggest : undefined}
           viewAsk={viewAsk}
           artifactCards={artifactCards ?? undefined}
           scheduleProposals={scheduleProposals}
           settingsChanges={settingsChanges}
           conversationalAgents={conversationalAgents}
           chatConnections={chatConnections}
+          workflowRunCards={workflowRunCards}
+          packageAccess={packageAccess}
           chatId={notes.chatId ?? undefined}
           fileChips={fileChips ?? undefined}
           citations={citations ?? undefined}
@@ -347,6 +380,7 @@ export const Transcript = ({
           pinToHome={pinToHome}
           onBadAnswer={onBadAnswer}
           canFix={canFixAnswer && index === lastAnswer && !message.producerRunId}
+          resultOnly={resultOnly}
         />
       </div>
     )
@@ -386,7 +420,7 @@ export const Transcript = ({
             </Fragment>
           ))}
           {cardsAt(END)}
-          {thinking && (
+          {thinking && !ownStatus && (
             <ChatThinking
               label={waiting ?? activityLabel(state.activity)}
               moment={waiting ? 'connecting' : activityMoment(state.activity)}

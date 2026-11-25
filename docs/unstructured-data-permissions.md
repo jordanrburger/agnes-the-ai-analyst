@@ -178,7 +178,6 @@ request, never cached beyond it):
 | admin | all of them |
 | plain user | every class whose `group_ids` intersect their current group memberships |
 | agent principal | the **least**-privileged class by default; its scope-pinned class only if the pin still exists *and* the agent's owner holds that class or better |
-| co-session principal | the least-privileged class, always |
 
 Every failure mode — a renamed class, a stale pin, an owner who lost the class,
 an unresolvable identity — degrades to least-privileged. It never degrades to

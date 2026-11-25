@@ -99,6 +99,8 @@ class WorkflowHumanTasksPgRepository:
         answer: dict[str, Any],
         now: datetime,
         check: Callable[[dict[str, Any]], None],
+        idempotency_key: str | None = None,
+        idempotency_fingerprint: str | None = None,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             root = conn.execute(
@@ -123,9 +125,17 @@ class WorkflowHumanTasksPgRepository:
                 conn.execute(
                     sa.text(
                         "UPDATE workflow_human_tasks SET state = 'answered', answer = CAST(:answer AS JSONB), "
-                        "answered_by_user_id = :by, answered_at = :now WHERE id = :id RETURNING *"
+                        "answered_by_user_id = :by, answered_at = :now, idempotency_key = :ikey, "
+                        "idempotency_fingerprint = :ifp WHERE id = :id RETURNING *"
                     ),
-                    {"id": task_id, "answer": json.dumps(answer), "by": user_id, "now": now},
+                    {
+                        "id": task_id,
+                        "answer": json.dumps(answer),
+                        "by": user_id,
+                        "now": now,
+                        "ikey": idempotency_key,
+                        "ifp": idempotency_fingerprint if idempotency_key else None,
+                    },
                 )
                 .mappings()
                 .one()

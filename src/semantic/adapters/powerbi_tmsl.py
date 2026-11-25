@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 
+from src.semantic.adapters import PowerBiImportDisabled
 from src.semantic.powerbi_tmsl import PowerBiModelError, convert_tmsl
 
 logger = logging.getLogger(__name__)
@@ -14,9 +15,7 @@ class PowerBiTmslAdapter:
         from src.semantic.document_validation import ossie_0_3_enabled
 
         if not ossie_0_3_enabled():
-            raise ValueError(
-                "Power BI import is switched off: it is part of Ossie 0.3.0 support (semantic_layer.ossie_0_3_enabled)"
-            )
+            raise PowerBiImportDisabled()
         documents: list[str] = []
         for index, text in enumerate(config.get("documents") or []):
             try:

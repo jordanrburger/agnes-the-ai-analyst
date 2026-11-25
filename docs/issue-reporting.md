@@ -21,7 +21,9 @@ Each is off by default.
 | --- | --- | --- |
 | `issue_reports_enabled` | Postgres app-state | [What it does](#what-it-does) |
 | `issue_triage` | A rubric, turned on | [Triage](#triage-who-answers-a-report) |
-| `session_analysis.failure_issues.enabled` | Session analysis | [Recurring failures](session-analysis.md#recurring-failures-become-issues) |
+
+Session analysis files [recurring failures](session-analysis.md#recurring-failures-become-issues)
+as reports wherever it is on; there is no separate switch.
 
 ## What it does
 
@@ -1093,6 +1095,15 @@ The Support mirror card in `/admin/server-config` shows, in pull mode, when
 the instance last pulled changes and the last error (cleared by the next
 success), and warns while that error stands; the support bundle and
 `agnes doctor` carry the same.
+
+Every call this instance makes to the support intake, the `changes` pull
+included, carries `X-Agnes-Build: <build_tag>`, the value `/api/version`
+reports as `build_tag`, so the support intake knows which build an instance it
+cannot reach runs. The header is left out when the tag is empty, `unknown` or
+not a plain tag (up to 100 letters, digits, `.`, `_` or `-`, starting with a
+letter or digit). It is a header rather than a
+field so that a support intake that does not read it ignores it, and
+`contract_version` stays 1.
 
 ## Issue connectors
 

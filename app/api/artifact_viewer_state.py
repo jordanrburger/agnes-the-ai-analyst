@@ -137,14 +137,17 @@ def get_data_status(
     frame opened with that view code still has live data. Never rows, SQL or
     error text. Behind the ``artifact_viewer`` switch.
     """
+    from app.artifacts.reader_auth import browser_reader
+
     user, pub, level = ctx
     _under_limit(STATUS_RATE_LIMIT, "artifact-viewer-data-status", human_id(user), str(pub["id"]))
     _live_version(pub, version)
     caller = _caller(request, user, level)
     try:
-        out = reader_data_status.status_for(live, pub, version, caller)
+        out = reader_data_status.status_for(live, pub, version, caller, reader=browser_reader(request, user))
     except ArtifactError as exc:
-        raise HTTPException(status_code=exc.status, detail={"error": exc.code}) from exc
+        reason = {"reason": exc.extra["reason"]} if exc.extra.get("reason") else {}
+        raise HTTPException(status_code=exc.status, detail={"error": exc.code, **reason}) from exc
     out["frame"] = reader_data_status.frame_state(
         frame,
         pub,

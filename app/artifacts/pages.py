@@ -1130,6 +1130,7 @@ def reader_menu_script_tag(
     version: int | None = None,
     hidden: Sequence[str] = (),
     manage_url: str | None = None,
+    sharing_url: str | None = None,
     edit_url: str | None = None,
     edit_label: str | None = None,
     brand: str | None = None,
@@ -1247,6 +1248,8 @@ def reader_menu_script_tag(
         attrs += f' data-hide="{html.escape(hidden_str, quote=True)}"'
     if manage_url:
         attrs += f' data-manage="{html.escape(manage_url, quote=True)}"'
+    if sharing_url:
+        attrs += f' data-sharing="{html.escape(sharing_url, quote=True)}"'
     if edit_url:
         attrs += f' data-edit="{html.escape(edit_url, quote=True)}"'
         if edit_label:
@@ -1833,11 +1836,13 @@ def embed_gate_page(share_id: str, *, reason: str, parent_origin: str) -> str:
     """
     texts = {
         "password": "This artifact is password-protected. Open it once to unlock it on the reader host.",
+        "no_access": "This artifact isn't shared with you. Only people it's shared with can read it.",
         "unavailable": "This version's preview isn't available. Open the artifact to see it.",
     }
     text = texts.get(reason, "Open the artifact once to sign in on the reader host.")
+    titles = {"no_access": "No access", "unavailable": "Preview unavailable"}
     return _page(
-        "Preview unavailable" if reason == "unavailable" else "Sign in required",
+        titles.get(reason, "Sign in required"),
         _UNLOCK_CSS,
         f"""<div class="gate"><div class="card"><p>{html.escape(text)}</p></div></div>
 <script src="/_static/embed-gate.js" data-reason="{html.escape(reason, quote=True)}"
@@ -1998,7 +2003,27 @@ _NUMBERS_CAUSES: dict[str, tuple[str, bool]] = {
     "definition_changed": ("The definition changed after it was approved.", True),
     "certification_revoked": ("The certification this number relied on was withdrawn.", True),
     "certification_superseded": (
-        "The query was certified again. Ask the author to publish a new version to pin the new certification.",
+        "The query was certified again and its new version has not been computed yet. Refresh the numbers in the"
+        " document, then check again.",
+        False,
+    ),
+    "locked_to_earlier_definition": (
+        "The author keeps this number on an earlier version of the certified query, so it is not verified. Ask the"
+        " author to unlock it to follow the newest version.",
+        False,
+    ),
+    "parameters_incompatible": (
+        "The parameters stored in this document no longer fit the certified query. Ask the author to publish a new"
+        " version with parameters that fit.",
+        False,
+    ),
+    "inputs_invalid": (
+        "The inputs of this certified query cannot be used on this instance. Its owner or an admin has to fix them.",
+        False,
+    ),
+    "input_needs_viewer_mode": (
+        "The certified query now reads data with each reader's own sign-in, which this document's shared data"
+        " cannot do. Ask the author to use the viewer data mode.",
         False,
     ),
 }
@@ -2022,7 +2047,19 @@ def _numbers_next_step(item: dict, request: dict | None) -> str:
         return ""
     if item.get("error") and verification.get("reason") in (None, "provenance_unknown"):
         return ""
+    reason = str(verification.get("reason") or "")
+    if item.get("inputs_off") and reason == "feature_disabled":
+        text = "Certified queries that read MCP inputs are turned off on this instance."
+        return f'<p class="empty">Why it is not verified: {html.escape(text)}</p>'
+    if item.get("input_refused") and reason not in _NUMBERS_CAUSES:
+        return ""
     text, can_request = _NUMBERS_CAUSES.get(str(verification.get("reason") or ""), _NUMBERS_CAUSE_DEFAULT)
+    if verification.get("locked") and reason == "certification_revoked":
+        text, can_request = (
+            "The locked version was revoked, numbers are hidden. Ask the author to unlock it to follow the newest"
+            " version.",
+            False,
+        )
     link = ""
     if can_request and request and request.get("origin") and request.get("artifact_id"):
         href = html.escape(_numbers_request_href(item, request), quote=True)
@@ -2062,6 +2099,14 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
             ("Daily check", html.escape(str(verification.get("check_health") or "none"))),
             ("Last check", _when(verification.get("last_check_at"), "never")),
         ]
+        if verification.get("locked"):
+            behind = verification.get("behind")
+            lock = "Locked to an earlier version" if behind else "Locked to this version"
+            if reason == "certification_revoked":
+                lock = "The locked version was revoked, numbers are hidden; unlock to follow"
+            if behind:
+                origin = [*origin[:2], ("Daily check", "not checked for an earlier version")]
+            origin.append(("Version lock", lock))
     else:
         origin = [
             ("Metric", _numbers_metric(item, verification)),
@@ -2188,6 +2233,7 @@ def review_page(
     sign_out_csrf: str | None = None,
     guest_note: str | None = None,
     draft_reader: str = "",
+    lang: str | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -2222,6 +2268,8 @@ def review_page(
         )
     else:
         frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
+    if lang:
+        frame_src += ("&" if "?" in frame_src else "?") + html.escape(urlencode({"lang": lang}), quote=True)
     who = html.escape(
         identity
         if identity

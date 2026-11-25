@@ -89,6 +89,7 @@ from app.auth.group_sources import group_labels
 from app.auth.group_write_policy import confirm_owned_write, guard_group_write, is_google_managed
 from src import owned_groups
 from src.owned_groups import SWITCH as OWNED_GROUPS_SWITCH
+from src.repository_errors import RequiresPostgresBackend
 from src.repositories import (
     audit_repo,
     corpus_files_repo,
@@ -98,6 +99,7 @@ from src.repositories import (
     resource_grants_repo,
     store_entities_repo,
     tool_registry_repo,
+    use_pg,
     user_group_members_repo,
     user_groups_repo,
     users_repo,
@@ -303,6 +305,7 @@ class AccessOverviewGroup(BaseModel):
     super_admin_only: bool = False
     owner_id: str | None = None
     owner: str | None = None
+    service_managed: bool = False
 
 
 class AccessOverviewAudience(BaseModel):
@@ -392,13 +395,21 @@ def access_overview(
         logger.warning("access-overview: could not resolve the everyone carrier: %s", e)
         _carrier = None
 
-    owners = users_repo().get_by_ids(sorted({g["owner_id"] for g in groups_rows if g.get("owner_id")}))
+    owner_ids = sorted({g["owner_id"] for g in groups_rows if g.get("owner_id")})
+    accounts = users_repo()
+    owners = accounts.get_by_ids(owner_ids)
+    service_owner_ids = (
+        {account["id"] for account in accounts.list_service_accounts()}
+        if owner_ids and use_pg() and switches.switch_value(OWNED_GROUPS_SWITCH)
+        else set()
+    )
     groups = []
     for g in groups_rows:
         groups.append(
             {
                 "owner_id": g.get("owner_id"),
                 "owner": owners.get(g["owner_id"], g["owner_id"]) if g.get("owner_id") else None,
+                "service_managed": g.get("owner_id") in service_owner_ids,
                 "id": g["id"],
                 "name": g["name"],
                 "display_name": _display_name(g),
@@ -1797,8 +1808,24 @@ def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[Resour
         from app.api.mcp_policy import refuse_purchased_access_source
 
         refuse_purchased_access_source(payload.resource_id.strip(), user_id=user.get("id"), surface="grant_create")
-    if not user_groups_repo().get(payload.group_id):
+    target_group = user_groups_repo().get(payload.group_id)
+    if not target_group:
         raise HTTPException(status_code=404, detail="Group not found")
+    if rt == ResourceType.DATA_PACKAGE_ACCESS_DECISION:
+        from src.db import SYSTEM_EVERYONE_GROUP
+        from src.repositories import package_access_requests_repo
+
+        package_access_requests_repo()
+        if payload.resource_id.strip() != rt.value:
+            raise HTTPException(
+                status_code=422,
+                detail=f"resource_type {rt.value!r} is granted on itself: send resource_id {rt.value!r}",
+            )
+        if target_group.get("name") == SYSTEM_EVERYONE_GROUP:
+            raise HTTPException(
+                status_code=422,
+                detail=f"resource_type {rt.value!r} cannot be granted to the Everyone group",
+            )
     refuse_protected_right_on_unit_group(payload.group_id, rt.value)
     _refuse_missing_resource(rt, payload.resource_id)
     # v49 ``requirement`` is part of the create-grant contract. Validate
@@ -2549,6 +2576,10 @@ def batch_grants(
                 deletes.append((index, item.grant_id, _check_delete_grant(item.grant_id, user, last_group_check=False)))
         except HTTPException as exc:
             errors.append(_batch_item_error(index, exc))
+        except RequiresPostgresBackend as exc:
+            errors.append(
+                GrantBatchItemError(index=index, status=501, error="requires_postgres_backend", message=str(exc))
+            )
     errors.extend(_mcp_last_group_errors(creates, deletes))
     if errors:
         _refuse_batch(user, sorted(errors, key=lambda e: e.index), len(payload.items))

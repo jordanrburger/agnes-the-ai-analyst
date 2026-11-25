@@ -17,7 +17,7 @@ import {
   StateView,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
-import { embedSrc } from './embed'
+import { accessRequestHref, embedSrc } from './embed'
 import { VIEWER_KEYS, type VersionRow } from './api'
 import { versionWhen } from './bar'
 import { pluralize } from '../../patterns/pluralize'
@@ -452,6 +452,7 @@ export function CompareView({
                   title={`Version ${n}`}
                   seed={`${ctx.id}-${n}`}
                   openHref={ctx.url ? `${ctx.url}/v/${n}` : null}
+                  accessHref={accessRequestHref(ctx.url)}
                   loadKey={`${n}:${i === 0 ? b : a}`}
                   load={async () => {
                     const src = await embedSrc(

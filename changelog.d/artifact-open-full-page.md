@@ -1,2 +1,0 @@
-### Added
-- Artifact settings: **Opens in** (`open_as`) lets an author choose how members open an artifact, in the normal Agnes viewer (the default) or as a full page, the standalone viewer that fills the window. It is meant for HTML app prototypes and mockups. Set it from the artifact's settings, `agnes artifact settings <id> --open-as viewer|full-page`, the `artifact_settings` tool's `open_as`, or `PATCH /api/artifacts/{id}` with `{"open_as": "full_page"}`; it travels with export and import, and an archive declares it only when it is set to full page.

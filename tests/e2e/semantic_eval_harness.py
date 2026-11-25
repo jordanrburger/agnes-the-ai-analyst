@@ -353,7 +353,11 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # covered in tests/test_claude_md_renderer.py, not here.
         "has_cli": True,
         "instance": {"name": "Agnes Eval", "subtitle": ""},
-        "server": {"url": "https://agnes.example.com", "hostname": "agnes.example.com", "public_url": "https://agnes.example.com"},
+        "server": {
+            "url": "https://agnes.example.com",
+            "hostname": "agnes.example.com",
+            "public_url": "https://agnes.example.com",
+        },
         "sync_interval": "1h",
         "data_source": {"type": "local", "source_types": ["local"]},
         "tables": [
@@ -378,6 +382,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         "cant_answer_reports": {"enabled": False},
         "metric_governance": {"enabled": False},
         "short_answers": {"enabled": False},
+        "texting_style": {"enabled": False},
         "answer_card": {"enabled": False},
         "quick_choices": {"enabled": False},
         "agent_chat_setup": {"enabled": False},
@@ -401,6 +406,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # Referenced unconditionally (config/claude_md_template.txt:216, the
         # icon-syntax rule), not gated on has_models — both arms need it.
         "chat_icons": list(CHAT_INLINE_ICON_NAMES),
+        "data_app_agent_access": {"enabled": False},
     }
     env = make_prompt_env()
     return env.from_string(_TEMPLATE_PATH.read_text(encoding="utf-8")).render(**context)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+
 import pytest
 from fastapi import HTTPException
 
@@ -30,7 +31,7 @@ class _Repo:
         return self.row if slug == self.row.get("slug") else None
 
 
-def _patch_gates(monkeypatch, *, enabled=True, authoring=True, can_edit=None, row=None, switch=True):
+def _patch_gates(monkeypatch, *, enabled=True, authoring=True, can_edit=None, row=None):
     the_row = row if row is not None else _row()
     monkeypatch.setattr("app.api.data_apps.feature_enabled", lambda *a, **kw: enabled)
     monkeypatch.setattr("app.api.data_apps.has_resource_access", lambda *a, **kw: authoring)
@@ -39,7 +40,6 @@ def _patch_gates(monkeypatch, *, enabled=True, authoring=True, can_edit=None, ro
         (lambda uid, row: uid == row.get("owner_user_id")) if can_edit is None else (lambda uid, row: can_edit),
     )
     monkeypatch.setattr("app.api.data_apps.data_apps_repo", lambda: _Repo(the_row))
-    monkeypatch.setattr("app.instance_config.get_data_app_discuss_chat_enabled", lambda: switch)
 
 
 def test_data_app_discuss_profile_is_registered_and_takes_context():
@@ -110,16 +110,6 @@ def test_context_for_a_linked_app_is_400(monkeypatch):
     assert exc.value.status_code == 400
 
 
-def test_context_when_switch_is_off_is_404(monkeypatch):
-    from app.chat.profile_context import render_profile_context
-
-    _patch_gates(monkeypatch, switch=False)
-
-    with pytest.raises(HTTPException) as exc:
-        render_profile_context("data-app-discuss", {"data_app_slug": "my-app"}, OWNER)
-    assert exc.value.status_code == 404
-
-
 def test_context_for_unknown_slug_is_404(monkeypatch):
     from app.chat.profile_context import render_profile_context
 
@@ -156,14 +146,6 @@ def test_subject_summary_is_none_for_a_linked_app(monkeypatch):
     from app.chat.profile_context import profile_subject_summary
 
     _patch_gates(monkeypatch, row=_row(repo_mode="linked"))
-
-    assert profile_subject_summary("data-app-discuss", "my-app", OWNER) is None
-
-
-def test_subject_summary_is_none_when_switch_is_off(monkeypatch):
-    from app.chat.profile_context import profile_subject_summary
-
-    _patch_gates(monkeypatch, switch=False)
 
     assert profile_subject_summary("data-app-discuss", "my-app", OWNER) is None
 
@@ -210,7 +192,6 @@ def test_session_create_accepts_data_app_discuss(seeded_app, monkeypatch):
     app_obj.state.chat_repo = repo
 
     monkeypatch.setattr("app.api.data_apps.feature_enabled", lambda *a, **kw: True)
-    monkeypatch.setattr("app.instance_config.get_data_app_discuss_chat_enabled", lambda: True)
 
     try:
         resp = seeded_app["client"].post(
@@ -226,3 +207,21 @@ def test_session_create_accepts_data_app_discuss(seeded_app, monkeypatch):
         }
     finally:
         app_obj.dependency_overrides.pop(require_chat_access, None)
+
+
+@pytest.mark.parametrize(
+    ("user_id", "token_key", "authoring"),
+    [("admin1", "admin_token", True), ("analyst1", "analyst_token", False)],
+)
+def test_detail_reports_whether_an_editor_may_author(seeded_app, monkeypatch, user_id, token_key, authoring):
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(slug="my-app", name="My App", owner_user_id=user_id)
+    monkeypatch.setattr("app.api.data_apps.feature_enabled", lambda *a, **kw: True)
+    resp = seeded_app["client"].get(
+        "/api/data-apps/my-app",
+        headers={"Authorization": f"Bearer {seeded_app[token_key]}"},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["can_author"] is authoring

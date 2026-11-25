@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { topicHref } from '../../../features/artifact-viewer/DetailsPanel'
@@ -52,6 +52,14 @@ function artifact(level: string, extra: Record<string, unknown> = {}) {
     ...extra,
   }
 }
+
+beforeAll(async () => {
+  await Promise.all([
+    import('../../../features/artifact-viewer/useArtifactViewer'),
+    import('../../../features/artifact-detail/useArtifactDetailPage'),
+    import('../../../patterns'),
+  ])
+}, 60000)
 
 function mount(
   level: string,
@@ -123,6 +131,46 @@ async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(screen.getByRole('button', { name: /^(Side panel|Comments)/ }))
   await user.click(await screen.findByRole('radio', { name: new RegExp(`^${name}`) }))
 }
+
+describe('what changed after the document opened with the page', () => {
+  afterEach(() => {
+    cleanup()
+    delete window.__agnesArtifactFrame
+  })
+
+  it('counts from the visit before this one, and from the server otherwise', async () => {
+    document.cookie = 'agnes_ident=me'
+    const now = { version: 2, at: new Date().toISOString() }
+    const viewer = { level: 'read', is_admin: false, may_start_chat: true, last_read: now }
+    window.__agnesArtifactFrame = {
+      artifact: ID,
+      identity: 'me',
+      version: 2,
+      lang: null,
+      src: 'https://artifacts.example.com/p/a1/v/2/embed?c=k',
+      ticket: 't',
+      hash: '',
+      contents: false,
+      last_read: { version: 1, at: new Date(Date.now() - 86_400_000).toISOString() },
+      started: true,
+      at: Date.now(),
+      state: 'gone',
+      iframe: null,
+      loaded: false,
+      snapshot: { bridge: null, ready: false, fallback: false, hint: null },
+      place: () => undefined,
+      stop: () => undefined,
+      dispose: () => undefined,
+    }
+    mount('read', { viewer })
+    expect(await screen.findByRole('button', { name: 'Highlight changes' })).toBeInTheDocument()
+    cleanup()
+    window.localStorage.clear()
+    mount('read', { viewer })
+    await readingFrame()
+    expect(screen.queryByRole('button', { name: 'Highlight changes' })).toBeNull()
+  })
+})
 
 describe('artifact viewer', () => {
   it('gives the owner Share and every link and lifecycle action in ⋯', async () => {
@@ -1363,5 +1411,80 @@ describe('artifact viewer parity with the reader', () => {
     await user.click(await screen.findByRole('button', { name: /^Version 1/ }))
     expect(await screen.findByRole('menuitem', { name: /^Version 1/ })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: /\(latest\)/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('artifact viewer with in-place editing', () => {
+  const editable = { status: 'draft', viewer_edit: { state: 'edit', route: 'editor' } }
+  const on = { artifact_agnes_panel: true } as Bootstrap['switches']
+  function withDraft() {
+    handlers.set(`GET /api/artifacts/${ID}/working-copy`, () =>
+      json({
+        id: 'wc1',
+        artifact_id: ID,
+        kind: 'markdown',
+        base_version: 2,
+        head_version: 2,
+        has_changes: true,
+        head_pinned: false,
+        revision: 3,
+        revisions: [],
+        stale: false,
+        turns: [],
+      }),
+    )
+    handlers.set('GET /api/artifacts/working-copies/wc1', () =>
+      json({
+        id: 'wc1',
+        artifact_id: ID,
+        page_id: null,
+        parent_working_copy_id: null,
+        draft_pages: [],
+        base_version: 2,
+        title: 'Q3 revenue review',
+        markdown: 'Revenue grew in every region.\n',
+        mode: 'document',
+        revision: 3,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      }),
+    )
+  }
+  function viewerWith(level: string) {
+    return {
+      status: editable.status,
+      viewer: {
+        level,
+        is_admin: false,
+        may_start_chat: true,
+        last_read: null,
+        ...(level === 'read' ? {} : { edit: editable.viewer_edit }),
+      },
+    }
+  }
+
+  it('shows the reading look first and puts the editor in the page on request', async () => {
+    const user = userEvent.setup()
+    withDraft()
+    handlers.set('POST /api/artifacts/working-copies/wc1/preview-code', () =>
+      json({ url: '/w/wc1/preview?c=x' }),
+    )
+    handlers.set('POST /api/artifacts/working-copies', () =>
+      json({ id: 'wc1', artifact_id: ID, page_id: null, draft_pages: [] }),
+    )
+    mount('manage', viewerWith('manage'), `/artifacts/${ID}`, false, {}, on)
+    await readingFrame()
+    expect(screen.queryByText('Revenue grew in every region.')).toBeNull()
+    await user.click(screen.getByRole('button', { name: /more actions$/i }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit text' }))
+    expect(await screen.findByText('Revenue grew in every region.')).toBeInTheDocument()
+    expect(document.querySelector('iframe')).toBeNull()
+  })
+
+  it('keeps the reading frame for a reader', async () => {
+    withDraft()
+    mount('read', viewerWith('read'), `/artifacts/${ID}`, false, {}, on)
+    await readingFrame()
+    expect(screen.queryByText('Revenue grew in every region.')).toBeNull()
   })
 })

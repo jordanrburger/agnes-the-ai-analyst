@@ -1852,7 +1852,99 @@ def _file_scenario(message: str) -> list[dict] | None:
     return _assign_part_ids(events)
 
 
+_EDITOR_LEAD = "From the workflow's diagram editor"
+_FENCE_OPEN = "\n<<<UNTRUSTED_ARTIFACT_CONTENT "
+_FENCE_CLOSE = "\n<<<END_UNTRUSTED_ARTIFACT_CONTENT "
+_RENAME_FIRST = re.compile(r"rename the first step to ([^\n]{1,80})", re.IGNORECASE)
+_PREVIEW_TOOL = "mcp__agnes-foundation__workflow_edit_preview"
+
+
+def _working_copy(message: str) -> tuple[dict, str] | None:
+    lead = message.find(_EDITOR_LEAD)
+    opened = message.find(_FENCE_OPEN, lead) if lead >= 0 else -1
+    nonce_end = message.find(">>>", opened + len(_FENCE_OPEN)) if opened >= 0 else -1
+    if nonce_end < 0:
+        return None
+    close_line = f"{_FENCE_CLOSE}{message[opened + len(_FENCE_OPEN) : nonce_end]}>>>"
+    closed = message.find(close_line, nonce_end)
+    if closed < 0:
+        return None
+    try:
+        copy = json.loads(message[nonce_end + 4 : closed])
+    except ValueError:
+        return None
+    if not isinstance(copy, dict) or not isinstance(copy.get("yaml"), str):
+        return None
+    return copy, message[closed + len(close_line) :]
+
+
+def _first_step(definition: str) -> str | None:
+    import yaml
+
+    try:
+        parsed = yaml.safe_load(definition)
+    except yaml.YAMLError:
+        return None
+    steps = parsed.get("do") if isinstance(parsed, dict) else None
+    first = steps[0] if isinstance(steps, list) and steps else None
+    return next(iter(first), None) if isinstance(first, dict) and first else None
+
+
+def _diagram_editor_scenario(message: str) -> list[dict] | None:
+    found = _working_copy(message or "")
+    if found is None:
+        return None
+    copy, question = found
+    rename = _RENAME_FIRST.search(question)
+    if rename is None:
+        return _assign_part_ids(
+            [
+                _text(
+                    "This is the working copy from the diagram editor; ask me to change it and I will propose the "
+                    "change for you to save.\n\n"
+                ),
+                {"type": "finish"},
+            ]
+        )
+    title = rename.group(1).strip().rstrip(".")
+    step = _first_step(copy["yaml"])
+    if step is None:
+        return _assign_part_ids([_text("The working copy has no step to rename.\n\n"), {"type": "finish"}])
+    ops = [{"op": "set", "step": step, "field": "title", "value": title}]
+    args = {
+        "artifact_id": copy.get("artifact_id"),
+        "base_version": copy.get("base_version"),
+        "yaml": copy["yaml"],
+        "ops": ops,
+    }
+    result = {
+        "base_version": copy.get("base_version"),
+        "head_version": copy.get("base_version"),
+        "valid": True,
+        "errors": [],
+        "warnings": [],
+        "changes": {"steps": [{"name": step, "change": "changed"}], "other": []},
+        "ops": [{"index": 0, "applied": True, "reason": None, "name": None}],
+        "scope": {},
+    }
+    return _assign_part_ids(
+        [
+            _text("I'll propose the rename on your working copy. "),
+            _tool_call("call_preview", _PREVIEW_TOOL, args),
+            _tool_output("call_preview", _mcp_envelope(result)),
+            _text(
+                f"I proposed renaming the first step to “{title}”. Check it in the diagram and save when it looks "
+                "right.\n\n"
+            ),
+            {"type": "finish"},
+        ]
+    )
+
+
 def _pick_scenario(message: str) -> list[dict]:
+    editor_turn = _diagram_editor_scenario(message)
+    if editor_turn is not None:
+        return editor_turn
     file_turn = _file_scenario(message)
     if file_turn is not None:
         return file_turn
@@ -1864,6 +1956,273 @@ def _pick_scenario(message: str) -> list[dict]:
         if key != "default" and key in low:
             return events
     return SCENARIOS["default"]
+
+
+_QUOTE_OPEN = "'\"‘“"
+_QUOTE_CLOSE = "'\"’”"
+_Q = f"[{_QUOTE_OPEN}]"
+_QC = f"[{_QUOTE_CLOSE}]"
+_EDIT_PAIR = re.compile(rf"\b(?:change|replace)\s+{_Q}(?P<old>.+?){_QC}\s+(?:to|with)\s+{_Q}(?P<new>.+?){_QC}", re.I)
+_EDIT_SELECTED = re.compile(
+    rf"\b(?:change|replace)\s+(?:this|it|that|the selection)?\s*(?:to|with)\s+{_Q}(?P<new>.+?){_QC}", re.I
+)
+_SELECTION_EXACT = re.compile(r'"quote":\s*"(?P<exact>(?:[^"\\]|\\.)*)"')
+_BOUND_ARTIFACT = re.compile(r"artifact with id (?P<ref>\S+) \(head version (?P<head>\d+)\)")
+_EDITING_HEADING = "## Editing this artifact"
+_READER_REFUSAL = re.compile(r'"(Only editors can change this page\.[^"]*)"')
+
+
+def _edit_request(message: str) -> tuple[str, str] | None:
+    text = message or ""
+    question = text.rsplit(">>>", 1)[-1]
+    pair = _EDIT_PAIR.search(question)
+    if pair:
+        return pair.group("old"), pair.group("new")
+    selected = _EDIT_SELECTED.search(question)
+    exact = _SELECTION_EXACT.search(text)
+    if selected and exact:
+        return json.loads(f'"{exact.group("exact")}"'), selected.group("new")
+    quick = _QUICK_ACTION.search(question)
+    if quick and exact:
+        old = json.loads(f'"{exact.group("exact")}"').strip()
+        new = _quick_rewrite(quick.group(1).lower(), old)
+        if new and new != old:
+            return old, new
+    return None
+
+
+_QUICK_ACTION = re.compile(r"\b(rewrite|shorten|make)\b this passage", re.I)
+_FORMAL_WORDS = {
+    "may": "might",
+    "slipped": "delayed",
+    "Ship": "Launch",
+    "make": "render",
+    "big": "significant",
+    "two": "both",
+}
+
+
+def _quick_rewrite(action: str, text: str) -> str:
+    if action == "shorten":
+        head, sep, _tail = text.rpartition(", ")
+        if sep:
+            return head.rstrip() + ("." if text.endswith(".") else "")
+        words = text.split(" ")
+        return " ".join(words[: max(1, len(words) - 2)]) + ("." if text.endswith(".") else "")
+    changed = " ".join(_FORMAL_WORDS.get(word, word) for word in text.split(" "))
+    return changed if changed != text else f"{text.rstrip('.')}, as agreed."
+
+
+class _HostError(Exception):
+    pass
+
+
+class _Host:
+    def __init__(self, base: str, credential: str) -> None:
+        import httpx
+
+        self._client = httpx.AsyncClient(base_url=base.rstrip("/"), timeout=60)
+        self._credential = credential
+        self._ticket = ""
+        self._session = ""
+        self._ids = itertools.count(1)
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
+    async def tickets(self) -> None:
+        reply = await self._client.post("/api/kai/tickets", headers={"Authorization": f"Bearer {self._credential}"})
+        if reply.status_code != 200:
+            raise _HostError(f"tickets answered {reply.status_code}: {reply.text[:200]}")
+        self._ticket = str(reply.json().get("mcp") or "")
+        if not self._ticket:
+            raise _HostError("the host issued no mcp ticket (KAI_BROKER_MCP_ENABLED is off)")
+
+    async def claude_md(self) -> str:
+        import io
+        import tarfile
+
+        reply = await self._client.get("/api/kai/workspace", headers={"Authorization": f"Bearer {self._credential}"})
+        if reply.status_code == 204:
+            return ""
+        if reply.status_code != 200:
+            raise _HostError(f"workspace answered {reply.status_code}: {reply.text[:200]}")
+        with tarfile.open(fileobj=io.BytesIO(reply.content), mode="r:gz") as archive:
+            for member in archive.getmembers():
+                if member.isfile() and member.name.lstrip("./") == "CLAUDE.md":
+                    handle = archive.extractfile(member)
+                    return handle.read().decode() if handle else ""
+        return ""
+
+    async def _rpc(self, method: str, params: dict | None = None, *, notify: bool = False) -> dict:
+        body: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            body["params"] = params
+        if not notify:
+            body["id"] = next(self._ids)
+        headers = {
+            "Authorization": f"Bearer {self._ticket}",
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        }
+        if self._session:
+            headers["Mcp-Session-Id"] = self._session
+        reply = await self._client.post("/api/kai/mcp", headers=headers, json=body)
+        if reply.status_code >= 400:
+            raise _HostError(f"{method} answered {reply.status_code}: {reply.text[:200]}")
+        self._session = reply.headers.get("mcp-session-id", self._session)
+        if notify:
+            return {}
+        if reply.headers.get("content-type", "").startswith("text/event-stream"):
+            for line in reply.text.splitlines():
+                if line.startswith("data:"):
+                    payload = json.loads(line[5:].strip())
+                    if payload.get("id") == body["id"]:
+                        return payload
+            raise _HostError(f"{method} streamed no answer")
+        return reply.json()
+
+    async def connect(self) -> None:
+        await self._rpc(
+            "initialize",
+            {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "kai-engine-stub"}},
+        )
+        await self._rpc("notifications/initialized", notify=True)
+
+    async def call(self, name: str, arguments: dict) -> dict:
+        answer = await self._rpc("tools/call", {"name": name, "arguments": arguments})
+        if "error" in answer:
+            return {"content": [{"type": "text", "text": json.dumps(answer["error"])}], "isError": True}
+        return answer.get("result") or {}
+
+
+def _tool_payload(result: dict) -> Any:
+    structured = result.get("structuredContent")
+    if isinstance(structured, dict):
+        return structured.get("result", structured)
+    for block in result.get("content") or []:
+        if block.get("type") == "text":
+            try:
+                return json.loads(block["text"])
+            except (ValueError, TypeError):
+                return block["text"]
+    return None
+
+
+def _envelope_of(result: dict) -> dict:
+    return {"content": [b for b in (result.get("content") or []) if isinstance(b, dict)]}
+
+
+def _error_text(result: dict) -> str:
+    payload = _tool_payload(result)
+    if isinstance(payload, dict):
+        return str(payload.get("message") or payload.get("detail") or payload.get("error") or payload)
+    return str(payload or "the tool failed")
+
+
+def _span_texts(outline: Any) -> list[str]:
+    if not isinstance(outline, dict):
+        return []
+    spans = outline.get("data") or []
+    return [str(s.get("text", "")) for s in spans if isinstance(s, dict)]
+
+
+async def _edit_turn(
+    chat_id: str, claims: dict, old: str, new: str, approvals_supported: bool, stop: asyncio.Event
+) -> AsyncIterator[dict]:
+    base = os.environ.get("KAI_STUB_HOST_URL", "").strip()
+    credential = str(claims.get("downstream_credential") or "")
+    if not base or not credential:
+        yield _text(
+            "The stub cannot reach the host: set KAI_STUB_HOST_URL and keep KAI_STUB_REQUIRE_AUTH on, "
+            "so the session token carries its credential."
+        )
+        return
+    host = _Host(base, credential)
+    try:
+        await host.tickets()
+        prompt = await host.claude_md()
+        bound = _BOUND_ARTIFACT.search(prompt)
+        if not bound:
+            yield _text("This conversation is not about one artifact, so there is no page for me to change.")
+            return
+        ref = bound.group("ref")
+        if _EDITING_HEADING not in prompt:
+            refusal = _READER_REFUSAL.search(prompt)
+            yield _text(refusal.group(1) if refusal else "Only editors can change this page.")
+            return
+        yield _text("Let me read the page first.")
+        await host.connect()
+        outline_args = {"artifact_id": ref, "working_copy": True}
+        yield _tool_call("call_outline", "mcp__host__artifact_outline", outline_args)
+        outline = await host.call("artifact_outline", outline_args)
+        if outline.get("isError"):
+            yield _tool_error("call_outline", _error_text(outline))
+            yield _text("\n\nI couldn't read the page, so I changed nothing.")
+            return
+        yield _tool_output("call_outline", _envelope_of(outline))
+        read = _tool_payload(outline)
+        if not any(old in text for text in _span_texts(read)):
+            yield _text(f"\n\nI couldn't find “{old}” on the page, so I changed nothing.")
+            return
+        base_version = read.get("head_version") or read.get("version") or int(bound.group("head"))
+        yield _text(f"\n\nChanging “{old}” to “{new}”.")
+        edit_args = {
+            "artifact_id": ref,
+            "base_version": int(base_version),
+            "ops": [{"op": "replace_text", "old": old, "new": new}],
+            "idempotency_key": str(uuid.uuid4()),
+            "to": "working_copy",
+        }
+        yield _tool_call("call_edit", "mcp__host__artifact_edit", edit_args)
+        if approvals_supported:
+            yield {"type": "tool-approval-request", "toolCallId": "call_edit"}
+            decision = await _await_approval(chat_id, "call_edit")
+            if decision != "allow" or stop.is_set():
+                yield _tool_error("call_edit", _reasons.get(chat_id, {}).pop("call_edit", "") or "denied")
+                return
+        edited = await host.call("artifact_edit", edit_args)
+        if edited.get("isError"):
+            yield _tool_error("call_edit", _error_text(edited))
+            yield _text("\n\nThe change did not go through, so the page is as it was.")
+            return
+        yield _tool_output("call_edit", _envelope_of(edited))
+        receipt = _tool_payload(edited)
+        summary = receipt.get("receipt", {}).get("summary") if isinstance(receipt, dict) else None
+        yield _text(f"\n\n{summary or 'Done. Only you see this until you publish.'}")
+    except _HostError as exc:
+        yield _text(f"\n\nI couldn't reach the page: {exc}")
+    finally:
+        await host.close()
+
+
+def _edit_stream(
+    chat_id: str, claims: dict, old: str, new: str, approvals_supported: bool, stop: asyncio.Event
+) -> AsyncIterator[bytes]:
+    async def _stream() -> AsyncIterator[bytes]:
+        yield _record({"type": "start"})
+        part = 0
+        previous_was_text = False
+        async for event in _edit_turn(chat_id, claims, old, new, approvals_supported, stop):
+            if stop.is_set():
+                yield _record(_INTERRUPTED)
+                break
+            if event["type"] == "text-delta":
+                if not previous_was_text:
+                    part += 1
+                event = {**event, "id": f"t{part}"}
+                previous_was_text = True
+            else:
+                previous_was_text = False
+            if event["type"] == "tool-input-available":
+                yield _record(_tool_start(event["toolCallId"], event["toolName"]))
+            yield b": ping\n\n"
+            yield _record(event)
+            if event["type"] != "tool-approval-request":
+                await _stopped_within(stop, _STEP_DELAY_SECONDS)
+        yield _record({"type": "finish"})
+
+    return _stream()
 
 
 def _user_text(body: dict) -> str:
@@ -1901,7 +2260,7 @@ def _stub_photos() -> dict[str, bytes]:
 
 @app.post("/api/chat")
 async def chat(request: Request, authorization: str | None = Header(default=None)):
-    _verify_session_jwt(authorization)
+    claims = _verify_session_jwt(authorization)
     body = await request.json()
     if not body.get("id"):
         raise HTTPException(status_code=400, detail="missing_session_id")
@@ -1910,6 +2269,14 @@ async def chat(request: Request, authorization: str | None = Header(default=None
     approvals_supported = bool(body.get("supportsApprovalRequestedEvent"))
     chat_id = str(body["id"])
     _touch_sandbox(chat_id)
+    edit = _edit_request(message)
+    if edit is not None:
+        stop = asyncio.Event()
+        _stops[chat_id] = stop
+        return StreamingResponse(
+            _edit_stream(chat_id, claims, edit[0], edit[1], approvals_supported, stop),
+            media_type="text/event-stream",
+        )
     if "photos" in message.lower():
         _session_files[chat_id].update(_stub_photos())
     if "deliverable" in message.lower():

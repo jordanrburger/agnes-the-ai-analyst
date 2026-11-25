@@ -40,6 +40,7 @@ LASTING_CODES = frozenset(
         "service_account_changed",
         "job_not_found",
         "job_params_changed",
+        "job_params_invalid",
         "app_not_runnable",
         "job_link_irreconcilable",
         "job_stop_unconfirmed",
@@ -124,7 +125,7 @@ def sweep(now: datetime) -> int:
         try:
             paused += int(evaluate(artifact_id, owner, now)["paused_now"])
         except Exception:
-            logger.warning("instance workflow %s could not be checked", artifact_id, exc_info=True)
+            logger.warning("service workflow %s could not be checked", artifact_id, exc_info=True)
     return paused
 
 
@@ -144,7 +145,7 @@ def _audit_pause(artifact_id: str, state: dict[str, Any]) -> None:
         },
     )
     logger.warning(
-        "instance workflow %s paused after a %s error (%s)", artifact_id, classify(state.get("code")), state.get("code")
+        "service workflow %s paused after a %s error (%s)", artifact_id, classify(state.get("code")), state.get("code")
     )
 
 
@@ -244,6 +245,6 @@ def _report(
         f"{source}:{artifact_id}",
         problems,
         complete=complete,
-        label=f"Instance workflow {title}",
+        label=f"Service workflow {title}",
         url=f"/workflows/{artifact_id}",
     )

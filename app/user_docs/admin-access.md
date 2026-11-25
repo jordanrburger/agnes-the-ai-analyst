@@ -37,6 +37,10 @@ Create any other group you need, such as `finance`, `sales-emea` or
 from the **+ Invite person** flow on [People](/admin/users) while you add
 someone.
 
+When owned groups are enabled, groups owned by service accounts appear under
+**Service-managed** in the [Access](/admin/access) group list. Open a group
+there to review its members and grants.
+
 ### Where members come from
 
 Membership can come from more than one place, and [Access](/admin/access)
@@ -127,8 +131,10 @@ Library collections, knowledge (memory) domains, marketplace plugins, MCP
 tools and more. On [Access](/admin/access), groups are listed beside the
 open group: pick one to see its members and what it can use, add people (or
 invite someone who has no account yet), change a grant's tier, revoke it, or
-use **Grant access** to give the group more. To start from
-the resource instead, open [Access by resource](/admin/access/resources): it
+use **Grant access** to give the group more. When available, the owner's email
+appears under an agent's name so you can tell it apart from other agents with
+the same name. You can also search by the owner's email. To start from the
+resource instead, open [Access by resource](/admin/access/resources): it
 lists everything that can be granted with the groups that hold it. Open one to
 change a group's tier, revoke a grant or share it with more groups.
 
@@ -168,6 +174,25 @@ granted package that carries the table and the command that adds it.
 
 The same package can be Automatic for one group and Optional for another.
 If any of a person's grants is Automatic, Automatic wins.
+
+### What a package's readers see
+
+Sharing a package gives each member of the group every table in it, but not
+always every row. A package's page in Admin marks the tables that limit what
+a reader sees:
+
+- **Access policy**: rows are filtered or columns hidden per reader. The
+  link opens the policy; the info icon beside it shows the policy's note.
+- **Passthrough**: reads run as each person, with their own permissions in
+  the source. The source decides what they see; an access policy can only
+  narrow it. The info icon beside it says the same.
+
+Under **Sharing**, **Check what each group sees** previews every table with
+an access policy once per shared group and shows how many rows a member of
+only that group sees. Columns a policy hides, and rules that depend on who
+the person is, show in the table's own policy preview. For passthrough tables it says the source decides, because the answer
+differs per person. When a person's preview is missing a table, the note
+naming the fix also says what sharing the whole package would expose.
 
 ## Check before you tell someone: Access by person
 
@@ -210,6 +235,12 @@ ID or an email), attach an access policy to the table.
   **Advanced SQL** lets you write the policy by hand. Each saved policy
   needs a note saying why it exists, and the history lets you compare and
   restore earlier versions.
+- **Name groups by their key.** A policy matches the group's key, not the
+  display name [Access](/admin/access) shows. A group you created keeps its
+  name as its key; a group from Okta is keyed `okta:` plus its Okta group ID,
+  for example `okta:00g1abc`. A group name the instance does not have gives that
+  audience no rows. Saving still works, and Tables warns you which tables
+  name a group that does not exist.
 - **Owned groups.** With `owned_groups` on, a group can have an owner, set
   when it is created: you (tick **Owned** when you create it, or
   `agnes admin group create --owned`) or a service account whose app job has
@@ -275,6 +306,51 @@ ID or an email), attach an access policy to the table.
   Databricks table, and a snapshot estimate prices the filtered statement.
   With it off, those two surfaces refuse a policied live table for everyone
   except admins; `agnes query` applies the policy either way.
+
+- **Readers see the restriction.** With `features.package_access_requests` on in
+  [Instance settings](/admin/server-config), a data package page marks a table the
+  policy gives the reader no rows of as locked (**No access**), names the columns
+  a mask hides from that reader, and counts the restricted tables. The reason never
+  names the policy's groups. Set `access_requests.decided_by_text` (one plain-text
+  sentence, up to 200 characters) to tell readers who decides access, for
+  example the team or process to ask; empty shows "Access is decided by the people
+  who manage this package." A query that touches such a table tells the agent to
+  say it is restricted, not that there is no data.
+
+- **Request access.** Set `access_requests.destination` in [Instance
+  settings](/admin/server-config) (it needs the `package_access_requests` switch
+  too; Postgres app-state only):
+  - `off` (default): no **Request access** button; the Not shared with you yet
+    page keeps Copy request for your admin.
+  - `url`: the button opens `access_requests.url_template` in a new tab. It must
+    be an https address; `{package}`, `{package_id}`, `{table}`, `{user_email}`
+    and `{reason}` are filled in, URL-encoded, and the host cannot contain one.
+    The reader's table shows **Request opened**.
+  - `webhook`: {{ brand }} POSTs JSON `{package_id, tables, user, reason,
+    requested_at}` to `access_requests.webhook_url` (https only, under the same
+    egress rules as agent webhooks, up to three attempts, every attempt audited
+    as `package_access_request.deliver`). The body is signed: the
+    `x-agnes-signature` header is `sha256=` and the hex HMAC-SHA256 of the raw
+    body with the secret you store with `agnes admin access-requests
+    webhook-secret-set` (or `PUT /api/admin/access-requests/webhook-secret`; it
+    is never shown again). Answer 2xx with `{"request_id": "...", "status_url":
+    "https://..."}`; the reader sees the id and, if it is https, the link. Any
+    other answer, a refused address or a timeout shows the reader an error and
+    lets them try again.
+  - One open request per reader, package and table; a declined request does not
+    block a new one. The reason is plain text of at most 500 characters. A reader
+    files a request from a signed-in browser session; a CLI login token or personal
+    token works only while the `agent_surface_parity` switch is on (off by default).
+- **Reporting a decision.** `POST /api/admin/data-packages/access-requests/decision`
+  with `{"request_id": "<the id you answered>", "decision": "approved" |
+  "declined", "note": "..."}` closes the request. A declined request shows to the
+  reader as **Declined** with the note (plain text, up to 500 characters). It
+  never grants access: add the person to a group yourself, and the request
+  clears on their next visit. Call it with an admin token, or give a service
+  account only this: put it in a group and grant that group **Data package
+  access decisions** on Access (`agnes admin grant create <group>
+  data_package_access_decision data_package_access_decision`). The right cannot
+  be given to Everyone, and the token needs the default scope.
 
 A policy protects future reads. It does not recall copies. If a table was
 copied to laptops before you attached a policy, those copies are removed at

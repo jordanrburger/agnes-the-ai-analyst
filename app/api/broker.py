@@ -64,7 +64,7 @@ from app.api.broker_vertex import (
     validate_vertex_target,
     vertex_upstream_base,
 )
-from app.auth.access import mint_agent_session_jwt, mint_co_session_jwt, require_admin
+from app.auth.access import mint_agent_session_jwt, require_admin
 from app.auth.data_app_viewer import is_data_app_collaborator
 from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
@@ -129,7 +129,7 @@ def _broker_admin_reads_enabled() -> bool:
     operator can turn the surface off without a restart. Default on: the
     replay still runs under the ticket's resolved identity and the route's
     own ``require_admin`` decides — non-admin users and restricted principals
-    (AgentPrincipal/SessionPrincipal) get the route's own 403, so the switch
+    (AgentPrincipal) get the route's own 403, so the switch
     only widens what an *actual admin's* interactive session may read.
     """
     from app.instance_config import feature_enabled
@@ -681,20 +681,12 @@ _ACTION_MODE_PATH = re.compile(
 def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> str:
     """Mint the JWT the replayed request runs under, for the ticket's session.
 
-    - **Co-session**: mint a ``co_session`` JWT (``mint_co_session_jwt``). It
-      carries a synthetic ``sub`` and NO baked-in identity; the downstream
-      auth path recomputes the participant grant-intersection **live, per
-      request** (``compute_grant_intersection`` over ``chat_session_participants``
-      with ``left_at IS NULL``). Resolving a co-session to its single stored
-      owner (the previous behaviour) both over-authorized guests and went
-      stale when the owner left — see §11.
     - **Solo session with an agent** (V1d): a deleted/missing agent fails
       CLOSED (401 ``ticket_agent_not_found`` — it must not regain the
       owner's full authority via the fall-through). A live agent that is
       not explicitly all-``'all'`` (``agent_is_passthrough``) — including a
       misconfigured/unknown mode value — mints an ``agent_session`` JWT
-      (``mint_agent_session_jwt``). Same no-baked-in-authority contract as
-      the co-session branch: the resolver rebuilds owner-grants ∩
+      (``mint_agent_session_jwt``). No-baked-in-authority contract: the resolver rebuilds owner-grants ∩
       agent-scope live, per request. Only an explicit all-``'all'`` agent
       (every user's lazily-seeded default) — and only on a session whose
       user IS the agent's owner — falls through to the plain owner-identity
@@ -707,7 +699,7 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
       dual-backend chat-session + users lookup and mint an ordinary
       identity JWT.
 
-    All three carry ``chat_session_id`` so ``execute_query``'s per-session
+    Both carry ``chat_session_id`` so ``execute_query``'s per-session
     BigQuery budget accounting works identically to a direct call.
     """
     session = chat_session_repo().get_session(session_id)
@@ -720,8 +712,6 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
         if seat_token is None:
             raise HTTPException(status_code=401, detail="channel_turn_not_running")
         return seat_token
-    if getattr(session, "is_co_session", False):
-        return mint_co_session_jwt(session_id)
     agent_id = getattr(session, "agent_id", None)
     agent = None
     if agent_id:
@@ -1142,24 +1132,16 @@ def _ticket_owner_for_git(session_id: str) -> Dict[str, Any]:
     """The user a brokered git request runs as — solo sessions only.
 
     Deliberately narrower than `_mint_identity_jwt`. Pushing to an app's repo
-    is a write with no notion of a partial identity, and the two narrowed
-    session kinds have exactly that:
+    is a write with no notion of a partial identity, and an **agent session**
+    runs under owner-grants ∩ agent-scope, and nothing in that intersection
+    describes repository access.
 
-    - a **co-session** has no single owner (its authority is the live
-      participant intersection), so there is nobody to attribute a commit to;
-    - an **agent session** runs under owner-grants ∩ agent-scope, and nothing
-      in that intersection describes repository access.
-
-    Both fail closed with 403 rather than falling through to the owner, which
-    is the mistake `_mint_identity_jwt` documents for its own co-session
-    branch. Solo sessions — what web chat actually uses — resolve to their
+    It fails closed with 403 rather than falling through to the owner. Solo sessions — what web chat actually uses — resolve to their
     owner.
     """
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
-    if getattr(session, "is_co_session", False):
-        raise HTTPException(status_code=403, detail="git_not_available_to_co_session")
     agent_id = getattr(session, "agent_id", None)
     if agent_id:
         agent = agents_repo().get_by_id(agent_id, include_managed=True)
@@ -1265,13 +1247,14 @@ async def data_apps_git_broker(
         target = f"/data-apps.git/{repo_slug}/{path}"
         if request.url.query:
             target = f"{target}?{request.url.query}"
+        body = await request.body()
         transport = httpx.ASGITransport(app=request.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://broker-replay") as client:
             upstream = await client.request(
                 request.method,
                 target,
                 headers=headers,
-                content=await request.body(),
+                content=body,
                 timeout=120.0,
             )
     finally:
@@ -1286,6 +1269,17 @@ async def data_apps_git_broker(
             access_token_repo().delete(token_id)
         except Exception:
             logger.warning("could not delete per-request git token %s", token_id, exc_info=True)
+
+    if request.method == "POST" and upstream.status_code == 200:
+        try:
+            from app.chat import data_app_edit_notes
+            from app.marketplace_server.git_router import is_push_request
+
+            if is_push_request(request, path):
+                pushed = await asyncio.to_thread(data_app_edit_notes.landed_branches, repo_slug, body)
+                await asyncio.to_thread(data_app_edit_notes.record_agent_push, row["session_id"], repo_slug, pushed)
+        except Exception:
+            logger.warning("draft heads not recorded after a push to %s", repo_slug, exc_info=True)
 
     return Response(
         content=upstream.content,
@@ -1416,7 +1410,7 @@ def _turn_for_row(row: Dict[str, Any], *, started_at: datetime) -> Optional[Turn
     when the coordination backend cannot say, and when the record IS there
     but its own turn started AFTER ``started_at`` — a completion whose turn
     is unknown, or whose only candidate record cannot possibly be the turn
-    that caused it (a co-driver's next turn landing mid-completion, see the
+    that caused it (another turn landing mid-completion, see the
     module notes on overlap), is a root span with a null ``turn_id``, never
     a failed forward, and never a wrong attribution (spec 3.2, finding A).
     """

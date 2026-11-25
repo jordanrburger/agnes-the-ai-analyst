@@ -76,18 +76,6 @@ export function agentFixApi(api: ApiClient) {
           body: { text },
         }),
       ),
-    decideAccess: (
-      requestId: string,
-      decision: 'approve' | 'decline',
-      options: { keepalive?: boolean } = {},
-    ) =>
-      unwrap(
-        api.POST('/api/artifacts/access-requests/{request_id}/decision', {
-          params: { path: { request_id: requestId } },
-          body: { decision },
-          ...(options.keepalive ? { keepalive: true } : {}),
-        }),
-      ),
     decideConnectionAccess: (
       requestId: string,
       decision: 'approve' | 'decline',

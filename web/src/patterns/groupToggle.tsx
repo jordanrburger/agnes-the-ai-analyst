@@ -77,11 +77,12 @@ export interface GroupHeadProps {
   hint?: ReactNode
   end?: ReactNode
   level?: GroupHeadingLevel
+  section?: boolean
 }
 
-export function GroupHeadRow({ colSpan, ...head }: GroupHeadProps & { colSpan: number }) {
+export function GroupHeadRow({ colSpan, section, ...head }: GroupHeadProps & { colSpan: number }) {
   return (
-    <tr className="fbar-grouprow">
+    <tr className={section ? 'fbar-grouprow fbar-grouprow--section' : 'fbar-grouprow'}>
       <td colSpan={colSpan}>
         <GroupToggle {...head} />
       </td>

@@ -2,11 +2,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
 import {
   EMPTY_SP_FORM,
+  completeSpIdentity,
   connectSharePoint,
+  hasSpIdentity,
   loadSpLevel,
   parentScopeProposals,
   pemCheck,
   scopeBody,
+  spCredentials,
   type SpConnectClient,
 } from './sharepoint'
 import { ConnectionSaveError } from './snowflake'
@@ -16,6 +19,11 @@ const PEM_CERT = '-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----'
 const PEM_KEY = '-----BEGIN PRIVATE KEY-----\nBBB\n-----END PRIVATE KEY-----'
 
 describe('sharepoint', () => {
+  it('offers the server certificate only when the server has one', () => {
+    expect(spCredentials(false).some((c) => c.value === 'env')).toBe(false)
+    expect(spCredentials(true).some((c) => c.value === 'env')).toBe(true)
+  })
+
   it('checks that a pasted PEM holds both blocks and is not encrypted', () => {
     expect(pemCheck(`${PEM_CERT}\n${PEM_KEY}`)?.ok).toBe(true)
     expect(pemCheck(PEM_CERT)?.ok).toBe(false)
@@ -45,6 +53,44 @@ describe('sharepoint', () => {
     expect(calls).toEqual(['post SharePoint (t1) t1', 'secret storage'])
     expect(failure).toBeInstanceOf(ConnectionSaveError)
     expect((failure as ConnectionSaveError).connectionId).toBe('sp1')
+  })
+
+  it('completes a connection that has no tenant and client ID from its current row', async () => {
+    const row = (config: Record<string, unknown>) =>
+      ({ id: 'sp1', config }) as unknown as SourceConnection
+    const form = { tenantId: ' t1 ', clientId: 'c1' }
+    expect(hasSpIdentity(row({}))).toBe(false)
+    expect(hasSpIdentity(row({ tenant_id: 't' }))).toBe(false)
+    expect(hasSpIdentity(row({ tenant_id: 't', client_id: ' ' }))).toBe(false)
+    expect(hasSpIdentity(row({ tenant_id: 't', client_id: 'c' }))).toBe(true)
+
+    const updateConnection = vi.fn(async () => row({}))
+    const connections = vi.fn(async () => [
+      row({ auth_method: 'client_secret', extraction: { x: 1 } }),
+    ])
+    await completeSpIdentity({ connections, updateConnection }, 'sp1', form)
+    expect(updateConnection).toHaveBeenCalledWith('sp1', {
+      config: {
+        auth_method: 'client_secret',
+        extraction: { x: 1 },
+        tenant_id: 't1',
+        client_id: 'c1',
+      },
+    })
+
+    updateConnection.mockClear()
+    connections.mockResolvedValue([row({ tenant_id: 't1', client_id: 'c1' })])
+    await completeSpIdentity({ connections, updateConnection }, 'sp1', form)
+    connections.mockResolvedValue([row({ tenant_id: 'a', client_id: 'b' })])
+    await expect(
+      completeSpIdentity({ connections, updateConnection }, 'sp1', form),
+    ).rejects.toBeInstanceOf(ConnectionSaveError)
+    expect(updateConnection).not.toHaveBeenCalled()
+
+    connections.mockResolvedValue([])
+    await expect(
+      completeSpIdentity({ connections, updateConnection }, 'sp1', form),
+    ).rejects.toBeInstanceOf(ConnectionSaveError)
   })
 
   it('keeps a scope’s own settings when re-confirming it, and falls back to saved sites', async () => {

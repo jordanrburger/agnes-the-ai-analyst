@@ -417,6 +417,22 @@ the `/agents` builder as clients, and run one-shot with
   artifacts. Viewer-specific live data inside an artifact stays unavailable to agents (shared
   snapshots are readable). An agent whose every mode is `all` already runs with its owner's own
   sign-in, unchanged. Off: only what the agent published and what an artifact grant names.
+- **Reading or writing a hosted data app has one identity rule (switch `agent_data_app_access`).**
+  The person is who asked (a chat or CLI turn), or the agent's owner (a schedule or trigger
+  run, which has no asking person). The acting identity then follows the app's data identity
+  (`src/data_apps/views_service.py::resolve_acting_identity`): `owner` acts as the app's
+  owner, `viewer` acts as that person, `service_account` acts as the bound service account
+  (needs `data_app_service_identity`). The reach is always intersected with the agent's own
+  scope, so the agent never sees more than the app shows that principal. The app's owner or an
+  Admin who reaches the app decides, per app, whether agents may read it and which agents
+  (`allowed_agents`; no list means every agent that can open the app, an empty list means none); an agent outside
+  the list is refused with `403 agent_not_allowed`; an agent whose every mode is `all` runs with its owner's own sign-in, so the list cannot tell it apart and does not limit it. Reads run declared SQL views through the
+  query path. A write is a declared action: Agnes calls the app itself with a signed
+  `X-Agnes-Viewer` assertion for the person plus the identity headers the app declares, filled
+  from the verified identity (also carried in the assertion's `hdr` claim), and the agent can
+  set none of them. Every read and call is audited with the agent, the person, the identity it
+  ran as and the surface (`web`, `cli`, `mcp`, or `cron` for a scheduled run; `data_app.agent_view_read`, `data_app.agent_action_call`), never
+  with rows, parameters or answers.
 - **The broker enforces model and budget.** The secret broker holds each agent to its
   pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an
   exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).
@@ -434,7 +450,13 @@ the `/agents` builder as clients, and run one-shot with
   It is a plain `/api/v1` caller with no privileged backchannel.
 - **Delegation.** During a live, user-driven turn an agent may delegate one sub-request to
   another agent the caller can run: the in-sandbox `delegate_to_agent` tool calls
-  `POST /api/v1/agents/{slug}/delegate`, and `ChatManager.handle_delegation` spawns the
+  `POST /api/v1/agents/{slug}/delegate` (the body's `agent`, when given, overrides `{slug}` so a
+  name with a `/` still arrives), naming the agent by slug, id or name (the same matching as a
+  handoff, over the agents the caller owns or was granted; once the conversation is private,
+  candidates list only the caller's own agents and a match on a shared agent is refused as
+  `session_private`). No match or several answer `agent_not_runnable` with `candidates`
+  (`id`, `slug`, `name`) and do not use up the turn's delegation; an Agent Exchange answering
+  run's consult rules are checked against the resolved agent. `ChatManager.handle_delegation` spawns the
   delegate as a fresh child session under the original caller's identity, never either
   agent owner's. Row-level access policies therefore bind to the caller, so a delegation
   cannot widen what the caller sees. Delegation is depth-1 (a delegate cannot delegate) and
@@ -453,6 +475,13 @@ the `/agents` builder as clients, and run one-shot with
   `agent_handoffs.max_chain`; and `POST /api/v1/agent-handoff-chains/{id}/stop` cancels every
   task in the chain. A question to one of your own agents is a handoff whose result is the
   answer; a question to someone else's agent is an Agent Exchange.
+  The approval card for `agent_ask` is skipped, with `chat.approval_auto_allowed` audited
+  as `app_agent_handoff:<slug>`, only in a `data-app-ask` session bound to an app
+  (`profile_subject_id`) whose `allowed_agent_ids` hold both the session's agent and the
+  named agent, while agent access is on and the person can open the app
+  (`approval_policy.agent_handoff_apps`). There is no separate switch; plain chats and other
+  apps' conversations keep the card. Only the card is skipped: the target runs under the
+  same caller, access and approvals as before.
 
 ## Inbound triggers
 

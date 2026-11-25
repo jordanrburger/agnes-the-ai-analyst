@@ -25,6 +25,7 @@ from fastapi.routing import APIRoute
 
 import app.api.data_apps as data_apps_module
 from app.api.data_apps import require_data_app_authoring, router
+from app.api.data_apps_code import router as code_router
 
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -80,7 +81,7 @@ def _dependency_callables(route: APIRoute) -> set:
 
 def _write_routes() -> dict[str, APIRoute]:
     out = {}
-    for route in router.routes:
+    for route in [*router.routes, *code_router.routes]:
         if not isinstance(route, APIRoute):
             continue
         for method in sorted((route.methods or set()) & WRITE_METHODS):
@@ -122,6 +123,8 @@ class TestAuthoringPostureIsDeclared:
             "POST /api/data-apps/{slug}/deploy",
             "POST /api/data-apps/{slug}/git-credential",
             "POST /api/data-apps/{slug}/drafts",
+            "POST /api/data-apps/{slug}/code/commit",
+            "POST /api/data-apps/{slug}/code/update",
         ):
             assert name in routes, name
             assert require_data_app_authoring in _dependency_callables(routes[name]), name

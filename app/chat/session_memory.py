@@ -102,8 +102,7 @@ def _private_hop(session: Any, person_id: str) -> bool:
 
     agent_id = getattr(session, "agent_id", None)
     return bool(
-        not getattr(session, "is_co_session", False)
-        and not getattr(session, "memory_off", False)
+        not getattr(session, "memory_off", False)
         and not getattr(session, "channel_thread_id", None)
         and not memory_audience_is_public(session)
         and effective_origin(session) in PRIVATE_ORIGINS
@@ -248,7 +247,7 @@ def _agent_notes(session: Any, agent: dict) -> list[dict]:
 def organisation_subject(session: Any, owner: dict | None) -> Any:
     from app.chat.session_identity import content_principal, narrows_the_caller
 
-    if session is None or getattr(session, "is_co_session", False) or not getattr(session, "user_email", None):
+    if session is None or not getattr(session, "user_email", None):
         return None
     if getattr(session, "agent_id", None):
         if owner is None:

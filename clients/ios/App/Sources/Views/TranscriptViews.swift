@@ -8,117 +8,68 @@ struct TranscriptBlockView: View {
   var body: some View {
     switch block {
     case .steps(_, let steps):
-      StepsView(steps: steps)
+      VStack(alignment: .leading, spacing: 8) {
+        StepsView(steps: steps)
+        ForEach(artifactResults(steps)) { artifact in
+          ArtifactResultCard(artifact: artifact)
+        }
+      }
+      .readableWidth()
     case .item(let item):
       switch item.kind {
       case .user:
-        HStack {
-          Spacer(minLength: 48)
-          Text(item.text)
-            .textSelection(.enabled)
-            .foregroundStyle(Paper.text)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Paper.userBubble))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Paper.border))
-            .opacity(item.isUnconfirmed ? 0.65 : 1)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("You: \(item.text)")
+        UserMessageView(item: item).readableWidth()
       case .agent:
-        if !item.text.isEmpty {
-          MarkdownBlocksView(text: item.text)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
+        AgentAnswerView(item: item, suggestions: model.suggestionItemID == item.id, model: model)
       case .activity:
         Text(item.text)
           .font(.footnote)
           .foregroundStyle(Paper.textMuted)
+          .readableWidth()
       case .card:
         if let card = item.card {
-          CardView(card: card, model: model)
+          CardView(card: card, model: model).readableWidth()
         }
       case .note:
         EmptyView()
       }
     }
   }
+
+  private func artifactResults(_ steps: [ToolSteps.Step]) -> [ArtifactResult] {
+    var seen = Set<String>()
+    return steps.compactMap { step in
+      guard let result = AnswerExtras.artifactResult(tool: step.name, args: step.call, result: step.result),
+        seen.insert(result.id + "-\(result.version)").inserted
+      else { return nil }
+      return result
+    }
+  }
 }
 
-struct MarkdownBlocksView: View {
-  let text: String
+struct AgentAnswerView: View {
+  let item: TranscriptItem
+  let suggestions: Bool
+  let model: ConversationModel
 
   var body: some View {
+    let files = item.isOpen ? [] : AnswerExtras.files(item.raw?["files"])
+    let claims = item.isOpen ? [] : AnswerExtras.claims(item.raw?["sources"])
     VStack(alignment: .leading, spacing: 10) {
-      ForEach(Array(AgentMarkdownParser.parse(text).enumerated()), id: \.offset) { _, block in
-        view(for: block)
+      if !item.text.isEmpty {
+        MarkdownBlocksView(text: item.text, streaming: item.isOpen, answer: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
       }
-    }
-    .foregroundStyle(Paper.text)
-    .textSelection(.enabled)
-  }
-
-  @ViewBuilder
-  private func view(for block: AgentMarkdownBlock) -> some View {
-    switch block {
-    case .heading(let level, let text):
-      Text(AgentInlineMarkdown.attributedString(for: text))
-        .font(level <= 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
-        .accessibilityAddTraits(.isHeader)
-    case .paragraph(let text):
-      Text(AgentInlineMarkdown.attributedString(for: text))
-        .fixedSize(horizontal: false, vertical: true)
-    case .list(let ordered, let items):
-      VStack(alignment: .leading, spacing: 4) {
-        ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-          HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(ordered ? "\(item.ordinal ?? index + 1)." : "•")
-              .foregroundStyle(Paper.textSecondary)
-            Text(AgentInlineMarkdown.attributedString(for: item.text))
-              .fixedSize(horizontal: false, vertical: true)
-          }
-          .padding(.leading, CGFloat(item.level) * 16)
-        }
+      if !files.isEmpty {
+        FileChipsView(files: files).readableWidth()
       }
-    case .quote(let text):
-      HStack(alignment: .top, spacing: 8) {
-        RoundedRectangle(cornerRadius: 1.5)
-          .fill(Paper.assistant)
-          .frame(width: 3)
-        Text(AgentInlineMarkdown.attributedString(for: text))
-          .foregroundStyle(Paper.textSecondary)
-          .fixedSize(horizontal: false, vertical: true)
+      if !claims.isEmpty {
+        ProvenanceFooter(claims: claims).readableWidth()
       }
-    case .code(_, let content):
-      ScrollView(.horizontal, showsIndicators: false) {
-        Text(content)
-          .font(.system(.footnote, design: .monospaced))
-          .padding(10)
+      if suggestions {
+        SuggestionChips(actions: item.actions) { model.sendSuggestion($0) }
+          .readableWidth()
       }
-      .background(RoundedRectangle(cornerRadius: 8).fill(Paper.surfaceMuted))
-    case .table(let headers, let rows):
-      ScrollView(.horizontal, showsIndicators: false) {
-        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-          GridRow {
-            ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
-              Text(AgentInlineMarkdown.attributedString(for: header)).bold()
-            }
-          }
-          Divider()
-          ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-            GridRow {
-              ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                Text(AgentInlineMarkdown.attributedString(for: cell))
-              }
-            }
-          }
-        }
-        .font(.footnote)
-        .padding(10)
-      }
-      .background(RoundedRectangle(cornerRadius: 8).fill(Paper.surfaceMuted))
-    case .divider:
-      Divider()
     }
   }
 }

@@ -1,6 +1,7 @@
 import './patterns.css'
 import './agents.css'
 import './knowledge.css'
+import './askDock.css'
 
 export const ARCHETYPES = [
   'IndexPage',
@@ -13,6 +14,7 @@ export const ARCHETYPES = [
   'LandingPage',
   'ViewerPage',
   'ListPanePage',
+  'SignInPage',
 ] as const
 
 export { BranchItem, BranchList, type BranchTreeItem } from './BranchList'
@@ -242,6 +244,17 @@ export {
   type KpiTilesProps,
 } from './KpiCharts'
 export { DeltaChip, type DeltaChipProps, type DeltaMovement, type DeltaTone } from './DeltaChip'
+export {
+  ScoreBadge,
+  ScoreBar,
+  ScoreRing,
+  type ScoreBadgeProps,
+  type ScoreBarProps,
+  type ScoreGrade,
+  type ScoreRingProps,
+  type ScoreTone,
+  type ScoreValue,
+} from './ScoreBadge'
 export { MetricCard, MetricCardGrid, type MetricCardProps } from './MetricCard'
 export { Sparkline, type SparklineProps, type SparklineTone } from './Sparkline'
 export { AgnesSparkle, type AgnesSparkleProps } from './AgnesSparkle'
@@ -498,6 +511,22 @@ export {
 } from './DateRangeFilter'
 export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
 export { Segmented } from './Segmented'
+export {
+  SetupCard,
+  SetupCopyChip,
+  SetupHint,
+  SetupLayout,
+  SetupMockRows,
+  SetupMockTerminal,
+  SetupPreview,
+  SetupPrompts,
+  SetupSteps,
+  type SetupMockLine,
+  type SetupMockRow,
+  type SetupStep,
+  type SetupStepStatus,
+  type SetupStepsProps,
+} from './SetupSteps'
 export { useLookNext } from './look'
 export { StatusMark, type StatusMarkProps } from './StatusMark'
 export { SignInStatus } from './SignInStatus'

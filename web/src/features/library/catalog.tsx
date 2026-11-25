@@ -5,7 +5,6 @@ import {
   AuthorTrust,
   SIGN_IN_WORDS,
   SignInStatus,
-  STATUS_WORDS,
   type CardContext,
   type IndexGroup,
   type IndexOrdering,
@@ -43,11 +42,7 @@ export function CatalogAction({ entry, ctx }: { entry: Entry; ctx: ColumnContext
           </Button>
         </span>
       )
-    return (
-      <span className="catalog-row__state">
-        {signIn === 'connected' ? SIGN_IN_WORDS.connected : STATUS_WORDS.ready}
-      </span>
-    )
+    return <span className="catalog-row__state">{SIGN_IN_WORDS.connected}</span>
   }
   const state = agentsState(entry)
   if (state.mode === 'toggle')

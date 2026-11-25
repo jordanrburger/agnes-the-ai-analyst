@@ -324,12 +324,12 @@ make the plan again.
 ### Refresh from a job
 
 A scheduled job refreshes one source with a token that can do nothing else. An
-admin mints a token for a [service account](/documentation/service-accounts)
-with the scope `directory-import:hr`:
-
-```bash
-agnes admin service-account token SERVICE_ACCOUNT --name nightly --scope directory-import:hr
-```
+admin mints a token for a [service account](/documentation/service-accounts) in
+its **Mint token** dialog: the kind **Directory import** and the source `hr`,
+picked from the sources the directory imports or typed as a new name. The token
+gets the scope `directory-import:hr`. The kind is there with
+`features.service_accounts_v2` on, and a token is minted only from your
+signed-in session in the browser, not from the CLI.
 
 The job runs, with that token:
 
@@ -463,6 +463,90 @@ marks the source **Stale** when its last import is older:
 
 `agnes admin directory sources` shows when each source's export was generated
 and when it was imported, so an admin can tell how old the directory is.
+
+## Absences
+
+With the People section on, People shows who is **Away**: a small Away mark on
+a person's card in the org chart while they are away today, one line on their
+panel and profile ("Away until Fri 28 Nov", or "Away 1–5 Dec" for an absence
+that starts within the next 14 days) and an **Away** highlight under Display.
+The absences come from your HR or leave system, imported per source like the
+directory. People without imported absences simply show nothing.
+
+**Export approved absences only.** {{ brand }} keeps only who is away and on
+which days: the person, the source, the first and last day and whether the
+absence starts or ends at midday. It never stores a reason, a type of leave, a
+comment or an approval status, so leave those out of the export.
+
+The file is JSON (a list of rows, or an object with `rows`) or CSV with a
+header. Each row has:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `email` | yes | The person's email, matched case-insensitively against the emails and aliases the directory holds. |
+| `start_date` | yes | The first day away, as `YYYY-MM-DD`. |
+| `end_date` | yes | The last day away, as `YYYY-MM-DD`; not before `start_date`. |
+| `start_half_day` | no | `true` when the absence starts at midday: they work that morning. |
+| `end_half_day` | no | `true` when the absence ends at midday: they are back that afternoon. |
+
+```csv
+email,start_date,end_date,end_half_day
+jana.novak@example.com,2026-11-24,2026-11-28,false
+petr.svoboda@example.com,2026-12-01,2026-12-05,true
+```
+
+Import it, with `--dry-run` first to see the counts:
+
+```bash
+agnes admin directory absences import absences.csv --source hr --dry-run
+agnes admin directory absences import absences.csv --source hr
+```
+
+{{ brand }} stores what you send, and you decide how much: a whole history, a
+plan for the year ahead or only the weeks around today. Without a range, an
+import replaces every absence the source holds. With `--from` and `--to` it
+replaces only the source's absences that overlap that range and skips rows
+wholly outside it, so a nightly job can refresh the weeks around today while
+an older history stays:
+
+```bash
+agnes admin directory absences import history-2025.csv --source hr --from 2025-01-01 --to 2025-12-31
+agnes admin directory absences import next-weeks.json --source hr --from 2026-11-01 --to 2027-01-31
+```
+
+Nothing is deleted on its own; an empty file clears the source, or the range.
+A row with a `status` other than `approved` is skipped, and the CLI never sends
+any other column of the file. The answer says how many absences were stored,
+how many rows fell outside the range, were not approved or name an email the
+directory does not know (listed, so you can add an alias or import the person
+first), and how many absences were removed. One call takes at most 20,000
+rows; import a longer history one range at a time. Each call must carry every
+absence that overlaps its range, also one that starts before the range or ends
+after it, or the import removes it: an absence that spans two ranges goes in
+both. A JSON file may carry the range itself, as `from_date` and `to_date` next
+to `rows`; `--from` and `--to` win over it.
+
+The source is a name for where the absences come from, such as `hr`; it does
+not need to be a source that imports people. Over the API it is
+`PUT /api/admin/directory/sources/{source}/absences` with `rows`, an optional
+range `from_date` and `to_date`, and an optional `dry_run`, and over MCP the
+tool is `admin_directory_absences_import`.
+An admin imports absences by hand, and each import is recorded in the audit log.
+
+A nightly job, such as a workflow that copies absences from your HR system,
+uses the same token as [Refresh from a job](#refresh-from-a-job): a service
+account token with the scope `directory-import:hr` may also replace that
+source's absences, and nothing else:
+
+```bash
+agnes directory import-absences absences.json --source hr
+```
+
+It calls `PUT /api/directory/sources/hr/absences` with the same body, range
+included, at most 8 MiB. The answer has counts only, never emails. A person, including an admin,
+gets `403 token_scope_required` on that route and imports with
+`agnes admin directory absences import`; a token limited to another source gets
+`401`.
 
 ## Unit groups
 
@@ -1032,6 +1116,7 @@ The REST calls behind the commands, documented in the
 | `POST /api/admin/directory/sources/{source}/imports/{id}/revert` | admins | Plan the undo of an applied import |
 | `PUT /api/admin/directory/sources/{source}` | admins | Plan and apply in one call; the body is `{"generated_at": "...", "rows": [...]}`, plus `"dry_run": true` to plan only and `"accept"`; a guard that trips answers `409 import_guard_not_accepted` |
 | `PUT /api/directory/sources/{source}` | a service account token with `directory-import:{source}` | The same, for a job; counts only |
+| `PUT /api/directory/sources/{source}/absences` | a service account token with `directory-import:{source}` | Replace the source's approved absences from a job; counts only |
 | `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds, as a plan applied at once that can be reverted; its people depart with the grace period and show in the departed list |
 | `GET /api/admin/directory/sources` | admins | The sources in source order, the main source first and the providers last, and their counts |
 | `POST /api/admin/directory/sources` | admins | Add a SCIM source: `name`, `kind` (`scim`) and an optional `rank` |

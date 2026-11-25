@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import re
 import threading
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
@@ -77,6 +78,8 @@ class BqQueryTimeout(TimeoutError):
         self.timeout_s = timeout_s
         super().__init__(f"The BigQuery job did not finish within {float(timeout_s or 0):.0f}s and was cancelled.")
 
+
+SERVICE_USAGE_ROLE = "roles/serviceusage.serviceUsageConsumer"
 
 _RESPONSE_TOO_LARGE_HINT = (
     "BigQuery refused to return the result inline; the query exceeded BQ's "
@@ -176,9 +179,9 @@ def translate_bq_error(
                     "billing_project": projects.billing,
                     "data_project": projects.data,
                     "hint": (
-                        "Set data_source.bigquery.billing_project in instance.yaml to a project "
-                        "where the SA has serviceusage.services.use, or grant the SA that role "
-                        "on the data project."
+                        f"Grant the SA {SERVICE_USAGE_ROLE} on the billing "
+                        f"project {projects.billing}, or set billing_project to a project where "
+                        "the SA has serviceusage.services.use."
                     ),
                 },
             )
@@ -220,9 +223,9 @@ def translate_bq_error(
                     "billing_project": projects.billing,
                     "data_project": projects.data,
                     "hint": (
-                        "Set data_source.bigquery.billing_project in instance.yaml to a project "
-                        "where the SA has serviceusage.services.use, or grant the SA that role "
-                        "on the data project."
+                        f"Grant the SA {SERVICE_USAGE_ROLE} on the billing "
+                        f"project {projects.billing}, or set billing_project to a project where "
+                        "the SA has serviceusage.services.use."
                     ),
                 },
             )
@@ -469,6 +472,32 @@ def run_bq_query_to_arrow(
         "bytes_billed": getattr(job, "total_bytes_billed", None),
     }
     return table, job_info
+
+
+_PARTITION_FILTER_ERROR = re.compile(r"without a filter over column\(s\) '([^']+)'")
+_PLAIN_COLUMN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def partition_filter_column(exc: BaseException) -> str | None:
+    found = _PARTITION_FILTER_ERROR.search(str(exc))
+    return found.group(1) if found else None
+
+
+def plain_partition_filter_column(exc: BaseException) -> str | None:
+    column = partition_filter_column(exc)
+    return column if column is not None and _PLAIN_COLUMN.fullmatch(column) else None
+
+
+def dry_run_rejected_statement(exc: BaseException) -> bool:
+    if not isinstance(exc, BqAccessError):
+        return False
+    if exc.kind == "bq_bad_request":
+        return True
+    try:
+        from google.api_core import exceptions as gax  # type: ignore
+    except ImportError:
+        return False
+    return isinstance(exc.__cause__ or exc.__context__, gax.NotFound)
 
 
 def dry_run_query_job(

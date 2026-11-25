@@ -101,6 +101,42 @@ def test_member_goes_to_viewer_others_to_reader_link_anonymous_gets_preview(stat
 
 
 @pytest.mark.pg_only
+def test_the_readable_link_carries_its_language_to_the_viewer_the_reader_and_the_preview(
+    state_backend, seeded_app_both
+):
+    import html
+    import re
+    from urllib.parse import parse_qsl, urlsplit
+
+    _skip_unless_pg(state_backend)
+    c = seeded_app_both["client"]
+    row = _create(seeded_app_both, visibility="public")
+    words = _words(row)
+
+    member = c.get(f"/a/{words}?lang=en", headers=_auth(seeded_app_both["analyst_token"]), follow_redirects=False)
+    assert urlsplit(member.headers["location"]).path == f"/artifacts/{row['id']}"
+    assert dict(parse_qsl(urlsplit(member.headers["location"]).query)) == {"lang": "en"}
+
+    stranger = c.get(f"/a/{words}?lang=pt-BR", headers=_other_token(), follow_redirects=False)
+    assert dict(parse_qsl(urlsplit(stranger.headers["location"]).query)) == {"reader": "1", "lang": "pt-BR"}
+
+    anonymous = c.get(f"/a/{words}?lang=cs", follow_redirects=False)
+    match = re.search(r'<a href="([^"]+)">Open the artifact</a>', anonymous.text)
+    assert match is not None
+    target = urlsplit(html.unescape(match.group(1)))
+    assert f"{target.scheme}://{target.netloc}{target.path}" == f"{READER}/p/{row['share_id']}"
+    assert dict(parse_qsl(target.query)) == {"reader": "1", "lang": "cs"}
+
+    for query in ("lang=en&lang=cs", "lang=en%22%3E%3Cscript%3E", "lang=e"):
+        refused = c.get(f"/a/{words}?{query}", headers=_auth(seeded_app_both["analyst_token"]), follow_redirects=False)
+        assert "lang" not in dict(parse_qsl(urlsplit(refused.headers["location"]).query))
+        preview = c.get(f"/a/{words}?{query}", follow_redirects=False).text
+        link = re.search(r'<a href="([^"]+)">Open the artifact</a>', preview)
+        assert link is not None
+        assert "lang" not in dict(parse_qsl(urlsplit(html.unescape(link.group(1))).query))
+
+
+@pytest.mark.pg_only
 @pytest.mark.parametrize("case", ["instance", "password", "ended", "external_deny", "trashed"])
 def test_anonymous_preview_names_nothing_unless_anyone_may_read(state_backend, seeded_app_both, monkeypatch, case):
     _skip_unless_pg(state_backend)
@@ -284,6 +320,24 @@ def test_no_reader_host_means_no_readable_link(state_backend, seeded_app_both, m
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "")
     assert c.get(f"/a/{words}", follow_redirects=False).status_code == 404
     assert c.get(f"/api/artifacts/{row['id']}", headers=tok).json().get("share_url") is None
+
+
+@pytest.mark.pg_only
+def test_by_code_refuses_a_link_of_another_instance(state_backend, seeded_app_both, monkeypatch):
+    """The CLI in a chat sandbox reaches the server through a loopback relay
+    and cannot compare a link with the instance's public origin itself."""
+    _skip_unless_pg(state_backend)
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    words = _words(_create(seeded_app_both))
+
+    here = c.get(f"/api/artifacts/by-code/{words}", params={"origin": "https://agnes.example.com"}, headers=tok)
+    assert here.status_code == 200 and here.json()["origin_checked"] is True
+    other = c.get(f"/api/artifacts/by-code/{words}", params={"origin": "https://other.example.org"}, headers=tok)
+    assert other.status_code == 404
+    assert other.json()["detail"]["error"] == "other_instance_link"
+    malformed = c.get(f"/api/artifacts/by-code/{words}", params={"origin": "https://[::1"}, headers=tok)
+    assert malformed.status_code == 404
 
 
 @pytest.mark.pg_only

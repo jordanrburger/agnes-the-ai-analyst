@@ -1,6 +1,8 @@
+import type { QueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { fetchAgentDetail } from '../agents-list/agentQueries'
 
 export type AgentBudget = components['schemas']['MandateView']
 
@@ -9,6 +11,7 @@ type ApprovalLevel = components['schemas']['AgentApprovalLevel']['effective']
 export interface AsksBefore {
   level: ApprovalLevel | null
   effective: ApprovalLevel
+  limit: ApprovalLevel
 }
 
 export interface AgentSettings {
@@ -40,9 +43,11 @@ const agentFieldsOf = (row: unknown): Omit<AgentSettings, 'asksBefore'> => {
 const asksBeforeOf = ({
   level,
   effective,
+  limit,
 }: components['schemas']['AgentApprovalLevel']): AsksBefore => ({
   level: level ?? null,
   effective,
+  limit,
 })
 
 const switchedOff = (error: unknown) => error instanceof ApiError && error.status === 404
@@ -90,9 +95,9 @@ export function compactPanelApi(api: ApiClient) {
           params: { query: { status: 'active', agent_id: agentId, usage: true } },
         }),
       ),
-    settings: async (agentId: string): Promise<AgentSettings> => {
+    settings: async (agentId: string, queryClient: QueryClient): Promise<AgentSettings> => {
       const [row, asks] = await Promise.all([
-        unwrap(api.GET('/api/v1/agents/{agent_id}', agentPath(agentId))),
+        fetchAgentDetail(queryClient, api, agentId),
         asksBefore(agentId),
       ])
       return { ...agentFieldsOf(row), asksBefore: asks }

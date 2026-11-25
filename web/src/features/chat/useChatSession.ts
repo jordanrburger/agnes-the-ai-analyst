@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { splitViewContext } from './genui/viewContext'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
+import type { ClientFrame, ServerFrame, WorkingCopy } from '../../api/chatFrames'
 import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
 import { isSelectionRefusal, selectionRefusalCopy } from './artifactTarget'
@@ -20,6 +20,7 @@ import { browserSocket, chatApi, errorCode, errorStatus, type HistoryPage } from
 import { openMainConversation } from './useAgentLink'
 import {
   chatErrorCopy,
+  chatErrorRetryable,
   chatLimitCopy,
   chatLimitOf,
   forbiddenCopy,
@@ -60,6 +61,7 @@ import {
   type StreamStatus,
 } from './stream'
 import { ModelChoiceRefused } from './modelChoice'
+import { WorkingCopyMissing } from './workflowPropose'
 import { stopProofCandidates, transcriptReducer } from './transcriptReducer'
 import { uploadsApi, type UploadsApi } from './uploadsApi'
 import {
@@ -89,6 +91,7 @@ export type ToolsSnapshot = Pick<
   | 'tools_label'
   | 'tools_limited'
   | 'tools_unavailable'
+  | 'tools_scope'
 >
 
 export interface ChatSessionOptions {
@@ -101,6 +104,7 @@ export interface ChatSessionOptions {
   agentConversations?: boolean
   conversationPrewarm?: boolean
   backgroundRuns?: boolean
+  historyOnly?: boolean
   journeys: Journeys
   onCreated: (chatId: string) => void
   onLeave: () => void
@@ -116,7 +120,9 @@ export interface ChatSessionOptions {
   applyModel?: (chatId: string) => Promise<void>
   onRestoreContext: (taken: ComposerContext) => void
   onFrame?: (frame: ServerFrame) => void
+  workingCopy?: () => Promise<WorkingCopy | null>
   openSocket?: OpenSocket
+  createSession?: () => Promise<CreatedSession>
 }
 
 interface PreparedSession {
@@ -145,6 +151,7 @@ export interface ChatSession {
   reconcile: (chatId: string) => Promise<boolean>
   currentChatId: () => string | null
   resend: (clientMsgId: string) => string
+  askAgain: (clientMsgId: string) => void
   discard: (clientMsgId: string) => void
   stop: () => void
   canSteer: boolean
@@ -279,6 +286,7 @@ export const useChatSession = ({
   agentConversations = false,
   conversationPrewarm = false,
   backgroundRuns = false,
+  historyOnly = false,
   journeys,
   onCreated,
   onLeave,
@@ -294,7 +302,9 @@ export const useChatSession = ({
   applyModel,
   onRestoreContext,
   onFrame: onFrameOption,
+  workingCopy,
   openSocket = browserSocket,
+  createSession,
 }: ChatSessionOptions): ChatSession => {
   const client = useMemo(() => chatApi(api), [api])
   const uploads = useMemo(() => uploadsApi(api), [api])
@@ -351,6 +361,7 @@ export const useChatSession = ({
     agentConversations,
     conversationPrewarm,
     backgroundRuns,
+    historyOnly,
     journeys,
     onCreated,
     onLeave,
@@ -366,6 +377,8 @@ export const useChatSession = ({
     applyModel,
     onRestoreContext,
     onFrame: onFrameOption,
+    createSession,
+    workingCopy,
   })
   const created = useRef<string | null>(null)
   const carried = useRef<ChatNotice | null>(null)
@@ -416,6 +429,7 @@ export const useChatSession = ({
       agentConversations,
       conversationPrewarm,
       backgroundRuns,
+      historyOnly,
       journeys,
       onCreated,
       onLeave,
@@ -431,6 +445,8 @@ export const useChatSession = ({
       applyModel,
       onRestoreContext,
       onFrame: onFrameOption,
+      createSession,
+      workingCopy,
     }
   })
 
@@ -966,7 +982,10 @@ export const useChatSession = ({
           const done = frame.client_msg_id
           updatePending(id, (list) => list.filter((s) => s.id !== done))
           if (/^artifact/i.test(frame.kind)) giveBackRefused(done)
-          else if (frame.persisted !== false) {
+          else if (
+            frame.persisted !== false &&
+            !(frame.persisted && chatErrorRetryable(frame.kind))
+          ) {
             submitExtras.current.delete(done)
             submitContext.current.delete(done)
           }
@@ -1104,7 +1123,7 @@ export const useChatSession = ({
         })
         defer(id, () => retryHistory(id, true), HISTORY_RETRY_MS)
         recheck.current = true
-        void stream.open(id)
+        if (!live.current.historyOnly) void stream.open(id)
         return
       }
       const agent = live.current.embeddedAgent
@@ -1182,7 +1201,7 @@ export const useChatSession = ({
         live.current.journeys.end('chat_open')
         recheck.current = true
         void restorePending(chatId)
-        void stream.open(chatId)
+        if (!live.current.historyOnly) void stream.open(chatId)
       },
       (error: unknown) => {
         if (cancelled) return
@@ -1271,7 +1290,9 @@ export const useChatSession = ({
       if (warm.timer !== null) clearTimeout(warm.timer)
       prepared.current = null
     }
-    const session = await (warm?.promise ?? live.current.client.create(agent, memoryOff))
+    const session = await (warm?.promise ??
+      live.current.createSession?.() ??
+      live.current.client.create(agent, memoryOff))
     fallbackAgent.current = null
     const id = session.id
     if (live.current.conversationPrewarm && !stream.isRuntimeReady(id)) beginPreparation(id)
@@ -1306,10 +1327,12 @@ export const useChatSession = ({
       context: ComposerContext = EMPTY_CONTEXT,
     ) => {
       let id: string
+      let copy: WorkingCopy | null
       try {
         id = await ensureChat()
         await live.current.applyModel?.(id)
         await carryUploads(uploads, extras, id)
+        copy = (await live.current.workingCopy?.()) ?? null
       } catch (error: unknown) {
         const stripped = stripLines(text, extras.uploads)
         const typed = splitViewContext(stripped)?.question ?? stripped
@@ -1342,7 +1365,10 @@ export const useChatSession = ({
           setLine({ text: chatLimitCopy(chatLimitOf(error)), tone: 'warn' })
           return
         }
-        const refusal = refusalCopy(b, errorStatus(error), code, message)
+        const refusal =
+          error instanceof WorkingCopyMissing
+            ? { text: `${error.message} Your question is back in the box.`, tone: 'warn' as const }
+            : refusalCopy(b, errorStatus(error), code, message)
         const noteId = `create-${clientMsgId}`
         notice({
           id: noteId,
@@ -1372,6 +1398,7 @@ export const useChatSession = ({
         ...(context.selection ? { selection: context.selection } : {}),
         ...(context.run ? { runId: context.run.runId } : {}),
         ...(context.about ? { about: context.about.about } : {}),
+        ...(copy ? { workingCopy: copy } : {}),
       })
     },
     [stream, handleAccess, notice, ensureChat, uploads],
@@ -1454,6 +1481,19 @@ export const useChatSession = ({
       return text
     },
     [deliver],
+  )
+
+  const askAgain = useCallback(
+    (clientMsgId: string) => {
+      const text = messageText(live.current.state, clientMsgId)
+      const extras = submitExtras.current.get(clientMsgId) ?? EMPTY_TAKEN
+      const context = submitContext.current.get(clientMsgId) ?? EMPTY_CONTEXT
+      if (!text && extras.artifacts.length === 0) return
+      submitExtras.current.delete(clientMsgId)
+      submitContext.current.delete(clientMsgId)
+      send(text, extras, context)
+    },
+    [send],
   )
 
   const discard = useCallback((clientMsgId: string) => {
@@ -1577,7 +1617,7 @@ export const useChatSession = ({
 
   const prewarm = useCallback(() => {
     const id = live.current.chatId
-    if (live.current.state.readOnly) return
+    if (live.current.state.readOnly || live.current.historyOnly) return
     if (!id) {
       if (!live.current.conversationPrewarm || live.current.embeddedAgent || creating.current)
         return
@@ -1679,6 +1719,7 @@ export const useChatSession = ({
     reconcile,
     currentChatId,
     resend,
+    askAgain,
     discard,
     stop,
     canSteer,

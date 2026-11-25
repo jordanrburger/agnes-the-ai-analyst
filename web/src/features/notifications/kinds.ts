@@ -106,6 +106,11 @@ const KINDS: Record<string, KindStyle> = {
     tone: 'neutral',
   },
   metric_owner: { label: 'Metric needs your attention', glyph: 'metric', tone: 'neutral' },
+  certified_query_recertified: {
+    label: 'Certified query certified again',
+    glyph: 'metric',
+    tone: 'neutral',
+  },
   certification_request_resolved: {
     label: 'Your certification request',
     glyph: 'metric',
@@ -119,6 +124,8 @@ const KINDS: Record<string, KindStyle> = {
   capability_evidence: { label: 'Did it help?', glyph: 'agent', tone: 'agent' },
   directory_correction_confirm: { label: 'Confirm a correction', glyph: 'flag', tone: 'neutral' },
   capability_proposal: { label: 'Capability', glyph: 'agent', tone: 'neutral' },
+  chat_approval: { label: 'Approval in a conversation', glyph: 'chat', tone: 'agent' },
+  chat_question: { label: 'Question in a conversation', glyph: 'chat', tone: 'agent' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {

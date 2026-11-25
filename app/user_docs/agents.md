@@ -401,6 +401,8 @@ turned on for any of your groups — ask an admin.
 
 The [Agents](/agents) page opens with **Today**: what your own agents did since the start of your day, finished, failed, still running or waiting on you, newest first, with one line per schedule. A failed run or one that waits on you offers the same one-click fix as your [Inbox](/inbox) (Retry, Allow tool, Sign in again). Chat turns you had with an agent are not listed; Today is the work agents did on their own.
 
+A line opens its run on the agent's page. A run of {{ brand }} itself opens the conversation it ran in when {{ brand }} has no row of its own on the Agents page; such a run with no conversation you can open shows its details in a panel on the Agents page: how it ended, when, what it cost and what it did.
+
 The same fixes appear on a run's card inside the conversation, so a run that needed a tool or lost a sign-in can be fixed where you read about it.
 
 ## How an agent looks
@@ -572,12 +574,25 @@ chat, the agent's card and the connection rows on [Agents](/agents),
 answer), a scheduled or triggered run's result, and the agent's own
 instructions, so it says so in its first reply instead of promising a step it
 cannot take. It is not refreshed during the run and it does not cover built-in
-tools. In the chat it appears as one quiet line above the conversation (for
-example "2 connections not connected - some tools are unavailable", with a
-link to connect them); hover it for the details, or dismiss it with the x and
-it stays away for that conversation. A tool or connection your groups may not see at all
-is counted, not named. If the check itself fails, every one of those places says so; that is
+tools. A tool or connection your groups may not see at all is counted, not
+named. If the check itself fails, every one of those places says so; that is
 never the same as "everything is available".
+
+In the chat, the general chat and any agent that uses every connection never
+show a warning when a conversation starts: when you ask for something that
+needs a service you have not connected, the reply shows a **Connect** card for
+it; once you have connected it, send your message again. Where your instance
+lets you set up connections from the chat, a conversation with the general
+chat also has **Connections** in the chat box's **+** menu, listing which
+services it can use for you. An agent that works with connections its owner picked shows
+one quiet line above the conversation when one of them does not work for you,
+for example "Slack isn't connected yet" with **Connect**, which signs you in and
+brings you back to the conversation, or "Some of this agent's tools aren't
+available to you" with a link to the agent. Hover the line for the details.
+Dismiss it with the x and it stays away for that agent until something else
+stops working; connecting one of the services it named does not bring it back. Tools that change data your groups
+may not change, or that need approval in advance, are not part of that line:
+the agent says so when a request needs one and offers a draft instead.
 
 On an unattended run (the API, a schedule or a trigger) nobody can approve a
 tool that needs approval, so such a tool shows as **limited** until the agent's
@@ -1205,7 +1220,10 @@ reconnect it if not. This needs the Postgres backend.
 ## Handing a request to another agent
 
 During a live conversation an agent can pass one sub-request to another agent
-you are allowed to run. Delegation goes one hop only: the agent that receives
+you are allowed to run. Tell it which agent by name; it finds the agent among
+the ones you own or that were shared with you, and asks you which one you mean
+when the name fits several. Once a conversation has read data only you can see,
+it can hand requests only to your own agents. Delegation goes one hop only: the agent that receives
 the request cannot hand it on again, and this limit holds across server
 restarts. Conversations started through the agent API before this release
 cannot delegate; start a new conversation to delegate. With the Copilot engine

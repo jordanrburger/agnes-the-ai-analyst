@@ -7,9 +7,9 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
-from src.models.memory_items import MemoryItem, MemoryItemUsage
-from src.models.session_facets import SessionFacet
 from src.corporate_memory.scope import MemoryReader
+from src.models.memory_items import MemoryItem, MemoryItemRevision, MemoryItemUsage
+from src.models.session_facets import SessionFacet
 
 DELIVERED = "delivered"
 RETRIEVED = "retrieved"
@@ -135,6 +135,49 @@ class MemoryItemUsagePgRepository:
                 for source, thread_id, item_id, kind in conn.execute(stmt):
                     found.setdefault((source, thread_id), {}).setdefault(item_id, set()).add(kind)
         return found
+
+    def definitions_by_conversation(
+        self, keys: Sequence[tuple[str, str]], *, reader: MemoryReader
+    ) -> dict[tuple[str, str], list[dict]]:
+        wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
+        usage, revisions = self._usage, MemoryItemRevision.__table__
+        found: dict[tuple[str, str], dict[str, dict]] = {}
+        with self._engine.connect() as conn:
+            for start in range(0, len(wanted), _CHUNK):
+                chunk = wanted[start : start + _CHUNK]
+                stmt = (
+                    sa.select(
+                        usage.c.source,
+                        usage.c.thread_id,
+                        usage.c.item_id,
+                        usage.c.revision,
+                        usage.c.kind,
+                        revisions.c.title,
+                        revisions.c.statement,
+                        revisions.c.entities,
+                    )
+                    .join(
+                        revisions,
+                        sa.and_(revisions.c.item_id == usage.c.item_id, revisions.c.revision == usage.c.revision),
+                    )
+                    .where(sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk), self._visible_item(reader))
+                )
+                for source, thread_id, item_id, revision, kind, title, statement, entities in conn.execute(stmt):
+                    items = found.setdefault((source, thread_id), {})
+                    entry = items.get(item_id)
+                    if entry is None or revision > entry["revision"]:
+                        kinds = entry["kinds"] if entry else set()
+                        entry = {
+                            "id": item_id,
+                            "revision": revision,
+                            "title": title,
+                            "statement": statement,
+                            "entities": entities,
+                            "kinds": kinds,
+                        }
+                        items[item_id] = entry
+                    entry["kinds"].add(kind)
+        return {key: list(items.values()) for key, items in found.items()}
 
     def cited_in_threads(
         self, thread_ids: Sequence[str], *, reader: MemoryReader, timeout_ms: int = SOURCES_TIMEOUT_MS

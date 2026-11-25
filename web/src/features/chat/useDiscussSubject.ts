@@ -16,6 +16,7 @@ interface Version {
 export interface DiscussSubjectOptions {
   chatId: string | null
   row: SessionRow | undefined
+  createdSubject?: SessionRow['subject']
   readerOrigin: string
   dock: ArtifactDock
   sidePane: SidePane
@@ -27,6 +28,7 @@ export interface DiscussSubjectOptions {
 export const useDiscussSubject = ({
   chatId,
   row,
+  createdSubject,
   readerOrigin,
   dock,
   sidePane,
@@ -43,7 +45,9 @@ export const useDiscussSubject = ({
   const discuss = isArtifactBound(row)
   const legacy = row?.artifact_chat?.bound === true && !discuss
   const subject = row?.subject?.kind === 'artifact' ? row.subject : null
-  const dataAppSubject = row?.subject?.kind === 'data_app' ? row.subject : null
+  const listedSubject = row ? row.subject : createdSubject
+  const dataAppSubject = listedSubject?.kind === 'data_app' ? listedSubject : null
+  const askedInApp = listedSubject?.kind === 'data_app_ask' ? listedSubject : null
   const pinVersion = pinned && pinned.chatId === chatId ? pinned.version : null
   const publishedFor = published && published.chatId === chatId ? published.version : null
   const shownVersion = pinVersion ?? publishedFor ?? subject?.version ?? null
@@ -154,6 +158,7 @@ export const useDiscussSubject = ({
   return {
     subject,
     dataAppSubject,
+    askedInApp,
     discuss,
     legacy,
     dockAvailable,

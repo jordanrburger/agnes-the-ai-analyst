@@ -52,7 +52,7 @@ struct InteractiveCardView: View {
     } else {
       Label(Vocabulary.chatApprovalEyebrow(brand: brand), systemImage: "hand.raised")
         .font(.caption.weight(.semibold))
-        .foregroundStyle(AgnesTheme.assistant)
+        .foregroundStyle(AgnesTheme.assistantInk)
       Text(question)
         .font(AgnesTheme.font(size: 15, weight: .semibold))
         .foregroundStyle(AgnesTheme.text)
@@ -100,7 +100,7 @@ struct InteractiveCardView: View {
       systemImage: "questionmark.bubble"
     )
     .font(.caption.weight(.semibold))
-    .foregroundStyle(AgnesTheme.assistant)
+    .foregroundStyle(AgnesTheme.assistantInk)
     ForEach(prompts) { prompt in
       promptView(prompt)
     }

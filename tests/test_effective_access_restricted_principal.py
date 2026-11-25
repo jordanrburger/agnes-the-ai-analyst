@@ -23,16 +23,9 @@ from app.auth.session_principal import (
     ChannelPrincipal,
     DataAppViewerPrincipal,
     MonitoringPrincipal,
-    SessionPrincipal,
 )
 
 RESTRICTED_PRINCIPALS = [
-    SessionPrincipal(
-        session_id="s1",
-        participant_user_ids=["u1"],
-        participant_emails=["u1@example.com"],
-        intersection={},
-    ),
     AgentPrincipal(
         session_id="s1",
         agent_id="a1",

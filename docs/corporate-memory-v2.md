@@ -391,15 +391,48 @@ descriptions that say what each team owns sharpen the choice. Domains
 shared with no group are not offered at all, so a domain the model names that
 no one receives is dropped like an unknown id.
 
-The agent cannot choose a group, so every proposal it writes has `scope:
-all` and carries the signal's `audience_hint` in its payload (`org-wide`,
-`team` or `personal`; signals captured before 2026-10 may also carry
-`engagement`, which is treated like `team` except that it is never
-auto-applied). A lesson whose hint is not `org-wide` waits for a reviewer,
-unless the admin has added `team` to `auto_audience_hints` and the hint is
-`team`; a `personal` hint always waits. The reviewer narrows its scope to the
-right `group:<id>` when approving it, or rejects it; a team-hinted lesson
-applied automatically keeps `scope: all`.
+Every proposal carries the signal's `audience_hint` in its payload
+(`org-wide`, `team` or `personal`; signals captured before 2026-10 may also
+carry `engagement`, which is treated like `team` except that it is never
+auto-applied). Without the `memory_team_hint_scope` switch and without
+`knowledge_groups`, every proposal the agent writes has `scope: all`. A lesson
+whose hint is not `org-wide` waits for a reviewer, unless the admin has added
+`team` to `auto_audience_hints` and the hint is `team`; a `personal` hint
+always waits. The reviewer narrows its scope to the right `group:<id>` when
+approving it, or rejects it.
+
+**Team hints (`memory_team_hint_scope`).** With the switch on and no
+`knowledge_groups` listed, a `team`-hinted memory proposal is scoped to its
+author's groups, leaving out system groups and any group every active person
+belongs to (`knowledge_scope.team_scope`). One group: `scope: group:<id>` and
+`team_hint_group`. None: `scope: all`. Several: the agent writes it held
+(`scope_held`, `team_hint_choices`), and `team_pick.pick_team` then picks a
+group when the choice is safe: the proposal has one domain, exactly one of the
+choices holds a group grant on that domain (an everyone grant does not count),
+the group still exists, and every person whose live evidence backs the
+proposal is an active member of it. It sets `scope: group:<id>`, writes
+`team_hint_group` with `rule: domain_group`, the domain and a `reason`
+(returned by `/api/memory/proposals` as `team_hint_group.reason` and shown in
+Review), replaces the held sentence in the payload `reason`, and clears
+`scope_held`, all under the proposal's row lock. Only a `drafted` or
+`verified` proposal is picked. A `verified` one goes back to `drafted`, so its
+checks run again for the group: a check reads the memory of the proposal's
+scope (`check_sessions.check_audience`), so a verdict for `all` says nothing
+about the group's own items. Once a proposal is scoped to a group,
+`policy.counted_support` counts the team-hinted evidence it holds, and the
+agent matches a later identical lesson from an author whose choices include
+that group (`AuthorScope.matching_scopes`), so the evidence attaches instead
+of starting a second proposal. Delivery still requires the
+domain grant, so the picked group's members reach it only through that grant:
+the pick never reaches anyone the domain did not already admit, and never
+anyone outside a group the author is in. When no single group fits, a person
+chooses. The pick runs when the agent writes or attaches to a proposal, and
+on every `review.sweep_verified()` pass for the verified proposals the sweep
+looks at, so proposals that were already waiting are picked on the next check
+tick and checked again for their group (the sweep runs only under
+`approval_policy: auto` or `trust_upstream_approval`; under `review` they keep
+waiting for a person). The approval policy still decides: a picked
+proposal applies automatically only when `auto_audience_hints` allows `team`.
 
 An identical lesson already recorded in an open proposal is attached to it as
 evidence with no model call, so the same lesson taught by several people, in
@@ -961,8 +994,7 @@ caller: its scope is `all` or a group the caller belongs to (matched by
 group id, so a renamed group keeps receiving it), and it sits in
 at least one memory domain the caller is granted. Admins are granted every
 domain but still need group membership for a group scope. An item with no
-domain reaches every unrestricted caller in its scope. A scoped agent or a
-co-session receives only items in its own domain scope (never a domainless
+domain reaches every unrestricted caller in its scope. A scoped agent receives only items in its own domain scope (never a domainless
 item), with the groups shared by every person it acts for. There is no vote,
 no "required" flag and no `distribution_mode`: approved means delivered, except
 to a person who dismissed the item (see *Dismissals and problem reports (M6)*
@@ -1004,8 +1036,7 @@ own budget (`company_decisions.bundle_token_budget`).
 
 **Attribution.** `memory_item_usage` records, per chat conversation, the item
 revisions it was delivered (when its rules are materialised for a solo or
-agent session, natively or in the engine workspace; co-sessions are not
-recorded) and retrieved (when it calls `knowledge_search` from the
+agent session, natively or in the engine workspace) and retrieved (when it calls `knowledge_search` from the
 sandbox). Analyst sessions on a laptop are not attributed yet.
 
 **Domain views and counts.** `/memory/d/<slug>`, `GET
@@ -1042,7 +1073,7 @@ the dismissals of the people behind the caller into
 `DeliveryAudience.dismissed`, and `admits` refuses a dismissed item, so it
 leaves the person's chat rules, their `agnes pull` domain bundles (and with
 them the manifest md5), `knowledge_search` and the domain views and counts
-together. It narrows nobody else's delivery. A co-session or an agent session
+together. It narrows nobody else's delivery. An agent session
 drops an item only when **every** person behind it dismissed it
 (`dismissed_by_all`), so one person's preference never narrows another's
 answers. An admin's dismissals apply to their own sessions; the admin browse of
@@ -1081,8 +1112,7 @@ names the item, never the note.
 | Report a problem | `POST /api/memory/received/{item_id}/reports` `{"note"}` (`202`) | `agnes memory items report <id> --note …` |
 
 Every route is any signed-in person's, about their own delivery only; an item
-that does not reach the caller is `404 item_not_found`, and a co-session or
-agent token is refused. None of them has an MCP tool: dismissing and reporting
+that does not reach the caller is `404 item_not_found`, and an agent token is refused. None of them has an MCP tool: dismissing and reporting
 are a person's own judgement about what they receive.
 
 ## Memory checks (M4)
@@ -2023,7 +2053,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.approval_policy` | — | `review` | Every proposal waits for a person during the pilot (spec row 2). |
 | `corporate_memory_v2.min_distinct_users` | — | `2` | Only matters under `auto`. |
 | `corporate_memory_v2.auto_audience_hints` | — | `[org-wide]` | Only matters under `auto`; add `team` to apply team-hinted knowledge. |
-| `corporate_memory_v2.knowledge_groups` | — | `[]` | Read while `memory_group_scoped_knowledge` is on. A proposal from someone in exactly one listed group is scoped to it; several waits for a person; none stays `all` and is flagged to admins. |
+| `corporate_memory_v2.knowledge_groups` | — | `[]` | A proposal from someone in exactly one listed group is scoped to it; several waits for a person; none stays `all` and is flagged to admins. |
 | `corporate_memory_v2.check_daily_budget_usd` | — | `5` | Spec row 26. |
 | `corporate_memory_v2.check_runs_per_arm` | — | `3` | Spec row 26. |
 | `corporate_memory_v2.check_margin` | — | `0.5` | Spec row 26. |
