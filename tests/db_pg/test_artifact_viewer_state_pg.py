@@ -46,6 +46,8 @@ class FakeLive:
         second = {"name": "tickets", "refreshed_at": None, "over": "fetches", "complete": False}
         if who in self.cached:
             first.update(self.cached[who])
+            if who == BOB:
+                first["missing_columns"] = {"sales": ["amount"], "crm": ["amount"]}
             second["refusal"] = {
                 "kind": "needs_connection",
                 "source": "Linear",
@@ -187,6 +189,7 @@ def _per_reader_absent(body: dict) -> None:
     assert body["refreshed_at"] is None
     assert body["last_error"] is None
     assert body["refusals"] == []
+    assert body["missing_columns"] == []
     assert body["can_refresh"] is False
     assert body["next_allowed_at"] is None
 
@@ -228,6 +231,8 @@ def test_two_readers_each_get_only_their_own_state_and_only_a_manager_gets_the_r
     carol = _status(world, artifact, CAROL)
     assert bob.json()["refreshed_at"] == BOB_REFRESHED
     assert carol.json()["refreshed_at"] == CAROL_REFRESHED
+    missing = [{"query": "revenue", "column": column} for column in ("sales.amount", "crm.amount")]
+    assert (bob.json()["missing_columns"], carol.json()["missing_columns"]) == (missing, [])
     assert CAROL_REFRESHED not in bob.text and BOB_REFRESHED not in carol.text
     assert _status(world, artifact, CAROL, version=2).json()["readers_note"]
     assert _status(world, artifact, BOB, version=2).json()["readers_note"] is None

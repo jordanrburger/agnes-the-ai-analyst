@@ -67,6 +67,9 @@ RIGHT_REFUSAL_COPY: dict[str, str] = {
     "audit_log_access_required": (
         "It needs Audit log access, which only a super admin grants. Ask one of them if your work needs it."
     ),
+    "full_data_access_required": (
+        "It needs Full data access, which only a super admin grants. Ask one of them if your work needs it."
+    ),
     "super_admin_required": "Only a super admin can open or change this.",
 }
 

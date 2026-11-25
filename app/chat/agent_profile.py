@@ -1291,6 +1291,11 @@ def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None =
             effective_scope["caller_user_id"] = caller["id"]
         if shared:
             authority = resolve_caller_authority(agent_id, caller["id"]) if caller is not None else {}
+            from src.repositories import chat_session_repo
+            from src.source_access.channel_reach import is_channel_session, narrow_to_channel
+
+            if is_channel_session(chat_session_repo().get_session(session_id)):
+                authority = narrow_to_channel(dict(authority))
             effective_scope["caller_authority"] = {rt: sorted(ids) for rt, ids in authority.items()}
         repo.record_scope_snapshot(
             id=str(uuid4()),

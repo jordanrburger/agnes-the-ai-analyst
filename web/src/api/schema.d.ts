@@ -30628,6 +30628,10 @@ export interface components {
             message: string;
             state: string;
         };
+        ArtifactDataMissingColumn: {
+            column: string;
+            query?: string | null;
+        };
         ArtifactDataPanel: {
             backing_accounts?: components["schemas"]["ArtifactBackingAccount"][];
             cadence_choices?: components["schemas"]["ArtifactCadenceChoice"][];
@@ -30661,6 +30665,9 @@ export interface components {
             last_error?: string | null;
             locked?: boolean | null;
             max_rows?: number | null;
+            missing_columns?: {
+                [key: string]: string[];
+            } | null;
             name: string;
             over?: string | null;
             parameters?: {
@@ -30731,6 +30738,7 @@ export interface components {
             last_attempt?: components["schemas"]["ArtifactDataAttempt"] | null;
             last_attempt_at?: string | null;
             last_error?: components["schemas"]["ArtifactDataError"] | null;
+            missing_columns: components["schemas"]["ArtifactDataMissingColumn"][];
             mode: "none" | "shared" | "viewer";
             next_allowed_at?: string | null;
             oldest_refreshed_at?: string | null;
@@ -31907,6 +31915,9 @@ export interface components {
             locked?: boolean | null;
             metric_id?: string | null;
             metric_name?: string | null;
+            missing_columns?: {
+                [key: string]: string[];
+            } | null;
             reason?: string | null;
             result_id?: string | null;
             status: string;
@@ -43965,6 +43976,9 @@ export interface components {
             locked?: boolean | null;
             metric_id?: string | null;
             metric_name?: string | null;
+            missing_columns?: {
+                [key: string]: string[];
+            } | null;
             number_verified?: boolean | null;
             reason?: string | null;
             result_id?: string | null;
@@ -52144,6 +52158,7 @@ export interface components {
             label: string;
             next_attempt_at: string;
             note?: string | null;
+            outside_text: boolean;
             result_message_id?: string | null;
             state: string;
             subject_id: string;

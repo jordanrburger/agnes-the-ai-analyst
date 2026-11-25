@@ -271,14 +271,14 @@ def list_user_sessions(
 
 
 def _withheld_names(names: list[str]) -> set[str]:
-    from src.source_access.session_audience import repository_touched_ids
+    from src.source_access.session_audience import withheld_from_admins_ids
 
     by_chat = {
         name[len("chat-") : -len(".jsonl")]: name
         for name in names
         if name.startswith("chat-") and name.endswith(".jsonl") and len(name) > len("chat-.jsonl")
     }
-    touched = repository_touched_ids(list(by_chat))
+    touched = withheld_from_admins_ids(list(by_chat))
     return {name for chat_id, name in by_chat.items() if chat_id in touched}
 
 

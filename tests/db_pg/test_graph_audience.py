@@ -117,7 +117,15 @@ def _seed_collection(*, collection_id: str, created_by: str) -> str:
             sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, :by)"),
             {"id": collection_id, "slug": collection_id, "name": collection_id, "by": created_by},
         )
+    _share_with_an_empty_group(collection_id)
     return collection_id
+
+
+def _share_with_an_empty_group(collection_id: str) -> None:
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    group = user_groups_repo().create(name=f"shared-{collection_id}", description="test", created_by="test-fixture")
+    resource_grants_repo().create(group["id"], "collection", collection_id, "test-fixture", "required")
 
 
 def _seed_corpus_file(

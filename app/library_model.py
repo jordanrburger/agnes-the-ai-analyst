@@ -18,6 +18,7 @@ two different projections of the same data.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import re
 import unicodedata
@@ -1598,7 +1599,10 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             and _facts_scope.can_read_corpus(c["id"])
         ]
         try:
-            if caller_is_admin and _facts_scope.document_evidence_open:
+            if caller_is_admin and (
+                _facts_scope.document_evidence_open
+                or dataclasses.replace(_facts_scope, managing=True).document_evidence_open
+            ):
                 approx = facts_repo_.approximate_counts_for_collections(_visible_ids)
                 _node_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
             else:

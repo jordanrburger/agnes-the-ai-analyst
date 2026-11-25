@@ -278,6 +278,7 @@ def test_switched_off_the_sweep_skips_the_list_and_hides_what_it_wrote(repo):
 def test_a_name_from_other_evidence_is_seen_or_proposed_for_a_reviewed_merge(repo):
     _seed(repo)
     corpus_id, file_id = _document_collection()
+    anchor_tests._grant_collection(corpus_id, READER)
     nodes = {}
     for key in ("organisation:corundum-foods", "organisation:acme", "organisation:globex"):
         nodes[key] = repo.create_node(type="organisation", natural_key=key, corpus_id=corpus_id)
@@ -603,7 +604,8 @@ def test_a_full_page_of_merges_does_not_hide_a_name_seen(repo):
     _on()
     _list([(f"acct-{n}", f"Partner Number {n}", n) for n in range(4)])
     _sweep()
-    _document_organisations(repo, *[f"partner-number-{n}" for n in range(4)], "globex")
+    corpus_id, _nodes = _document_organisations(repo, *[f"partner-number-{n}" for n in range(4)], "globex")
+    anchor_tests._grant_collection(corpus_id, READER)
 
     review = organisation_review(_user(ADMIN, is_admin=True), limit=2)
     assert len(review["proposed_merges"]) == 2

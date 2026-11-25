@@ -270,7 +270,10 @@ version certified now, lock it: `artifact_data_settings(id,
 certified_locks={"name": true})` (CLI `--lock name`), or `"lock": true` on the
 entry when publishing. Once a newer version exists the numbers stay but are
 `unverified` (`locked_to_earlier_definition`). `false` unlocks; there is no way
-back to the earlier version, so ask first. This is not `artifact_lock`, which
+back to the earlier version, so ask first. When no row of a reader's answer
+had a column the query reads from an MCP input, the numbers stay but are
+`unverified` (`input_column_missing`), and `verification.missing_columns`
+(`{input: [columns]}`) names them. A lock is not `artifact_lock`, which
 locks the look.
 
 ## Read and refresh from the document
@@ -312,7 +315,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // Freshness for the "Data as of" line and the Refresh button:
   // { refreshed_at, stale_seconds, oldest_refreshed_at, mode, can_refresh,
-  //   next_allowed_at, last_error, truncated, held, disconnected, queries }
+  //   next_allowed_at, last_error, truncated, missing_columns, held,
+  //   disconnected, queries }
   // With several queries `refreshed_at` is the newest and `stale_seconds` the
   // stalest; pair the age with `oldest_refreshed_at`, never with `refreshed_at`.
   const f = Agnes.freshness();
@@ -687,12 +691,15 @@ was incomplete), `stale` (an earlier result is shown after a passing
 failure, with its original `refreshed_at`), `run_date` (the UTC date the
 `$relative_date` values were resolved for) and `refusal` (`{kind, source,
 source_id?, connect_url?}`) when the numbers are not shown.
-`Agnes.freshness()` sums them up as `incomplete`, `stale` and `refusals`.
+`Agnes.freshness()` sums them up as `incomplete`, `stale` and `refusals`, and
+lists certified-query input columns no row had as `missing_columns`
+(`[{query, column: "<input>.<column>"}]`).
 The reader status bar, which Agnes always shows whatever the `reader_menu`
 setting, already says `Connect <source> to see these numbers.` (with a
 `Connect <source>` link Agnes builds), `No access to <source> for these
-numbers.`, `Daily limit reached for these numbers.` and `Numbers may be
-incomplete.`; say the same next to the panel it concerns.
+numbers.`, `Daily limit reached for these numbers.`, `Numbers may be
+incomplete.` and `<query>: input column <input>.<column> is missing in every
+row, so this number is not verified.`; say the same next to the panel it concerns.
 
 A run over fetches can take tens of seconds. The status bar already shows
 `Fetching numbers from <sources>: N of M sources done, P pages received`

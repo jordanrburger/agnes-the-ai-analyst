@@ -1601,7 +1601,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   changes a user's setup. It is also where to look for what failed today.
   With super admin mode on, reading the audit log of everyone needs Audit log
   access, which only a super admin grants (see [Admin guide: people, groups and
-  access](/documentation/admin-access#super-admins-content-admins-and-the-two-rights)).
+  access](/documentation/admin-access#super-admins-content-admins-and-the-three-rights)).
   Queries on internal tables record the session and agent identifiers, the
   agent owner and caller, or the data-app viewer. Shared chat sessions record
   the session instead of naming one participant. Restricted sessions still

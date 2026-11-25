@@ -1,7 +1,7 @@
 """artifact_search_sections keyed by model fingerprint
 
-Revision ID: 0661_artifact_vectors
-Revises: 0660_query_input_fingerprints
+Revision ID: 0662_artifact_vectors
+Revises: 0661_agent_task_outside_origin
 Create Date: 2026-11-25
 """
 
@@ -11,8 +11,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0661_artifact_vectors"
-down_revision = "0660_query_input_fingerprints"
+revision: str = "0662_artifact_vectors"
+down_revision = "0661_agent_task_outside_origin"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

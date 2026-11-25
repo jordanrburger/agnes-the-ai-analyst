@@ -171,7 +171,7 @@ def _replacements(ops: list[dict[str, Any]]) -> list[Replacement]:
 
 
 def fresh_actor(actor: Any) -> Any:
-    from app.auth.session_principal import AgentPrincipal
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal
 
     if not isinstance(actor, dict):
         return actor
@@ -181,8 +181,17 @@ def fresh_actor(actor: Any) -> Any:
         from src.agent_scope_intersection import resolve_caller_authority
 
         caller = principal.caller_user_id or principal.owner_user_id
+        authority = dict(resolve_caller_authority(principal.agent_id, caller))
+        if principal.channel_answer:
+            from src.source_access.channel_reach import narrow_to_channel
+
+            authority = narrow_to_channel(authority)
+        fresh["principal"] = dataclasses.replace(principal, intersection=authority)
+    elif isinstance(principal, ChannelAnswerPrincipal):
+        from src.source_access.channel_reach import mentioner_channel_reach
+
         fresh["principal"] = dataclasses.replace(
-            principal, intersection=resolve_caller_authority(principal.agent_id, caller)
+            principal, intersection=mentioner_channel_reach(principal.participant_user_ids)
         )
     return fresh
 
