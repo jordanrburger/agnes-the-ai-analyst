@@ -730,7 +730,7 @@ function SettingsSection({
               help:
                 ownerMaxSeconds === null
                   ? 'Between 1 minute and 48 hours (2880 minutes).'
-                  : `Between 1 minute and ${pluralize(customMaxMinutes, 'minute')}. An admin can set a longer time.`,
+                  : `Up to ${pluralize(Math.floor(ownerMaxSeconds / 60), 'minute')}; the time the app has now stays until you change it. An admin can set a longer time.`,
               visibleWhen: (values) => values.idle_timeout_choice === IDLE_TIMEOUT_CUSTOM,
             },
             {

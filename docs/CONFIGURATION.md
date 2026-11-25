@@ -428,7 +428,7 @@ The Code tab limits are `data_apps` keys read on every call, editable in `/admin
 
 `data_apps.max_apps_per_user` (default 3, 1–1000, read on every create and restore) is how many apps one person may own at once; drafts and apps in trash do not count and admins are not limited. Change it in the admin server settings, no restart needed.
 
-`data_apps.max_idle_timeout_s` (default 172800, 60–172800) is the longest idle timeout an app owner may choose, and `data_apps.owner_pause_allowed` (default `true`) is whether an owner may choose pause as the sleep mode; a paused app keeps its memory while asleep. An admin sets either on any app, and an app already above a lowered limit or already in pause mode keeps its setting. Both are read on every change and changed in the admin server settings, no restart needed.
+`data_apps.max_idle_timeout_s` (default 172800, 60–172800) is the longest idle timeout an app owner may choose, and the `data_app_owner_pause` switch (`features.data_app_owner_pause`, default `true`) is whether an owner may choose pause as the sleep mode; a paused app keeps its memory while asleep. An admin sets either on any app, and an app already above a lowered limit or already in pause mode keeps its setting. Both are read on every change and changed in the admin server settings, no restart needed.
 
 `data_apps.trash_retention_days` (default 30, `0` = never, read on every run) is how long an app stays in trash before the daily cleanup deletes it permanently and frees its slug; the cleanup never deletes the data the app collected and only runs on a Postgres-backed instance. Change it in the admin server settings, no restart needed. See [`feature-flags.md`](feature-flags.md).
 

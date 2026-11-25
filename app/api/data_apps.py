@@ -178,6 +178,7 @@ def is_reserved_draft_branch(branch: str | None) -> bool:
 
 _IDLE_TIMEOUT_MIN = 60
 _IDLE_TIMEOUT_MAX = 172800
+_DRAFT_IDLE_TIMEOUT_S = 1800
 
 _FILES_CACHE_TTL_MIN = 0
 _FILES_CACHE_TTL_MAX = 86400
@@ -232,7 +233,6 @@ _CONFIG_DEFAULTS = {
     "default_cpus": 1.0,
     "max_apps_per_user": 3,
     "max_idle_timeout_s": 172800,
-    "owner_pause_allowed": True,
     "code_open_max_bytes": 524288,
     "code_tree_max_entries": 5000,
     "code_upload_max_file_bytes": 5242880,
@@ -1335,22 +1335,33 @@ def _owner_idle_timeout_limit(cfg: dict) -> int:
     return max(_IDLE_TIMEOUT_MIN, min(value, _IDLE_TIMEOUT_MAX))
 
 
-def _owner_pause_allowed(cfg: dict) -> bool:
-    return cfg.get("owner_pause_allowed", True) is not False
+def _owner_pause_allowed() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_owner_pause"))
 
 
 def _sleep_limits(cfg: dict) -> dict:
     return {
         "max_idle_timeout_s": _owner_idle_timeout_limit(cfg),
-        "owner_pause_allowed": _owner_pause_allowed(cfg),
+        "owner_pause_allowed": _owner_pause_allowed(),
     }
 
 
-def _require_admin_for_sleep_setting(user: dict, cfg: dict, idle_timeout_s: int | None, sleep_mode: str | None) -> None:
+def _require_admin_for_sleep_setting(
+    user: dict,
+    cfg: dict,
+    idle_timeout_s: int | None,
+    sleep_mode: str | None,
+    *,
+    is_admin: bool | None = None,
+) -> None:
     limit = _owner_idle_timeout_limit(cfg)
     above_limit = idle_timeout_s is not None and idle_timeout_s > limit
-    pause_refused = sleep_mode == "pause" and not _owner_pause_allowed(cfg)
-    if not (above_limit or pause_refused) or is_user_admin(user["id"]):
+    pause_refused = sleep_mode == "pause" and not _owner_pause_allowed()
+    if not (above_limit or pause_refused):
+        return
+    if is_admin if is_admin is not None else is_user_admin(user["id"]):
         return
     if above_limit:
         raise HTTPException(
@@ -3066,7 +3077,9 @@ async def patch_data_app(
             audience.enter_context(audience_lease(slug))
             row = repo.get_by_slug(slug) or row
         if _runtime_settings_requested(payload):
-            runtime_updates, runtime_changes, redeploy_fields = _plan_runtime_settings(row, payload, user)
+            runtime_updates, runtime_changes, redeploy_fields = await run_in_threadpool(
+                _plan_runtime_settings, row, payload, user
+            )
 
         # --- Phase 1: validate EVERY requested field before writing ANYTHING. ---
         # A mixed body (e.g. {"description": ..., "data_package_ids": ...}) must
@@ -3383,7 +3396,7 @@ async def create_data_app(
 
     cfg = _effective_config()
     if not linked:
-        _require_admin_for_sleep_setting(user, cfg, idle_timeout_s, payload.sleep_mode)
+        _require_admin_for_sleep_setting(user, cfg, idle_timeout_s, payload.sleep_mode, is_admin=is_admin)
     # Quota is admin-exempt, so the race this lease guards against (two
     # concurrent requests both observing count < max_apps_per_user) only
     # exists for non-admin callers — skip the lease entirely for Admin.
@@ -3443,7 +3456,7 @@ async def create_data_app(
             repo_branch=payload.repo_branch,
         )
         default_idle_timeout_s = min(cfg["default_idle_timeout_s"], _owner_idle_timeout_limit(cfg))
-        default_sleep_mode = cfg["default_sleep_mode"] if _owner_pause_allowed(cfg) else "recreate"
+        default_sleep_mode = cfg["default_sleep_mode"] if _owner_pause_allowed() else "recreate"
         kwargs["idle_timeout_s"] = idle_timeout_s if idle_timeout_s is not None else default_idle_timeout_s
         kwargs["sleep_mode"] = payload.sleep_mode if payload.sleep_mode is not None else default_sleep_mode
 
@@ -4065,11 +4078,13 @@ async def create_draft(
     repo = data_apps_repo()
     _refuse_taken_slug(draft_slug, user, repo)
     try:
+        cfg = await run_in_threadpool(_effective_config)
         draft_id = repo.create_draft(
             parent_app_id=parent["id"],
             slug=draft_slug,
             branch=payload.branch,
             owner_user_id=parent["owner_user_id"],
+            idle_timeout_s=min(_DRAFT_IDLE_TIMEOUT_S, _owner_idle_timeout_limit(cfg)),
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")

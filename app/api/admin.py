@@ -3888,7 +3888,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "max_apps_per_user": (1, 1000),
         "max_idle_timeout_s": (60, 172800),
     }
-    allowed_top = {"object_store", "alerts", "owner_pause_allowed", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
+    allowed_top = {"object_store", "alerts", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
     if unknown:
         raise HTTPException(
@@ -3898,7 +3898,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
                 "data_apps.deploy_wait_seconds, data_apps.query_cache_seconds, data_apps.credential_refresh_days, "
                 "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep, "
                 "data_apps.trash_retention_days, data_apps.max_apps_per_user, data_apps.max_idle_timeout_s, "
-                "data_apps.owner_pause_allowed, data_apps.host_memory_reserve_bytes and data_apps.alerts.* are. "
+                "data_apps.host_memory_reserve_bytes and data_apps.alerts.* are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
         )
@@ -3909,8 +3909,6 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         numeric = isinstance(value, (int, float)) if key == "deploy_wait_seconds" else isinstance(value, int)
         if isinstance(value, bool) or not numeric or not lower <= value <= upper:
             raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a number from {lower} to {upper}")
-    if not isinstance(patch.get("owner_pause_allowed", True), bool):
-        raise HTTPException(status_code=422, detail="data_apps.owner_pause_allowed must be a boolean")
     from src.data_apps.code_store import MAX_COMMIT_OPS
 
     ceilings = {"code_upload_max_files": MAX_COMMIT_OPS}
@@ -5445,7 +5443,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length), "
         "data_apps.alerts.* (owner alert cooldown and test cap), "
         "data_apps.max_apps_per_user (apps one person may own), "
-        "data_apps.max_idle_timeout_s and data_apps.owner_pause_allowed (what an owner may choose for an app's sleep), "
+        "data_apps.max_idle_timeout_s (the longest idle timeout an owner may choose), "
         "data_apps.host_memory_reserve_bytes (shared container admission reserve) "
         "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
@@ -5522,7 +5520,6 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("trash_retention_days",),
         ("max_apps_per_user",),
         ("max_idle_timeout_s",),
-        ("owner_pause_allowed",),
         ("alerts", "cooldown_minutes"),
         ("alerts", "tests_per_hour"),
         ("deploy_wait_seconds",),
@@ -7362,15 +7359,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Longest idle timeout an app owner may choose, in seconds (60-172800; 7200 is two hours). "
                 "An admin can still set a longer one on any app, and an app already above a lowered limit keeps "
                 "its setting. Read on every change, so a save applies without a restart."
-            ),
-        },
-        "owner_pause_allowed": {
-            "kind": "bool",
-            "default": True,
-            "hint": (
-                "Whether an app owner may choose pause as the sleep mode. A paused app keeps its memory while "
-                "asleep. Off: only an admin sets pause, and an app already in pause mode keeps it. Read on "
-                "every change, so a save applies without a restart."
             ),
         },
     },
@@ -12480,6 +12468,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 2,
             "hint": (
                 "Most resizes the agent makes to one app per day (1-10). Read on every run. Used only while data_app_autoscaling_enabled is on."
+            ),
+        },
+        "data_app_owner_pause": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_owner_pause", True),
+            "hint": (
+                "Whether an app owner may choose pause as a hosted app's sleep mode. A paused app keeps its memory while asleep. Off: only an admin sets pause, and an app already in pause mode keeps it. Read on every change of an app's sleep mode."
             ),
         },
         "issue_reports_enabled": {

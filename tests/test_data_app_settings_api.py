@@ -37,11 +37,12 @@ def _set_state(slug, state):
 
 class TestOwnerSleepLimits:
     @pytest.fixture
-    def limited(self, monkeypatch):
-        from app.api import data_apps as data_apps_api
-
-        cfg = {**data_apps_api._effective_config(), "max_idle_timeout_s": 7200, "owner_pause_allowed": False}
-        monkeypatch.setattr(data_apps_api, "_effective_config", lambda: cfg)
+    def limited(self, api_env):
+        sections = {"data_apps": {"max_idle_timeout_s": 7200}, "features": {"data_app_owner_pause": False}}
+        response = api_env["client"].post(
+            "/api/admin/server-config", json={"sections": sections}, headers=_auth(api_env["admin_pat"])
+        )
+        assert response.status_code == 200, response.text
 
     def test_owner_is_held_to_the_limits_and_an_admin_is_not(self, owned, patch, limited):
         r = patch("owner", "sapp", {"idle_timeout_s": 86400})

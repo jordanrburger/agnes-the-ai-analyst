@@ -6145,13 +6145,14 @@ FIELDS: dict[str, _Field] = {
         "help": "The longest time an app owner can let an idle app stay awake before it sleeps; 7200 is two "
         "hours. Admins can set a longer time on any app, and apps already above the limit keep their setting.",
     },
-    "data_apps.owner_pause_allowed": {
+    "features.data_app_owner_pause": {
         "label": "Owners can choose pause mode",
         "area": "integrations",
         "group": "Hosted apps",
         "tier": "advanced",
         "help": "A paused app wakes instantly but keeps its memory while asleep. Off: only admins set pause "
         "mode, and apps already paused keep it.",
+        "control": "toggle",
     },
     "artifacts.enabled": {
         "label": "Artifacts on",

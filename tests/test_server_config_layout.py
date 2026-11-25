@@ -430,13 +430,14 @@ def test_apps_per_person_is_saved_from_admin_and_bounded(seeded_app):
 def test_owner_sleep_limits_are_saved_from_admin_and_bounded(seeded_app):
     client = seeded_app["client"]
     auth = _auth(seeded_app)
-    sections = {"data_apps": {"max_idle_timeout_s": 7200, "owner_pause_allowed": False}}
+    sections = {"data_apps": {"max_idle_timeout_s": 7200}, "features": {"data_app_owner_pause": False}}
     response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
     assert response.status_code == 200, response.text
     assert response.json()["restart_required"] is False
     settings = _settings(seeded_app)
     assert settings["data_apps.max_idle_timeout_s"]["value"] == 7200
-    assert settings["data_apps.owner_pause_allowed"]["value"] is False
-    for bad in ({"max_idle_timeout_s": 59}, {"max_idle_timeout_s": 172801}, {"owner_pause_allowed": "no"}):
-        response = client.post("/api/admin/server-config", headers=auth, json={"sections": {"data_apps": bad}})
+    assert settings["features.data_app_owner_pause"]["value"] is False
+    for bad in (59, 172801):
+        sections = {"data_apps": {"max_idle_timeout_s": bad}}
+        response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
         assert response.status_code == 422, bad
