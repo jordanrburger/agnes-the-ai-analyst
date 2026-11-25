@@ -230,7 +230,7 @@ class CorpusFileSourcesPgRepository:
         return [r[0] for r in rows]
 
     def pending_extraction_candidates(
-        self, corpus_ids: list[str], *, excluded_path_likes: Sequence[str] = ()
+        self, corpus_ids: list[str], *, excluded_path_likes: Sequence[str] = (), source_anchored: bool = True
     ) -> list[dict[str, Any]]:
         """Every indexed, source-anchored file across ``corpus_ids``,
         projected to ``{file_id, sha256}`` — ONE query, regardless of how
@@ -255,10 +255,11 @@ class CorpusFileSourcesPgRepository:
                         "SELECT cf.id AS file_id, cf.sha256 AS sha256, cf.path AS path, cf.filename AS filename, "
                         "cfs.source_modified_at AS source_modified_at, cfs.source_doc_id AS source_doc_id "
                         "FROM corpus_files cf "
-                        "JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
+                        + ("JOIN" if source_anchored else "LEFT JOIN")
+                        + " corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
                         "WHERE cf.corpus_id = ANY(:corpus_ids) "
-                        "AND cf.processing_status = 'indexed' "
-                        "AND cfs.source_doc_id IS NOT NULL"
+                        "AND cf.processing_status = 'indexed'"
+                        + (" AND cfs.source_doc_id IS NOT NULL" if source_anchored else "")
                         + (" AND (cf.path IS NULL OR NOT cf.path ILIKE ANY(:likes))" if excluded_path_likes else "")
                     ),
                     {"corpus_ids": list(corpus_ids), "likes": list(excluded_path_likes)},

@@ -576,6 +576,36 @@ def test_an_edit_reads_nothing_until_an_admin_starts_a_reread(pg_env, monkeypatc
     assert facts_document_counts(CONNECTION_ID) == (0, 0)
 
 
+def test_a_collection_without_a_connection_counts_its_pending_documents_from_its_own_ledger(pg_env):
+    from connectors.sharepoint.facts_extraction import save_state
+    from src.db_pg import get_engine
+    from src.facts.collection_scope import collection_document_counts, ledger_key
+    from src.repositories import corpus_file_sources_repo
+
+    _seed_collection()
+    _seed_ontology()
+    _seed_document(file_id="cf_1", doc_id="doc1", text="The Northwind rollout began in March.")
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO corpus_files (id, corpus_id, filename, sha256, processing_status) "
+                "VALUES ('cf_2', :corpus_id, 'upload.md', 'sha-md-cf_2', 'indexed')"
+            ),
+            {"corpus_id": CORPUS_A},
+        )
+
+    sources = corpus_file_sources_repo()
+    assert [r["file_id"] for r in sources.pending_extraction_candidates([CORPUS_A])] == ["cf_1"]
+    plain = sources.pending_extraction_candidates([CORPUS_A], source_anchored=False)
+    assert {r["file_id"] for r in plain} == {"cf_1", "cf_2"}
+
+    assert collection_document_counts(CORPUS_A) == (2, 0)
+    ledger = {"version": 1, "docs": {"cf_2": {"status": "done", "extracted_sha": "sha-md-cf_2"}}}
+    save_state(ledger_key(CORPUS_A), ledger)
+    assert collection_document_counts(CORPUS_A) == (1, 1)
+    assert collection_document_counts(CORPUS_A, doc_ids=["cf_2"]) == (0, 1)
+
+
 # ---------------------------------------------------------------------------
 # Skips and refusals
 # ---------------------------------------------------------------------------
