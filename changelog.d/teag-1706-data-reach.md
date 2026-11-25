@@ -39,7 +39,8 @@
   **Run now** are unchanged. See [Agents](/documentation/agents).
 - **An admin's read past a row policy or a document permission is marked in
   the audit log**, with the tables or the collections it touched, with super
-  admin mode on or off.
+  admin mode on or off. A workflow run owned by an admin is not marked
+  yet.
 
 ### Fixed
 - **An admin no longer finds another person's private files or private
