@@ -2,8 +2,7 @@ import { Button, ButtonInline } from '@keboola/design'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction, Note, ResourceChip, StatusMark, type NoteAction } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
-import { FINISHED_WORD, STATUS_WORDS, runStatus, type StatusTone } from '../../patterns/statusWords'
-import { runReadingOn } from '../../patterns/runReading'
+import { STATUS_WORDS, runStatus } from '../../patterns/statusWords'
 import type { ApiClient } from '../../api/client'
 import { useCardFix, type CardFix } from '../agent-fixes/useCardFix'
 import { plainPreview } from './plainPreview'
@@ -16,7 +15,6 @@ import {
   liveStuck,
   momentOf,
   quietText,
-  sourceText,
   whenText,
   type RunCardData,
   type RunCardFile,
@@ -40,15 +38,6 @@ function Files({ files }: { files: RunCardFile[] | undefined }) {
         </li>
       ))}
     </ul>
-  )
-}
-
-function Label({ tone, word, rest }: { tone: StatusTone; word?: string; rest: string }) {
-  return (
-    <p className="run-card__label">
-      <StatusMark tone={tone} label={word} />
-      {rest ? `· ${rest}` : null}
-    </p>
   )
 }
 
@@ -112,14 +101,10 @@ const CLAMP_PX = 240
 function Findings({
   card,
   on,
-  word,
-  reading,
   reveal = false,
 }: {
   card: RunCardData
   on: RunCardHandlers
-  word?: string
-  reading: boolean
   reveal?: boolean
 }) {
   const item = card.items[0]!
@@ -131,22 +116,17 @@ function Findings({
   useLayoutEffect(() => {
     setHeight(body.current?.scrollHeight ?? 0)
   }, [text])
-  const long =
-    reading && shown && (height > 0 ? height > CLAMP_PX + 24 : text.length > LONG_REPORT_CHARS)
+  const long = shown && (height > 0 ? height > CLAMP_PX + 24 : text.length > LONG_REPORT_CHARS)
   const [open, setOpen] = useState(false)
   useEffect(() => {
     if (reveal) setOpen(true)
   }, [reveal])
   const clamped = long && !open
   return (
-    <section className="run-card" data-kind="findings" data-reading={reading || undefined}>
-      {reading ? (
-        <p className="run-card__label">
-          <Source item={item} now={card.now} onOpen={() => on.onDetails(item.run_id)} />
-        </p>
-      ) : (
-        <Label tone="found" word={word} rest={sourceText(item, card.now)} />
-      )}
+    <section className="run-card" data-kind="findings" data-reading>
+      <p className="run-card__label">
+        <Source item={item} now={card.now} onOpen={() => on.onDetails(item.run_id)} />
+      </p>
       <h3 className="run-card__title">{headline}</h3>
       {shown ? (
         <div
@@ -168,18 +148,11 @@ function Findings({
         </ButtonInline>
       ) : null}
       <Files files={item.files} />
-      {card.live || !reading ? (
+      {card.live ? (
         <div className="run-card__actions">
-          {card.live ? (
-            <Button variant="secondary" size="small" onClick={() => on.onAsk(item)}>
-              Ask about this
-            </Button>
-          ) : null}
-          {reading ? null : (
-            <Button variant="invisible" size="small" onClick={() => on.onDetails(item.run_id)}>
-              Run details
-            </Button>
-          )}
+          <Button variant="secondary" size="small" onClick={() => on.onAsk(item)}>
+            Ask about this
+          </Button>
         </div>
       ) : null}
     </section>
@@ -210,31 +183,17 @@ function FixNote({ oneClick }: { oneClick: CardFix }) {
   return oneClick.note ? <p className="run-card__text">{oneClick.note}</p> : null
 }
 
-function Question({
-  card,
-  on,
-  api,
-  reading,
-}: {
-  card: RunCardData
-  on: RunCardHandlers
-  api?: ApiClient
-  reading: boolean
-}) {
+function Question({ card, on, api }: { card: RunCardData; on: RunCardHandlers; api?: ApiClient }) {
   const item = card.items[0]!
   const oneClick = useCardFix(api, item)
   const asked = (item.error && item.error.text) || item.summary || ''
   return (
     <Note tone="warn" actions={questionActions(item, on, card.live, oneClick)}>
       <div className="run-card__note">
-        {reading ? (
-          <p className="run-card__meta">
-            {`${STATUS_WORDS['needs-you']} · `}
-            <Source item={item} now={card.now} onOpen={() => on.onDetails(item.run_id)} />
-          </p>
-        ) : (
-          <Meta word={STATUS_WORDS['needs-you']} rest={sourceText(item, card.now)} />
-        )}
+        <p className="run-card__meta">
+          {`${STATUS_WORDS['needs-you']} · `}
+          <Source item={item} now={card.now} onOpen={() => on.onDetails(item.run_id)} />
+        </p>
         <h3 className="run-card__title">
           {plainPreview(item.headline || item.schedule_name || 'A run needs you')}
         </h3>
@@ -245,12 +204,7 @@ function Question({
   )
 }
 
-function failedActions(
-  card: RunCardData,
-  on: RunCardHandlers,
-  oneClick: CardFix,
-  reading: boolean,
-): NoteAction[] {
+function failedActions(card: RunCardData, on: RunCardHandlers, oneClick: CardFix): NoteAction[] {
   const last = card.items[card.items.length - 1]!
   const fix = last.error?.fix
   const actions: NoteAction[] = []
@@ -261,22 +215,10 @@ function failedActions(
     actions.push({ label: 'Run again', onClick: () => on.onRunAgain(last) })
   if (card.items.length > 1)
     actions.push({ label: card.expanded ? 'Hide the runs' : 'Show the runs', onClick: on.onToggle })
-  else if (!reading)
-    actions.push({ label: 'Run details', onClick: () => on.onDetails(last.run_id) })
   return actions
 }
 
-function Failed({
-  card,
-  on,
-  api,
-  reading,
-}: {
-  card: RunCardData
-  on: RunCardHandlers
-  api?: ApiClient
-  reading: boolean
-}) {
+function Failed({ card, on, api }: { card: RunCardData; on: RunCardHandlers; api?: ApiClient }) {
   const last = card.items[card.items.length - 1]!
   const oneClick = useCardFix(api, last)
   const multiple = card.items.length > 1
@@ -285,15 +227,10 @@ function Failed({
     (last.error && last.error.text) || plainPreview(last.headline || last.summary || '')
   const fix = last.error?.fix
   return (
-    <Note
-      tone="danger"
-      actions={card.working ? undefined : failedActions(card, on, oneClick, reading)}
-    >
+    <Note tone="danger" actions={card.working ? undefined : failedActions(card, on, oneClick)}>
       <div className="run-card__note">
         {multiple ? (
           <Meta word={failedWord(card.items, card.now)} rest={name} />
-        ) : !reading ? (
-          <Meta word={STATUS_WORDS.failed} rest={`${name} · ${whenText(last, card.now)}`} />
         ) : (
           <p className="run-card__meta">
             {`${STATUS_WORDS.failed} · `}
@@ -460,16 +397,15 @@ function RunCardBody({
   reveal?: boolean
 }) {
   if (card.items.length === 0) return null
-  const reading = runReadingOn()
   switch (card.type) {
     case 'findings':
-      return <Findings card={card} on={on} reading={reading} reveal={reveal} />
+      return <Findings card={card} on={on} reveal={reveal} />
     case 'finished':
-      return <Findings card={card} on={on} word={FINISHED_WORD} reading={reading} reveal={reveal} />
+      return <Findings card={card} on={on} reveal={reveal} />
     case 'question':
-      return <Question card={card} on={on} api={api} reading={reading} />
+      return <Question card={card} on={on} api={api} />
     case 'failed':
-      return <Failed card={card} on={on} api={api} reading={reading} />
+      return <Failed card={card} on={on} api={api} />
     case 'fixed':
       return <Fixed card={card} />
     case 'stopped':

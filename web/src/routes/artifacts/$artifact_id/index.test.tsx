@@ -368,7 +368,6 @@ describe('artifact viewer', () => {
       {},
       {
         plugins_destination: false,
-        agents_inbox_next: false,
         artifact_recently_opened: true,
       },
     )
@@ -394,7 +393,6 @@ describe('artifact viewer', () => {
       {},
       {
         plugins_destination: false,
-        agents_inbox_next: false,
         artifact_recently_opened: true,
       },
     )

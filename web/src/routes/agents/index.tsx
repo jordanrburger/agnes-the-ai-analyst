@@ -2,7 +2,6 @@ import { retryWhileServerIsAway } from '../../api/queryClient'
 import { handoffsApi } from '../../features/agent-handoffs/api'
 import { handoffPermissionsApi } from '../../features/agent-handoffs/permissionsApi'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { runReadingOn } from '../../patterns/runReading'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
@@ -1006,7 +1005,7 @@ function AgentsRoute() {
       )
       return
     }
-    if (inChat && !compactPanel && (!panelRuns || (runReadingOn() && !isRecipient(openAgent)))) {
+    if (inChat && !compactPanel && (!panelRuns || !isRecipient(openAgent))) {
       setDetail(null)
       setShownRun((current) => ({ id: runId, n: current?.n ?? 0 }))
       setSearch({ run: runId })
@@ -1192,7 +1191,6 @@ function AgentsRoute() {
       : null
   const adminHint =
     !simpleList && Boolean(index.data?.is_admin) && !adminHintHidden && (agents ?? []).length > 0
-  const agentsNext = bootstrap.switches?.agents_inbox_next ?? false
   const notices =
     adminHint || chatNotice ? (
       <>
@@ -1738,7 +1736,7 @@ function AgentsRoute() {
         </div>
       ) : (
         <SplitView
-          resizableAside={agentsNext && !compactPanel}
+          resizableAside={!compactPanel}
           listWidth={simpleList ? 'narrow' : undefined}
           list={list}
           pane={

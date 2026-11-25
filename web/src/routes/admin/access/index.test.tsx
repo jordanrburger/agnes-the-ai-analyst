@@ -59,7 +59,7 @@ const MANAGED_GROUP = group('g-import', 'Imported finance', {
   description: 'Imported for "Finance"',
 })
 
-const OWNED_GROUPS_ON = { plugins_destination: false, agents_inbox_next: false, owned_groups: true }
+const OWNED_GROUPS_ON = { plugins_destination: false, owned_groups: true }
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -379,7 +379,6 @@ describe('/admin/access by group', () => {
     const user = userEvent.setup()
     mount('/admin/access?dialog=new', {
       plugins_destination: false,
-      agents_inbox_next: false,
       unit_groups: true,
     })
     await user.click(await screen.findByRole('radio', { name: /From a unit/ }))

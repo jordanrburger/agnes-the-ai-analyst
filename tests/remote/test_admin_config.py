@@ -339,11 +339,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "agent_run_cancel": SweptFlag(("features", "agent_run_cancel")),
     "agent_topics": SweptFlag(("features", "agent_topics_enabled"), inert_while_off=("agent_conversations",)),
-    "agents_inbox_next": SweptFlag(
-        ("features", "agents_inbox_next_enabled"),
-        (MarkerProbe("analyst_a", "/home", '"agents_inbox_next":true'),),
-        surface_needs_on=("agent_profiles",),
-    ),
     "agent_workflows": SweptFlag(
         ("features", "agent_workflows"),
         (StatusProbe("analyst_a", "/api/workflows/{slug_prefix}none", (404,), (404,), off_code="feature_disabled"),),

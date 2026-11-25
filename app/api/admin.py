@@ -12892,14 +12892,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the Library slimmed to data and files. OFF by default: nothing changes."
             ),
         },
-        "agents_inbox_next_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "agents_inbox_next_enabled", False),
-            "hint": (
-                "Inbox items resolved in place with Undo and keyboard keys, and one-click fixes on "
-                "failed runs. ON by default."
-            ),
-        },
         "agent_instruction_history": {
             "kind": "bool",
             "default": _flag_default("features", "agent_instruction_history", False),
@@ -15796,6 +15788,9 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "instance. Send null to remove a leftover value."
     ),
     ("features", "keboola_export_full_refresh"): ("it is ignored. Send null to remove a leftover value."),
+    ("features", "agents_inbox_next_enabled"): (
+        "it is ignored; the Agents and Inbox workflow is on every instance. Send null to remove a leftover value."
+    ),
     ("features", "vertex_request_labels"): (
         "it is ignored; Vertex calls carry billing labels on every instance. Send null to remove a leftover value."
     ),

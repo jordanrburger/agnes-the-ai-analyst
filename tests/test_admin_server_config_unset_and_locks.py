@@ -88,6 +88,7 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "memory_curator_tools",
         "memory_group_scoped_knowledge",
         "keboola_export_full_refresh",
+        "agents_inbox_next_enabled",
         "vertex_request_labels",
         "admin_queue_skips_linked_reports",
         "issue_reply_follow_up",

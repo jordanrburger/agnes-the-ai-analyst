@@ -41,10 +41,8 @@ function bellLabel(needsYou: number, fresh: number, unread: number): string {
   return parts.length ? `Inbox — ${parts.join(', ')}` : 'Inbox'
 }
 
-function railBell(counts: BellCounts, doc: Document = document): RailBell {
-  const waiting = doc.documentElement.hasAttribute('data-agents-inbox-next')
-    ? (counts.agents_need_you ?? 0) + (counts.admin_signals ?? 0)
-    : 0
+function railBell(counts: BellCounts): RailBell {
+  const waiting = (counts.agents_need_you ?? 0) + (counts.admin_signals ?? 0)
   const needsYou = (counts.needs_you || 0) + waiting
   const fresh = counts.needs_you_new || 0
   const unread = counts.updates_unread || 0
@@ -66,7 +64,7 @@ export function useRailBell(initial: RailBell): RailBell {
 }
 
 export function syncRailBadge(counts: BellCounts, doc: Document = document): void {
-  live = railBell(counts, doc)
+  live = railBell(counts)
   for (const listener of listeners) listener()
   railUnread(doc)?.sync(counts, doc)
 }
