@@ -916,6 +916,7 @@ describe('artifact viewer parity with the reader', () => {
       has_fetches: false,
       refreshed_at: '2026-11-13T10:00:00Z',
       refusals: [],
+      missing_columns: [],
       ...over,
     }
   }
@@ -947,6 +948,23 @@ describe('artifact viewer parity with the reader', () => {
     fromFrame(window, { type: 'pub-data-disconnected' })
     expect(screen.queryByText('Numbers verified by Finance')).not.toBeInTheDocument()
     expect(screen.queryByText('Live data disconnected.')).not.toBeInTheDocument()
+  })
+
+  it('names input columns missing in every row, unless the data is held', async () => {
+    const missing_columns = [
+      { query: 'mrr', column: 'sales.<b>amount' },
+      { query: 'churn', column: 'crm.amount' },
+    ]
+    let over: Record<string, unknown> = { missing_columns }
+    handlers.set(`GET /api/artifacts/${ID}/data-status`, () => json(dataStatus(over)))
+    mount('read', { data_mode: 'viewer' })
+    expect(await screen.findByText('Some numbers are not verified.')).toBeInTheDocument()
+    expect(screen.getByText(/sales\.<b>amount \(mrr\), crm\.amount \(churn\)/)).toBeInTheDocument()
+    over = { missing_columns, held: { state: 'pending', message: 'A security check is running.' } }
+    cleanup()
+    mount('read', { data_mode: 'viewer' })
+    expect(await screen.findByText('Live data is not shown yet.')).toBeInTheDocument()
+    expect(screen.queryByText('Some numbers are not verified.')).not.toBeInTheDocument()
   })
 
   it('shows a held version with Contact and Support, and the readers note only when returned', async () => {
