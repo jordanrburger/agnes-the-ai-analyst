@@ -25,14 +25,14 @@ def _fingerprints():
     return builtin_config_for("bge-small").fingerprint, builtin_config_for("bge-m3").fingerprint
 
 
-def _write(repo, artifact_id, fingerprint, *, keep=None, dims=384):
+def _write(repo, artifact_id, fingerprint, *, keep=None, dims=384, generation=None):
     from src.repositories.artifact_search_sections_pg import SectionRow, index_stamp
 
     return repo.replace(
         artifact_id,
         version_number=1,
         fingerprint=fingerprint,
-        generation=repo.next_generation(),
+        generation=generation or repo.next_generation(),
         sections=[
             SectionRow(page_id="", ordinal=0, heading_path="", text="hello", embedding=[0.1] * dims, page_version=1)
         ],
@@ -120,3 +120,20 @@ def test_the_index_job_builds_the_target_rows_beside_the_serving_ones_and_drops_
     serving["key"] = "bge-m3"
     run_index_job({})
     assert _rows(pg_engine, made) == [large]
+
+
+def test_a_serving_write_is_not_rejected_by_a_newer_target_write(state_backend, seeded_app_both, pg_engine):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_search_sections_repo
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = c.post("/api/artifacts", json={"markdown": "# Doc\n\nbody", "title": "Doc"}, headers=me).json()["id"]
+    repo = artifact_search_sections_repo()
+    small, large = _fingerprints()
+    base = repo.next_generation()
+    assert _write(repo, made, small, generation=base)
+    assert _write(repo, made, large, keep=small, dims=1024, generation=base + 20)
+
+    assert _write(repo, made, small, generation=base + 10)
+    assert _rows(pg_engine, made) == [small]
+    assert not _write(repo, made, small, generation=base + 5)

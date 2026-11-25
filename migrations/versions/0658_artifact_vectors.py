@@ -20,11 +20,13 @@ _TABLE = "artifact_search_sections"
 
 
 def upgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute(f"ALTER TABLE {_TABLE} DROP CONSTRAINT IF EXISTS {_TABLE}_pkey")
     op.execute(f"ALTER TABLE {_TABLE} ADD PRIMARY KEY (artifact_id, page_id, ordinal, model_fingerprint)")
 
 
 def downgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '5s'")
     op.execute(
         f"DELETE FROM {_TABLE} a USING {_TABLE} b WHERE a.artifact_id = b.artifact_id AND a.page_id = b.page_id "
         "AND a.ordinal = b.ordinal AND (a.generation, a.model_fingerprint) < (b.generation, b.model_fingerprint)"

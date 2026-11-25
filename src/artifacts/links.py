@@ -15,6 +15,7 @@ from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
 from src.artifacts.search_models import (
     EmbeddingsConfig,
     SearchModelError,
+    builtin_config_for,
     embed,
     embeddings_config,
     target_builtin_config,
@@ -660,11 +661,13 @@ def _sweep_target(svc: Any, config: EmbeddingsConfig) -> tuple[int, int]:
 def _drop_old_vectors() -> None:
     from src.ingest.embeddings import serving_model_key, target_model_key, transition_enabled
 
-    config = semantic_indexing()
-    if config is None or not transition_enabled() or serving_model_key() != target_model_key():
+    if semantic_indexing() is None or not transition_enabled():
+        return
+    serving = serving_model_key()
+    if serving != target_model_key():
         return
     try:
-        _sections_repo().drop_other_fingerprints(config.fingerprint, SWEEP_BATCH * 50)
+        _sections_repo().drop_other_fingerprints(builtin_config_for(serving).fingerprint, SWEEP_BATCH * 50)
     except Exception:
         log.exception("artifacts: removing the vectors of the previous model failed")
 
