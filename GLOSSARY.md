@@ -713,6 +713,10 @@ _Avoid_: Connector query, tool query, MCP query, sync
 A call to a read-only tool of a connected MCP source that a certified query declares next to its SQL, written like an Artifact fetch, whose rows become a named table the query's SQL reads by that name. Its arguments may take the query's parameters. It is part of what is certified, so changing it makes the certification stale. It runs as the person whose identity the query runs under, with that person's own sign-in: the owner when the query is certified and in its daily check, the caller in a Certified Query Run. Its rows are readable only by that run. A run uses an input only when its whole answer arrived; otherwise the run fails with an error that names the input. "Input" is the short form inside certified queries.
 _Avoid_: Fetch (inside certified queries), connector query, tool query, MCP query, data source
 
+**Input fingerprint**:
+What a certification remembers about each Certified query input it was made on: how many rows the input returned, a hash of those rows that does not depend on their order, and when they were read. A Certified Query Check that reads all its inputs compares its own rows with it and names the inputs that changed; a changed input alone never fails the check, only the result does. A check that stops on an input error compares nothing, and for a certification made before fingerprints were stored there is nothing to compare with, so no input is named. It holds no row values.
+_Avoid_: Input hash, row hash, checksum, snapshot
+
 **Fetch completeness**:
 Whether the numbers computed from a reader's Artifact fetches cover everything the tool would return: incomplete when a fetch stopped at its page limit or the tool said its own answer was incomplete. Incomplete numbers are still shown, marked as possibly undercounted. When a fetch fails, the previous numbers stay, marked as from an earlier refresh, unless the failure is a refused connection or access, which removes them.
 _Avoid_: Partial data, truncated (which means a query's row cap)

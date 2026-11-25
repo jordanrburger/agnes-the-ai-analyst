@@ -8704,7 +8704,25 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   `input_needs_connection` (with `connect_url`), `input_forbidden`, `input_unavailable`,
   `input_throttled`, `input_budget_exhausted`, `input_deadline`, `input_too_large`,
   `input_truncated` (page limit reached or the tool said its answer is incomplete),
-  `input_type_mismatch` or `input_failed`. A statement that would run on a remote engine
+  `input_type_mismatch`, `input_column_missing` (a declared column's path is in no row of
+  an answer that has rows; the detail adds `column` and `columns`) or `input_failed`. A
+  run (`POST .../run`) that meets such a column does not fail: it loads the column as
+  empty values and names it in `inputs_meta[].missing_columns`, and a number computed
+  from it is not the certified one. A column typed
+  `DECIMAL(p,s)` keeps an amount sent as a string exact, so a sum certifies against a
+  decimal string with zero tolerance. An amount sent as a JSON number is exact only up
+  to 15 significant digits: a longer one is `input_type_mismatch` when it still shows
+  more than 15 digits after parsing, but it can be rounded before Agnes reads it, so
+  longer amounts must arrive as strings. In a certify, check or run call, a call the source throttles (Agnes's own per-tool rate limit, or an
+  upstream HTTP 429 with `Retry-After`) is repeated after the wait it names, at least one
+  second, when that wait ends before the run deadline (a source on the legacy SSE
+  transport does not pass `Retry-After` on, so its 429 is not repeated); otherwise it is `input_throttled` at once. An artifact refresh
+  never waits. A
+  certification stores `input_fingerprints`, per input `{row_count, rows_sha256,
+  fetched_at}`, returned in `reference`; each check adds `rows_sha256`, `fetched_at` and
+  `changed` to its per-input detail, and `check.inputs_changed` lists the inputs whose
+  rows differ from the certified ones (null for a query without inputs; `changed` is
+  null for a certification made before fingerprints were stored). A statement that would run on a remote engine
   or read internal tables answers `422 inputs_not_local`, and an input named like a table
   the statement could read `422 input_name_collision`. Each call is audited as
   `mcp.passthrough_call` with `via` `certified_query:<id>` and `run_kind` `certify` or

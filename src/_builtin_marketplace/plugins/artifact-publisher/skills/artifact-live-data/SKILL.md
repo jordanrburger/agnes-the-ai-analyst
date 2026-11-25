@@ -590,7 +590,8 @@ that answer pick:
 - `columns` — only what the page shows: `{name, path, type, required?}`
   where `path` is a dotted path inside one row (`user.login`; a key with an
   inner space works too, `movements.Net New.accounts`) and `type` is
-  `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` or `JSON`.
+  `VARCHAR`, `BIGINT`, `DOUBLE`, `DECIMAL(p,s)`, `BOOLEAN`, `DATE`,
+  `TIMESTAMP` or `JSON`; use `DECIMAL` for money.
   Mark `required: true` on the key you group or dedupe by: if the tool
   changes its answer and the field disappears, the fetch fails
   (`fetch_shape_changed`) instead of silently counting NULLs. A missing
