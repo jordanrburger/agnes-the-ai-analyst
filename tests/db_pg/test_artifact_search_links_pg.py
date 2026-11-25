@@ -298,7 +298,32 @@ def test_a_sweep_that_hits_its_limit_with_progress_chains(state_backend, seeded_
     chained = []
     monkeypatch.setattr("src.artifacts.links.enqueue_index", lambda *a, **k: chained.append(k))
     run_index_job({})
-    assert chained == [{"continuation": True}]
+    assert chained == [{"continuation": True, "rest_seconds": 0.0}]
+
+
+def test_a_sweep_on_the_built_in_model_rests_before_the_next_run_and_a_remote_model_does_not(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import links
+    from src.artifacts.search_models import EmbeddingsConfig
+
+    builtin = EmbeddingsConfig(url="", model="m", dimensions=4, timeout_ms=300, batch=8)
+    remote = EmbeddingsConfig(url="http://127.0.0.1:9/v1/embeddings", model="m", dimensions=4, timeout_ms=300, batch=8)
+    assert links._sweep_rest(builtin, 10.0) > 0
+    assert links._sweep_rest(remote, 10.0) == 0.0
+    assert links._sweep_rest(None, 10.0) == 0.0
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    for n in range(3):
+        _create(c, me, f"Doc {n}", "body")
+    chained = []
+    monkeypatch.setattr(links, "enqueue_index", lambda *a, **k: chained.append(k))
+    monkeypatch.setattr(links, "semantic_indexing", lambda: builtin)
+    monkeypatch.setattr(links, "_sweep_sections", lambda svc, config: (2, 0))
+    monkeypatch.setattr(links, "_sweep_rest", lambda config, busy: 7.0 if config is builtin and busy >= 0 else 0.0)
+    run_index_job({})
+    assert chained == [{"continuation": True, "rest_seconds": 7.0}]
 
 
 def test_html_only_and_markdown_only_links_both_become_references(state_backend, seeded_app_both):

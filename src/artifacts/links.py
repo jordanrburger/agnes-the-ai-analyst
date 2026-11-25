@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from collections.abc import Collection, Iterator, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -601,6 +602,14 @@ def _sweep_sections(svc: Any, config: EmbeddingsConfig) -> tuple[int, int]:
     return done, errors
 
 
+def _sweep_rest(config: EmbeddingsConfig | None, busy_seconds: float) -> float:
+    if config is None or not config.builtin:
+        return 0.0
+    from src.ingest.embeddings import background_rest_seconds
+
+    return background_rest_seconds(busy_seconds)
+
+
 def run_index_job(payload: dict) -> dict:
     from src.artifacts.service import service
 
@@ -615,6 +624,7 @@ def run_index_job(payload: dict) -> dict:
         if status == "indexed" and semantic_indexing() is not None:
             enqueue_index()
         return {"status": status}
+    started = time.monotonic()
     attempted: set[str] = set()
     errors = 0
     indexed = 0
@@ -645,7 +655,7 @@ def run_index_job(payload: dict) -> dict:
     elif exhausted:
         return {"status": "swept", "artifacts": len(attempted), "errors": errors}
     if indexed:
-        enqueue_index(continuation=True)
+        enqueue_index(continuation=True, rest_seconds=_sweep_rest(config, time.monotonic() - started))
     return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": bool(indexed)}
 
 
@@ -665,7 +675,9 @@ def enqueue_page_index(artifact_id: str) -> None:
         enqueue_index(artifact_id)
 
 
-def enqueue_index(artifact_id: str | None = None, *, continuation: bool = False, strict: bool = False) -> None:
+def enqueue_index(
+    artifact_id: str | None = None, *, continuation: bool = False, strict: bool = False, rest_seconds: float = 0.0
+) -> None:
     try:
         from src.artifacts.ids import prefixed
         from src.repositories import jobs_repo
@@ -677,7 +689,12 @@ def enqueue_index(artifact_id: str | None = None, *, continuation: bool = False,
         else:
             key = "artifacts-index:sweep"
         payload = {"artifact_id": artifact_id} if artifact_id else {}
-        jobs_repo().enqueue("artifacts-index", payload, idempotency_key=key)
+        jobs_repo().enqueue(
+            "artifacts-index",
+            payload,
+            idempotency_key=key,
+            run_after=datetime.now(UTC) + timedelta(seconds=rest_seconds) if rest_seconds > 0 else None,
+        )
     except Exception:
         if strict:
             raise
