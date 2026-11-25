@@ -22569,7 +22569,7 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["acknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_post"];
-        delete?: never;
+        delete: operations["unacknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -131036,6 +131036,48 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AgentRunOut"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unacknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {

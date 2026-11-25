@@ -1585,6 +1585,7 @@ function AgentsRoute() {
           void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
           void refreshAbout(queryClient, openAgent.id)
         }}
+        onMarkHandled={acks.mark}
       />
     )
   ) : search.open &&

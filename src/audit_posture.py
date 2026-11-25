@@ -558,6 +558,7 @@ POSTURE: dict[str, str] = {
     # Landed on `integration` in parallel with this wave.
     "POST /api/v1/agents/{slug}/delegate": "chat.delegation",
     "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.acknowledge",
+    "DELETE /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.unacknowledge",
     "POST /api/v1/agent-runs/attention/acknowledge": "agent_run.acknowledge_bulk",
     "POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs": "agent_schedule.run_now",
     "POST /api/v1/agents/{slug}/runs/{run_id}/outcome": "agent.run_outcome.record",

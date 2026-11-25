@@ -356,6 +356,13 @@ with one next step:
 - **Raise the run budget** / **See its monthly token cap** open the part of
   the agent that sets them; a cause only an admin can fix says so.
 
+When one of your own agent's schedules has a problem you have not handled, the
+same notice with the same next steps sits at the top of its conversation, under
+the header, so you can fix it on a phone without opening the agent's panel.
+Mark it as handled with the × beside it. In the panel's **Schedules** list a run
+that waits for a tool approval reads **Needs you** with **Allow the tool** or
+**See why**.
+
 **Run details** on a card opens the run in the **Runs** tab of the agent's
 panel, with what happened and its full conversation. **Continue in chat**
 there opens that run's conversation in chat, so you can pick it up where it

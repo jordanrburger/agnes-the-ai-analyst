@@ -2379,6 +2379,15 @@ _RUN_TRANSCRIPT_RESTRICTED = (
 )
 
 
+def _owned_run_for_acknowledgement(principal: AgentRuntimePrincipal, run_id: str) -> dict:
+    row = _load_own_run(principal.agent, run_id)
+    if principal.agent.get("owner_user_id") != principal.user["id"]:
+        if row.get("triggered_by_user_id") != principal.user["id"]:
+            raise HTTPException(status_code=404, detail={"code": "run_not_found"})
+        raise HTTPException(status_code=403, detail={"code": "agent_run_acknowledge_owner_only"})
+    return row
+
+
 @router.post("/agents/{slug}/runs/{run_id}/acknowledge", response_model=AgentRunOut)
 async def acknowledge_agent_run(
     slug: str,
@@ -2401,26 +2410,51 @@ async def acknowledge_agent_run(
     notice. One they started themselves is `403 agent_run_acknowledge_owner_only`;
     anyone else's run is a `404 run_not_found`.
     """
-    row = _load_own_run(principal.agent, run_id)
-    if principal.agent.get("owner_user_id") != principal.user["id"]:
-        if row.get("triggered_by_user_id") != principal.user["id"]:
-            raise HTTPException(status_code=404, detail={"code": "run_not_found"})
-        raise HTTPException(status_code=403, detail={"code": "agent_run_acknowledge_owner_only"})
-    repo = agent_runs_repo()
-    if row.get("status") in ACTIVE_STATUSES:
-        repo.dismiss_stuck(row["id"], principal.user["id"], principal.user["id"])
-    else:
-        repo.acknowledge(row["id"], principal.user["id"])
-    if row.get("trigger_kind") == "schedule" and row.get("status") not in ACTIVE_STATUSES:
-        resolve_if_settled(
-            row.get("trigger_ref"),
-            principal.user["id"],
-            f"Dismissed by {person_name(principal.user)}",
-            by_user_id=str(principal.user["id"]),
-        )
-    acknowledged = _load_own_run(principal.agent, run_id)
+
+    def dismiss() -> dict:
+        row = _owned_run_for_acknowledgement(principal, run_id)
+        repo = agent_runs_repo()
+        if row.get("status") in ACTIVE_STATUSES:
+            repo.dismiss_stuck(row["id"], principal.user["id"], principal.user["id"])
+        else:
+            repo.acknowledge(row["id"], principal.user["id"])
+        if row.get("trigger_kind") == "schedule" and row.get("status") not in ACTIVE_STATUSES:
+            resolve_if_settled(
+                row.get("trigger_ref"),
+                principal.user["id"],
+                f"Dismissed by {person_name(principal.user)}",
+                by_user_id=str(principal.user["id"]),
+            )
+        return _load_own_run(principal.agent, run_id)
+
+    acknowledged = await asyncio.to_thread(dismiss)
     acknowledged = (await _enrich_runs([acknowledged]))[0]
     return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
+
+
+@router.delete("/agents/{slug}/runs/{run_id}/acknowledge", status_code=204)
+async def unacknowledge_agent_run(
+    slug: str,
+    run_id: str,
+    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+) -> Response:
+    """Take back a Dismiss: the run asks its owner again.
+
+    Undoes only what `POST .../acknowledge` did: a finished schedule run the
+    caller themselves dismissed. Anything else (a run nobody dismissed, one
+    dismissed by someone else, a chat turn) is left as it is, so the call is
+    idempotent and can never reopen a notice the owner did not close. The
+    run's `status` is untouched.
+
+    Owner only, with the same rules as the acknowledge it undoes.
+    """
+
+    def reopen() -> None:
+        row = _owned_run_for_acknowledgement(principal, run_id)
+        agent_runs_repo().unacknowledge(row["id"], principal.user["id"])
+
+    await asyncio.to_thread(reopen)
+    return Response(status_code=204)
 
 
 class ScheduleRunOut(BaseModel):

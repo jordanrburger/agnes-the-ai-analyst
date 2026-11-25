@@ -13,7 +13,8 @@
     "0655_knowledge_vectors",
     "0656_fast_path_decisions",
     "0657_claims_file_corpus_index",
-    "0658_user_agent_listings"
+    "0658_user_agent_listings",
+    "0659_mcp_oauth_rejected_at"
   ],
-  "stamp": "0659_settings_change_withdrawn"
+  "stamp": "0660_settings_change_withdrawn"
 }
