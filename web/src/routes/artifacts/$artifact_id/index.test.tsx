@@ -959,9 +959,7 @@ describe('artifact viewer parity with the reader', () => {
     handlers.set(`GET /api/artifacts/${ID}/data-status`, () => json(dataStatus(over)))
     mount('read', { data_mode: 'viewer' })
     expect(await screen.findByText('Some numbers are not verified.')).toBeInTheDocument()
-    expect(
-      screen.getByText(/sales\.<b>amount \(mrr\), crm\.amount \(churn\)/),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/sales\.<b>amount \(mrr\), crm\.amount \(churn\)/)).toBeInTheDocument()
     over = { missing_columns, held: { state: 'pending', message: 'A security check is running.' } }
     cleanup()
     mount('read', { data_mode: 'viewer' })
