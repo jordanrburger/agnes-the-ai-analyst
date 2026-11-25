@@ -561,13 +561,14 @@ def _json_fragment(value: Any) -> str:
 
 
 def encode_catalog(result: dict) -> bytes:
-    members = [
-        f"{json.dumps(key, ensure_ascii=False)}:{_json_fragment(value)}"
-        for key, value in result.items()
-        if key != "tables"
-    ]
-    tables = ",".join(_json_fragment(table) for table in result.get("tables", []))
-    return ("{" + ",".join([f'"tables":[{tables}]', *members]) + "}").encode("utf-8")
+    members = []
+    for key, value in result.items():
+        if key == "tables":
+            encoded = "[" + ",".join(_json_fragment(table) for table in value) + "]"
+        else:
+            encoded = _json_fragment(value)
+        members.append(f"{json.dumps(key, ensure_ascii=False)}:{encoded}")
+    return ("{" + ",".join(members) + "}").encode("utf-8")
 
 
 @router.get("/catalog", dependencies=[Depends(request_memo_scope)])
