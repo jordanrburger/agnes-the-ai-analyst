@@ -2885,8 +2885,8 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "data_app_ui_command",
             "data_app_action_read",
             "data_app_ui_step",
-    "data_app_action_read",
-    "data_app_ui_step",
+            "data_app_action_read",
+            "data_app_ui_step",
             "data_app_agent_info",
         }
     try:
@@ -6355,8 +6355,10 @@ def register_foundation_tools(
     async def package_access_offer(package: str = "", tables: str = "") -> dict:
         """Show the person a card in this chat for tables of a data package that are restricted for them.
 
-        Call it in the same turn whenever a query response carries `row_scope.restricted_tables` or a 403 with
-        `restricted_by="source"`. Pass the package `slug` from `request_access_packages`, the restricted table ids
+        In a web chat, a result of the `query` tool that carries `row_scope.restricted_tables` already shows this
+        card, so do not call it for those. Call it for a 403 with `restricted_by="source"`, for restricted tables
+        met through `agnes query` in Bash, or when asked about a package. Pass the package `slug` from
+        `request_access_packages`, the restricted table ids
         as comma-separated `tables`, or both. The card lists the restricted tables and, when the operator set up
         a destination, has a Request access button that sends the request to the operator's own approval process;
         it never grants access. Without a destination it only links to the package page. In your reply, say in one
@@ -8475,10 +8477,12 @@ def register_foundation_tools(
         ``request_access_packages`` link; never state, bold or present its empty,
         zero or masked result as a figure, and never answer "no data". A 403 whose
         detail has ``restricted_by="source"`` means the data source refused this
-        person's own permission: say so the same way and give the link. In the same
-        turn call ``package_access_offer`` with that package slug and the restricted
-        table ids: its card lets the person request access, and in one sentence say
-        what the card does without repeating its link.
+        person's own permission: say so the same way and give the link, and in a web
+        chat call ``package_access_offer`` for it, since no card is shown by itself
+        for a refusal. For ``restricted_tables`` in a web chat a Request access card
+        is shown by itself: say in one sentence that it is shown, and do not call
+        ``package_access_offer`` or repeat its link. Elsewhere give the package page
+        link.
 
         ``semantic_validation`` is present only when the semantic layer has
         something to say about the statement — an error-severity constraint
@@ -15704,22 +15708,22 @@ def register_foundation_tools(
     async def data_app_action_read(slug: str, action: str, parameters: dict | None = None) -> dict:
         """Read through one declared read-only action of a hosted data app, without an approval card.
 
-    Same call as ``data_app_action_call`` but Agnes refuses it (409 ``action_not_read_only``)
-    unless the app's owner declared the action ``read_only`` in ``agnes-config/views.json``; the
-    declaration is the owner's statement that the action changes nothing. Read which actions
-    carry ``read_only`` in ``data_app_agent_info``. Everything else in ``data_app_action_call``
-    applies: identity headers, audit without parameters, untrusted answer. A write or delete
-    action goes through ``data_app_action_call`` and its approval card.
+        Same call as ``data_app_action_call`` but Agnes refuses it (409 ``action_not_read_only``)
+        unless the app's owner declared the action ``read_only`` in ``agnes-config/views.json``; the
+        declaration is the owner's statement that the action changes nothing. Read which actions
+        carry ``read_only`` in ``data_app_agent_info``. Everything else in ``data_app_action_call``
+        applies: identity headers, audit without parameters, untrusted answer. A write or delete
+        action goes through ``data_app_action_call`` and its approval card.
 
-    Args:
-        slug: The app's slug.
-        action: A ``read_only`` action name from ``data_app_agent_info``.
-        parameters: The action's parameters as an object. Omit when it declares none.
+        Args:
+            slug: The app's slug.
+            action: A ``read_only`` action name from ``data_app_agent_info``.
+            parameters: The action's parameters as an object. Omit when it declares none.
 
-    Returns the same object as ``data_app_action_call``. Mirrors
-    ``POST /api/data-apps/{slug}/actions/{action}/call`` with ``require_read_only`` and
-    ``agnes app actions call --read-only``.
-    """
+        Returns the same object as ``data_app_action_call``. Mirrors
+        ``POST /api/data-apps/{slug}/actions/{action}/call`` with ``require_read_only`` and
+        ``agnes app actions call --read-only``.
+        """
         async with _self_call_client() as c:
             r = await c.post(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/actions/{_app_segment(action, 'action')}/call",
@@ -15734,21 +15738,21 @@ def register_foundation_tools(
     async def data_app_ui_step(slug: str, target: str, parameters: dict | None = None) -> dict:
         """Ask the person's open view of a hosted data app to do one non-destructive UI step, without an approval card.
 
-    Same as ``data_app_ui_command`` but Agnes refuses it (409 ``ui_target_destructive``) for a
-    target declared ``destructive``; navigate, open, fill and click targets that are not
-    destructive run at once. A destructive target goes through ``data_app_ui_command``, which
-    keeps its approval card and the app's own Allow bar. The answer waits up to about 15
-    seconds; with no open view the status is ``no_viewer`` and ``open_url`` is for the person.
+        Same as ``data_app_ui_command`` but Agnes refuses it (409 ``ui_target_destructive``) for a
+        target declared ``destructive``; navigate, open, fill and click targets that are not
+        destructive run at once. A destructive target goes through ``data_app_ui_command``, which
+        keeps its approval card and the app's own Allow bar. The answer waits up to about 15
+        seconds; with no open view the status is ``no_viewer`` and ``open_url`` is for the person.
 
-    Args:
-        slug: The app's slug.
-        target: A UI target name from ``data_app_agent_info`` that is not ``destructive``.
-        parameters: The target's parameters as an object. Omit when it declares none.
+        Args:
+            slug: The app's slug.
+            target: A UI target name from ``data_app_agent_info`` that is not ``destructive``.
+            parameters: The target's parameters as an object. Omit when it declares none.
 
-    Returns the same object as ``data_app_ui_command``. Mirrors
-    ``POST /api/data-apps/{slug}/ui-commands`` with ``require_non_destructive`` and
-    ``agnes app ui run --non-destructive``.
-    """
+        Returns the same object as ``data_app_ui_command``. Mirrors
+        ``POST /api/data-apps/{slug}/ui-commands`` with ``require_non_destructive`` and
+        ``agnes app ui run --non-destructive``.
+        """
         async with _self_call_client() as c:
             r = await c.post(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/ui-commands",
