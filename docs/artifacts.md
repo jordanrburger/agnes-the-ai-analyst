@@ -4227,7 +4227,9 @@ between keeps the entries the lower value would have removed.
 still live) carries its current title, owner and links; any other item carries only
 the title seen at the open. Being listed is not a permission: every open is
 authorised again. The person reads and changes it with their own session, PAT
-or MCP connector. Their own personal artifact agent only reads it, through
+or MCP connector. The sign-in of `agnes auth login` and of the iPhone app (a `cli-login`
+token with the stack surface, unscoped, of a person) only reads the list, with `GET`,
+under the surface it has. Their own personal artifact agent only reads it, through
 `artifact_recent`, in its own conversation (recognised server-side from the
 conversation's live, not deleted and not paused agent and the person's live
 binding) or on its agent session, limited to the agent's current authority; the

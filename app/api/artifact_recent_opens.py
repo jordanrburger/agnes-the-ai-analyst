@@ -135,12 +135,28 @@ def _personal_agent_conversation(session_id: str, user: dict) -> _Caller | None:
     return _Caller(user_id=person_id, user=user, agent=True, scope_ids=scope, scope_agent_id=agent_id)
 
 
-def _caller(request: Request, user: Any, *, agent_allowed: bool) -> _Caller:
+def _is_own_login(user: dict) -> bool:
+    from src.service_accounts import is_person
+
+    return (
+        user.get("pat_kind") == "pat"
+        and user.get("pat_scope") == "cli-login"
+        and not user.get("token_scopes")
+        and is_person(user)
+    )
+
+
+def _caller(request: Request, user: Any, *, agent_allowed: bool, login_allowed: bool = False) -> _Caller:
     from app.auth import view_as
     from app.auth.dependencies import non_interactive_credential_kind
     from app.auth.session_binding import request_chat_session_id
     from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
-    from app.auth_context import CREDENTIAL_SESSION, CREDENTIAL_USER_PAT, classify_credential
+    from app.auth_context import (
+        CREDENTIAL_SESSION,
+        CREDENTIAL_STACK_PAT,
+        CREDENTIAL_USER_PAT,
+        classify_credential,
+    )
     from src.artifacts.identity import is_agent_credential
 
     refused = _refuse("recent_artifacts_person_only", "Recently opened belongs to a person, not to this credential")
@@ -165,7 +181,9 @@ def _caller(request: Request, user: Any, *, agent_allowed: bool) -> _Caller:
         if user.get("token_type") != "mcp_oauth":
             raise refused
         return _Caller(user_id=str(user["id"]), user=user)
-    if classify_credential(user) not in (CREDENTIAL_SESSION, CREDENTIAL_USER_PAT):
+    credential = classify_credential(user)
+    own_login = login_allowed and credential == CREDENTIAL_STACK_PAT and _is_own_login(user)
+    if credential not in (CREDENTIAL_SESSION, CREDENTIAL_USER_PAT) and not own_login:
         raise refused
     return _Caller(user_id=str(user["id"]), user=user)
 
@@ -354,10 +372,12 @@ def list_recent_artifacts(
     minute after your last open); one you can no
     longer open carries only ``title_seen``, the title it had when you opened
     it. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own
-    personal artifact agent sees only the items within its reach. Answers
-    ``404 recent_artifacts_disabled`` while the feature is off.
+    personal artifact agent sees only the items within its reach. The sign-in of
+    ``agnes auth login`` and of the iPhone app reads this list with the surface
+    it has, and changes nothing in it. Answers ``404 recent_artifacts_disabled``
+    while the feature is off.
     """
-    caller = _caller(request, user, agent_allowed=True)
+    caller = _caller(request, user, agent_allowed=True, login_allowed=True)
     if not recent_opens.enabled():
         raise HTTPException(
             status_code=404,
