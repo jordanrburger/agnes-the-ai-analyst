@@ -2073,3 +2073,55 @@ def test_a_failed_first_reindex_drops_windows_of_the_older_format(state_backend,
         ("", 0, "", 0, "2:")
     ]
     assert aid in sections.stale_ids(config.fingerprint, 10)
+
+
+def test_an_edit_embeds_only_the_changed_sections_and_keeps_the_rest_identical(
+    state_backend, seeded_app_both, pg_engine, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import links
+    from src.artifacts.search_models import EmbeddingsConfig
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    config = EmbeddingsConfig(url="http://127.0.0.1:9/v1/embeddings", model="m", dimensions=4, timeout_ms=300, batch=8)
+    calls: list[list[str]] = []
+
+    def fake_embed(_config, texts, **_kwargs):
+        calls.append(list(texts))
+        return [[float(len(t) % 7), 1.0, 0.0, float(len(t) % 5)] for t in texts]
+
+    monkeypatch.setattr(links, "semantic_indexing", lambda: config)
+    monkeypatch.setattr(links, "embeddings_config", lambda: config)
+    monkeypatch.setattr(links, "embed", fake_embed)
+
+    def body(second: str) -> str:
+        return f"# Plan\n\nIntro.\n\n## Alpha\n\nalpha text\n\n## Beta\n\n{second}\n\n## Gamma\n\ngamma text\n"
+
+    pub = c.post("/api/artifacts", json={"markdown": body("beta text"), "title": "Plan"}, headers=me).json()
+    run_index_job({"artifact_id": pub["id"]})
+    first = len(calls[-1])
+    assert first >= 3
+
+    def rows():
+        with pg_engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT ordinal, text, CAST(embedding AS text) FROM artifact_search_sections "
+                    "WHERE artifact_id = :id AND text <> '' ORDER BY ordinal"
+                ),
+                {"id": pub["id"]},
+            ).all()
+
+    before = rows()
+    r = c.post(
+        f"/api/artifacts/{pub['id']}/versions", json={"markdown": body("beta changed"), "base_version": 1}, headers=me
+    )
+    assert r.status_code == 201, r.text
+    run_index_job({"artifact_id": pub["id"]})
+
+    assert len(calls[-1]) == 1 and "beta changed" in calls[-1][0]
+    after = rows()
+    assert [r[0] for r in after] == [r[0] for r in before]
+    assert [r[2] for r in after if "beta" not in r[1]] == [r[2] for r in before if "beta" not in r[1]]
