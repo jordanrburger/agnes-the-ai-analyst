@@ -13,23 +13,28 @@ let frame = 0
 
 const slotOf = (now: number, every: number) => Math.floor(now / (SLOT_MS * every))
 
+const untilNextSlot = (now: number) =>
+  Math.min(
+    ...[...subscribers.values()].map((sub) => {
+      const period = SLOT_MS * sub.every
+      return period - (now % period)
+    }),
+  )
+
 const canRun = () =>
   typeof requestAnimationFrame === 'function' && typeof performance !== 'undefined'
 
 function run() {
   frame = 0
   const now = performance.now()
-  let fired = false
   for (const [tick, sub] of [...subscribers]) {
     if (!subscribers.has(tick)) continue
     const slot = slotOf(now, sub.every)
     if (slot === sub.slot) continue
     sub.slot = slot
-    fired = true
     tick(now)
   }
-  if (fired) wait()
-  else nextFrame()
+  wait()
 }
 
 function nextFrame() {
@@ -39,8 +44,7 @@ function nextFrame() {
 
 function wait() {
   if (frame || timer || subscribers.size === 0) return
-  const now = performance.now()
-  const delay = SLOT_MS - (now % SLOT_MS) + 1
+  const delay = untilNextSlot(performance.now()) + 1
   timer = setTimeout(() => {
     timer = 0
     nextFrame()
