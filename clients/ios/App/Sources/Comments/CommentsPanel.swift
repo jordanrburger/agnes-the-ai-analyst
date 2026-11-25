@@ -9,6 +9,7 @@ enum CommentsContainer: Equatable {
 enum CommentsRequest: Equatable {
   case show(String)
   case link(URL)
+  case waiting(WaitingComment)
   case done
 }
 

@@ -67,6 +67,15 @@ enum OfflineText {
     return copy.manifest.isPartial ? partlySaved : saved
   }
 
+  static let noConnection = "There is no connection."
+  static let commentsNotSaved = "Comments of this Page are not saved on this phone."
+
+  static func commentsFrom(_ date: Date) -> String { "Comments from \(stamp(date)), read only" }
+
+  static func commentsOnline(_ count: Int) -> String {
+    count == 1 ? "1 more comment is only online." : "\(count) more comments are only online."
+  }
+
   static let mediaNotSaved = "Not saved on this phone"
   static let notSaved = "Not saved on this phone. Open it when you have a connection."
   static let pageNotSaved = "This Page is not saved on this phone. Open it when you have a connection."

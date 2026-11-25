@@ -344,8 +344,22 @@ What a saved copy cannot do:
   saved one; a link to one that is not saved says so. A link to another site always
   asks first and shows the whole address; it asks only after you touched the page, or
   while VoiceOver, Switch Control or a hardware keyboard is in use.
-- Comments are not shown in a saved copy. A comment you were writing stays as a
-  draft and nothing is posted by itself.
+
+Comments are saved with each saved Page: the app reads them when it saves the artifact, with its checks (at most
+once an hour) and when you open the artifact with a connection. Without a connection the speech bubble shows them
+with **Comments from …, read only**, with their replies, and the passages of the comments on the version you see are
+marked; comments on another version are listed without a mark. At most 500 comments, open ones first, and 2 MB for a
+Page (8 MB for an artifact) are saved; the app says how many more are only online. They are not counted in the sizes
+the app shows. When you may no longer read the comments, they are removed. In Low Data Mode they are not refreshed.
+With a connection the panel switches to the current comments, also while a saved copy is on screen.
+
+You can write without a connection: a comment on the document or on a passage you select, or a reply. The button then
+reads **Save for later**. One comment is kept for the whole document, one for each passage and one reply for each
+comment. Nothing is posted by itself. Once there is a connection, the artifact shows how many comments are waiting;
+the panel lists them, and the artifact's row in **On this phone** shows the number. Open one and press **Post**. It is posted to the current version; when its
+passage is no longer in the text, you choose whether to comment on the whole document with the quote, keep it or
+discard it. To discard a waiting comment, swipe its row or hold it. A waiting comment stays when you remove the saved
+copy. It is removed when you sign out of that server, and 30 days after you last changed it.
 
 Artifacts protected with a password, artifacts with live data, sheets and Spaces
 that open on their list cannot be saved. Saving also needs a passcode on the phone

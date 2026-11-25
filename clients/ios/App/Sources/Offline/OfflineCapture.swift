@@ -184,7 +184,9 @@ struct OfflineCapture {
     if let base, sharing, !base.suspended, final.isLessComplete(than: base) {
       throw OfflineRefusal.lessComplete
     }
-    try scope.commit(final, capture: id, replacing: base?.copyID, policy: self.policy, fence: fence)
+    try scope.commit(
+      final, capture: id, replacing: base?.copyID, policy: self.policy,
+      keepsComments: sharing && base?.suspended == false, fence: fence)
     return final
   }
 

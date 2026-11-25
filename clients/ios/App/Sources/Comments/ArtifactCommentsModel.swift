@@ -24,6 +24,10 @@ final class ArtifactCommentsModel: Identifiable {
   private(set) var changing: String?
   private(set) var notices: [String: String] = [:]
 
+  private(set) var saved: OfflineCommentPage?
+  private(set) var waiting: [WaitingComment] = []
+  var disconnected = false
+  @ObservationIgnored private let readSaved: (@MainActor () async -> OfflineCommentPage?)?
   @ObservationIgnored private let backend: any CommentsBackend
   @ObservationIgnored private let drafts: CommentDraftScope?
   @ObservationIgnored private let onUnauthorized: () -> Void
@@ -36,12 +40,52 @@ final class ArtifactCommentsModel: Identifiable {
 
   init(
     target: CommentTarget, backend: any CommentsBackend, drafts: CommentDraftScope?,
-    onUnauthorized: @escaping () -> Void
+    readSaved: (@MainActor () async -> OfflineCommentPage?)? = nil, onUnauthorized: @escaping () -> Void
   ) {
+    self.readSaved = readSaved
     self.target = target
     self.backend = backend
     self.drafts = drafts
     self.onUnauthorized = onUnauthorized
+  }
+
+  var isSaved: Bool { readSaved != nil }
+
+  var savesForLater: Bool { isSaved || disconnected }
+
+  var passageMarks: [PassageMark]? {
+    guard isSaved, var shown = listing else { return listing?.passageMarks }
+    shown.threads.removeAll { $0.version != target.version }
+    return shown.passageMarks
+  }
+
+  func readWaiting() {
+    let found = (drafts?.waiting ?? []).filter { $0.place.artifactID == target.artifactID }
+    if found != waiting { waiting = found }
+  }
+
+  func isHere(_ comment: WaitingComment) -> Bool { comment.place.pageID == target.pageID }
+
+  func isWaiting(anchor: PassageAnchor) -> Bool { waiting.contains { $0.anchor == anchor && isHere($0) } }
+
+  func open(_ comment: WaitingComment) -> CommentRoute {
+    let composer = composer(threadID: comment.place.threadID, anchor: comment.anchor)
+    composer.restore()
+    if !savesForLater, composer.threadID == nil { composer.useShownVersion() }
+    return comment.route
+  }
+
+  func discard(_ comment: WaitingComment) {
+    guard let drafts, drafts.sending(comment.key) == nil else { return }
+    if isHere(comment) {
+      let composer = composer(threadID: comment.place.threadID, anchor: comment.anchor)
+      composer.restore()
+      composer.editAgain()
+      composer.discard()
+    } else {
+      drafts.remove(comment.key)
+    }
+    readWaiting()
   }
 
   var mayComment: Bool { listing?.mayComment ?? false }
@@ -49,7 +93,7 @@ final class ArtifactCommentsModel: Identifiable {
   func thread(_ id: String) -> CommentThread? { listing?.threads.first { $0.id == id } }
 
   func actions(_ thread: CommentThread) -> [CommentAction] {
-    CommentAction.available(thread, mayModerate: listing?.mayModerate ?? false)
+    isSaved ? [] : CommentAction.available(thread, mayModerate: listing?.mayModerate ?? false)
   }
 
   private struct ComposerKey: Hashable {
@@ -68,7 +112,7 @@ final class ArtifactCommentsModel: Identifiable {
   }
 
   func moveToDocument(_ composer: CommentComposer) -> CommentMerge {
-    guard composer.passageRefused, let anchor = composer.shown.anchor else { return .busy }
+    guard composer.mayMoveToDocument, let anchor = composer.shown.anchor else { return .busy }
     let outcome = self.composer(threadID: nil).receive(quote: anchor.exact, from: composer)
     if outcome == .merged { composer.discard() }
     return outcome
@@ -76,6 +120,7 @@ final class ArtifactCommentsModel: Identifiable {
 
   func thread(of link: CommentLink) async -> CommentThread? {
     if let id = listing?.threadID(for: link) { return thread(id) }
+    if isSaved { return nil }
     do {
       switch link {
       case .list: return nil
@@ -101,6 +146,7 @@ final class ArtifactCommentsModel: Identifiable {
     let composer = CommentComposer(
       shown: target, threadID: threadID, backend: backend, drafts: drafts,
       ready: { [weak self] in self?.listing != nil },
+      later: { [weak self] in self?.savesForLater ?? false },
       onPosted: { [weak self] in
         if threadID == nil {
           self?.onPosted(anchor)
@@ -121,7 +167,16 @@ final class ArtifactCommentsModel: Identifiable {
   func reload() async {
     generation += 1
     let current = generation
+    readWaiting()
     if listing == nil { phase = .loading }
+    if let readSaved {
+      let found = await readSaved()
+      guard current == generation else { return }
+      saved = found
+      listing = found?.listing ?? CommentListing(threads: [], seesEveryone: true, mayComment: true, mayModerate: false)
+      phase = .loaded
+      return
+    }
     do {
       let fresh = try await backend.comments(artifactID: target.artifactID, pageID: target.pageID)
       guard current == generation else { return }
@@ -141,6 +196,7 @@ final class ArtifactCommentsModel: Identifiable {
   }
 
   func refresh(threadID: String) async {
+    guard !isSaved else { return await reload() }
     let current = generation
     do {
       var fresh = try await backend.comment(artifactID: target.artifactID, threadID: threadID)

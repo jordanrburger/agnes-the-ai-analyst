@@ -1,0 +1,510 @@
+import AgnesCore
+import WebKit
+import XCTest
+
+@testable import AgnesPhone
+
+@MainActor
+final class OfflineCommentsTests: XCTestCase {
+  private let origin = "https://agnes.example.com"
+  private let other = "https://other.example.com"
+  private var root: URL!
+  private var drafts: CommentDraftStore!
+  private var clock = OfflineArtifactTests.TestDate()
+  private var backend = FakeOfflineBackend()
+  private var fetcher = FakeFetcher()
+  private var stores: [OfflineStore] = []
+
+  override func setUp() async throws {
+    root = FileManager.default.temporaryDirectory.appendingPathComponent("offline-\(UUID().uuidString)")
+    drafts = CommentDraftStore(root: root.appendingPathComponent("drafts"))
+    clock = OfflineArtifactTests.TestDate()
+    backend = FakeOfflineBackend()
+    fetcher = FakeFetcher()
+    serve(nil, version: 3)
+  }
+
+  override func tearDown() async throws {
+    for store in stores { store.flush() }
+    stores = []
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  private func serve(_ page: String?, version: Int) {
+    let path = page.map { "/p/share1/pages/\($0)/v/\(version)/embed" } ?? "/p/share1/v/\(version)/embed"
+    fetcher.answer(path, Data("<p>Costs fall in \(page ?? "home").</p>".utf8), type: "text/html")
+  }
+
+  private func session(_ origin: String? = nil, email: String = "a@example.com") -> AuthSession {
+    AuthSession(origin: origin ?? self.origin, token: "pat-secret", tokenID: "tok", email: email, expiresAt: nil)
+  }
+
+  private func makeLibrary() -> OfflineLibrary {
+    for store in stores { store.flush() }
+    let store = OfflineStore(root: root.appendingPathComponent("copies"))
+    stores.append(store)
+    let clock = clock
+    let backend = backend
+    let fetcher = fetcher
+    return OfflineLibrary(
+      store: store, device: OfflineDevice(now: { clock.now }, hasPasscode: { true }, freeBytes: { 1 << 40 }),
+      backend: { _ in backend }, fetcher: { fetcher }, replay: { _ in .complete }, lowPower: { false })
+  }
+
+  private func begun(_ library: OfflineLibrary? = nil, _ session: AuthSession? = nil) async -> OfflineLibrary {
+    let library = library ?? makeLibrary()
+    let account = Account(session: session ?? self.session(), credential: UUID().uuidString)
+    library.begin(account)
+    await library.ready(account.origin)
+    await library.heard(true, library.ask(account.origin))
+    return library
+  }
+
+  private func save(_ library: OfflineLibrary, _ id: String = "art_1", origin: String? = nil) async {
+    library.save(id, origin: origin ?? self.origin)
+    await library.waitForCaptures()
+    await library.waitForComments()
+  }
+
+  private func stored(_ library: OfflineLibrary, page: String? = nil, origin: String? = nil) async -> OfflineCommentPage? {
+    await library.comments("art_1", pageID: page, origin: origin ?? self.origin)
+  }
+
+  private func check(_ library: OfflineLibrary) async {
+    clock.advance(OfflineLibrary.checkInterval + 1)
+    await library.verify("art_1", origin: origin)
+    await library.waitForCaptures()
+    await library.waitForComments()
+  }
+
+  private func ids(_ page: OfflineCommentPage?) -> [String]? { page?.listing.threads.map(\.id) }
+
+  private func until(_ condition: () -> Bool) async throws {
+    let end = ContinuousClock.now.advanced(by: .seconds(30))
+    while !condition() {
+      guard ContinuousClock.now < end else { return XCTFail("timed out") }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+  }
+
+  private func target(_ version: Int = 3, page: String? = nil) -> CommentTarget {
+    CommentTarget(artifactID: "art_1", artifactTitle: "Plan", pageID: page, pageTitle: "Home Page", version: version)
+  }
+
+  private func model(
+    _ library: OfflineLibrary, page: String? = nil, drafts scope: CommentDraftScope? = nil
+  ) -> ArtifactCommentsModel {
+    let origin = origin
+    return ArtifactCommentsModel(
+      target: target(page: page), backend: OfflineCommentsBackend(), drafts: scope ?? drafts.scope(for: session()),
+      readSaved: { await library.comments("art_1", pageID: page, origin: origin) }, onUnauthorized: {})
+  }
+
+  private func live(_ comments: FakeComments, version: Int = 3) -> ArtifactCommentsModel {
+    ArtifactCommentsModel(
+      target: target(version), backend: comments, drafts: drafts.scope(for: session()), onUnauthorized: {})
+  }
+
+  private let denied = OfflineFailure.denied
+
+  func testThreadsOfEachPageAreStoredWithTheCopyAndSurviveARelaunch() async throws {
+    backend.setPages([("pg_1", 1)])
+    serve("pg_1", version: 1)
+    let reply = Make.reply("r1", body: "Yes", author: "bob")
+    backend.setComments(
+      Make.listing([
+        Make.thread("c1", quote: "Costs fall", replies: [reply]), Make.thread("c2", pageID: "ap_home"),
+        Make.thread("p1", version: 1, pageID: "pg_1"), Make.thread("x", pageID: "pg_9"),
+      ], mayModerate: true))
+    let library = await begun()
+    await save(library)
+    let before = library.copy("art_1", origin: origin)
+    for shelf in [library, await begun()] {
+      let home = await stored(shelf)
+      XCTAssertEqual(ids(home), ["c1", "c2"])
+      XCTAssertEqual(home?.listing.threads.first?.replies, [reply])
+      XCTAssertEqual(home?.listing.mayModerate, false)
+      XCTAssertEqual(home?.version, 3)
+      XCTAssertEqual(home?.readAt, clock.now)
+      let page = await stored(shelf, page: "pg_1")
+      XCTAssertEqual(ids(page), ["p1"])
+    }
+    backend.setComments(Make.listing([Make.thread("c9")]))
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    let refreshed = await stored(library)
+    XCTAssertEqual(ids(refreshed), ["c9"])
+    XCTAssertEqual(library.copy("art_1", origin: origin), before)
+    backend.setPages([])
+    await check(library)
+    let gone = await stored(library, page: "pg_1")
+    XCTAssertNil(gone)
+  }
+
+  func testADenialRemovesTheCommentsAndAnythingElseKeepsTheLastSet() async throws {
+    backend.setComments(Make.listing([Make.thread("c1")]))
+    let library = await begun()
+    await save(library)
+    for failure in [OfflineFailure.unavailable, .unreadable] {
+      backend.failComments(failure)
+      await check(library)
+      let kept = await stored(library)
+      XCTAssertEqual(ids(kept), ["c1"])
+    }
+    backend.failComments(denied)
+    await check(library)
+    let removed = await stored(library)
+    XCTAssertNil(removed)
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .open)
+    let relaunched = await begun()
+    let after = await stored(relaunched)
+    XCTAssertNil(after)
+  }
+
+  func testARefreshedCopyKeepsTheLastCommentsWhenTheirOwnReadFails() async throws {
+    backend.setComments(Make.listing([Make.thread("c1")]))
+    let library = await begun()
+    await save(library)
+    backend.failComments(OfflineFailure.unavailable)
+    serve(nil, version: 4)
+    backend.set("head_version", .number(4))
+    await check(library)
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.manifest.documents.first?.version, 4)
+    let kept = await stored(library)
+    XCTAssertEqual(ids(kept), ["c1"])
+    XCTAssertEqual(kept?.version, 3)
+    let shown = ArtifactCommentsModel(
+      target: target(4), backend: OfflineCommentsBackend(), drafts: nil, readSaved: { kept }, onUnauthorized: {})
+    await shown.reload()
+    XCTAssertEqual(shown.passageMarks, [])
+  }
+
+  func testALockedCopyShowsNoCommentsAndReadsNone() async throws {
+    backend.setComments(Make.listing([Make.thread("c1")]))
+    let library = await begun()
+    await save(library)
+    await library.suspend("art_1", origin: origin)
+    let locked = await stored(library)
+    XCTAssertNil(locked)
+    let reads = backend.commentReads.count
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    XCTAssertEqual(backend.commentReads.count, reads)
+    let late = await begun()
+    clock.advance(OfflineAccess.lockAfter + 1)
+    let overdue = await stored(late)
+    XCTAssertNil(overdue)
+  }
+
+  func testAnAnswerAfterRemovalSignOutOrRevocationStoresNothing() async throws {
+    let acts: [(OfflineLibrary) async -> Void] = [
+      { [origin] in $0.remove("art_1", origin: origin) }, { [origin] in $0.end(origin: origin) },
+      { [origin] in await $0.suspend("art_1", origin: origin) },
+      { [origin] in await $0.heard(false, $0.ask(origin)) },
+    ]
+    for act in acts {
+      backend.onComments(nil)
+      let library = await begun()
+      await save(library)
+      library.refreshComments("art_1", origin: origin)
+      await library.waitForComments()
+      let gate = Gate()
+      backend.setComments(Make.listing([Make.thread("secret")]))
+      backend.onComments { await gate.wait() }
+      library.refreshComments("art_1", origin: origin)
+      try await until { gate.arrived }
+      await act(library)
+      gate.open()
+      await library.waitForComments()
+      for store in stores { store.flush() }
+      XCTAssertFalse(files(containing: "secret"))
+      backend.setComments(Make.listing([]))
+      library.end(origin: origin)
+      for store in stores { store.flush() }
+    }
+  }
+
+  private final class Gate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<Void, Never>?
+    private var opened = false
+    private var reached = false
+    var arrived: Bool { lock.withLock { reached } }
+    func wait() async {
+      await withCheckedContinuation { continuation in
+        let now = lock.withLock { () -> Bool in
+          reached = true
+          if !opened { waiting = continuation }
+          return opened
+        }
+        if now { continuation.resume() }
+      }
+    }
+    func open() {
+      let held = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+        opened = true
+        defer { waiting = nil }
+        return waiting
+      }
+      held?.resume()
+    }
+  }
+
+  private func files(containing text: String) -> Bool {
+    let all = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+    return all.contains { (try? Data(contentsOf: $0))?.range(of: Data(text.utf8)) != nil }
+  }
+
+  func testTwoAccountsAndServersKeepTheirOwnComments() async throws {
+    backend.setComments(Make.listing([Make.thread("mine")]))
+    let library = await begun()
+    await save(library)
+    _ = await begun(library, session(other))
+    let elsewhere = await stored(library, origin: other)
+    XCTAssertNil(elsewhere)
+    await save(library, origin: other)
+    library.end(origin: origin, keeping: session(email: "b@example.com"))
+    _ = await begun(library, session(email: "b@example.com"))
+    let next = await stored(library)
+    XCTAssertNil(next)
+    let kept = await stored(library, origin: other)
+    XCTAssertEqual(ids(kept), ["mine"])
+  }
+
+  func testCommentsAreReadAtMostHourlyWithChecksOnceWithAnOpenAndNeverInLowDataMode() async throws {
+    let library = await begun()
+    await save(library)
+    let reads = backend.commentReads.count
+    clock.advance(600)
+    await library.verify("art_1", origin: origin)
+    await library.waitForComments()
+    XCTAssertEqual(backend.commentReads.count, reads)
+    library.refreshComments("art_1", origin: origin)
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    XCTAssertEqual(backend.commentReads.count, reads + 1)
+    for network in [OfflineNetwork(constrained: true), OfflineNetwork(reachable: false)] {
+      library.apply(network)
+      library.refreshComments("art_1", origin: origin)
+      await library.waitForComments()
+    }
+    XCTAssertEqual(backend.commentReads.count, reads + 1)
+    library.apply(OfflineNetwork())
+    backend.failComments(OfflineFailure.rateLimited(600))
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    XCTAssertEqual(backend.commentReads.count, reads + 2)
+  }
+
+  func testTooManyOrTooLargeThreadsAreCutOpenOnesFirstAndCounted() async throws {
+    let many = (0..<600).map { Make.thread("c\($0)", status: $0 < 200 ? .dismissed : .open) }
+    let library = await begun()
+    backend.setComments(Make.listing(many))
+    await save(library)
+    let cut = await stored(library)
+    XCTAssertEqual(cut?.listing.threads.count, OfflineCommentLimits.threads)
+    XCTAssertEqual(cut?.omitted, 100)
+    XCTAssertEqual(cut?.listing.openCount, 400)
+    let huge = Make.thread("huge", body: String(repeating: "x", count: OfflineCommentLimits.page + 1))
+    backend.setComments(Make.listing([huge, Make.thread("small")]))
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    let small = await stored(library)
+    XCTAssertEqual(ids(small), ["small"])
+    XCTAssertEqual(small?.omitted, 1)
+  }
+
+  func testOnlyACompleteAnswerOfTheServerIsAListOfComments() async throws {
+    for (body, accepted) in [
+      (#"{"data": [], "scope": "own", "may_comment": true}"#, true), (#"{"data": []}"#, false),
+      (#"{"data": [], "scope": "new", "may_comment": true}"#, false),
+    ] {
+      CommentReply.body = Data(body.utf8)
+      let configuration = URLSessionConfiguration.ephemeral
+      configuration.protocolClasses = [CommentReply.self]
+      let api = AgnesAPI(
+        origin: URL(string: origin)!, token: "t", session: URLSession(configuration: configuration))
+      do {
+        let listing = try await api.offlineComments(id: "art_1")
+        XCTAssertTrue(accepted)
+        XCTAssertFalse(listing.seesEveryone)
+      } catch {
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(OfflineFailure.of(error), .unreadable)
+      }
+    }
+  }
+
+  private final class CommentReply: URLProtocol {
+    nonisolated(unsafe) static var body = Data()
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+      let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+      client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocol(self, didLoad: Self.body)
+      client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+  }
+
+  func testSavedThreadsAreReadOnlyAndOnlyThoseOfTheShownVersionAreMarked() async throws {
+    backend.setComments(
+      Make.listing([
+        Make.thread("now", version: 3, quote: "Costs fall", mine: true),
+        Make.thread("old", version: 2, quote: "Costs fall", mine: true),
+      ], mayModerate: true))
+    let library = await begun()
+    await save(library)
+    let model = model(library)
+    await model.reload()
+    XCTAssertEqual(model.listing?.threads.map(\.id), ["now", "old"])
+    XCTAssertEqual(model.passageMarks?.map(\.id), ["now"])
+    let thread = try XCTUnwrap(model.thread("now"))
+    XCTAssertEqual(model.actions(thread), [])
+    await model.change(.dismiss, threadID: "now")
+    XCTAssertEqual(model.thread("now")?.status, .open)
+    let composer = model.composer(threadID: "now")
+    composer.edit("A reply @")
+    XCTAssertFalse(composer.canSend)
+    composer.send()
+    XCTAssertNil(composer.work)
+    XCTAssertEqual(composer.suggestions, [])
+  }
+
+  func testACommentSavedForLaterIsKeptWithoutTheCopyAndPostedOnlyAfterATapOnline() async throws {
+    let library = await begun()
+    await save(library)
+    let offline = model(library)
+    await offline.reload()
+    let document = offline.composer(threadID: nil)
+    document.edit("Please add a source")
+    document.saveForLater()
+    XCTAssertEqual(document.savedCount, 1)
+    let anchor = PassageAnchor(exact: "Costs fall")
+    let passage = offline.composer(threadID: nil, anchor: anchor)
+    passage.edit("Since when?")
+    passage.saveForLater()
+    let reply = offline.composer(threadID: "c1")
+    reply.edit("Agreed")
+    reply.flush()
+    offline.readWaiting()
+    XCTAssertEqual(offline.waiting.count, 3)
+    library.remove("art_1", origin: origin)
+    let fake = FakeComments(Make.listing([Make.thread("c1")]))
+    let online = live(fake, version: 5)
+    await online.reload()
+    XCTAssertEqual(online.waiting.count, 3)
+    XCTAssertEqual(online.unsentPassages(), [])
+    XCTAssertTrue(fake.posted.isEmpty)
+    let waiting = try XCTUnwrap(online.waiting.first { $0.anchor == anchor })
+    XCTAssertEqual(online.open(waiting), .passage(PassageSelection(anchor: anchor)))
+    XCTAssertTrue(fake.posted.isEmpty)
+    XCTAssertTrue(fake.replied.isEmpty)
+    let composer = online.composer(threadID: nil, anchor: anchor)
+    XCTAssertEqual(composer.text, "Since when?")
+    XCTAssertEqual(composer.target.version, 5)
+    composer.send()
+    await composer.work?.value
+    XCTAssertEqual(fake.posted.map(\.body), ["Since when?"])
+    XCTAssertEqual(online.waiting.count, 2)
+    for left in online.waiting { online.discard(left) }
+    XCTAssertEqual(online.waiting, [])
+    let relaunched = live(fake)
+    await relaunched.reload()
+    XCTAssertEqual(relaunched.waiting, [])
+    XCTAssertEqual(fake.posted.count, 1)
+  }
+
+  func testAnUnconfirmedSendIsNeitherCheckedNorRepeatedOfflineAndOnlyCheckedWhenOnlineAgain() async throws {
+    let scope = drafts.scope(for: session())
+    let key = CommentDraftKey(artifactID: "art_1", pageID: nil, threadID: nil)
+    let attempt = CommentAttempt(body: "Hello", version: 3, mentions: [], known: [])
+    XCTAssertTrue(scope.save(CommentDraft(text: "Hello", version: 3, attempt: attempt), for: key))
+    let library = await begun()
+    await save(library)
+    let offline = model(library)
+    await offline.reload()
+    let composer = offline.composer(threadID: nil)
+    composer.restore()
+    XCTAssertEqual(composer.phase, .unconfirmed(checked: false))
+    composer.tryAgain()
+    XCTAssertNil(composer.work)
+    composer.editAgain()
+    composer.edit("Hello again")
+    composer.saveForLater()
+    XCTAssertEqual(scope.load(key)?.attempt, attempt)
+    let fake = FakeComments(Make.listing([]))
+    let online = live(fake)
+    await online.reload()
+    _ = online.open(try XCTUnwrap(online.waiting.first))
+    let restored = online.composer(threadID: nil)
+    await restored.work?.value
+    XCTAssertTrue(fake.posted.isEmpty)
+    XCTAssertEqual(restored.text, "Hello again")
+  }
+
+  func testAPassageThatIsGoneCanBecomeADocumentCommentOrStay() async throws {
+    let anchor = PassageAnchor(exact: "Costs fall")
+    let offline = model(await begun())
+    await offline.reload()
+    let passage = offline.composer(threadID: nil, anchor: anchor)
+    passage.edit("Since when?")
+    passage.saveForLater()
+    let fake = FakeComments(Make.listing([]))
+    let online = live(fake, version: 5)
+    await online.reload()
+    _ = online.open(try XCTUnwrap(online.waiting.first))
+    let composer = online.composer(threadID: nil, anchor: anchor)
+    XCTAssertEqual(online.moveToDocument(composer), .busy)
+    composer.passageGone = true
+    XCTAssertEqual(online.moveToDocument(composer), .merged)
+    XCTAssertEqual(online.composer(threadID: nil).text, "> Costs fall\n\nSince when?")
+    XCTAssertTrue(fake.posted.isEmpty)
+    online.readWaiting()
+    XCTAssertEqual(online.waiting, [])
+  }
+
+  func testSigningOutRemovesWaitingCommentsAndAnotherServerNeverSeesThem() async throws {
+    let offline = model(await begun())
+    await offline.reload()
+    let composer = offline.composer(threadID: nil)
+    composer.edit("Mine")
+    composer.saveForLater()
+    XCTAssertEqual(drafts.scope(for: session()).waiting.count, 1)
+    XCTAssertEqual(drafts.scope(for: session(other)).waiting, [])
+    XCTAssertEqual(drafts.scope(for: session(email: "b@example.com")).waiting, [])
+    drafts.purge(origin: origin)
+    composer.edit("Mine again")
+    composer.saveForLater()
+    XCTAssertEqual(composer.savedCount, 1)
+    XCTAssertEqual(drafts.scope(for: session()).waiting, [])
+  }
+
+  func testTheSavedReaderMarksAndSelectsThroughItsOwnWorldOnly() async throws {
+    let library = await begun()
+    await save(library)
+    let content = try XCTUnwrap(library.content("art_1", pageID: nil, origin: origin))
+    let passages = PassageReader(markDelays: [.zero])
+    let reader = OfflineReader()
+    reader.passages = passages
+    await reader.open(content, fragment: nil)
+    try await until { reader.phase == .shown || reader.phase == .failed || reader.phase == .unsafe }
+    XCTAssertEqual(reader.phase, .shown)
+    await passages.mark([PassageMark(id: "c1", anchor: PassageAnchor(exact: "Costs fall"), open: true)])
+    XCTAssertNotNil(passages.places["c1"]?.range)
+    let missing = await passages.locate(PassageAnchor(exact: "Never written"))
+    XCTAssertEqual(missing, .missing)
+    let view = try XCTUnwrap(reader.webView)
+    let seen = try await view.callAsyncJavaScript(
+      "return [typeof passages, typeof (window.webkit && window.webkit.messageHandlers), document.body.innerHTML]",
+      arguments: [:], in: nil, contentWorld: .page) as? [String]
+    XCTAssertEqual(seen?.prefix(2), ["undefined", "undefined"])
+    XCTAssertEqual(seen?.last, "<p>Costs fall in home.</p>")
+    reader.close()
+    let after = await passages.locate(PassageAnchor(exact: "Costs fall"))
+    XCTAssertNil(after)
+  }
+}

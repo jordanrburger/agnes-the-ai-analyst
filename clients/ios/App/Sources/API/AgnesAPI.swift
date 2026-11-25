@@ -385,11 +385,21 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     return value.isNull ? OfflinePageList(pages: []) : try OfflinePageList.decode(value)
   }
 
-  private func offlineRead(_ path: String, empty: String? = nil) async throws -> (value: JSONValue, time: Date?) {
+  func offlineComments(id: String) async throws -> CommentListing {
+    let query = [URLQueryItem(name: "origin", value: "comment"), URLQueryItem(name: "all_pages", value: "true")]
+    let value = try await offlineRead(Self.commentsPath(id), query: query).value
+    guard ["all", "own"].contains(value["scope"]?.stringValue), value["may_comment"]?.boolValue != nil,
+      let listing = CommentListing.decode(value)
+    else { throw OfflineFailure.unreadable }
+    return listing
+  }
+
+  private func offlineRead(_ path: String, query: [URLQueryItem]? = nil, empty: String? = nil) async throws -> (value: JSONValue, time: Date?) {
     guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
       throw OfflineFailure.unreadable
     }
     components.percentEncodedPath = path
+    components.queryItems = query
     guard let url = components.url else { throw OfflineFailure.unreadable }
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
     request.setValue(AgnesAPI.clientName, forHTTPHeaderField: AgnesAPI.clientHeader)

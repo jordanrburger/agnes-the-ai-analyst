@@ -4176,6 +4176,10 @@ the last opening and at most 1 GB per server and person, unless they turn that o
 then a copy opens for up to 7 days after its last check. The server cannot list or remove
 copies on a phone.
 
+A saved copy also carries the comment threads of its Pages, read with `GET /api/artifacts/{id}/comments?all_pages=true`
+under the same permissions as everywhere; a `403` or `404` removes them from the phone. A comment written without a
+connection is a draft in the app and is posted only when the person presses Post online.
+
 ## Recently opened
 
 Behind the rollout switch `artifact_recently_opened`, each signed-in person keeps

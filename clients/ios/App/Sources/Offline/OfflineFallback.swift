@@ -102,9 +102,14 @@ final class OfflineFallback {
     }
   }
 
-  func openReader(fragment: String?, instance: URL, onLink: @escaping (OfflineLink) -> Void) {
+  func openReader(
+    fragment: String?, instance: URL, passages: PassageReader? = nil, onPassage: @escaping (String) -> Void = { _ in },
+    onLink: @escaping (OfflineLink) -> Void
+  ) {
     guard let reader, let content else { return }
     reader.instance = instance
+    if openTask == nil { reader.passages = passages }
+    reader.onPassage = onPassage
     reader.onLink = onLink
     guard openTask == nil else { return }
     openTask = Task { await reader.open(content, fragment: fragment) }

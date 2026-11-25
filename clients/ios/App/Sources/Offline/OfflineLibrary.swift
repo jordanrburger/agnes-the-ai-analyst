@@ -104,6 +104,7 @@ final class OfflineLibrary {
     var waiting: [Waiting] = []
     let clock = OfflineServerClock()
     var strikes: [OfflineRead: Int] = [:]
+    var commentsReadAt: [String: Date] = [:]
     var misses = 0
 
     var ask: OfflineAsk { OfflineAsk(origin: account.origin, opening: opening, turnedOff: turnedOff) }
@@ -141,12 +142,15 @@ final class OfflineLibrary {
   private var shelves: [String: Shelf] = [:]
   private(set) var network = OfflineNetwork()
   private(set) var revision = 0
+  private(set) var commentsRevision = 0
   @ObservationIgnored private let store: OfflineStore
   @ObservationIgnored private let device: OfflineDevice
   @ObservationIgnored private let backend: (AgnesAPI) -> any OfflineBackend
   @ObservationIgnored private let fetcher: () -> any OfflineFetching
   @ObservationIgnored private let replay: OfflineReplay
   @ObservationIgnored private var tail: Task<Void, Never>?
+  @ObservationIgnored private var commentsTail: Task<Void, Never>?
+  @ObservationIgnored private var commentsQueued: Set<String> = []
   @ObservationIgnored private var captures: [String: [String: Running]] = [:]
   @ObservationIgnored private var foreground = true
   @ObservationIgnored private let defaults: UserDefaults
@@ -833,7 +837,7 @@ final class OfflineLibrary {
       }
       if let read = job.read, manifest.document(pageID: read.pageID)?.gaps.isEmpty == false { rest(job, origin: origin) }
     }
-    if generation != policy { await suspend(id, origin: origin) }
+    if generation != policy { await suspend(id, origin: origin) } else { refreshComments(id, origin: origin) }
     await trim(shelf)
   }
 
@@ -1053,6 +1057,7 @@ final class OfflineLibrary {
       return .unreadable
     }
     mark(checked.copyID, at: checked.checkedAt, origin: origin)
+    refreshComments(artifactID, origin: origin, onlyDue: true)
     let savedPages = Dictionary(
       kept.compactMap { document in document.pageID.map { ($0, document.version) } }, uniquingKeysWith: { first, _ in first })
     let stale = home.map { $0 != head } ?? false || (saved.kind == .manual ? savedPages != pages : savedPages.contains { pages[$0] != $1 })
@@ -1135,6 +1140,83 @@ final class OfflineLibrary {
 
   private func rests(_ artifactID: String, origin: String) -> Bool {
     shelves[origin]?.restUntil[artifactID].map { device.now() < $0 } ?? false
+  }
+
+  func refreshComments(_ artifactID: String, origin: String, onlyDue: Bool = false) {
+    guard let shelf = shelves[origin], mayReadComments(artifactID, shelf: shelf) else { return }
+    if onlyDue, let last = shelf.commentsReadAt[artifactID],
+      (0..<Self.checkInterval).contains(device.now().timeIntervalSince(last))
+    { return }
+    let key = "\(shelf.opening)/\(artifactID)"
+    guard commentsQueued.insert(key).inserted else { return }
+    let previous = commentsTail
+    commentsTail = Task { [weak self] in
+      await previous?.value
+      self?.commentsQueued.remove(key)
+      await self?.readComments(artifactID, opening: shelf)
+    }
+  }
+
+  private func mayReadComments(_ artifactID: String, shelf: Shelf) -> Bool {
+    current(shelf) && shelf.loaded && shelf.offered == true && shelf.manifests[artifactID]?.suspended == false
+      && network.reachable && !network.constrained && !backedOff(shelf)
+  }
+
+  private func readComments(_ artifactID: String, opening: Shelf) async {
+    let origin = opening.account.origin
+    guard current(opening), let shelf = shelves[origin], mayReadComments(artifactID, shelf: shelf),
+      let manifest = shelf.manifests[artifactID]
+    else { return }
+    let scope = shelf.scope
+    let policy = scope.policy(artifactID)
+    let backend = backend(shelf.api)
+    let now = device.now()
+    let outcome: Result<CommentListing, Error>
+    do {
+      outcome = .success(try await Task.detached { try await backend.offlineComments(id: artifactID) }.value)
+    } catch {
+      outcome = .failure(error)
+    }
+    guard current(opening) else { return }
+    switch outcome {
+    case .success(let listing):
+      guard (device.freeBytes() ?? 0) >= OfflineLimits.freeSpace else { return }
+      let written = await Task.detached { () -> Bool in
+        guard let comments = try? OfflineComments.of(listing, manifest: manifest, at: now) else { return false }
+        return (try? scope.saveComments(comments, of: manifest, policy: policy)) != nil
+      }.value
+      guard written, current(opening) else { return }
+      shelves[origin]?.commentsReadAt[artifactID] = now
+      commentsRevision += 1
+    case .failure(let error):
+      let failure = OfflineFailure.of(error)
+      switch failure {
+      case .denied:
+        await Task.detached { try? scope.removeComments(artifactID) }.value
+        commentsRevision += 1
+      case .unauthorized, .rateLimited: handle(failure, artifactID: artifactID, shelf: shelf)
+      default: break
+      }
+    }
+  }
+
+  func comments(_ artifactID: String, pageID: String?, origin: String) async -> OfflineCommentPage? {
+    tick(origin)
+    guard let shelf = shelves[origin], let copy = copy(artifactID, origin: origin), copy.access == .open,
+      copy.manifest.document(pageID: pageID) != nil
+    else { return nil }
+    let scope = shelf.scope
+    let copyID = copy.manifest.copyID
+    let found = await Task.detached { scope.comments(copyID)?.page(pageID) }.value
+    guard current(shelf), self.copy(artifactID, origin: origin)?.access == .open else { return nil }
+    return found
+  }
+
+  func waitForComments() async {
+    while let task = commentsTail {
+      await task.value
+      if task == commentsTail { return }
+    }
   }
 
   func waitForCaptures() async {

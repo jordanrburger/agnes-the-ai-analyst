@@ -67,6 +67,10 @@ final class CommentComposer {
   @ObservationIgnored private let backend: any CommentsBackend
   @ObservationIgnored private let drafts: CommentDraftScope?
   @ObservationIgnored private let ready: () -> Bool
+  @ObservationIgnored private let later: () -> Bool
+  private var keptForLater = false
+  private(set) var savedCount = 0
+  var passageGone = false
   @ObservationIgnored private let onPosted: () async -> Void
   @ObservationIgnored private let onRefused: () async -> Void
   @ObservationIgnored private let onUnauthorized: () -> Void
@@ -80,7 +84,7 @@ final class CommentComposer {
 
   init(
     shown: CommentTarget, threadID: String?, backend: any CommentsBackend, drafts: CommentDraftScope?,
-    ready: @escaping () -> Bool, onPosted: @escaping () async -> Void,
+    ready: @escaping () -> Bool, later: @escaping () -> Bool = { false }, onPosted: @escaping () async -> Void,
     onRefused: @escaping () async -> Void, onUnauthorized: @escaping () -> Void,
     checkDelays: [Duration] = [.zero, .seconds(2), .seconds(5)]
   ) {
@@ -90,6 +94,7 @@ final class CommentComposer {
     self.backend = backend
     self.drafts = drafts
     self.ready = ready
+    self.later = later
     self.onPosted = onPosted
     self.onRefused = onRefused
     self.onUnauthorized = onUnauthorized
@@ -112,8 +117,19 @@ final class CommentComposer {
 
   var tooManyMentions: Bool { mentions.count > CommentLimits.mentions }
 
+  var savesForLater: Bool { later() }
+
+  var canSave: Bool { phase == .editing && hasText && !tooLong && !tooManyMentions && drafts?.isOpen == true }
+
+  func saveForLater() {
+    guard savesForLater, canSave else { return }
+    cancelSuggestions()
+    message = nil
+    if persist() { savedCount += 1 }
+  }
+
   var canSend: Bool {
-    phase == .editing && hasText && !tooLong && !tooManyMentions && work == nil && drafts?.isOpen == true
+    !savesForLater && phase == .editing && hasText && !tooLong && !tooManyMentions && work == nil && drafts?.isOpen == true
       && drafts?.sending(key) == nil && ready()
   }
 
@@ -155,6 +171,7 @@ final class CommentComposer {
 
   private func adopt(_ draft: CommentDraft?) {
     text = draft?.text ?? ""
+    keptForLater = draft?.later ?? false
     chosen = draft?.mentions ?? []
     removed = Set(draft?.removedMentions ?? [])
     readMentions()
@@ -162,12 +179,16 @@ final class CommentComposer {
     attempt = draft?.attempt
     suggestions = []
     guard let attempt else { return }
+    guard !savesForLater else {
+      phase = .unconfirmed(checked: false)
+      return
+    }
     phase = .checking
     start { await self.check(attempt, delays: [.zero]) }
   }
 
   func send() {
-    guard phase == .editing, hasText, !tooLong else { return }
+    guard phase == .editing, hasText, !tooLong, !savesForLater else { return }
     guard canSend else {
       message = CommentText.cannotPost
       return
@@ -185,7 +206,7 @@ final class CommentComposer {
   }
 
   func tryAgain() {
-    guard case .unconfirmed = phase, let drafts, drafts.isOpen, drafts.sending(key) == nil, let attempt else { return }
+    guard !savesForLater, case .unconfirmed = phase, let drafts, drafts.isOpen, drafts.sending(key) == nil, let attempt else { return }
     phase = .checking
     start { await self.resume(attempt) }
   }
@@ -294,6 +315,8 @@ final class CommentComposer {
 
   var passageRefused: Bool { phase == .editing && message == CommentText.passageRefused }
 
+  var mayMoveToDocument: Bool { passageRefused || (passageGone && phase == .editing && attempt == nil) }
+
   func receive(quote: String, from other: CommentComposer? = nil) -> CommentMerge {
     restore()
     guard phase == .editing else { return .busy }
@@ -328,6 +351,7 @@ final class CommentComposer {
     removed = []
     message = nil
     attempt = nil
+    keptForLater = false
     persist()
   }
 
@@ -427,6 +451,7 @@ final class CommentComposer {
     removed = []
     message = nil
     target.version = shown.version
+    keptForLater = false
     drafts?.remove(key)
     draftFailed = false
     phase = .editing
@@ -448,6 +473,7 @@ final class CommentComposer {
     saving?.cancel()
     saving = nil
     guard let drafts, drafts.isOpen else { return false }
+    if !hasText { keptForLater = false } else if savesForLater { keptForLater = true }
     if text.isEmpty, attempt == nil {
       drafts.remove(key)
       draftFailed = false
@@ -463,7 +489,9 @@ final class CommentComposer {
       version: threadID == nil ? target.version : nil, attempt: attempt,
       passage: shown.anchor.map {
         PassageDraft(artifactID: shown.artifactID, pageID: shown.pageID, anchor: $0)
-      })
+      },
+      place: CommentPlace(artifactID: shown.artifactID, pageID: shown.pageID, threadID: threadID),
+      later: keptForLater ? true : nil)
   }
 
   private func cancelSuggestions() {

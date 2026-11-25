@@ -69,6 +69,17 @@ enum CommentText {
     "This passage is not visible on screen now. It may be in another language or in a closed section."
   static let unsentPassages = "Unsent on passages"
   static let linkUnresolved = "The linked comment could not be found here. These are the comments of this Page."
+  static let saveForLater = "Save for later"
+  static let savedForLater = "Saved on this iPhone. Post it when you have a connection."
+  static let waitingTitle = "Waiting to be posted"
+  static let waitingHint = "Nothing is posted until you open a comment and press Post."
+  static let waitingOffline = "You can post these when you have a connection."
+  static let discard = "Discard"
+  static let discardTitle = "Discard this unsent comment?"
+  static let passageGone = "The passage is not in the text on screen now."
+  static let keepForLater = "Keep for later"
+  static let otherPage = "On another Page"
+  static let reply = "Reply"
   static let tooLong = "This comment is too long."
 
   static func action(_ action: CommentAction) -> String {
@@ -92,6 +103,8 @@ enum CommentText {
   static func onThisPassage(_ count: Int) -> String {
     count == 1 ? "1 comment on this passage" : "\(count) comments on this passage"
   }
+
+  static func waiting(_ count: Int) -> String { count == 1 ? "1 comment waiting" : "\(count) comments waiting" }
 
   static func version(_ number: Int) -> String { "version \(number)" }
 

@@ -1,7 +1,7 @@
 import AgnesCore
 import Foundation
 
-enum CommentStatus: String, CaseIterable, Identifiable, Sendable {
+enum CommentStatus: String, Codable, CaseIterable, Identifiable, Sendable {
   case open
   case addressed
   case dismissed
@@ -17,7 +17,7 @@ enum CommentStatus: String, CaseIterable, Identifiable, Sendable {
   }
 }
 
-struct CommentReply: Identifiable, Equatable, Sendable {
+struct CommentReply: Identifiable, Codable, Equatable, Sendable {
   let id: String
   let body: String
   let authorID: String?
@@ -35,7 +35,7 @@ struct CommentReply: Identifiable, Equatable, Sendable {
   }
 }
 
-struct CommentThread: Identifiable, Equatable, Sendable {
+struct CommentThread: Identifiable, Codable, Equatable, Sendable {
   let id: String
   let pageID: String?
   let pageCanonicalID: String?

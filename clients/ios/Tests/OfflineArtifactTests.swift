@@ -78,6 +78,32 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
 
   func spaceHomeIsIndex(id: String) async throws -> Bool { false }
 
+  private var storedComments = Make.listing()
+  private var commentsFailure: Error?
+  private var storedCommentReads: [String] = []
+  private var commentsHook: (@Sendable () async -> Void)?
+
+  var commentReads: [String] { lock.withLock { storedCommentReads } }
+
+  func setComments(_ listing: CommentListing) { lock.withLock { storedComments = listing } }
+
+  func failComments(_ error: Error?) { lock.withLock { commentsFailure = error } }
+
+  func onComments(_ hook: (@Sendable () async -> Void)?) { lock.withLock { commentsHook = hook } }
+
+  func offlineComments(id: String) async throws -> CommentListing {
+    let hook = lock.withLock { () -> (@Sendable () async -> Void)? in
+      storedCommentReads.append(id)
+      return commentsHook
+    }
+    let answer = try lock.withLock { () throws -> CommentListing in
+      if let commentsFailure { throw commentsFailure }
+      return storedComments
+    }
+    await hook?()
+    return answer
+  }
+
   func plainEmbedCode(artifactID: String, version: Int, pageID: String?) async throws -> String {
     "code-\(pageID ?? "home")-\(version)"
   }

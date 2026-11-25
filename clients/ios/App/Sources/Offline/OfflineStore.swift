@@ -348,7 +348,7 @@ final class OfflineStore: @unchecked Sendable {
     return nil
   }
 
-  fileprivate func commit(_ manifest: OfflineManifest, capture: String, replacing base: String?, fence: OfflineFence, _ path: String) throws {
+  fileprivate func commit(_ manifest: OfflineManifest, capture: String, replacing base: String?, keepsComments: Bool, fence: OfflineFence, _ path: String) throws {
     guard Self.isCopyID(manifest.copyID) else { throw OfflineStoreError.invalid }
     let shelf = loadAll(path)
     guard shelf.complete else { throw OfflineStoreError.unavailable }
@@ -367,6 +367,10 @@ final class OfflineStore: @unchecked Sendable {
       guard files.fileExists(atPath: source.path) else { throw OfflineStoreError.missingBlob }
       guard rename(source.path, blob.path) == 0 else { throw OfflineStoreError.unavailable }
     }
+    if keepsComments, let base, let kept = comments(base, path)?.keeping(manifest) {
+      try makeFolder(copy(manifest.copyID, path))
+      try save(try JSONEncoder().encode(kept), to: commentsFile(manifest.copyID, path))
+    }
     try saveManifest(manifest, path)
     for old in existing where old.copyID != manifest.copyID { try? files.removeItem(at: copy(old.copyID, path)) }
     try? files.removeItem(at: staged)
@@ -377,6 +381,39 @@ final class OfflineStore: @unchecked Sendable {
     let folder = copy(manifest.copyID, path)
     try makeFolder(folder)
     try save(try JSONEncoder().encode(manifest), to: folder.appendingPathComponent("manifest.json"))
+  }
+
+  private func commentsFile(_ copyID: String, _ path: String) -> URL {
+    copy(copyID, path).appendingPathComponent("comments.json")
+  }
+
+  fileprivate func comments(_ copyID: String, _ path: String) -> OfflineComments? {
+    guard let data = readData(commentsFile(copyID, path)),
+      let found = try? JSONDecoder().decode(OfflineComments.self, from: data),
+      found.schema == OfflineComments.currentSchema
+    else { return nil }
+    return found
+  }
+
+  fileprivate func saveComments(_ data: Data, copyID: String, _ path: String) throws {
+    try save(data, to: commentsFile(copyID, path))
+  }
+
+  fileprivate func pruneComments(_ manifest: OfflineManifest, _ path: String) {
+    guard let found = comments(manifest.copyID, path) else { return }
+    let kept = found.keeping(manifest)
+    guard kept != found else { return }
+    let file = commentsFile(manifest.copyID, path)
+    guard let data = try? JSONEncoder().encode(kept), (try? save(data, to: file)) != nil else {
+      try? files.removeItem(at: file)
+      return
+    }
+  }
+
+  fileprivate func removeComments(_ artifactID: String, _ path: String) {
+    for manifest in loadAll(path).manifests where manifest.artifactID == artifactID {
+      try? files.removeItem(at: commentsFile(manifest.copyID, path))
+    }
   }
 
   fileprivate func loadAll(_ path: String) -> OfflineShelfFiles {
@@ -637,10 +674,14 @@ struct OfflineScope: Sendable {
 
   func advancePolicy(_ artifactID: String) { store.advancePolicy(artifactID, path) }
 
-  func commit(_ manifest: OfflineManifest, capture: String, replacing base: String?, policy: Int, fence: OfflineFence) throws {
+  func commit(
+    _ manifest: OfflineManifest, capture: String, replacing base: String?, policy: Int, keepsComments: Bool = false,
+    fence: OfflineFence
+  ) throws {
     try store.write(self) {
       guard store.policy(manifest.artifactID, path) == policy else { throw OfflineStoreError.superseded }
-      try store.commit(manifest, capture: capture, replacing: base, fence: fence, path)
+      try store.commit(
+        manifest, capture: capture, replacing: base, keepsComments: keepsComments, fence: fence, path)
     }
   }
 
@@ -652,8 +693,31 @@ struct OfflineScope: Sendable {
         throw shelf.complete ? OfflineStoreError.changed : OfflineStoreError.unavailable
       }
       try store.saveManifest(manifest, path)
+      store.pruneComments(manifest, path)
       store.collect(path)
     }
+  }
+
+  func saveComments(_ comments: OfflineComments, of manifest: OfflineManifest, policy: Int) throws {
+    let data = try JSONEncoder().encode(comments)
+    try store.write(self) {
+      guard store.policy(manifest.artifactID, path) == policy else { throw OfflineStoreError.superseded }
+      let shelf = store.loadAll(path)
+      guard let current = shelf.manifests.first(where: { $0.copyID == manifest.copyID }) else {
+        throw shelf.complete ? OfflineStoreError.changed : OfflineStoreError.unavailable
+      }
+      try store.saveComments(data, copyID: current.copyID, path)
+      store.pruneComments(current, path)
+    }
+  }
+
+  func comments(_ copyID: String) -> OfflineComments? {
+    guard isOpen, let found = store.comments(copyID, path), isOpen else { return nil }
+    return found
+  }
+
+  func removeComments(_ artifactID: String) throws {
+    try store.write(self) { store.removeComments(artifactID, path) }
   }
 
   func remove(artifactID: String) { store.later(self) { store.remove([artifactID], kind: nil, path) } }

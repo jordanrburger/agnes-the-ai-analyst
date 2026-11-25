@@ -106,6 +106,7 @@ struct ArtifactListView: View {
   @State private var shelf = ArtifactShelf()
   @State private var query = ""
   @State private var removing: String?
+  @State private var waiting: [String: Int] = [:]
   @State private var confirmingSignOut = false
   @State private var signingOut = false
 
@@ -136,6 +137,9 @@ struct ArtifactListView: View {
       .navigationTitle(PhoneText.artifactsTitle)
       .searchable(text: $query, prompt: PhoneText.searchArtifacts)
       .refreshable { await reload() }
+      .onAppear(perform: readWaiting)
+      .onChange(of: path) { _, _ in readWaiting() }
+      .onChange(of: scope) { _, _ in readWaiting() }
       .task(id: ReloadKey(scope: scope, query: query)) {
         guard case .list(let listed) = scope, !model.shows(scope: listed, query: query) else { return }
         if !query.isEmpty {
@@ -177,6 +181,11 @@ struct ArtifactListView: View {
     return copies
       .filter { term.isEmpty || $0.manifest.facts.title.localizedCaseInsensitiveContains(term) }
       .map(SavedRow.init)
+  }
+
+  private func readWaiting() {
+    let drafts = app.api.flatMap { app.commentDrafts(for: $0) }?.waiting ?? []
+    waiting = drafts.reduce(into: [:]) { $0[$1.place.artifactID, default: 0] += 1 }
   }
 
   private func waitForServer() async {
@@ -244,7 +253,8 @@ struct ArtifactListView: View {
       path = [.artifact(route)]
     } label: {
       OfflineRow(
-        copy: row.copy, activity: activity, kept: app.offline.kept(row.id, origin: session.origin)
+        copy: row.copy, activity: activity, kept: app.offline.kept(row.id, origin: session.origin),
+        waiting: waiting[row.id] ?? 0
       )
       .keepsListPlace(row.id)
     }
