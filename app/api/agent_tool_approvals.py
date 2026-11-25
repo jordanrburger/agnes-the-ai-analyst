@@ -42,6 +42,7 @@ from app.api.agents_admin import _err, _load_agent
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.human_witnessed import deny_non_human
+from app.chat import slack_post_approval
 from app.chat import tool_approvals as ta
 from src.audit_helpers import log_safe
 from src.repositories import agent_tool_approvals_repo, mcp_sources_repo, tool_registry_repo
@@ -158,15 +159,13 @@ def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:
     from src.mcp_catalog import own_display_name
     from src.wallet.access_classify import without_purchased
 
-    source_names = {
-        s["id"]: own_display_name(s) or s.get("name") or s["id"]
-        for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))
-    }
+    sources = {s["id"]: s for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))}
     out: list[dict[str, Any]] = []
     for tool in _reachable_passthrough_tools(agent):
-        source_name = source_names.get(tool.get("source_id"))
-        if source_name is None:
+        source = sources.get(tool.get("source_id"))
+        if source is None or slack_post_approval.is_slack_post(source, tool):
             continue
+        source_name = own_display_name(source) or source.get("name") or source["id"]
         out.append(
             {
                 "key": f"tool:{tool['tool_id']}",
@@ -208,6 +207,9 @@ def _validate_new_key(key: str, agent: dict[str, Any], reachable_ids: set[str] |
             return "no such passthrough tool"
         if reachable_ids is not None and ref not in reachable_ids:
             return "tool is not reachable by this agent"
+        source = mcp_sources_repo().get(tool["source_id"])
+        if source is not None and slack_post_approval.is_slack_post(source, tool):
+            return slack_post_approval.REFUSAL
         return None
     if kind == "source":
         from src.wallet.access_classify import is_purchased_source

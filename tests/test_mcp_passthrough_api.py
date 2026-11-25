@@ -776,7 +776,27 @@ def _store_analyst_secret(monkeypatch, source_id: str, value: str) -> None:
     per_user_secrets_repo().upsert(source_id, "analyst1", value)
 
 
-def test_slack_post_requires_one_approval_for_the_same_call_across_transports(seeded_app, monkeypatch):
+@pytest.mark.parametrize(
+    "schema",
+    [
+        pytest.param(None, id="schemaless"),
+        pytest.param(
+            {
+                "type": "object",
+                "properties": {
+                    "channel_id": {"type": "string"},
+                    "message": {"type": "string"},
+                    "thread_ts": {"type": "string"},
+                    "reply_broadcast": {"type": "boolean"},
+                },
+                "required": ["channel_id", "message"],
+                "additionalProperties": True,
+            },
+            id="declared-properties",
+        ),
+    ],
+)
+def test_slack_post_requires_one_approval_for_the_same_call_across_transports(seeded_app, monkeypatch, schema):
     import asyncio
     from datetime import UTC, datetime
 
@@ -810,6 +830,7 @@ def test_slack_post_requires_one_approval_for_the_same_call_across_transports(se
         exposed_name="lookup",
         mode=PASSTHROUGH,
         mutating=True,
+        input_schema=schema,
     )
     for group in tools.grants_for_tool(tool_id):
         tools.add_grant(tool_id, group, allow_mutating=True)
@@ -829,6 +850,9 @@ def test_slack_post_requires_one_approval_for_the_same_call_across_transports(se
 
     arguments = {"channel_id": "C123", "thread_ts": "1700000000.123456", "message": "Approved reply"}
 
+    with_optional_null = {**arguments, "reply_broadcast": None}
+    with_undeclared = {**arguments, "not_declared": "unapproved"}
+
     def rest_call(args):
         return seeded_app["client"].post(
             f"/api/mcp/passthrough/tools/{tool_id}/call",
@@ -838,7 +862,7 @@ def test_slack_post_requires_one_approval_for_the_same_call_across_transports(se
 
     def approve(tool):
         approval_digest = slack_post_approval.frame_digest(
-            {"tool": tool, "command": json.dumps(arguments), "arguments": arguments}
+            {"tool": tool, "command": json.dumps(with_optional_null), "arguments": with_optional_null}
         )
         assert approval_digest
         assert slack_post_approval.grant(session_id, turn_id, "analyst@test.com", approval_digest)
@@ -851,12 +875,15 @@ def test_slack_post_requires_one_approval_for_the_same_call_across_transports(se
     approve("mcp__host__lookup")
     substituted = rest_call({**arguments, "message": "Different reply"})
     assert (substituted.status_code, substituted.json()["detail"]) == (403, slack_post_approval.REFUSAL)
+    assert rest_call(with_undeclared).status_code == 403
+    with pytest.raises(ToolError, match="outside the tool's input schema"):
+        asyncio.run(mcp.call_tool("lookup", with_undeclared))
     upstream.assert_not_awaited()
-    assert asyncio.run(mcp.call_tool("lookup", arguments)).content[0].text == "sent"
+    assert asyncio.run(mcp.call_tool("lookup", with_optional_null)).content[0].text == "sent"
     assert rest_call(arguments).status_code == 403
 
     approve("mcp__agnes__pu-upstream.lookup")
-    assert rest_call(arguments).json()["text"] == "sent"
+    assert rest_call(with_optional_null).json()["text"] == "sent"
     with pytest.raises(ToolError, match="fresh approval"):
         asyncio.run(mcp.call_tool("lookup", arguments))
     assert upstream.await_count == 2

@@ -367,6 +367,16 @@ async def call_passthrough(
     tool, source = plan.tool, plan.source
     source_id = source["id"]
 
+    slack_post = slack_post_approval.is_slack_post(source, tool)
+    if slack_post:
+        try:
+            arguments = slack_post_approval.post_arguments(tool, arguments)
+        except slack_post_approval.InvalidPostArguments as exc:
+            _deny(authority, tool_id, "slack_post_invalid_arguments")
+            return PassthroughOutcome(
+                FORBIDDEN, "slack_post_invalid_arguments", str(exc), source_id=source_id, tool=tool
+            )
+
     try:
         guard = await asyncio.to_thread(prepare_guard, authority, tool, source, arguments, action_recheck(authority))
     except DispatchRefused as exc:
@@ -380,7 +390,6 @@ async def call_passthrough(
         if held is not None:
             return replace(held, source_id=held.source_id or source_id, tool=tool)
 
-    slack_post = slack_post_approval.is_slack_post(source, tool)
     if slack_post and not await asyncio.to_thread(
         slack_post_approval.take,
         source,

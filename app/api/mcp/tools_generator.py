@@ -220,6 +220,7 @@ def _authorize_call(
     caller = _active_caller(caller)
     if caller_agent_id is None:
         caller_agent_id = credential_agent_id(caller)
+    raw_arguments = arguments
     shaped = {"arguments": arguments}
 
     def validate_request() -> None:
@@ -263,6 +264,12 @@ def _authorize_call(
     except PerUserCredentialUnavailable as exc:
         note_denial(authority, fresh, "PerUserCredentialUnavailable")
         raise PassthroughRefusal(credential_read_refusal(live_source)) from exc
+    if slack_post:
+        try:
+            arguments = slack_post_approval.post_arguments(fresh, raw_arguments)
+        except slack_post_approval.InvalidPostArguments as exc:
+            note_denial(authority, fresh, "slack_post_invalid_arguments")
+            raise PassthroughRefusal(str(exc)) from exc
     try:
         enforce_agent_tool_arguments(fresh, authority, arguments)
     except GrantDenied as exc:

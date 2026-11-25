@@ -11,17 +11,42 @@ from app.services.slack_mcp import is_slack_source
 from src.mcp_catalog import normalize_endpoint
 
 logger = logging.getLogger(__name__)
-SLACK_POST_TOOLS = frozenset({"slack_send_message", "slack_schedule_message"})
+_MESSAGE_FIELDS = frozenset({"channel_id", "message", "thread_ts", "reply_broadcast"})
+_ARGUMENTS_WITHOUT_SCHEMA = {
+    "slack_send_message": _MESSAGE_FIELDS | {"draft_id", "unfurl_app_links"},
+    "slack_schedule_message": _MESSAGE_FIELDS | {"file_ids", "post_at"},
+}
+SLACK_POST_TOOLS = frozenset(_ARGUMENTS_WITHOUT_SCHEMA)
 REFUSAL = "Sending a Slack message needs a fresh approval in Agnes chat for its exact destination and text."
 PREVIEW_REFUSAL = "Shorten the Slack message so the whole destination and text can fit on the approval card."
+LOOKUP_REFUSAL = "The Slack approval could not be checked. Try the request again."
 PERMIT_TTL_SECONDS = 60
+
+
+class InvalidPostArguments(ValueError):
+    pass
+
+
+def post_arguments(tool: dict[str, Any], arguments: dict[str, Any]) -> dict[str, Any]:
+    schema = tool.get("input_schema")
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    allowed = properties if isinstance(properties, dict) else _ARGUMENTS_WITHOUT_SCHEMA[tool["original_name"]]
+    if any(name not in allowed for name in arguments):
+        raise InvalidPostArguments("The Slack message contains arguments outside the tool's input schema.")
+    actual = {name: value for name, value in arguments.items() if value is not None}
+    required = (schema.get("required") or ()) if isinstance(schema, dict) else ()
+    if any(name not in actual for name in required):
+        raise InvalidPostArguments("The Slack message is missing a required argument.")
+    if not all(isinstance(actual.get(key), str) and actual[key].strip() for key in ("channel_id", "message")):
+        raise InvalidPostArguments("Provide the Slack destination and message text on the approval card.")
+    return actual
 
 
 def is_slack_post(source: dict[str, Any], tool: dict[str, Any]) -> bool:
     return tool.get("original_name") in SLACK_POST_TOOLS and is_slack_source(source)
 
 
-def _has_personal_post_credential(source: dict[str, Any]) -> bool:
+def has_personal_post_credential(source: dict[str, Any]) -> bool:
     return (source.get("scope") or "").lower() == "per_user" and (source.get("auth_method") or "").lower() in (
         "oauth",
         "bearer",
@@ -42,7 +67,7 @@ def _digest(source: dict[str, Any], tool: dict[str, Any], arguments: dict[str, A
 
 def frame_digest(frame: dict[str, Any]) -> str | None:
     from app.api.mcp.foundation_tools import is_reserved_tool_name
-    from app.api.mcp.tools_generator import ToolError, passthrough_arguments, passthrough_catalog
+    from app.api.mcp.tools_generator import passthrough_catalog
     from app.chat.approval_level import frame_arguments
 
     name = frame.get("tool")
@@ -76,14 +101,14 @@ def frame_digest(frame: dict[str, Any]) -> str | None:
         return None
     if tool is None or source is None or not is_slack_post(source, tool):
         return None
+    if not has_personal_post_credential(source):
+        from app.api.mcp_policy import SlackPostPersonalSignInRequired
+
+        raise InvalidPostArguments(str(SlackPostPersonalSignInRequired()))
     arguments = frame_arguments(frame)
     if not arguments or frame.get("command_cut") or not frame.get("command"):
         return ""
-    try:
-        shaped = passthrough_arguments(tool.get("input_schema"), arguments, exposed)
-        return _digest(source, tool, shaped)
-    except (ToolError, TypeError, ValueError):
-        return ""
+    return _digest(source, tool, post_arguments(tool, arguments))
 
 
 def _key(session_id: str, turn_id: str, user_id: str, approval_digest: str) -> str:
@@ -128,7 +153,7 @@ def take(
         or not user_id
         or user_id != actor_user_id
         or tool.get("mutating") is not True
-        or not _has_personal_post_credential(source)
+        or not has_personal_post_credential(source)
     ):
         return False
     turn = read_turn(session_id)

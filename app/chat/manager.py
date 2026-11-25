@@ -12303,9 +12303,13 @@ class ChatManager:
             return True
         try:
             approval_digest = await asyncio.to_thread(slack_post_approval.frame_digest, frame)
+        except slack_post_approval.InvalidPostArguments as exc:
+            await self._deliver_local_approval(live, request_id, "deny", change=str(exc))
+            return False
         except Exception:
             logger.warning("Slack post approval lookup failed for session %s", live.chat_id, exc_info=True)
-            return True
+            await self._deliver_local_approval(live, request_id, "deny", change=slack_post_approval.LOOKUP_REFUSAL)
+            return False
         if approval_digest is None:
             return True
         if not approval_digest:
