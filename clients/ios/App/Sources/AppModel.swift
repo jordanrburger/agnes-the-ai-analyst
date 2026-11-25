@@ -166,6 +166,10 @@ final class AppModel {
       Task { await self.offline.verifyDue() }
       self.outbox.reconnected()
     }
+    self.offline.onEligible = { [weak self] in
+      guard let self else { return }
+      Task { await self.offline.verifyDue() }
+    }
     setUpOutbox()
     start(store.load())
     push.onUnauthorized = { [weak self] origin, credential in self?.expire(origin: origin, credential: credential) }

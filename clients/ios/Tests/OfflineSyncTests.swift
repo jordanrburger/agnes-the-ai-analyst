@@ -498,7 +498,7 @@ final class OfflineSyncTests: XCTestCase {
     await library.waitForCaptures()
     XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .suspended)
     var woken = 0
-    library.onReconnect = { woken += 1 }
+    library.onEligible = { woken += 1 }
     library.apply(wifi)
     XCTAssertEqual(woken, 1)
     await library.verifyDue()

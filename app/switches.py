@@ -5074,7 +5074,8 @@ SWITCHES: tuple[Switch, ...] = (
             "`GET /api/artifacts/{id}` tells the app with `offline_copies`. Off: the app offers no saving, and a "
             "phone that has copies from this server deletes them at its next check, which needs a connection; "
             "until then a phone without a connection can still open them within their 14 days. A comment waiting on a "
-            "phone is then not posted by itself. Turning it on again brings no copy back. Live, read per request."
+            "phone is then not posted by itself. Turning it on again brings back no copy the "
+            "person saved. Live, read per request."
         ),
     ),
     Switch(

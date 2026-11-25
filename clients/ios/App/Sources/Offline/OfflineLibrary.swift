@@ -219,6 +219,7 @@ final class OfflineLibrary {
   @ObservationIgnored var onLoaded: (Account) -> Void = { _ in }
   @ObservationIgnored var onUnauthorized: (Account) -> Void = { _ in }
   @ObservationIgnored var onReconnect: () -> Void = {}
+  @ObservationIgnored var onEligible: () -> Void = {}
 
   init(
     store: OfflineStore = OfflineStore(), device: OfflineDevice = .system,
@@ -344,7 +345,7 @@ final class OfflineLibrary {
     stopComments()
     resumeWaiting()
     resumeSync()
-    if mayRefresh { onReconnect() }
+    if mayRefresh { onEligible() }
   }
 
   func enterBackground() {
@@ -395,7 +396,7 @@ final class OfflineLibrary {
     stopComments()
     resumeWaiting()
     resumeSync()
-    if reconnected || unmetered { onReconnect() }
+    if reconnected { onReconnect() } else if unmetered { onEligible() }
   }
 
   func copy(_ artifactID: String, origin: String) -> OfflineCopy? {
@@ -1306,7 +1307,10 @@ final class OfflineLibrary {
         shelves[origin]?.activity[artifactID] = nil
         if shelves[origin]?.offered == nil { await heard(true, ask) }
         guard !Task.isCancelled, current(shelf) else { return }
-        guard !continues || shelves[origin]?.spaces[artifactID]?.discovers == true else { return resumeWaiting() }
+        guard !continues || shelves[origin]?.spaces[artifactID]?.discovers == true else {
+          resumeWaiting()
+          return resumeSync()
+        }
         saveSpace(artifactID, origin: origin)
         endDiscovery(artifactID, origin: origin)
         resumeWaiting()

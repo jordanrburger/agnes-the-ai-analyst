@@ -313,8 +313,8 @@ What cannot be saved by you is not saved by itself either.
 - It happens only while the app is open, on Wi-Fi, outside Low Data Mode and Low Power Mode, and stops
   when that ends. iOS encrypts the files while the phone is locked, so nothing is saved in the background.
   On mobile data only the Page you read in the app is kept, and only while the saved copy is
-  at most 5 MB; the interactive parts are then not checked, so some can be missing. The rest of that artifact comes the next
-  time you read it on Wi-Fi.
+  at most 5 MB; the interactive parts are then not checked, so some can be missing. The rest of that artifact comes by itself
+  on Wi-Fi when this server keeps the Recently opened list, otherwise the next time you read it there.
 - A recently read artifact is kept for 14 days after you last opened it, on the web or on this phone;
   every opening starts the 14 days again, and its row says until when, for example **kept until 9 Dec**. It is removed at the next connection after 14 days without opening:
   the days are counted by the server's clock, so a wrong clock on the phone removes nothing early, and without a connection nothing is removed
