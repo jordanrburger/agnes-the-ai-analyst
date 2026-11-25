@@ -289,7 +289,7 @@ def test_digest_changes_with_any_byte():
     a = _held({"a": 1})
     b = _held({"a": 2})
     assert request_digest(a) != request_digest(b)
-    assert request_digest(a) != request_digest(replace(a, idempotency_key="hr-june"))
+    assert request_digest(a) == request_digest(replace(a, idempotency_key="hr-june"))
 
 
 def test_an_idempotency_key_is_sealed_with_the_held_request(service_world):
@@ -297,7 +297,11 @@ def test_an_idempotency_key_is_sealed_with_the_held_request(service_world):
     keyed = replace(args["held"], idempotency_key="hr-june")
     row = hold(**{**args, "held": keyed})
     assert admin_changes.unseal_request(row)[2] == "hr-june"
-    assert row["request_digest"] == request_digest(keyed)
+    now = datetime.now(UTC)
+    service_world.changes.approve(row["id"], by_user_id=USER, execution_jti="j1", now=now)
+    who = {"user_id": USER, "session_id": SESSION}
+    assert verify_replay(change_id=row["id"], jti="j1", held=args["held"], now=now, **who) is None
+    assert verify_replay(change_id=row["id"], jti="j1", held=keyed, now=now, **who) is not None
     assert not admin_changes.holdable(replace(keyed, idempotency_key="x" * 256))
     assert timedelta(minutes=1) < admin_changes.STALE_APPROVED
 

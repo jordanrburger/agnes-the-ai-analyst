@@ -130,16 +130,15 @@ def request_digest(held: HeldRequest) -> str:
 
     import hashlib
 
-    fields = {
-        "method": held.method.upper(),
-        "path": held.path,
-        "raw_query": held.raw_query,
-        "content_type": held.content_type,
-        "body_sha256": hashlib.sha256(held.body).hexdigest(),
-    }
-    if held.idempotency_key:
-        fields["idempotency_key"] = held.idempotency_key
-    return digest_of(fields)
+    return digest_of(
+        {
+            "method": held.method.upper(),
+            "path": held.path,
+            "raw_query": held.raw_query,
+            "content_type": held.content_type,
+            "body_sha256": hashlib.sha256(held.body).hexdigest(),
+        }
+    )
 
 
 def _is_json_type(content_type: str) -> bool:
@@ -774,6 +773,9 @@ def verify_replay(
         if row.get("method") != held.method.upper() or row.get("path") != held.path:
             return None
         if row.get("request_digest") != request_digest(held):
+            return None
+        sealed = unseal_request(row)
+        if sealed is None or sealed[2] != held.idempotency_key:
             return None
         if not user_id or not session_id:
             return None
