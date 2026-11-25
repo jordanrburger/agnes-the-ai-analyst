@@ -781,6 +781,11 @@ call, so nothing can be sent through it. While a saved document is on screen and
 in its own world of the locked-down reader; only offsets enter it. A draft written without a connection is an ordinary
 `CommentDraft` with `place` and `later`; `CommentDraftScope.waiting` lists those, and `WaitingCommentsView` under **More** lists all of an account's.
 
+**Marks of waiting comments.** A passage comment sent without a connection (`queueing`, not `held`) is marked in the saved and the live reader while it is queued, being posted, unconfirmed or refused: a lighter fill and a
+dashed underline, in the same highlights, limits and taps as other marks and first among the 200. Only on its own Page and version, for its own account; what was only typed, or changed since Send, has none. `ArtifactCommentsModel.passageMarks` computes them
+from the drafts, so a relaunch or a reload brings them back; a tap opens the waiting comment. Once the server lists an own open comment with the same passage, version and text, only that one is marked. A posted one keeps
+its mark (`leaving`) until the list is read again, a discarded one loses it at once. The comments button shows that something waits and VoiceOver says how many; like other marks, these are not spoken inside the page.
+
 **Comments that send themselves.** Only **Send** pressed without a connection adds `queueing` to the draft (`queuedAt`, state, reason, next try, tries), and it is announced only after the file is
 written; typing, closing the composer and drafts of older builds have none and are never sent. `CommentOutbox` is the one sender: one comment at a time, each account's oldest `queuedAt` first, only while the
 scene is active, the path is up and the account is current. It runs on activation, reconnection, sign-in, a new **Send** and its own timer, which is not a background task. A claim (`CommentDraftScope.claim`) takes
@@ -814,7 +819,7 @@ globals and built-ins, and DOM getters are taken from the prototypes so a named 
 only script message handler is registered in that world and carries one boolean, whether there is a selection. The
 script reads the rendered text (the nodes `review-helper.js` reads), the selection offsets and, when they have no place
 in it, at most 8,000 characters of the selection; at most 1,000,000 characters, 200,000 nodes and 500 ms. Above that a passage can only be quoted in a document comment.
-`PassageText` decides in Swift where a quote is. Only offsets and a read token go in: no comment text, author or id. A
+`PassageText` decides in Swift where a quote is. Only offsets, how many of them are of waiting comments and a read token go in: no comment text, author or id. A
 mark or **Show in text** is refused when the text is no longer the one that was read, a tap when the marked passage no
 longer reads as its quote (a mark whose text changes is removed shortly after, later on a page that keeps changing), a selection message only makes the
 app ask the current document, and

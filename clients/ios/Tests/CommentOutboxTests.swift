@@ -505,4 +505,128 @@ final class CommentOutboxTests: XCTestCase {
     await run(after: 3600)
     XCTAssertEqual(scope.waiting, [])
   }
+
+  private let anchor = PassageAnchor(exact: "Costs fall")
+
+  private func model(_ target: CommentTarget, offline: Bool = true, for session: AuthSession? = nil) -> ArtifactCommentsModel {
+    let model = ArtifactCommentsModel(
+      target: target, backend: offline ? OfflineCommentsBackend() : fake,
+      drafts: drafts.scope(for: session ?? self.session()), readSaved: offline ? { nil } : nil,
+      marksShownVersion: offline, onUnauthorized: {})
+    model.wasPosted = { [unowned self] in outbox.sent.contains($0) }
+    return model
+  }
+
+  private func shown(_ version: Int = 3, page: String? = nil) -> CommentTarget {
+    CommentTarget(artifactID: "a1", artifactTitle: "Plan", pageID: page, pageTitle: "Home Page", version: version)
+  }
+
+  private func sendOffline(_ model: ArtifactCommentsModel, _ text: String = "Since when?") -> CommentComposer {
+    online = false
+    let composer = model.composer(threadID: nil, anchor: anchor)
+    composer.edit(text)
+    composer.sendLater()
+    online = true
+    return composer
+  }
+
+  private func ids(_ model: ArtifactCommentsModel) -> [String]? { model.passageMarks?.map(\.id) }
+
+  func testOnlyASentPassageCommentOfThisPageVersionAndAccountIsMarked() async {
+    let offline = model(shown())
+    await offline.reload()
+    let typed = offline.composer(threadID: nil, anchor: anchor)
+    typed.edit("Half a thou")
+    typed.flush()
+    offline.outboxChanged()
+    XCTAssertEqual(ids(offline), [])
+    let turn = drafts.turn
+    typed.edit("Since when?")
+    online = false
+    typed.sendLater()
+    XCTAssertGreaterThan(drafts.turn, turn)
+    offline.outboxChanged()
+    XCTAssertEqual(offline.passageMarks?.map(\.isWaiting), [true])
+    XCTAssertEqual(offline.passageMarks?.map(\.anchor), [anchor])
+    XCTAssertEqual(ids(offline).flatMap(\.first).flatMap(offline.waiting(markID:))?.text, "Since when?")
+    queue("On the document")
+    queue("A reply", threadID: "t1")
+    relaunch()
+    for (other, count) in [(shown(), 1), (shown(4), 0), (shown(page: "pg_1"), 0)] {
+      let model = model(other)
+      await model.reload()
+      XCTAssertEqual(ids(model)?.count, count)
+      XCTAssertEqual(model.waiting.count, 3)
+    }
+    let stranger = model(shown(), for: session("b@example.com"))
+    await stranger.reload()
+    XCTAssertEqual(ids(stranger), [])
+    let edited = model(shown())
+    await edited.reload()
+    let composer = edited.composer(threadID: nil, anchor: anchor)
+    composer.restore()
+    composer.edit("Since when, exactly?")
+    edited.outboxChanged()
+    XCTAssertEqual(ids(edited), [])
+    composer.sendLater()
+    edited.outboxChanged()
+    XCTAssertEqual(ids(edited)?.count, 1)
+    edited.discard(edited.waiting.first { $0.anchor != nil }!)
+    XCTAssertEqual(ids(edited), [])
+    XCTAssertEqual(edited.leaving, [])
+  }
+
+  func testARefusedOrUnconfirmedCommentStaysMarkedAndOneTheServerListsIsNotMarkedTwice() async {
+    let live = model(shown(), offline: false)
+    await live.reload()
+    _ = sendOffline(model(shown()))
+    fake.postError = lost
+    await run()
+    live.outboxChanged()
+    XCTAssertEqual(live.waiting.map(\.state), [.unconfirmed(nil)])
+    XCTAssertEqual(ids(live)?.count, 1)
+    fake.listing.threads.append(Make.thread("late", body: "Since when?", quote: "Costs fall", mine: true))
+    await live.reload()
+    XCTAssertEqual(ids(live), ["late"])
+    fake.listing.threads.removeAll { $0.id == "late" }
+    XCTAssertTrue(scope.discard(CommentDraftKey(artifactID: "a1", pageID: nil, threadID: nil, anchor: anchor)))
+    fake.postError = APIError.server(status: 403, code: "insufficient_level", message: nil)
+    _ = sendOffline(model(shown()))
+    await run()
+    await live.reload()
+    XCTAssertEqual(live.waiting.map(\.state), [.refused(CommentText.closed)])
+    XCTAssertEqual(live.passageMarks?.map(\.isWaiting), [true])
+  }
+
+  func testAPostedCommentKeepsItsMarkUntilTheListShowsTheOrdinaryOne() async {
+    let live = model(shown(), offline: false)
+    await live.reload()
+    _ = sendOffline(model(shown()))
+    live.outboxChanged()
+    let waiting = ids(live)
+    XCTAssertEqual(waiting?.count, 1)
+    await run()
+    live.outboxChanged()
+    XCTAssertEqual(live.waiting, [])
+    XCTAssertEqual(ids(live), waiting)
+    await live.reload()
+    XCTAssertEqual(ids(live), ["new1"])
+    XCTAssertEqual(live.leaving, [])
+
+    let byHand = model(shown(), offline: false)
+    fake.listing.threads = []
+    await byHand.reload()
+    _ = sendOffline(model(shown()), "By hand")
+    byHand.outboxChanged()
+    let composer = byHand.composer(threadID: nil, anchor: anchor)
+    composer.restore()
+    composer.send()
+    await composer.work?.value
+    XCTAssertEqual(ids(byHand), ["new2"])
+  }
+
+  func testTheCommentsButtonSaysWhatWaits() {
+    XCTAssertEqual(CommentText.buttonLabel(2, waiting: 1), "Comments, 2 open, 1 waiting to be posted")
+    XCTAssertEqual(CommentText.buttonLabel(nil), "Comments")
+  }
 }

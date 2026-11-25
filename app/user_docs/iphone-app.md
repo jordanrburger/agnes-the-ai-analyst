@@ -385,6 +385,7 @@ it says **Sends when you are online**: the app posts it by itself, oldest first,
 and you are signed in as the same person on the same server, also when you have since removed the saved copy. What you only typed, and what an older version of
 the app saved for later, says **Not sent** and is posted only after you press **Send** or **Post**. One comment is kept for the whole document, one for each
 passage and one reply for each comment. It is posted on the version you wrote it on. A short notice says when it was posted, and the comment shows among the others.
+A passage comment you sent is marked in the text at once, also offline, with a lighter mark and a dashed underline until it is posted; tap it to open the comment. The comments button at the top changes while something waits.
 
 Until then you can change or discard a waiting comment: open it, or swipe its row or hold it. A changed one waits for **Send** again
 and keeps its place in the order. While the app is posting it you cannot change or discard it. Waiting comments are listed in the

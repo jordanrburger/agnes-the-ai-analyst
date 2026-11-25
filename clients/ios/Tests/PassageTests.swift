@@ -190,10 +190,31 @@ final class PassageTests: XCTestCase {
     let mark = script.calls.last { $0.body == PassageScript.mark }
     let range = offsets("Costs fall", in: text)
     XCTAssertEqual(mark?.arguments["offsets"] as? [Int], [range.lowerBound, range.upperBound])
-    XCTAssertEqual(mark?.arguments.keys.sorted(), ["offsets", "token"])
+    XCTAssertEqual(mark?.arguments.keys.sorted(), ["offsets", "token", "waiting"])
     XCTAssertEqual(reader.places["t2"], .found(0..<5))
     XCTAssertEqual(reader.places["t3"], .ambiguous)
     XCTAssertEqual(reader.places["t4"], .missing)
+  }
+
+  func testAWaitingCommentIsMarkedApartByNumbersOnlyAndIsNoThreadOfASelection() async {
+    let script = FakePassageScript()
+    let range = offsets("Costs fall", in: text)
+    script.read = FakePassageScript.snapshot(text, range.lowerBound, range.upperBound)
+    let reader = await marked(
+      script,
+      [
+        PassageMark(id: "t1", anchor: PassageAnchor(exact: "Intro"), open: true),
+        PassageMark(id: "waiting/x", anchor: PassageAnchor(exact: "Costs fall"), open: true, isWaiting: true),
+        PassageMark(id: "waiting/y", anchor: PassageAnchor(exact: "Costs rise"), open: true, isWaiting: true),
+      ])
+    let mark = script.calls.last { $0.body == PassageScript.mark }
+    XCTAssertEqual(mark?.arguments["offsets"] as? [Int], [range.lowerBound, range.upperBound, 0, 5])
+    XCTAssertEqual(mark?.arguments["waiting"] as? Int, 1)
+    script.answers[PassageScript.hit] = [NSNumber(value: 0)]
+    let hit = await reader.thread(at: .zero)
+    XCTAssertEqual(hit, "waiting/x")
+    guard case .passage(let selection) = await reader.capture() else { return XCTFail("no passage") }
+    XCTAssertEqual(selection.threadIDs, [])
   }
 
   func testATapOpensTheShortestPassageUnderItAndNothingForAForgedAnswer() async {

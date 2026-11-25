@@ -468,6 +468,8 @@ struct ArtifactScreen: View {
       if live.phase == .loaded {
         comments?.flushDrafts()
         comments = live
+        live.outboxChanged()
+        if !live.leaving.isEmpty { await live.reload() }
         return
       }
       if live.phase == .unavailable {
@@ -604,7 +606,12 @@ struct ArtifactScreen: View {
   }
 
   private func openThread(_ id: String) {
-    guard panel.mayOpen, !checking, !opener.resolving, let comments, comments.thread(id) != nil else { return }
+    guard panel.mayOpen, !checking, !opener.resolving, let comments else { return }
+    if id.hasPrefix(WaitingComment.markPrefix) {
+      if let waiting = comments.waiting(markID: id) { openComments([comments.open(waiting)]) }
+      return
+    }
+    guard comments.thread(id) != nil else { return }
     openComments([.thread(id)])
   }
 
@@ -750,8 +757,10 @@ struct ArtifactScreen: View {
     return Button {
       openComments()
     } label: {
-      Image(systemName: open > 0 ? "text.bubble.fill" : "text.bubble")
-        .accessibilityLabel(CommentText.buttonLabel(comments.listing?.openCount))
+      Image(
+        systemName: comments.waiting.isEmpty ? (open > 0 ? "text.bubble.fill" : "text.bubble") : "ellipsis.bubble.fill"
+      )
+      .accessibilityLabel(CommentText.buttonLabel(comments.listing?.openCount, waiting: comments.waiting.count))
     }
     .accessibilityFocused($commentsFocused)
   }
@@ -809,6 +818,7 @@ struct ArtifactScreen: View {
       target: target, backend: backend, drafts: app.commentDrafts(for: api), readSaved: readSaved,
       marksShownVersion: marksShownVersion, onUnauthorized: { [app, api] in app.expire(rejecting: api) })
     model.disconnected = pathLost && commentsDisconnected
+    model.wasPosted = { [outbox = app.outbox] in outbox.sent.contains($0) }
     model.onPosted = { [weak model, weak panel, passages] anchor in
       guard let model, panel?.model === model else { return }
       Task { await passages.deselect(anchor) }

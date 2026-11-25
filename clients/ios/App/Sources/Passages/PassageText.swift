@@ -31,6 +31,7 @@ struct PassageMark: Equatable, Sendable {
   let id: String
   let anchor: PassageAnchor
   let open: Bool
+  var isWaiting = false
 }
 
 enum PassageLimits {
