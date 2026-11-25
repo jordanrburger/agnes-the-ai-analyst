@@ -133,7 +133,7 @@ describe('reading the hand-off on /chat', () => {
 
   it('reads a known tool once and refuses an unknown one', () => {
     stash(CHAT_TOOL_KEY, { tool: 'media', draft: ' look at this ', at: 5 })
-    expect(takeHomeTool(5)).toEqual({ tool: 'media', draft: 'look at this' })
+    expect(takeHomeTool(5)).toEqual({ tool: 'media', draft: 'look at this', files: 0 })
     expect(takeHomeTool(5)).toBeNull()
     stash(CHAT_TOOL_KEY, { tool: 'shell', draft: '', at: 5 })
     expect(takeHomeTool(5)).toBeNull()

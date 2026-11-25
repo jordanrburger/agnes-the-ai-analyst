@@ -120,16 +120,27 @@ export const CHAT_TOOL_KEY = 'agnes.home.tool'
 
 export type ChatTool = 'data' | 'media' | 'artifact' | 'store' | 'existing'
 
-export function openChatTool(tool: ChatTool, draft = '') {
-  try {
-    sessionStorage.setItem(
-      CHAT_TOOL_KEY,
-      JSON.stringify({ tool, draft: draft.trim(), at: Date.now() }),
-    )
-  } catch {
-    return window.location.assign('/chat')
+export function openChatTool(tool: ChatTool, draft = '', files: File[] = []) {
+  const go = (count: number) => {
+    try {
+      sessionStorage.setItem(
+        CHAT_TOOL_KEY,
+        JSON.stringify({ tool, draft: draft.trim(), files: count, at: Date.now() }),
+      )
+    } catch {
+      if (count > 0) clearFiles()
+      return window.location.assign('/chat')
+    }
+    window.location.assign('/chat')
   }
-  window.location.assign('/chat')
+  if (files.length === 0) return go(0)
+  void stashFiles(files).then(
+    () => go(files.length),
+    () => {
+      toast.error('Your browser could not hold the files for the chat. Attach them again there.')
+      go(0)
+    },
+  )
 }
 
 export const HANDOFF_MAX_AGE_MS = 60_000
@@ -145,6 +156,7 @@ export interface HomeAsk {
 export interface HomeTool {
   tool: ChatTool
   draft: string
+  files: number
 }
 
 const CHAT_TOOLS: ReadonlySet<string> = new Set(['data', 'media', 'artifact', 'store', 'existing'])
@@ -199,7 +211,12 @@ export const peekHomeAsk = (now = Date.now()): HomeAsk | null =>
 export const takeHomeTool = (now = Date.now()): HomeTool | null => {
   const data = takeRecord(CHAT_TOOL_KEY)
   if (!data || !isChatTool(data.tool) || !isFresh(data.at, now)) return null
-  return { tool: data.tool, draft: typeof data.draft === 'string' ? data.draft.trim() : '' }
+  return {
+    tool: data.tool,
+    draft: typeof data.draft === 'string' ? data.draft.trim() : '',
+    files:
+      typeof data.files === 'number' && Number.isInteger(data.files) ? Math.max(data.files, 0) : 0,
+  }
 }
 
 export const takeHomeFiles = (now = Date.now()): Promise<File[]> =>

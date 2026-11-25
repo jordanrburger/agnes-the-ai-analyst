@@ -5,7 +5,7 @@ import { toast } from '../../patterns/toast'
 import { MAX_UPLOAD_BYTES } from './attachments'
 import type { ComposerAttachments } from './useComposerAttachments'
 import { UploadDropZone } from './UploadDropZone'
-import { DATA_ACCEPT, dataUploadError, tableNameFromFile } from './uploadCopy'
+import { DATA_ACCEPT, TABLE_ACCEPT, dataUploadError, tableNameFromFile } from './uploadCopy'
 
 export const DataFileDialog = ({
   brand,
@@ -22,8 +22,15 @@ export const DataFileDialog = ({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
+  const legacyExcel = register && file !== null && file.name.toLowerCase().endsWith('.xls')
+  const blocked = !file
+    ? 'Choose a file first.'
+    : legacyExcel
+      ? "Old .xls files can't be saved as a table. Save it as .xlsx or .csv, or untick Save as queryable table."
+      : undefined
+
   const submit = async () => {
-    if (!file) return
+    if (!file || legacyExcel) return
     setError('')
     setBusy(true)
     try {
@@ -71,7 +78,7 @@ export const DataFileDialog = ({
           <Button
             type="button"
             disabled={busy}
-            disabledReason={file ? undefined : 'Choose a file first.'}
+            disabledReason={blocked}
             onClick={() => void submit()}
           >
             {busy ? 'Uploading…' : 'Upload'}
@@ -81,7 +88,7 @@ export const DataFileDialog = ({
     >
       <UploadDropZone
         id="chat-data-file"
-        accept={DATA_ACCEPT}
+        accept={register ? TABLE_ACCEPT : DATA_ACCEPT}
         maxSize={MAX_UPLOAD_BYTES}
         file={file}
         hint="CSV · Parquet · Excel · Max 20 MB"

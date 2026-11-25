@@ -164,7 +164,12 @@ export function Composer({
           startsGroup,
           accept: id === 'upload' ? UPLOAD_ACCEPT : undefined,
           onSelect: () => {
-            if (id !== 'upload') openChatTool(id, value)
+            if (id !== 'upload')
+              openChatTool(
+                id,
+                value,
+                files.map((item) => item.file),
+              )
           },
         }))}
         attachments={files.map((item) => ({

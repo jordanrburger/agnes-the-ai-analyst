@@ -55,6 +55,8 @@ export const QuickClarifyCard = ({
       selections: { ...was.selections, [current]: toggled(chosen, id, multi) },
       typed: multi ? was.typed : { ...was.typed, [current]: '' },
     }))
+  const clearPick = () =>
+    setDraft((was) => ({ ...was, selections: { ...was.selections, [current]: [] } }))
   const write = (value: string) =>
     setDraft((was) => ({
       ...was,
@@ -124,7 +126,13 @@ export const QuickClarifyCard = ({
               multi={multi}
               chosen={chosen}
               disabled={sending}
-              own={{ inputRef: ownRef, value: own, onChange: write, onConfirm: advance }}
+              own={{
+                inputRef: ownRef,
+                value: own,
+                onChange: write,
+                onConfirm: advance,
+                onActivate: clearPick,
+              }}
               onPick={pick}
             />
             <div className="tw:sticky tw:bottom-0 tw:z-10 tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:bg-card tw:pb-1 tw:pt-2">

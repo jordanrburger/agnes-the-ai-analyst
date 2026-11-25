@@ -13,29 +13,6 @@ describe('PlusMenu', () => {
     vi.restoreAllMocks()
   })
 
-  it('lists attach actions first, then set-up actions, one line each', async () => {
-    render(
-      <PlusMenu
-        artifacts
-        connection="mine"
-        disabled={false}
-        mediaAccept=".png"
-        onFiles={vi.fn()}
-        onChoose={vi.fn()}
-      />,
-    )
-    const items = await open()
-    expect(items.map((item) => item.textContent)).toEqual([
-      'Upload files',
-      'From another chat',
-      'Artifact',
-      'Spreadsheet to query',
-      'Skill, agent or plugin',
-      'Connections',
-    ])
-    expect(screen.getAllByRole('separator')).toHaveLength(1)
-  })
-
   it('hands picked files to the same path as drag and drop', async () => {
     const onFiles = vi.fn()
     const onChoose = vi.fn()

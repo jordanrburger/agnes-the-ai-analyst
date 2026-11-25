@@ -21,6 +21,7 @@
   cursor: not-allowed;
 }
 
-label:has(> * .choice-text-field:focus) {
-  border-color: var(--ds-primary);
+label:has(> * .choice-text-field:focus-visible) {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
 }

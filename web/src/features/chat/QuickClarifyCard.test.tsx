@@ -31,6 +31,20 @@ describe('QuickClarifyCard', () => {
     expect(onSubmit).toHaveBeenCalledWith({ selections: { 1: [] }, customAnswers: { 1: 'Both' } })
   })
 
+  it('drops the earlier pick when you choose Something else, so Enter waits for your answer', async () => {
+    const onSubmit = vi.fn()
+    render(
+      <QuickClarifyCard title="Agnes asks" steps={steps} sending={false} onSubmit={onSubmit} />,
+    )
+    const domain = screen.getByRole('radio', { name: /By email domain/ })
+    await userEvent.click(domain)
+    await userEvent.click(screen.getByRole('radio', { name: 'Something else' }))
+    expect(domain).not.toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Something else' })).toBeChecked()
+    await userEvent.keyboard('{Enter}')
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
   it('shows nothing picked after you type an answer and delete it again', async () => {
     render(<QuickClarifyCard title="Agnes asks" steps={steps} sending={false} onSubmit={vi.fn()} />)
     await userEvent.click(screen.getByRole('radio', { name: /By email domain/ }))

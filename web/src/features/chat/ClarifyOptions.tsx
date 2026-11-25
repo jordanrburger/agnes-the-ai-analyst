@@ -1,5 +1,5 @@
 import { Badge, Checkbox, Kbd, RadioGroup, type QuestionOption } from '@keboola/design'
-import type { RefObject } from 'react'
+import { useState, type RefObject } from 'react'
 import { ChoiceTextField } from '../../patterns'
 import { OWN_ANSWER_PLACEHOLDER } from './ClarifyOwnAnswer'
 
@@ -22,6 +22,7 @@ export interface OwnAnswer {
   value: string
   onChange: (value: string) => void
   onConfirm: () => void
+  onActivate: () => void
 }
 
 const OwnLabel = ({
@@ -67,7 +68,13 @@ export const ClarifyOptions = ({
 }) => {
   const typed = own.value.trim() !== ''
   const ownDigit = options.length + 1
+  const [ownPicked, setOwnPicked] = useState(false)
   const focusOwn = () => own.inputRef.current?.focus()
+  const pickOwn = () => {
+    setOwnPicked(true)
+    own.onActivate()
+    focusOwn()
+  }
   return multi ? (
     <div role="group" aria-label={question} className="tw:flex tw:flex-col tw:gap-3">
       {options.map((option, index) => (
@@ -97,8 +104,8 @@ export const ClarifyOptions = ({
       variant="radio-block"
       orientation="vertical"
       aria-label={question}
-      value={typed ? OWN : (chosen[0] ?? '')}
-      onValueChange={(value: string) => (value === OWN ? focusOwn() : onPick(value))}
+      value={typed ? OWN : (chosen[0] ?? (ownPicked ? OWN : ''))}
+      onValueChange={(value: string) => (value === OWN ? pickOwn() : onPick(value))}
       disabled={disabled}
     >
       {options.map((option, index) => (
