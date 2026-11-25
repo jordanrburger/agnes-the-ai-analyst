@@ -55150,6 +55150,7 @@ export interface components {
             parameters?: {
                 [key: string]: unknown;
             };
+            require_read_only: boolean;
         };
         _ContentIn: {
             content: string;
@@ -55189,6 +55190,7 @@ export interface components {
             parameters?: {
                 [key: string]: unknown;
             };
+            require_non_destructive: boolean;
             target: string;
         };
         _UiCommandResultBody: {

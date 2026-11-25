@@ -183078,6 +183078,12 @@
             "additionalProperties": true,
             "title": "Parameters",
             "type": "object"
+          },
+          "require_read_only": {
+            "default": false,
+            "description": "Refuse with 409 action_not_read_only unless the app's owner declared the action read_only.",
+            "title": "Require Read Only",
+            "type": "boolean"
           }
         },
         "title": "_CallActionBody",
@@ -183254,6 +183260,12 @@
             "additionalProperties": true,
             "title": "Parameters",
             "type": "object"
+          },
+          "require_non_destructive": {
+            "default": false,
+            "description": "Refuse with 409 ui_target_destructive when the target is declared destructive.",
+            "title": "Require Non Destructive",
+            "type": "boolean"
           },
           "target": {
             "maxLength": 64,

@@ -32,6 +32,7 @@ DEFAULT_ROW_LIMIT = 1000
 HARD_MAX_ROW_LIMIT = 5000
 PARAMETER_TYPES = ("string", "number", "date")
 MAX_ACTIONS = 20
+MAX_ONE_OF = 100
 MAX_UI_TARGETS = 30
 UI_TARGET_KINDS = ("navigate", "open", "fill", "click")
 UI_KEYS = frozenset({"targets"})
@@ -64,9 +65,12 @@ class ViewParameter:
     required: bool = False
     default: Any = None
     description: str = ""
+    one_of: tuple[str | int | float, ...] = ()
 
     def public(self) -> dict[str, Any]:
         out: dict[str, Any] = {"name": self.name, "type": self.type, "required": self.required}
+        if self.one_of:
+            out["oneOf"] = list(self.one_of)
         if self.default is not None:
             out["default"] = self.default
         if self.description:
@@ -167,6 +171,7 @@ class ActionDeclaration:
     path: str
     parameters: tuple[ViewParameter, ...]
     tab: str = ""
+    read_only: bool = False
 
     def public(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -174,6 +179,7 @@ class ActionDeclaration:
             "description": self.description,
             "method": self.method,
             "parameters": [p.public() for p in self.parameters],
+            "read_only": self.read_only,
         }
         if self.tab:
             out["tab"] = self.tab
@@ -223,6 +229,12 @@ class ViewsDeclaration:
         return next((a for a in self.actions if a.name == name), None)
 
 
+def _expected(parameter: ViewParameter) -> str:
+    if parameter.one_of:
+        return "one of: " + ", ".join(str(choice) for choice in parameter.one_of)
+    return parameter.type
+
+
 def _invalid(code: str, **detail: Any) -> ViewsError:
     return ViewsError(code, detail)
 
@@ -243,6 +255,13 @@ def _coerce_number(value: Any) -> int | float:
         text = value.strip().lstrip("+")
         return int(text) if re.fullmatch(r"-?\d+", text) else number
     raise ValueError("not a number")
+
+
+def coerce_choice(parameter: ViewParameter, value: Any) -> str | int | float:
+    coerced = coerce_value(parameter.type, value)
+    if parameter.one_of and coerced not in parameter.one_of:
+        raise ValueError("not an allowed value")
+    return coerced
 
 
 def coerce_value(parameter_type: str, value: Any) -> str | int | float:
@@ -280,7 +299,20 @@ def _parse_parameter(raw: Any, view: str) -> ViewParameter:
             default = coerce_value(ptype, default)
         except (ValueError, TypeError) as exc:
             raise _invalid("view_parameter_invalid", view=view, parameter=name, field="default") from exc
-    return ViewParameter(name=name, type=ptype, required=required, default=default, description=description)
+    raw_choices = raw.get("oneOf", raw.get("enum"))
+    one_of: tuple[str | int | float, ...] = ()
+    if raw_choices is not None:
+        if not isinstance(raw_choices, list) or not raw_choices or len(raw_choices) > MAX_ONE_OF:
+            raise _invalid("view_parameter_invalid", view=view, parameter=name, field="oneOf", max=MAX_ONE_OF)
+        try:
+            one_of = tuple(coerce_value(ptype, choice) for choice in raw_choices)
+        except (ValueError, TypeError) as exc:
+            raise _invalid("view_parameter_invalid", view=view, parameter=name, field="oneOf") from exc
+        if default is not None and default not in one_of:
+            raise _invalid("view_parameter_invalid", view=view, parameter=name, field="default")
+    return ViewParameter(
+        name=name, type=ptype, required=required, default=default, description=description, one_of=one_of
+    )
 
 
 def _placeholder_names(tree: exp.Query) -> set[str]:
@@ -544,8 +576,17 @@ def _parse_action(raw: Any) -> ActionDeclaration:
     tab = raw.get("tab", "")
     if not isinstance(tab, str):
         raise _invalid("action_tab_unknown", action=name, tab=tab)
+    read_only = raw.get("read_only", False)
+    if not isinstance(read_only, bool):
+        raise _invalid("action_invalid", action=name, field="read_only")
     return ActionDeclaration(
-        name=name, description=description, method=method.upper(), path=path, parameters=parameters, tab=tab
+        name=name,
+        description=description,
+        method=method.upper(),
+        path=path,
+        parameters=parameters,
+        tab=tab,
+        read_only=read_only,
     )
 
 
@@ -701,10 +742,10 @@ def bind_ui_target(target: UiTargetDeclaration, supplied: Mapping[str, Any] | No
     for parameter in target.parameters:
         if parameter.name in supplied and supplied[parameter.name] is not None:
             try:
-                values[parameter.name] = coerce_value(parameter.type, supplied[parameter.name])
+                values[parameter.name] = coerce_choice(parameter, supplied[parameter.name])
             except (ValueError, TypeError) as exc:
                 raise _invalid(
-                    "invalid_parameter", target=target.name, parameter=parameter.name, expected=parameter.type
+                    "invalid_parameter", target=target.name, parameter=parameter.name, expected=_expected(parameter)
                 ) from exc
         elif parameter.default is not None:
             values[parameter.name] = parameter.default
@@ -723,10 +764,10 @@ def bind_action(action: ActionDeclaration, supplied: Mapping[str, Any] | None) -
     for parameter in action.parameters:
         if parameter.name in supplied and supplied[parameter.name] is not None:
             try:
-                values[parameter.name] = coerce_value(parameter.type, supplied[parameter.name])
+                values[parameter.name] = coerce_choice(parameter, supplied[parameter.name])
             except (ValueError, TypeError) as exc:
                 raise _invalid(
-                    "invalid_parameter", action=action.name, parameter=parameter.name, expected=parameter.type
+                    "invalid_parameter", action=action.name, parameter=parameter.name, expected=_expected(parameter)
                 ) from exc
         elif parameter.default is not None:
             values[parameter.name] = parameter.default
@@ -762,10 +803,10 @@ def bind_parameters(view: ViewDeclaration, supplied: Mapping[str, Any] | None) -
     for parameter in view.parameters:
         if parameter.name in supplied and supplied[parameter.name] is not None:
             try:
-                values[parameter.name] = coerce_value(parameter.type, supplied[parameter.name])
+                values[parameter.name] = coerce_choice(parameter, supplied[parameter.name])
             except (ValueError, TypeError) as exc:
                 raise _invalid(
-                    "invalid_parameter", view=view.name, parameter=parameter.name, expected=parameter.type
+                    "invalid_parameter", view=view.name, parameter=parameter.name, expected=_expected(parameter)
                 ) from exc
         elif parameter.default is not None:
             values[parameter.name] = parameter.default

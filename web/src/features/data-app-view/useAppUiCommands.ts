@@ -77,21 +77,36 @@ export function useAppUiCommands({
         target.postMessage(commandMessage(command), origin)
       })
 
+    const deadlines = new Map<string, number>()
+    const expired = (command: UiCommand) => Date.now() >= (deadlines.get(command.id) ?? 0)
+
     const confirm = (command: UiCommand) =>
-      new Promise<boolean>((resolve) => {
-        decision.current = (allowed) => {
+      new Promise<boolean | null>((resolve) => {
+        const finish = (outcome: boolean | null) => {
+          clearTimeout(timer)
           decision.current = null
           setConfirming(null)
-          resolve(allowed)
+          resolve(outcome)
         }
+        const timer = setTimeout(
+          () => finish(null),
+          Math.max(0, (deadlines.get(command.id) ?? 0) - Date.now()),
+        )
+        decision.current = (allowed) => finish(expired(command) ? null : allowed)
         setConfirming(command)
       })
 
     const handle = async (command: UiCommand) => {
-      const report =
-        command.destructive && !(await confirm(command))
-          ? DECLINED_REPORT
-          : await forward(command)
+      if (expired(command)) return
+      let report: UiCommandReport
+      if (command.destructive) {
+        const allowed = await confirm(command)
+        if (allowed === null) return
+        report = allowed ? await forward(command) : DECLINED_REPORT
+      } else {
+        report = await forward(command)
+      }
+      deadlines.delete(command.id)
       try {
         await client.report(slug, command.id, report)
       } catch {
@@ -122,7 +137,10 @@ export function useAppUiCommands({
       while (!controller.signal.aborted) {
         try {
           const data = await client.poll(slug, POLL_WAIT_S, controller.signal)
-          queue.push(...uiCommandsFrom(data))
+          const received = uiCommandsFrom(data)
+          for (const command of received)
+            deadlines.set(command.id, Date.now() + command.expiresInMs)
+          queue.push(...received)
           void drain()
         } catch (error) {
           if (controller.signal.aborted) return

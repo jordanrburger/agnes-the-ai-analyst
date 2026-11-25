@@ -60,6 +60,8 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "views_read": ("POST /api/data-apps/{slug}/views/{view}/read", "app views read", "data_app_view_read"),
     "action_call": ("POST /api/data-apps/{slug}/actions/{action}/call", "app actions call", "data_app_action_call"),
     "ui_command": ("POST /api/data-apps/{slug}/ui-commands", "app ui run", "data_app_ui_command"),
+    "action_read": ("POST /api/data-apps/{slug}/actions/{action}/call", "app actions call", "data_app_action_read"),
+    "ui_step": ("POST /api/data-apps/{slug}/ui-commands", "app ui run", "data_app_ui_step"),
     "ui_commands_poll": (
         "GET /api/data-apps/{slug}/ui-commands",
         "exempt: the open viewer page long-polls its own queue, a browser-only channel with no terminal use",

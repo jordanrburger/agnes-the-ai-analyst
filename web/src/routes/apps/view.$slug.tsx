@@ -128,6 +128,12 @@ function DataAppViewRoute() {
     tab: activeAskTab,
   })
   const canAsk = canChat && !agentViewsSwitchedOff(access.error)
+  const askWaiting = Object.values(ask.session.state.decisions).some(
+    (card) => card.decision === null,
+  )
+  useEffect(() => {
+    if (askWaiting) setPanel(ASK_PANEL)
+  }, [askWaiting])
   const answered = ask.session.state.items.filter(
     (item) => item.kind === 'message' && item.message.role === 'assistant',
   ).length
@@ -327,6 +333,7 @@ function DataAppViewRoute() {
                   <AskSheet
                     brand={brand}
                     session={ask.session}
+                    client={ask.client}
                     chatId={ask.chatId}
                     chats={chats}
                     onSelect={ask.openChat}

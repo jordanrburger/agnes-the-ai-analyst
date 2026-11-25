@@ -3974,6 +3974,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_view_read": "data_app.agent_view_read",
     "data_app_action_call": "data_app.agent_action_call",
     "data_app_ui_command": "data_app.agent_ui_command",
+    "data_app_action_read": "data_app.agent_action_call",
+    "data_app_ui_step": "data_app.agent_ui_command",
     "data_app_set_description": "data_app.set_description",
     # Catalogue an externally hosted app as a grantable linked row (#2345) —
     # the same REST route as `data_app_create`, different domain effect and so

@@ -1451,6 +1451,9 @@ def actions_call(
     param: list[str] = typer.Option(
         [], "--param", help="An action parameter as name=value; repeat for several", metavar="NAME=VALUE"
     ),
+    read_only: bool = typer.Option(
+        False, "--read-only", help="Refuse unless the app's owner declared this action read_only"
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Call one declared action of an app: a write the app performs itself.
@@ -1468,7 +1471,11 @@ def actions_call(
             typer.echo(f"Error: --param must be name=value, got {item!r}", err=True)
             raise typer.Exit(2)
         parameters[name] = value
-    resp = api_post(f"/api/data-apps/{slug}/actions/{action}/call", json={"parameters": parameters}, timeout=120.0)
+    resp = api_post(
+        f"/api/data-apps/{slug}/actions/{action}/call",
+        json={"parameters": parameters, "require_read_only": read_only},
+        timeout=120.0,
+    )
     if resp.status_code != 200:
         _views_fail(resp, slug)
     body = resp.json()
@@ -1493,6 +1500,9 @@ def ui_run(
     param: list[str] = typer.Option(
         [], "--param", help="A target parameter as name=value; repeat for several", metavar="NAME=VALUE"
     ),
+    non_destructive: bool = typer.Option(
+        False, "--non-destructive", help="Refuse a target the app's owner declared destructive"
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Run one declared UI step in the person's open view of an app.
@@ -1513,7 +1523,9 @@ def ui_run(
             raise typer.Exit(2)
         parameters[name] = value
     resp = api_post(
-        f"/api/data-apps/{slug}/ui-commands", json={"target": target, "parameters": parameters}, timeout=60.0
+        f"/api/data-apps/{slug}/ui-commands",
+        json={"target": target, "parameters": parameters, "require_non_destructive": non_destructive},
+        timeout=60.0,
     )
     if resp.status_code != 200:
         _views_fail(resp, slug)
@@ -1590,7 +1602,8 @@ def _echo_agent_item(kind: str, item: dict, indent: str) -> None:
         if item.get("goal"):
             typer.echo(f"{indent}  goal: {item['goal']}")
     elif kind == "action":
-        typer.echo(f"{indent}action {item['name']} ({item.get('method')}): {item.get('description', '')}")
+        flag = ", read-only" if item.get("read_only") else ""
+        typer.echo(f"{indent}action {item['name']} ({item.get('method')}{flag}): {item.get('description', '')}")
     elif kind == "ui":
         flag = " destructive" if item.get("destructive") else ""
         typer.echo(f"{indent}ui {item['name']} ({item.get('kind')}{flag}): {item.get('description', '')}")

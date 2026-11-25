@@ -121,6 +121,7 @@ export interface UiCommand {
   destructive: boolean
   parameters: Record<string, unknown>
   agent: string
+  expiresInMs: number
 }
 
 export interface UiCommandReport {
@@ -140,7 +141,7 @@ export function uiCommandsFrom(data: unknown): UiCommand[] {
   const list = isRecord(data) && Array.isArray(data.commands) ? data.commands : []
   return list.flatMap((raw): UiCommand[] => {
     if (!isRecord(raw)) return []
-    const { id, target, kind, description, destructive, parameters, agent } = raw
+    const { id, target, kind, description, destructive, parameters, agent, expires_in } = raw
     if (typeof id !== 'string' || id === '' || typeof target !== 'string') return []
     if (typeof kind !== 'string' || !COMMAND_KINDS.includes(kind)) return []
     return [
@@ -152,6 +153,7 @@ export function uiCommandsFrom(data: unknown): UiCommand[] {
         destructive: destructive === true,
         parameters: isRecord(parameters) ? parameters : {},
         agent: typeof agent === 'string' && agent !== '' ? agent : 'An agent',
+        expiresInMs: typeof expires_in === 'number' ? Math.max(0, expires_in * 1000) : 15000,
       },
     ]
   })
@@ -174,7 +176,8 @@ export function commandResultFromFrame(data: unknown, id: string): UiCommandRepo
     typeof data.message === 'string' ? data.message.slice(0, MAX_COMMAND_MESSAGE_CHARS) : ''
   const report: UiCommandReport = { ok: data.ok, message }
   if (data.result !== undefined) {
-    const size = JSON.stringify(data.result)?.length ?? 0
+    const text = JSON.stringify(data.result)
+    const size = text === undefined ? 0 : new TextEncoder().encode(text).length
     if (size <= MAX_COMMAND_RESULT_CHARS) report.result = data.result
   }
   return report

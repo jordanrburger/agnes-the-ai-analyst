@@ -1448,6 +1448,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_app_view_read": "Read Data App View",
     "data_app_action_call": "Run A Data App Action",
     "data_app_ui_command": "Run A Data App Screen Step",
+    "data_app_action_read": "Read Through A Data App Action",
+    "data_app_ui_step": "Run A Safe Data App Screen Step",
     "data_app_agent_info": "Get Data App Agent Info",
     "data_app_secret_unset": "Remove Data App Secret",
     "data_app_readiness": "Check Data App Readiness",

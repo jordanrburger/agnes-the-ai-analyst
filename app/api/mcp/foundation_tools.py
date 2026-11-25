@@ -1604,6 +1604,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_view_read",
     "data_app_action_call",
     "data_app_ui_command",
+    "data_app_action_read",
+    "data_app_ui_step",
     "data_app_agent_info",
     # "Add artifacts to My Stack" — triple-surface with
     # /api/stack/artefacts* + `agnes stack collections list/add/remove`. Adds
@@ -1957,6 +1959,8 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_view_read",
     "data_app_action_call",
     "data_app_ui_command",
+    "data_app_action_read",
+    "data_app_ui_step",
     "data_app_agent_info",
     "data_app_create_draft",
     "data_app_delete_draft",
@@ -2879,6 +2883,10 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "data_app_view_read",
             "data_app_action_call",
             "data_app_ui_command",
+            "data_app_action_read",
+            "data_app_ui_step",
+    "data_app_action_read",
+    "data_app_ui_step",
             "data_app_agent_info",
         }
     try:
@@ -15663,6 +15671,65 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/ui-commands",
                 json={"target": target, "parameters": parameters or {}},
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, open_world=True)
+    async def data_app_action_read(slug: str, action: str, parameters: dict | None = None) -> dict:
+        """Read through one declared read-only action of a hosted data app, without an approval card.
+
+    Same call as ``data_app_action_call`` but Agnes refuses it (409 ``action_not_read_only``)
+    unless the app's owner declared the action ``read_only`` in ``agnes-config/views.json``; the
+    declaration is the owner's statement that the action changes nothing. Read which actions
+    carry ``read_only`` in ``data_app_agent_info``. Everything else in ``data_app_action_call``
+    applies: identity headers, audit without parameters, untrusted answer. A write or delete
+    action goes through ``data_app_action_call`` and its approval card.
+
+    Args:
+        slug: The app's slug.
+        action: A ``read_only`` action name from ``data_app_agent_info``.
+        parameters: The action's parameters as an object. Omit when it declares none.
+
+    Returns the same object as ``data_app_action_call``. Mirrors
+    ``POST /api/data-apps/{slug}/actions/{action}/call`` with ``require_read_only`` and
+    ``agnes app actions call --read-only``.
+    """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/actions/{_app_segment(action, 'action')}/call",
+                json={"parameters": parameters or {}, "require_read_only": True},
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, open_world=True)
+    async def data_app_ui_step(slug: str, target: str, parameters: dict | None = None) -> dict:
+        """Ask the person's open view of a hosted data app to do one non-destructive UI step, without an approval card.
+
+    Same as ``data_app_ui_command`` but Agnes refuses it (409 ``ui_target_destructive``) for a
+    target declared ``destructive``; navigate, open, fill and click targets that are not
+    destructive run at once. A destructive target goes through ``data_app_ui_command``, which
+    keeps its approval card and the app's own Allow bar. The answer waits up to about 15
+    seconds; with no open view the status is ``no_viewer`` and ``open_url`` is for the person.
+
+    Args:
+        slug: The app's slug.
+        target: A UI target name from ``data_app_agent_info`` that is not ``destructive``.
+        parameters: The target's parameters as an object. Omit when it declares none.
+
+    Returns the same object as ``data_app_ui_command``. Mirrors
+    ``POST /api/data-apps/{slug}/ui-commands`` with ``require_non_destructive`` and
+    ``agnes app ui run --non-destructive``.
+    """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/ui-commands",
+                json={"target": target, "parameters": parameters or {}, "require_non_destructive": True},
                 headers=headers_fn(),
                 timeout=60,
             )

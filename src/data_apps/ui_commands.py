@@ -8,7 +8,8 @@ from time import monotonic
 from typing import Any
 
 COMMAND_TTL_S = 60.0
-VIEWER_SEEN_S = 40.0
+AGENT_WAIT_S = 15.0
+VIEWER_SEEN_S = 6.0
 QUEUE_LIMIT = 20
 MAX_POLL_WAIT_S = 30.0
 IDLE_SLOT_FORGET_S = 300.0
@@ -43,6 +44,7 @@ class UiCommand:
             "destructive": self.destructive,
             "parameters": self.parameters,
             "agent": self.agent,
+            "expires_in": round(max(0.0, AGENT_WAIT_S - (monotonic() - self.created)), 1),
         }
 
 
@@ -87,7 +89,11 @@ class UiCommandHub:
 
     def viewer_seen(self, user_id: str, slug: str) -> bool:
         slot = self._slots.get((user_id, slug))
-        return slot is not None and slot.last_poll is not None and monotonic() - slot.last_poll <= VIEWER_SEEN_S
+        if slot is None:
+            return False
+        if slot.pollers:
+            return True
+        return slot.last_poll is not None and monotonic() - slot.last_poll <= VIEWER_SEEN_S
 
     def enqueue(
         self,
@@ -131,6 +137,7 @@ class UiCommandHub:
         return [c.public() for c in taken]
 
     async def poll(self, user_id: str, slug: str, wait: float) -> list[dict[str, Any]]:
+        self._forget_idle(monotonic())
         slot = self._slot(user_id, slug)
         slot.last_poll = monotonic()
         self._purge(slot, slot.last_poll)
@@ -144,10 +151,14 @@ class UiCommandHub:
             await asyncio.wait_for(future, timeout=min(wait, MAX_POLL_WAIT_S))
         except asyncio.TimeoutError:
             pass
+        except asyncio.CancelledError:
+            slot.last_poll = None
+            raise
         finally:
             if entry in slot.pollers:
                 slot.pollers.remove(entry)
-            slot.last_poll = monotonic()
+            if slot.last_poll is not None:
+                slot.last_poll = monotonic()
         self._purge(slot, slot.last_poll)
         return self._take(slot)
 

@@ -961,6 +961,21 @@ answers `409 app_not_running`. The call is audited as
 comes back as untrusted data with the app's status code. Only the agents you
 allowed (**Limit to these agents**) can call it.
 
+A parameter may list its allowed values in `oneOf` (or `enum`), for example
+`{"name": "status", "type": "string", "oneOf": ["open", "paid"]}`. Agnes refuses any other
+value at call time with `422 invalid_parameter` (naming the `parameter` and what is
+`expected`), the same way through the REST API, the CLI and the tools, so the app only
+sees values it declared. This applies to the parameters of views, actions and UI targets.
+
+**Reads need no approval card.** Mark an action `"read_only": true` when it changes
+nothing in your app, for example a lookup that must go through your own logic. The agent in
+the Ask panel then runs it with the `data_app_action_read` tool, or
+`agnes app actions call --read-only`, with no approval card; Agnes refuses that call with
+`409 action_not_read_only` for any action that is not marked. Every other action keeps the
+Allow card. Agnes cannot check your code, so only declare `read_only` for an action that
+truly only reads: the flag is yours, an agent trusts it, and every call is audited with
+the flag's value.
+
 #### Letting agents drive the app's screen
 
 An agent can also ask the person's open view of the app to do something on screen:
@@ -970,6 +985,11 @@ sends only a declared target name and typed parameters, never a selector or a sc
 
 ```json
 {
+  "about": "Open and overdue invoices.",
+  "tabs": [{"id": "overdue", "label": "Overdue", "path": "/overdue"}],
+  "views": [
+    {"name": "overdue", "description": "Overdue invoices.", "sql": "SELECT * FROM invoices WHERE overdue"}
+  ],
   "ui": {
     "targets": [
       {"name": "open-invoice", "description": "Open one invoice.", "kind": "open",
@@ -982,7 +1002,8 @@ sends only a declared target name and typed parameters, never a selector or a sc
 }
 ```
 
-A target has a `name`, a `description`, a `kind` (`navigate`, `open`, `fill` or `click`),
+Agents can use the targets only once the app is ready: `about` and at least one view or
+metric are required, as for any agent access. A target has a `name`, a `description`, a `kind` (`navigate`, `open`, `fill` or `click`),
 typed `parameters` (as for actions), `destructive` (default false) and, for `navigate`, an
 optional `tab` naming one of your declared tabs. Declare up to 30 targets; unknown keys are
 refused when you sync. The agent sees the targets in `agnes app agent-info` and the
@@ -996,7 +1017,10 @@ Agnes**). The agent waits about 15 seconds for the answer, which is `done`, `fai
 to hand to the person. Commands wait at most a minute and only the person they are for
 receives them.
 
-A destructive target is never run on its own: the page shows "<agent> wants to: <description>"
+Targets that are not destructive (navigate, open, fill and an ordinary click) run in the
+Ask panel without an approval card, through the `data_app_ui_step` tool or
+`agnes app ui run --non-destructive`; Agnes refuses a destructive target on that path with
+`409 ui_target_destructive`. A destructive target is never run on its own: the page shows "<agent> wants to: <description>"
 with **Allow** and **Decline** above the Ask panel, and only Allow passes the command to the
 app. A confirmation dialog inside the app stays a human step; an agent cannot press it.
 

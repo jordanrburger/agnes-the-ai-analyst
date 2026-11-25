@@ -119,3 +119,61 @@ def test_the_queue_is_bounded():
         _enqueue(hub)
     with pytest.raises(ui_commands.QueueFull):
         _enqueue(hub)
+
+
+def test_a_closed_view_stops_counting_as_present_at_once():
+    async def scenario():
+        hub = ui_commands.UiCommandHub()
+        poll = asyncio.create_task(hub.poll("u1", "app", 5))
+        await asyncio.sleep(0.05)
+        assert hub.viewer_seen("u1", "app")
+        poll.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await poll
+        assert not hub.viewer_seen("u1", "app")
+
+    asyncio.run(scenario())
+
+
+def test_declared_values_are_enforced_and_read_only_is_declared():
+    from src.data_apps.views import bind_action
+
+    declaration = parse_views_file(
+        json.dumps(
+            {
+                "about": "x",
+                "identity_headers": {"x-user-email": "{email}"},
+                "actions": [
+                    {
+                        "name": "list-invoices",
+                        "description": "List.",
+                        "path": "/api/invoices",
+                        "read_only": True,
+                        "parameters": [{"name": "status", "type": "string", "oneOf": ["open", "paid"]}],
+                    },
+                    {"name": "pay", "description": "Pay.", "path": "/api/pay"},
+                ],
+                "ui": {
+                    "targets": [
+                        {
+                            "name": "filter",
+                            "description": "Filter.",
+                            "kind": "fill",
+                            "parameters": [{"name": "status", "type": "string", "enum": ["open", "paid"]}],
+                        }
+                    ]
+                },
+            }
+        )
+    )
+    action = declaration.get_action("list-invoices")
+    assert action.read_only is True and declaration.get_action("pay").read_only is False
+    assert action.public()["parameters"][0]["oneOf"] == ["open", "paid"]
+    assert bind_action(action, {"status": "paid"})[1] == {"status": "paid"}
+    with pytest.raises(ViewsError) as bad:
+        bind_action(action, {"status": "void"})
+    assert bad.value.code == "invalid_parameter"
+    assert bad.value.detail["parameter"] == "status" and "paid" in bad.value.detail["expected"]
+    with pytest.raises(ViewsError) as bad_ui:
+        bind_ui_target(declaration.get_ui_target("filter"), {"status": "void"})
+    assert bad_ui.value.code == "invalid_parameter"

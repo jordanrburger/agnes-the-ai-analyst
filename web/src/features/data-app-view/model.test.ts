@@ -132,6 +132,7 @@ describe('ui commands', () => {
     destructive: true,
     parameters: { n: 1 },
     agent: 'Finance agent',
+    expires_in: 15,
   }
   it('keeps well-formed commands and drops the rest', () => {
     const commands = uiCommandsFrom({ commands: [raw, { id: 'c2', target: 'x', kind: 'eval' }, 7] })
@@ -149,8 +150,18 @@ describe('ui commands', () => {
     })
   })
   it('accepts only the answer for the command that is waiting', () => {
-    const answer = { type: 'agnes:command-result', id: 'c1', ok: true, message: 'ok', result: { a: 1 } }
-    expect(commandResultFromFrame(answer, 'c1')).toEqual({ ok: true, message: 'ok', result: { a: 1 } })
+    const answer = {
+      type: 'agnes:command-result',
+      id: 'c1',
+      ok: true,
+      message: 'ok',
+      result: { a: 1 },
+    }
+    expect(commandResultFromFrame(answer, 'c1')).toEqual({
+      ok: true,
+      message: 'ok',
+      result: { a: 1 },
+    })
     expect(commandResultFromFrame(answer, 'c2')).toBeNull()
     expect(commandResultFromFrame({ ...answer, ok: 'yes' }, 'c1')).toBeNull()
     expect(commandResultFromFrame({ ...answer, type: 'agnes:ask' }, 'c1')).toBeNull()

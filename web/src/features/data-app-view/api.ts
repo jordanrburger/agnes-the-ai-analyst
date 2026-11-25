@@ -12,7 +12,12 @@ export function grantFailure(error: unknown): GrantFailure {
 }
 
 function failure(response: Response, error: unknown): ApiError {
-  return new ApiError(`${response.status} ${response.statusText}`.trim(), response.status, [], error)
+  return new ApiError(
+    `${response.status} ${response.statusText}`.trim(),
+    response.status,
+    [],
+    error,
+  )
 }
 
 export const uiCommandsApi = (api: ApiClient) => ({
@@ -31,7 +36,10 @@ export const uiCommandsApi = (api: ApiClient) => ({
   ): Promise<void> => {
     const { error, response } = await api.POST(
       '/api/data-apps/{slug}/ui-commands/{command_id}/result',
-      { params: { path: { slug, command_id: id } }, body },
+      {
+        params: { path: { slug, command_id: id } },
+        body: { ...body, declined: body.declined ?? false },
+      },
     )
     if (error !== undefined || !response.ok) throw failure(response, error)
   },
