@@ -94,6 +94,7 @@ def build(
     cost_usd: float,
     proposal_statuses: dict[str, int],
     extracted_at: dict[tuple[str, str], datetime] | None = None,
+    head_version: str | None = None,
 ) -> dict[str, Any]:
     threads: dict[tuple[str, str], dict[str, Any]] = {}
     skipped: Counter[str] = Counter()
@@ -101,7 +102,15 @@ def build(
     for row in decisions:
         key = (row["source"], row["thread_id"])
         thread = threads.setdefault(
-            key, {"flagged": False, "best": None, "languages": Counter(), "analysed": [], "first": row["decided_at"]}
+            key,
+            {
+                "flagged": False,
+                "best": None,
+                "best_current": None,
+                "languages": Counter(),
+                "analysed": [],
+                "first": row["decided_at"],
+            },
         )
         if row.get("skipped_reason"):
             skipped[row["skipped_reason"]] += 1
@@ -111,6 +120,8 @@ def build(
             thread["languages"][row["language"]] += 1
         if row.get("score") is not None:
             thread["best"] = max(thread["best"] or 0.0, float(row["score"]))
+            if head_version is None or row.get("head_version") == head_version:
+                thread["best_current"] = max(thread["best_current"] or 0.0, float(row["score"]))
         if row.get("flagged"):
             thread["flagged"] = True
         if row.get("analysed_at") is not None and row.get("analysis_status") != "covered":
@@ -148,11 +159,11 @@ def build(
             ]
             comparison.update(compare(fast, later))
 
-    scored = [t for t in threads.values() if t["best"] is not None]
-    seen = positives & {key for key, thread in threads.items() if thread["best"] is not None}
+    scored = [t for t in threads.values() if t["best_current"] is not None]
+    seen = positives & {key for key, thread in threads.items() if thread["best_current"] is not None}
     what_if = []
     for target, cutoff in sorted(cutoffs.items()):
-        flagged = {k for k, t in threads.items() if t["best"] is not None and t["best"] >= cutoff}
+        flagged = {k for k, t in threads.items() if t["best_current"] is not None and t["best_current"] >= cutoff}
         what_if.append(
             {
                 "catch_target": target,
@@ -209,6 +220,7 @@ def fast_path_report(*, days: int, now: datetime) -> dict[str, Any] | None:
         cost_usd=sum(llm_calls_repo().cost_usd_by_job(job_ids, since=since).values()),
         proposal_statuses=_proposal_outcomes(proposal_ids),
         extracted_at=_extracted_at({(r["source"], r["thread_id"]) for r in decisions if r.get("analysed_at")}),
+        head_version=head.version if head is not None else None,
     )
     return {"enabled": on, "head_version": head.version if head is not None else None, **report}
 

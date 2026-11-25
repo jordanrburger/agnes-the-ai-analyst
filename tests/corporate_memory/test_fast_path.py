@@ -186,3 +186,14 @@ def test_daily_rows_split_by_day_source_and_language_with_cost_of_early_analyses
     en = next(r for r in rows if r["language"] == "en")
     assert cs["cost_micro_usd"] == 30000 and cs["median_seconds_to_analysis"] == 90 and cs["early_analyses"] == 1
     assert en["cost_micro_usd"] == 0 and en["median_seconds_to_analysis"] is None and en["turns_scored"] == 1
+
+
+def test_what_if_counts_only_scores_of_the_current_head():
+    now = datetime(2026, 11, 25, tzinfo=UTC)
+    decisions = [
+        {"source": "chat", "thread_id": t, "decided_at": now, "score": score, "head_version": version}
+        for t, score, version in (("a", 0.9, "old"), ("b", 0.1, "new"))
+    ]
+    learning = [{"source": "chat", "thread_id": "b", "signal_kind": "user_taught", "subject": "x", "created_at": now}]
+    report = build(decisions, learning, cutoffs={0.9: 0.5}, cost_usd=0.0, proposal_statuses={}, head_version="new")
+    assert report["what_if"] == [{"catch_target": 0.9, "conversations_analysed_early": 0.0, "catch_rate": 0.0}]

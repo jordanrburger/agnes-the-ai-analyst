@@ -1887,8 +1887,10 @@ switch on:
    answer before it (last 1,200 characters). `src/corporate_memory/fast_path.py` embeds both with the
    built-in model (`embed_builtin_texts`) and applies the logistic head trained for that model, from
    `src/corporate_memory/fast_path_heads/<model>.json`: the message vector plus the cosine between message and
-   answer. No model call. A head ships for each built-in model, `bge-m3` and `bge-small`; with an embedding
-   endpoint or when embeddings are unavailable, nothing is flagged and the reason is logged.
+   answer. No model call. A head ships for each built-in model, `bge-m3` and `bge-small`. The classifier always
+   embeds with the built-in model, also when search uses an embedding endpoint; when the built-in model is not
+   available, nothing is flagged and the reason is logged. The what-if counts only scores from the current
+   head, so a model switch does not mix the two heads' scores.
    Measured on the same labelled messages, at the 0.9 catch target bge-m3 analyses 42% of conversations early
    and bge-small 45%; per message bge-small is weaker (catches 47% of corrections when 10% of messages are
    flagged, bge-m3 63%), English and Czech alike.
