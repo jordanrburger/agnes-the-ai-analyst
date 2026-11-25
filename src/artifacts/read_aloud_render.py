@@ -25,16 +25,24 @@ PAUSE_S = 0.15
 FRAME_S = 0.05
 
 
+def _switched_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_read_aloud"))
+
+
 def enqueue_render(
     artifact_id: str, number: int, voice_id: str | None = None, *, continuation: int = 0, delay_s: int = 0
 ) -> None:
     from src.repositories import jobs_repo
 
-    bucket = int(time.time() // ENQUEUE_WINDOW_S)
-    key = f"read-aloud:{artifact_id}:{number}:{voice_id or 'default'}:{bucket}:{continuation}"
-    if delay_s:
-        key += f":after:{time.time_ns()}"
     run_after = datetime.now(timezone.utc) + timedelta(seconds=delay_s) if delay_s else None
+    if run_after is not None:
+        slot = int(run_after.timestamp() // max(1, delay_s))
+        key = f"read-aloud:{artifact_id}:{number}:{voice_id or 'default'}:deferred:{slot}"
+    else:
+        bucket = int(time.time() // ENQUEUE_WINDOW_S)
+        key = f"read-aloud:{artifact_id}:{number}:{voice_id or 'default'}:{bucket}:{continuation}"
     try:
         jobs_repo().enqueue(
             JOB_KIND,
@@ -170,6 +178,8 @@ def run_render_job(payload: dict) -> dict:
     artifact_id = str(payload["artifact_id"])
     number = int(payload["number"])
     continuation = int(payload.get("continuation") or 0)
+    if not _switched_on():
+        return {"skipped": "read aloud is turned off"}
     if not _live(artifact_id, number):
         return {"skipped": "version is not live"}
     chosen = read_aloud.voice(payload.get("voice"))
@@ -212,6 +222,8 @@ def run_render_job(payload: dict) -> dict:
         return {"parts": len(manifest["texts"]), "made": 0}
     with _engine_slot() as free:
         if not free:
+            manifest["updated_at"] = time.time()
+            read_aloud.write_manifest(artifact_id, number, chosen.id, manifest)
             enqueue_render(artifact_id, number, chosen.id, continuation=continuation, delay_s=BUSY_RETRY_S)
             return {"deferred": "another read-aloud render is running"}
         return _synthesize(artifact_id, number, chosen, manifest, pending, continuation)
@@ -240,6 +252,8 @@ def _synthesize(
                 if not _live(artifact_id, number):
                     read_aloud.forget_version(artifact_id, number)
                     return {"skipped": "version removed while reading", "made": made}
+                if not _switched_on():
+                    return {"skipped": "read aloud was turned off", "made": made}
                 part_start = time.monotonic()
                 wav = engine.synthesize(manifest["texts"][index], chosen.language, codes)
                 timings.append(round(time.monotonic() - part_start, 1))

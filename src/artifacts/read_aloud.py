@@ -574,8 +574,9 @@ def speakable(text: str, language: str) -> str:
     )
     out = re.sub(r"\s*[(\[{]\s*", ", ", out)
     out = re.sub(r"\s*[)\]}]\s*", ", ", out)
+    out = out.replace(">=", "≥").replace("<=", "≤")
     for symbol in ("≤", "≥", "<", ">"):
-        out = re.sub(rf"(?:(?<=\s)|^){re.escape(symbol)}=?\s?(?=\d)", f"{words[symbol]} ", out)
+        out = re.sub(rf"\s*{re.escape(symbol)}\s?(?=[-−]?\d)", f" {words[symbol]} ", out)
     out = _DROP.sub(" ", out)
     out = re.sub(r"(?<=\d)[\s  ](?=\d{3}(?!\d))", "", out)
     out = re.sub(r"(?<!\d)(\d{1,2}):00(?!\d)", lambda m: f"{int(m.group(1))} {words['oclock']}".strip(), out)
@@ -652,13 +653,18 @@ def chunk_text(blocks: list[str]) -> list[str]:
 
 
 _MARK_BREAK = re.compile(r"(?<=[.!?…])\s+")
-_SHORT_WORD = re.compile(r"(?:^|\s)[a-zà-ž]{1,4}\.$")
+_LAST_WORD = re.compile(r"(?:^|\s)\(?([^\s(]+)\.$")
+_MARK_ABBREVIATIONS = frozenset(
+    "mil mld tis např tj tzn tzv resp vč č vs hod napr np e.g i.e z.b bzw ca approx mr mrs ms dr st no vol prof ing mgr".split()
+)
 
 
 def _mark_sentences(piece: str) -> list[str]:
     sentences: list[str] = []
     for part in _MARK_BREAK.split(piece):
-        if sentences and (not part[:1].isupper() or _SHORT_WORD.search(sentences[-1])):
+        word = _LAST_WORD.search(sentences[-1]) if sentences else None
+        short = word is not None and (len(word.group(1)) == 1 or word.group(1).lower() in _MARK_ABBREVIATIONS)
+        if sentences and (not part[:1].isupper() or short):
             sentences[-1] = f"{sentences[-1]} {part}"
         else:
             sentences.append(part)

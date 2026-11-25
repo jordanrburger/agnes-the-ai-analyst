@@ -51,6 +51,10 @@ function store(key: string, value: string): void {
   }
 }
 
+function savedVoice(lang: string | undefined): string | null {
+  return lang ? stored(VOICE_KEY + lang) : null
+}
+
 function storedRate(): number {
   const value = Number(stored(RATE_KEY))
   return RATES.includes(value as (typeof RATES)[number]) ? value : 1
@@ -225,7 +229,11 @@ export function useReadAloud(
         } catch (err) {
           if (!notReady(err)) throw err
           await wait(POLL_MS)
-          void playFrom(index, current, ticket)
+          if (ticket !== run.current) return
+          const fresh = await fetchPlan(current.voice ? { voice: current.voice } : {})
+          if (ticket !== run.current) return
+          setPlan(fresh)
+          void playFrom(index, fresh, ticket, offset)
           return
         }
         if (ticket !== run.current) return
@@ -256,7 +264,7 @@ export function useReadAloud(
         toast.error(readAloudError(err))
       }
     },
-    [awaitPart, fetchPart, stop],
+    [awaitPart, fetchPart, fetchPlan, stop],
   )
 
   const awaitMarks = useCallback(
@@ -290,11 +298,21 @@ export function useReadAloud(
       run.current += 1
       const ticket = run.current
       paused.current = keepPaused
-      audio.current?.pause()
+      const element = audio.current
+      element?.pause()
+      if (keepPaused && element) {
+        element.removeAttribute('src')
+        element.load()
+      }
       if (!keepPaused) setState('preparing')
       try {
-        const next = await fetchPlan(query)
+        let next = await fetchPlan(query)
         if (ticket !== run.current) return
+        const saved = query.voice ? null : savedVoice(next.language)
+        if (saved && saved !== next.voice) {
+          next = await fetchPlan({ voice: saved })
+          if (ticket !== run.current) return
+        }
         setPlan(next)
         void playFrom(index, next, ticket)
       } catch (err) {
@@ -326,8 +344,6 @@ export function useReadAloud(
     element.play().catch(() => undefined)
   }
 
-  const rememberedVoice = (lang: string | undefined) => (lang ? stored(VOICE_KEY + lang) : null)
-
   const spotNow = (): ReadingSpot => {
     const element = audio.current
     const length = element && Number.isFinite(element.duration) ? element.duration : 0
@@ -357,7 +373,7 @@ export function useReadAloud(
     audio.current?.pause()
     setState('preparing')
     try {
-      const voice = plan?.voice ?? rememberedVoice(plan?.language)
+      const voice = plan?.voice ?? savedVoice(plan?.language)
       const first =
         plan && (plan.marks ?? []).length
           ? plan
@@ -392,7 +408,7 @@ export function useReadAloud(
     rate,
     start: () => {
       unlock()
-      const voice = rememberedVoice(plan?.language)
+      const voice = savedVoice(plan?.language)
       void begin(voice ? { voice } : plan?.language ? { lang: plan.language } : {})
     },
     pause: () => {
@@ -414,7 +430,7 @@ export function useReadAloud(
     },
     stop,
     pickLanguage: (code: string) => {
-      const voice = rememberedVoice(code)
+      const voice = savedVoice(code)
       const query = voice ? { voice } : { lang: code }
       if (state !== 'paused') unlock()
       void begin(query, at.current, state === 'paused')

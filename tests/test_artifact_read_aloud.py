@@ -48,6 +48,7 @@ def test_speakable_text_drops_symbols_and_says_abbreviations():
     assert speakable("Krysař (1915), marže (12 %), změna (1,2 mil. Kč).", "cs") == (
         "Krysař, 1915, marže, 12 procent, změna minus 1,2 milionu korun."
     )
+    assert speakable("Target >= 5, latency<=200 ms.", "en") == "Target at least 5, latency at most 200 ms."
 
 
 def test_a_long_document_is_cut_at_a_word_and_says_so(monkeypatch):
@@ -63,10 +64,15 @@ def test_chunks_start_short_and_keep_every_word():
     assert len(chunks[0]) <= FIRST_CHUNK_CHARS
     assert all(len(c) <= CHUNK_CHARS for c in chunks)
     assert " ".join(chunks).split() == " ".join(blocks).split()
-    texts, marks = read_aloud.reading(["Přehled", "Tržby (1,2 mil. Kč) rostly. Náklady klesly.", *blocks], "cs")
-    assert texts[0].startswith("Přehled. Tržby minus 1,2 milionu korun rostly. Náklady klesly.")
-    first = [(m["text"], m["block"]) for m in marks[:3]]
-    assert first == [("Přehled.", True), ("Tržby (1,2 mil. Kč) rostly.", True), ("Náklady klesly.", False)]
+    texts, marks = read_aloud.reading(["Přehled", "Tržby (1,2 mil. Kč) rostly. Náklady klesly. My ne.", *blocks], "cs")
+    assert texts[0].startswith("Přehled. Tržby minus 1,2 milionu korun rostly. Náklady klesly. My ne.")
+    first = [(m["text"], m["block"]) for m in marks[:4]]
+    assert first == [
+        ("Přehled.", True),
+        ("Tržby (1,2 mil. Kč) rostly.", True),
+        ("Náklady klesly.", False),
+        ("My ne.", False),
+    ]
     assert texts[0][round(marks[2]["at"] * len(texts[0])) :].startswith("Náklady")
     assert [m["part"] for m in marks] == sorted(m["part"] for m in marks)
     assert {m["part"] for m in marks} == set(range(len(texts)))

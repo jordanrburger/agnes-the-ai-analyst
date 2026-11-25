@@ -47,7 +47,7 @@ _EXTRACT = r"""
     if (cap && !hidden(cap)) { const t = cellText(cap); if (t) out.push({text: t}); }
     const rows = [];
     for (const tr of el.querySelectorAll(":scope > tr, :scope > thead > tr, :scope > tbody > tr, :scope > tfoot > tr")) {
-      if (hidden(tr)) continue;
+      if (hidden(tr) || (tr.parentElement !== el && hidden(tr.parentElement))) continue;
       const row = [];
       for (const cell of tr.children) {
         if (!["TD","TH"].includes(cell.tagName) || hidden(cell)) continue;
@@ -114,7 +114,8 @@ def visible_text(html: str) -> tuple[list[str], bool, str]:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
                 executable_path=executable,
-                args=["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"],
+                chromium_sandbox=True,
+                args=["--disable-gpu", "--disable-dev-shm-usage"],
             )
             try:
                 context = browser.new_context(java_script_enabled=False, offline=True)

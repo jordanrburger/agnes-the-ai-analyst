@@ -133,7 +133,7 @@ def _download(url: str, target: Path, size: int, digest: str, deadline: float) -
         while True:
             if time.monotonic() > deadline:
                 raise EngineUnavailable("read_aloud_model_unavailable", "Downloading the voice model took too long.")
-            block = response.read(1 << 20)
+            block = response.read1(1 << 16)
             if not block:
                 break
             received += len(block)
