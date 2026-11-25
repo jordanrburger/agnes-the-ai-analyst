@@ -49,6 +49,7 @@ from app.agents_model import (
 )
 from app.api.agent_templates import DESCRIPTION_MAX, AgentTemplateItem
 from app.api._plain_name import plain_name
+from app.middleware.nul_character import NUL_REFUSAL, NulCharacterRefused
 from app.api.agents_builder_shared import AGENT_SLUG_MAX
 from app.api.people_models import AgentAccountability
 from app.auth.access import (
@@ -3350,6 +3351,8 @@ async def create_agent_token(
         name = plain_name(payload.name)
     except HTTPException as refused:
         raise _err(refused.status_code, "invalid_name", str(refused.detail)) from None
+    except NulCharacterRefused:
+        raise _err(422, "invalid_name", NUL_REFUSAL["detail"]) from None
     if payload.expires_in_days is not None and payload.expires_in_days <= 0:
         raise _err(400, "invalid_expiry", "expires_in_days must be a positive integer")
     if payload.expires_in_days is not None and payload.expires_in_days > 3650:

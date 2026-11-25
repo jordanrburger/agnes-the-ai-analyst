@@ -196,7 +196,7 @@ def test_token_requires_selected_modes(mgmt_client, default_agent_id, selected_a
 
 def test_agent_token_name_is_bounded_plain_text_and_not_blank(mgmt_client, selected_agent_id):
     url = f"/api/v1/agents/{selected_agent_id}/tokens"
-    refused = {name: mgmt_client.post(url, json={"name": name}) for name in ("x" * 201, "ci\u202erepo", "a\nb", "\t")}
+    refused = {name: mgmt_client.post(url, json={"name": name}) for name in ("x" * 201, "ci\u202erepo", "a\nb", "\t", "a\u0000b")}
     blank = mgmt_client.post(url, json={"name": "\u200d "})
     accepted = mgmt_client.post(url, json={"name": "  ci \U0001f469\u200d\U0001f4bb  "})
 
