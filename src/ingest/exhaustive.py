@@ -3,7 +3,7 @@ from __future__ import annotations
 import csv
 import re
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, localcontext
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -88,6 +88,7 @@ class EvidenceCitation:
 class EvidenceItem:
     values: tuple[str, ...]
     citations: tuple[EvidenceCitation, ...]
+    record_key_parts: Annotated[tuple[str, ...] | None, Field(exclude_if=lambda value: value is None)] = None
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,7 @@ class _Row:
     values: dict[str, str]
     citations: tuple[EvidenceCitation, ...]
     kinds: dict[str, CellKind] | None = None
+    record_key_parts: tuple[str, ...] = ()
 
     def kind(self, field: str) -> CellKind:
         return self.kinds.get(field, "empty") if self.kinds is not None else "text"
@@ -309,7 +311,12 @@ def _reviewed_table(
         yield (
             table,
             header,
-            _Row(dict(zip(header, row.values, strict=True)), citations, dict(zip(header, row.kinds, strict=True))),
+            _Row(
+                dict(zip(header, row.values, strict=True)),
+                citations,
+                dict(zip(header, row.kinds, strict=True)),
+                row.record_key_parts,
+            ),
         )
 
 
@@ -429,6 +436,8 @@ def _filter_rows(rows: dict[str, _Row], field: str, values: WhereValues) -> dict
 
 
 def _execute(query: ExhaustiveQuery, snapshot: EvidenceSnapshot) -> ExhaustiveResult:
+    from src.ingest.reviewed_text_evidence import _RECORD_ID
+
     required = {query.key, query.field}
     unit_column = query.unit_field or f"{query.field}_unit"
     if query.operation == "sum":
@@ -447,6 +456,8 @@ def _execute(query: ExhaustiveQuery, snapshot: EvidenceSnapshot) -> ExhaustiveRe
     items: list[EvidenceItem] = []
     seen: set[str] = set()
     response_chars = 0
+    display_chars = 0
+    show_generated_key = query.operation != "list" and query.key == _RECORD_ID
     total = Decimal(0)
     with localcontext() as context:
         context.prec = 60
@@ -483,7 +494,8 @@ def _execute(query: ExhaustiveQuery, snapshot: EvidenceSnapshot) -> ExhaustiveRe
                     raise _Incomplete("unresolved_relationship")
                 values = (identity, target.values[query.join_field])
                 citations += target.citations
-            response_chars += sum(len(s) for s in values) + sum(
+            record_key_parts = row.record_key_parts if show_generated_key else ()
+            response_chars += sum(map(len, values)) + sum(
                 len(c.quote)
                 + len(c.file_id)
                 + len(c.revision)
@@ -496,7 +508,10 @@ def _execute(query: ExhaustiveQuery, snapshot: EvidenceSnapshot) -> ExhaustiveRe
             )
             if len(items) >= MAX_RESULT_ITEMS or response_chars > MAX_RESPONSE_CHARS:
                 raise _Incomplete("budget_exceeded")
-            items.append(EvidenceItem(values, citations))
+            display_chars += sum(map(len, record_key_parts))
+            items.append(EvidenceItem(values, citations, record_key_parts or None))
+    if response_chars + display_chars > MAX_RESPONSE_CHARS:
+        items = [replace(item, record_key_parts=None) for item in items]
     if query.operation == "sum":
         return ExhaustiveResult("complete", items=tuple(items), total=format(total, "f"), unit=query.unit)
     return ExhaustiveResult("complete", items=tuple(items))

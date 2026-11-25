@@ -149,7 +149,14 @@ it('requires a reader action and sends only the confirmed names and approved rev
     tool_use_id: 'invalid',
     args: { ...named.args, additional_collection_ids: ['unapproved'] },
   }
-  const read = vi.fn<ReadPrivateDocumentQuery>().mockResolvedValue(result)
+  const read = vi.fn<ReadPrivateDocumentQuery>().mockResolvedValue({
+    ...result,
+    items: result.items.map((item) => ({
+      ...item,
+      values: ['["Campaign Horizon","European Union"]', 'Protected supplier'],
+      record_key_parts: ['Campaign Horizon', 'European Union'],
+    })),
+  })
   render(
     <PrivateDocumentAnswers
       chatId="chat"
@@ -176,12 +183,14 @@ it('requires a reader action and sends only the confirmed names and approved rev
     'collection',
     { ...selection, where_values: ['Campaign Horizon'] },
   ])
-  expect(await screen.findByText('Protected supplier')).toBeInTheDocument()
+  expect(await screen.findByText('Campaign Horizon · European Union')).toBeInTheDocument()
+  expect(screen.getByText('Protected supplier')).toBeInTheDocument()
+  expect(screen.queryByText('["Campaign Horizon","European Union"]', { exact: false })).toBeNull()
   expect(screen.getByRole('list', { name: 'Calculated for' })).toHaveTextContent('Campaign Horizon')
   names.focus()
   fireEvent.change(names, { target: { value: 'Horizon' } })
   expect(names).toHaveFocus()
-  expect(screen.queryByText('Protected supplier')).toBeNull()
+  expect(screen.queryByText('Campaign Horizon · European Union')).toBeNull()
   expect(screen.getByRole('status')).toHaveTextContent('Result cleared')
   expect(read).toHaveBeenCalledTimes(1)
 })

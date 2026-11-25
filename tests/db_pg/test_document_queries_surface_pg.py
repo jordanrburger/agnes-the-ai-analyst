@@ -16,7 +16,12 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
     import src.repositories as repos
     from app import instance_config
     from app.api.mcp import foundation_tools
-    from cli.mcp.server import collection_get, collections_exhaustive_query, collections_list
+    from cli.mcp.server import (
+        collection_get,
+        collections_exhaustive_query,
+        collections_list,
+        collections_prepare_calculation,
+    )
     from mcp.server.mcpserver import MCPServer
     from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
     from tests.db_pg.test_exhaustive_snapshot_pg import _add
@@ -186,6 +191,22 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
         assert published["columns"][1]["description"].splitlines()[1] == "Display name"
     remote_list = server._tool_manager.get_tool("collections_list").fn
     revision = planned.json()["document_calculations"]["named_records"]["revision"]
+    prepare_remote = server._tool_manager.get_tool("collections_prepare_calculation").fn
+    selection = ("named_records", revision, ["sample"])
+    prepared = collections_prepare_calculation(collection_id, *selection)
+    assert prepared == asyncio.run(prepare_remote(collection_id, *selection))
+    assert prepared["status"] == "awaiting_reader" and prepared["render"] == "private_approved_document_calculation"
+    assert set(prepared) == {"status", "render", "hint"}
+    assert all(value not in json.dumps(prepared) for value in ("sample", file_id, digest, revision))
+    mistyped = collection_id[:-1]
+    unavailable = collections_prepare_calculation(mistyped, *selection)
+    assert unavailable == asyncio.run(prepare_remote(mistyped, *selection))
+    assert unavailable["status"] == "unavailable" and "render" not in unavailable
+    assert "collections_list" in unavailable["hint"]
+    incomplete = collections_prepare_calculation(collection_id, *selection[:2])
+    assert incomplete == asyncio.run(prepare_remote(collection_id, *selection[:2]))
+    assert incomplete["status"] == "unavailable" and "render" not in incomplete
+    assert "where_values" in incomplete["hint"]
     for listing in (collections_list(), asyncio.run(remote_list())):
         assert listing["untrusted"] is True
         assert listing["document_calculations_next_after"] is None
@@ -297,10 +318,12 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
     import src.repositories as repos
     from app import instance_config
     from app.api import document_queries
+    from app.api.mcp import foundation_tools
     from app.auth.access import mint_session_jwt
     from app.auth.dependencies import get_current_user
     from app.auth.session_principal import ChannelPrincipal
     from app.chat.types import Surface
+    from mcp.server.mcpserver import MCPServer
     from src.ingest import reviewed_text_evidence as reviewed_evidence
     from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
     from src.ingest.reviewed_text_evidence import load_review_manifest, reviewed_text_evidence
@@ -547,6 +570,27 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
     assert channel_list.json() == {"items": [row for row in plain["items"] if row["id"] == primary]}
 
     select = {"calculation_id": "names", "calculation_revision": published_revision}
+    server = MCPServer("test")
+    analyst_token = mint_session_jwt("analyst@test.com", analyst_chat.id)
+    foundation_tools.register_foundation_tools(
+        server, base_url="http://testserver", headers_fn=lambda: {"Authorization": f"Bearer {analyst_token}"}
+    )
+    monkeypatch.setattr(
+        foundation_tools, "_self_call_client", lambda: httpx.AsyncClient(transport=httpx.ASGITransport(app=client.app))
+    )
+    prepare = server._tool_manager.get_tool("collections_prepare_calculation").fn
+    assert asyncio.run(prepare(primary, **select))["status"] == "awaiting_reader"
+    refused = asyncio.run(prepare(primary[:-1], **select))
+    member_detail = client.get(f"/api/collections/{member}", headers=direct_admin).json()
+    hidden_revision = member_detail["document_calculations"]["hidden_name"]["revision"]
+    assert asyncio.run(prepare(member, "hidden_name", hidden_revision)) == refused
+    assert asyncio.run(prepare(primary, "missing", published_revision)) == refused
+    assert refused["status"] == "unavailable" and "render" not in refused
+    assert set(refused) == {"status", "hint"}
+    unexpected_names = asyncio.run(prepare(primary, **select, where_values=["calculation-primary"]))
+    assert unexpected_names["status"] == "unavailable" and "render" not in unexpected_names
+    assert "where_values" in unexpected_names["hint"]
+    assert sessions.get_session(analyst_chat.id).private_since is None
 
     assert client.post(path, headers=direct_admin, json=select).status_code == 403
     chat_token = mint_session_jwt("admin@test.com", admin_chat.id)
@@ -633,6 +677,8 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
         "revision"
     ]
     assert updated_revision != published_revision
+    assert asyncio.run(prepare(primary, **select)) == refused
+    assert asyncio.run(prepare(primary, "names", updated_revision))["status"] == "awaiting_reader"
     assert client.post(path, headers=admin_private, json=select).json() == denied.json()
     approvals.clear()
     assert "document_calculations" not in client.get(detail_path, headers=direct_admin).json()

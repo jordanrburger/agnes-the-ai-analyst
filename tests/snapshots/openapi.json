@@ -69521,6 +69521,20 @@
             "title": "Citations",
             "type": "array"
           },
+          "record_key_parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Key Parts"
+          },
           "values": {
             "items": {
               "type": "string"

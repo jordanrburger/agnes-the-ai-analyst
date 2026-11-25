@@ -327,12 +327,12 @@ def test_reviewed_manifest_bounds_planning_schema(tmp_path, table_count, column_
         _load_manifest(tmp_path, tables=tables, documents={"a" * 64: {next(iter(tables)): []}}, planning=planning)
 
 
-def test_reviewed_calculations_resolve_list_sum_and_join_from_public_receipts(tmp_path):
+def test_reviewed_calculations_resolve_list_sum_and_join_from_public_receipts(tmp_path, monkeypatch):
     source = "A 17 percent\nB 29 percent\nA Boot\nB Pole\nBoot Alpine\nPole Summit"
     revision = hashlib.sha256(source.encode()).hexdigest()
     tables = {
         "discounts": {"columns": ["campaign", "amount", "unit"], "numeric": ["amount"], "key": ["campaign"]},
-        "campaign_products": {"columns": ["campaign", "product"], "key": ["campaign"]},
+        "campaign_products": {"columns": ["campaign", "product"], "key": ["campaign", "product"]},
         "product_lines": {"columns": ["product", "line"], "key": ["product"]},
     }
     rows = [[(n, *word.span()) for word in re.finditer(r"\S+", line)] for n, line in enumerate(source.splitlines(), 1)]
@@ -340,7 +340,7 @@ def test_reviewed_calculations_resolve_list_sum_and_join_from_public_receipts(tm
     configurations = {
         "products": {
             "title": "Campaign products",
-            "query": {"operation": "list", "table": "campaign_products", "key": "campaign", "field": "product"},
+            "query": {"operation": "list", "table": "campaign_products", "key": "record_id", "field": "product"},
         },
         "total_discounts": {
             "title": "Total advertised discount",
@@ -362,7 +362,7 @@ def test_reviewed_calculations_resolve_list_sum_and_join_from_public_receipts(tm
             "query": {
                 "operation": "join",
                 "table": "campaign_products",
-                "key": "campaign",
+                "key": "record_id",
                 "field": "product",
                 "join_table": "product_lines",
                 "join_key": "product",
@@ -384,7 +384,7 @@ def test_reviewed_calculations_resolve_list_sum_and_join_from_public_receipts(tm
     for name, values, expected in (
         ("products", None, [("Boot",), ("Pole",)]),
         ("total_discounts", ["A", "B"], [("A", "17"), ("B", "29")]),
-        ("product_lines", ["A"], [("A", "Alpine")]),
+        ("product_lines", ["A"], [('["A","Boot"]', "Alpine")]),
     ):
         selection = ApprovedCalculationSelection(
             calculation_id=name, calculation_revision=published[name]["revision"], where_values=values
@@ -397,6 +397,18 @@ def test_reviewed_calculations_resolve_list_sum_and_join_from_public_receipts(tm
         result = execute_exhaustive_query(exact, snap, lambda _: True)
         assert result.status == "complete"
         assert [item.values for item in result.items] == expected
+        assert [item.record_key_parts for item in result.items] == (
+            [("A", "Boot")] if name == "product_lines" else [None] * len(expected)
+        )
+        if name == "product_lines":
+            (item,) = result.items
+            canonical_chars = sum(map(len, item.values)) + sum(
+                len(c.quote) + len(c.file_id) + len(c.revision) + len(revision) for c in item.citations
+            )
+            monkeypatch.setattr("src.ingest.exhaustive.MAX_RESPONSE_CHARS", canonical_chars)
+            limited = execute_exhaustive_query(exact, snap, lambda _: True)
+            assert limited.status == "complete"
+            assert [(entry.values, entry.record_key_parts) for entry in limited.items] == [(item.values, None)]
         assert result.total == ("46" if name == "total_discounts" else None)
         assert (
             resolve_reviewed_calculation(manifest, selection.model_copy(update={"calculation_revision": "f" * 64}))

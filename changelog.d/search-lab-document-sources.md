@@ -19,3 +19,4 @@
 - Interrupted Google Drive and Confluence imports can reuse verified preparations on the next refresh.
 - Chat validates a document calculation before offering its private result. Opening the result checks the reader's current access.
 - Access administration excludes reader-specific files from previews and searches for grantable resources.
+- Private document results show the original fields of a combined record identifier.

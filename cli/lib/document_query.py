@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.ingest.document_calculations import ApprovedCalculationSelection
+
 _PRIVATE_RESULT_HINT = (
     "Ask the reader to open the private result. Agnes shows it if access and completeness checks pass. "
     "The values and citations are private. Do not state or estimate them."
@@ -54,16 +59,37 @@ def private_document_query_card(collection_id: str, payload: dict) -> dict:
     }
 
 
-def private_approved_calculation_card(
+def approved_calculation_selection(
     collection_id: str, calculation_id: str, calculation_revision: str, where_values: list[str] | None
-) -> dict:
+) -> ApprovedCalculationSelection:
     from src.ingest.document_calculations import ApprovedCalculationSelection
     from src.ingest.exhaustive import validate_exhaustive_collections
 
     validate_exhaustive_collections([collection_id])
-    ApprovedCalculationSelection.model_validate(
+    return ApprovedCalculationSelection.model_validate(
         {"calculation_id": calculation_id, "calculation_revision": calculation_revision, "where_values": where_values}
     )
+
+
+def private_approved_calculation_card(
+    collection_id: str, selection: ApprovedCalculationSelection, detail: dict
+) -> dict:
+    approved = (detail.get("document_calculations") or {}).get(selection.calculation_id)
+    if detail.get("id") != collection_id or not approved or approved.get("revision") != selection.calculation_revision:
+        return {
+            "status": "unavailable",
+            "hint": "Refresh with collections_list and copy the Collection ID, calculation ID and revision from the same entry.",
+        }
+    requires_names = approved.get("selection") is not None
+    if requires_names != (selection.where_values is not None):
+        return {
+            "status": "unavailable",
+            "hint": (
+                "Provide the person's complete subject names in where_values."
+                if requires_names
+                else "Omit where_values for this approved calculation."
+            ),
+        }
     return {
         "render": "private_approved_document_calculation",
         "status": "awaiting_reader",

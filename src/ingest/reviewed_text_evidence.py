@@ -191,6 +191,7 @@ class ReviewedTextRecord:
     values: tuple[str, ...]
     kinds: tuple[_Kind, ...]
     lines: tuple[int, ...]
+    record_key_parts: tuple[str, ...]
 
 
 def _encode_planning(body: _ManifestBody) -> bytes:
@@ -418,7 +419,11 @@ def _table_rows(table: _CoveredTable, text_lines: list[str]) -> tuple[tuple[str,
         budget -= sum(map(len, values)) + sum(len(text_lines[line - 1]) for line in lines)
         if budget < 0:
             raise InvalidReviewedEvidence("Reviewed table exceeds the evidence size limit")
-        records.append(ReviewedTextRecord(tuple(values), (*kinds, "text") if key_indices else kinds, lines))
+        records.append(
+            ReviewedTextRecord(
+                tuple(values), (*kinds, "text") if key_indices else kinds, lines, tuple(values[i] for i in key_indices)
+            )
+        )
     return definition.headers, tuple(records)
 
 

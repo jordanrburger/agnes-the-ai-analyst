@@ -382,7 +382,8 @@ enter or verify the full names, one per line, and select **Confirm names and sho
 Agnes can prefill complete names you put in quotation marks in your question.
 For other calculations, select **Show private result**. Agnes makes the
 conversation private before checking sources under your account and running
-the calculation. Sharing is blocked even if no result appears. Expand
+the calculation. Sharing is blocked even if no result appears. When several
+fields identify a record, the result shows each field's original value. Expand
 **Source rows** to see the cited text, line and revision. Only the calculation
 request is saved in the conversation. Edits to selected names stay in the open card.
 The result disappears after 30 seconds or when you leave the window. Open the

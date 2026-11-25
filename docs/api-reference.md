@@ -9817,7 +9817,10 @@ disappears when the approval is removed. The MCP tool `collection_get` fences au
 
 Collection detail can also return `document_calculations`, a map from approved calculation IDs to
 `title`, nullable `selection`, `operation` and `revision`. In web chat,
-`collections_prepare_calculation` creates a private result card from that entry. For browser reveal,
+`collections_prepare_calculation` checks the caller can read the Collection and the approved calculation
+matches its current revision and selection requirements before creating a private result card. When the entry
+is unavailable, the tool asks the caller to find the current entry again. Preparation returns no calculated
+values. For browser reveal,
 the same `/exhaustive-query` endpoint accepts `calculation_id`, `calculation_revision` and optional
 `where_values` in place of `query` and `additional_collection_ids`. This request requires the
 owner's interactive session and `X-Agnes-Private-Chat`. The server verifies the current approval

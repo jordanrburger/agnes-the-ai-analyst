@@ -321,7 +321,19 @@ function PrivateAnswer({
           )}
           {result.items.map((item, i) => (
             <div key={i}>
-              <span>{item.values.join(' · ')}</span>
+              {item.record_key_parts?.length ? (
+                <dl className="tw:flex tw:flex-wrap tw:gap-x-2">
+                  <dt className="tw:sr-only">Record identifier</dt>
+                  <dd>{item.record_key_parts.join(' · ')}</dd>
+                  <dt className="tw:sr-only">Result</dt>
+                  <dd>
+                    <span aria-hidden="true">→ </span>
+                    {item.values.slice(1).join(' · ')}
+                  </dd>
+                </dl>
+              ) : (
+                <span>{item.values.join(' · ')}</span>
+              )}
               <Collapsible>
                 <Collapsible.Trigger asChild>
                   <ButtonInline color="link">Source rows ({item.citations.length})</ButtonInline>

@@ -368,11 +368,19 @@ def collections_prepare_calculation(
     If the entry describes a selection, copy the person's complete subject strings into where_values.
     Otherwise omit where_values. Pass only these arguments. This tool already creates a private card.
     The approved calculation supplies scope and units.
+    If status is unavailable, follow the hint before retrying.
     The card has no answer. Ask the person to open it to check access and completeness.
     """
-    from cli.lib.document_query import private_approved_calculation_card
+    from cli.lib.document_query import approved_calculation_selection, private_approved_calculation_card
 
-    return private_approved_calculation_card(collection_id, calculation_id, calculation_revision, where_values)
+    selection = approved_calculation_selection(collection_id, calculation_id, calculation_revision, where_values)
+    try:
+        detail = api_get_json(f"/api/collections/{encode_segment(collection_id)}")
+    except V2ClientError as exc:
+        if exc.status_code not in (403, 404):
+            raise ValueError(_mcp_error("collections_prepare_calculation", exc)) from exc
+        detail = {}
+    return private_approved_calculation_card(collection_id, selection, detail)
 
 
 @tool(read_only=True)

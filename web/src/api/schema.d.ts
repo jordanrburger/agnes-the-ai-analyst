@@ -38327,6 +38327,7 @@ export interface components {
         };
         EvidenceItem: {
             citations: components["schemas"]["EvidenceCitation"][];
+            record_key_parts?: string[] | null;
             values: string[];
         };
         ExchangeAnswerBody: {

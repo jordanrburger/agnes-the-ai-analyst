@@ -3779,11 +3779,22 @@ def register_foundation_tools(
         If the entry describes a selection, copy the person's complete subject strings into where_values.
         Otherwise omit where_values. Pass only these arguments. This tool already creates a private card.
         The approved calculation supplies scope and units.
+        If status is unavailable, follow the hint before retrying.
         The card has no answer. Ask the person to open it to check access and completeness.
         """
-        from cli.lib.document_query import private_approved_calculation_card
+        from cli.lib.document_query import approved_calculation_selection, private_approved_calculation_card
 
-        return private_approved_calculation_card(collection_id, calculation_id, calculation_revision, where_values)
+        selection = approved_calculation_selection(collection_id, calculation_id, calculation_revision, where_values)
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/collections/{_path_segment(collection_id)}", headers=headers_fn(), timeout=30
+            )
+            if r.status_code in (403, 404):
+                detail = {}
+            else:
+                _raise_for_status_with_detail(r)
+                detail = r.json()
+        return private_approved_calculation_card(collection_id, selection, detail)
 
     @tool(read_only=True)
     async def collections_exhaustive_query(
