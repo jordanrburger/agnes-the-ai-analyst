@@ -2539,7 +2539,7 @@ class ArtifactsService:
         if user_id and not self._restricted(actor):
             from app.auth.elevation import admin_reach
 
-            if admin_reach({**actor, "id": user_id} if isinstance(actor, dict) else user_id, rolling_out=True):
+            if admin_reach({**actor, "id": user_id} if isinstance(actor, dict) else user_id):
                 return
         if level is None:
             raise NotFound("no such artifact")

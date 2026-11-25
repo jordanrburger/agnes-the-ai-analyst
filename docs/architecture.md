@@ -1219,7 +1219,7 @@ with the switch off, or `sharepoint.read_model: document` with
 none can be written. With it on, document mode reads them through the same arm:
 `fact_claim_visible` gains an anchored branch next to the ACL-membership and audience
 branches, names follow `node_alias_file_sources` per anchor file, and unpinned `edges`
-take the type-first plan (`graph_type_first_edges`), which ticket 13 of the company-graph
+take the type-first plan, which ticket 13 of the company-graph
 map timed.
 
 **Record Route (`src/record_route.py`).** The `graph-record-reconcile` job runs hourly on

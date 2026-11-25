@@ -33816,7 +33816,6 @@ export interface components {
         };
         ChatPageData: {
             agent_conversations: boolean;
-            approval_ask_again: boolean;
             artifacts: components["schemas"]["ArtifactsPageData"];
             media_upload: components["schemas"]["MediaUpload"];
             merge_follow_ups: boolean;

@@ -231,9 +231,9 @@ export const AssistantMessage = ({
       segments.slice(index + 1).some((later) => later.kind === 'text'),
   )
   const shows = answerShows(message, segments, decisions, paneErrored)
-  const askAgain = decisionHandlers.askAgain === true
-  const timedOut =
-    askAgain && !live ? timedOutFromHistory(message.parts, decisions, decisionHandlers.brand) : []
+  const timedOut = !live
+    ? timedOutFromHistory(message.parts, decisions, decisionHandlers.brand)
+    : []
   const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
@@ -339,7 +339,7 @@ export const AssistantMessage = ({
   const segmentView = (segment: (typeof segments)[number], index: number) => {
     if (segment.kind === 'decision') {
       const card = decisions[segment.requestId]
-      if (askAgain && card?.kind === 'approval' && card.decision === 'timeout')
+      if (card?.kind === 'approval' && card.decision === 'timeout')
         return (
           <TimedOutApprovalCard
             key={segment.key}

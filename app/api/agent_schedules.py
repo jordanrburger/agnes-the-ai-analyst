@@ -857,10 +857,8 @@ def cadence_moved(schedule: str, zone: str | None, held: dict[str, Any]) -> bool
 def view_zone(row: dict[str, Any], zone_name: str, zone: Any) -> tuple[str, Any]:
     from src.agent_tasks.when import zone_of
 
-    from app.chat.browser_zone import browser_zone_enabled
-
     own = row.get("timezone")
-    if own and browser_zone_enabled():
+    if own:
         return str(own), zone_of(str(own))
     return zone_name, zone
 
@@ -955,7 +953,7 @@ def set_own_schedule(
 
 @own_router.delete("/{name}", status_code=204, responses={202: {"model": AgentSettingsChangeOut}})
 def delete_own_schedule(name: str, principal: tuple[str, str, str] = Depends(require_posting_session)):
-    """Delete one schedule of the agent the calling session belongs to, by name; `404 schedule_not_found` when there is none. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run). With `settings_follow_approval_level` on, an owner who approves every change gets `202` with a settings-change proposal instead, and nothing is deleted until they confirm it."""
+    """Delete one schedule of the agent the calling session belongs to, by name; `404 schedule_not_found` when there is none. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run). An owner who approves every change gets `202` with a settings-change proposal instead, and nothing is deleted until they confirm it."""
     agent, owner_id = _own_agent(principal)
     require_live_chat(principal[0])
     repo = agent_schedules_repo()
@@ -1033,10 +1031,7 @@ def _own_schedule_proposal(
 
 def _own_delete_proposal(session_id: str, agent: dict[str, Any], owner_id: str, name: str) -> JSONResponse | None:
     from app.api.agent_settings_changes import own_setup_proposal
-    from app.api.agent_settings_level import enabled as follows_level
 
-    if not follows_level():
-        return None
     rows = [
         {
             "name": r["name"],

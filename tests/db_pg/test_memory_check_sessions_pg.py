@@ -270,7 +270,7 @@ def test_the_runner_is_a_system_identity_and_never_admin(world):
     assert not is_user_admin(runner["id"])
 
 
-def test_only_an_everyone_audience_is_checkable():
+def test_only_an_everyone_audience_is_checkable(world):
     from src.corporate_memory.check_sessions import check_audience
 
     granted = frozenset({"md_company"})
@@ -285,14 +285,7 @@ def test_a_group_check_reads_as_that_group_and_never_as_the_organisation(world, 
     from src.repositories import user_groups_repo, users_repo
 
     real = switches.switch_value
-    monkeypatch.setattr(
-        switches,
-        "switch_value",
-        lambda name: (
-            name == "memory_group_checks"
-            or (name != "memory_team_hint_scope" and real(name))
-        ),
-    )
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_team_hint_scope" and real(name))
     granted = frozenset({"md_company"})
     finance = world.add_group("Finance", ["fin1"], [])
     sales = world.add_group("Sales", ["sales1"], [])

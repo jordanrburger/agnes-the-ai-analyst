@@ -188,8 +188,7 @@ def test_admin_target_who_is_admin_sees_unfiltered_count(policied_workspace):
     assert entry["policy"]["reason"] == "ok"
 
 
-def test_me_effective_access_shows_a_paused_admin_their_filtered_slice(policied_workspace, monkeypatch):
-    from app import switches
+def test_me_effective_access_shows_a_paused_admin_their_filtered_slice(policied_workspace):
     from src.db import get_system_db
     from tests.conftest import grant_table_via_package
 
@@ -198,10 +197,6 @@ def test_me_effective_access_shows_a_paused_admin_their_filtered_slice(policied_
         grant_table_via_package(conn, "tbl_orders", "admin1", group_name="Ops")
     finally:
         conn.close()
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
-    )
     c = policied_workspace["client"]
     c.cookies.set("agnes_elevation", "paused")
     try:

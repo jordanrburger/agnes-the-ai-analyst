@@ -91,8 +91,7 @@ class KnowledgeMemoryItemOut(BaseModel):
     check_blocked: Literal["group_unavailable"] | None = Field(
         None,
         description="Why the item's checks cannot run: group_unavailable when it is shared with a group that was "
-        "deleted or has no active members. Null otherwise, and always null while the `memory_group_checks` switch "
-        "is off.",
+        "deleted or has no active members. Null otherwise.",
     )
 
 
