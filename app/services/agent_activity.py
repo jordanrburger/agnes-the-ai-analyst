@@ -609,6 +609,19 @@ def _attention_summary(count: int, asking: Any, span: tuple[Any, Any] | None) ->
     }
 
 
+def _with_sign_in_code(summary: dict[str, Any] | None, connection_issues: Any) -> dict[str, Any] | None:
+    if not summary or summary.get("last_error_code") or not summary.get("last_message"):
+        return summary
+    if summary.get("last_status") != "failed":
+        return summary
+    if not any(issue.get("kind") == "expired" for issue in connection_issues):
+        return summary
+    from app.chat.agent_run_cards import plain_error
+
+    cause = (plain_error(summary["last_message"]) or {}).get("cause")
+    return {**summary, "last_error_code": "mcp_auth_failed"} if cause == "auth" else summary
+
+
 def _row(
     row: dict[str, Any],
     last_run: dict[str, Any] | None,
@@ -690,8 +703,9 @@ def _row(
         "attention_run_ids": [r["id"] for r in asking],
         # One line's worth of "what is wrong" for the Needs-you panel — see
         # `_attention_summary`. None when nothing is asking.
-        "attention_summary": _attention_summary(
-            attention_count if attention_count is not None else len(asking), asking, attention_span
+        "attention_summary": _with_sign_in_code(
+            _attention_summary(attention_count if attention_count is not None else len(asking), asking, attention_span),
+            connection_issues,
         ),
         # Every run recorded for this schedule, so a client showing the newest
         # few can say how many more there are.

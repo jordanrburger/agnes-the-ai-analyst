@@ -7,6 +7,7 @@ function fakeClient(over: Partial<Record<keyof AgentFixApi, unknown>> = {}) {
     runNow: vi.fn().mockResolvedValue({}),
     acknowledge: vi.fn().mockResolvedValue({ acknowledged: 1, count: 0 }),
     acknowledgeRun: vi.fn().mockResolvedValue({}),
+    unacknowledgeRun: vi.fn().mockResolvedValue({}),
     approvals: vi.fn().mockResolvedValue({
       approvals: ['agnes:list_tables'],
       available: [
@@ -82,6 +83,25 @@ describe('applyFix', () => {
     expect(out.resolved).toBe(true)
     await out.undo?.()
     expect(client.setApprovals).toHaveBeenLastCalledWith('ag_1', ['agnes:list_tables'])
+  })
+
+  it('puts the run back in Needs you when the allow is undone', async () => {
+    const client = fakeClient()
+    const out = await applyFix(
+      {
+        kind: 'allow_tool',
+        label: 'Allow tool',
+        agentId: 'ag_1',
+        tool: 'slack__post_message',
+        slug: 'pw',
+        runId: 'run_7',
+      },
+      { client },
+    )
+    expect(client.acknowledgeRun).toHaveBeenCalledWith('pw', 'run_7')
+    expect(client.unacknowledgeRun).not.toHaveBeenCalled()
+    await out.undo?.()
+    expect(client.unacknowledgeRun).toHaveBeenCalledWith('pw', 'run_7')
   })
 
   it('falls back to the approvals list when the tool is not offered', async () => {

@@ -205,11 +205,11 @@ def find_offer(offers: list[dict[str, Any]], source_id: str, service: str) -> di
 
 
 def connect_href(source_id: str, auth_kind: str, session_id: str) -> str:
-    from app.services.per_user_connections import library_connection_href
+    from app.services.per_user_connections import connection_fix_href
 
     if auth_kind == "oauth":
         return f"/api/mcp/sources/{quote(source_id, safe='')}/oauth/authorize?origin=chat&session={quote(session_id, safe='')}"
-    return library_connection_href(source_id)
+    return connection_fix_href(source_id)
 
 
 def agent_display_name(agent: dict[str, Any] | None) -> str | None:

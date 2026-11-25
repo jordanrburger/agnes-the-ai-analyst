@@ -1,7 +1,8 @@
 {
   "apply": [
     "0657_claims_file_corpus_index",
-    "0658_user_agent_listings"
+    "0658_user_agent_listings",
+    "0659_mcp_oauth_rejected_at"
   ],
-  "stamp": "0659_artifact_vectors"
+  "stamp": "0660_artifact_vectors"
 }
