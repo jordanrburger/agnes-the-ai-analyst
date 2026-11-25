@@ -776,6 +776,98 @@ def _store_analyst_secret(monkeypatch, source_id: str, value: str) -> None:
     per_user_secrets_repo().upsert(source_id, "analyst1", value)
 
 
+def test_slack_post_requires_one_approval_for_the_same_call_across_transports(seeded_app, monkeypatch):
+    import asyncio
+    from datetime import UTC, datetime
+
+    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from app.api.mcp import tools_generator
+    from app.auth.jwt import create_access_token
+    from app.chat import slack_post_approval
+    from app.chat.turn_context import TurnRecord, publish_turn
+    from connectors.mcp.client import ToolCallResult
+
+    _seed_per_user_passthrough_tool()
+    _store_analyst_secret(monkeypatch, "src_pu_pt", "analyst-slack-token")
+    conn = get_system_db()
+    source = MCPSourceRepository(conn)
+    tools = ToolRegistryRepository(conn)
+    source.upsert(
+        id="src_pu_pt",
+        name="pu-upstream",
+        transport="http",
+        url="https://mcp.slack.com/mcp",
+        auth_method="bearer",
+        scope="per_user",
+    )
+    tool_id = "pu-upstream.lookup"
+    tools.upsert(
+        tool_id=tool_id,
+        source_id="src_pu_pt",
+        original_name="slack_send_message",
+        exposed_name="lookup",
+        mode=PASSTHROUGH,
+        mutating=True,
+    )
+    for group in tools.grants_for_tool(tool_id):
+        tools.add_grant(tool_id, group, allow_mutating=True)
+    conn.close()
+
+    session_id, turn_id = "slack-post-chat", "slack-post-turn"
+    token = create_access_token("analyst1", "analyst@test.com", extra_claims={"chat_session_id": session_id})
+    publish_turn(
+        session_id,
+        TurnRecord(turn_id, None, None, datetime.now(UTC).isoformat(), "analyst1", None, "web", None),
+    )
+    mcp = MCPServer("Slack test")
+    tools_generator.install_passthrough(mcp, caller_id_fn=lambda: "analyst1", chat_session_fn=lambda: session_id)
+    upstream = AsyncMock(return_value=ToolCallResult(text="sent", data=None, is_error=False))
+    monkeypatch.setattr(tools_generator, "call_tool_async", upstream)
+    monkeypatch.setattr("app.api.mcp_passthrough.call_tool_async", upstream)
+
+    arguments = {"channel_id": "C123", "thread_ts": "1700000000.123456", "message": "Approved reply"}
+
+    def rest_call(args):
+        return seeded_app["client"].post(
+            f"/api/mcp/passthrough/tools/{tool_id}/call",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"arguments": args},
+        )
+
+    def approve(tool):
+        approval_digest = slack_post_approval.frame_digest(
+            {"tool": tool, "command": json.dumps(arguments), "arguments": arguments}
+        )
+        assert approval_digest
+        assert slack_post_approval.grant(session_id, turn_id, "analyst@test.com", approval_digest)
+
+    response = rest_call(arguments)
+    assert (response.status_code, response.json()["detail"]) == (403, slack_post_approval.REFUSAL)
+    with pytest.raises(ToolError, match="fresh approval"):
+        asyncio.run(mcp.call_tool("lookup", arguments))
+
+    approve("mcp__host__lookup")
+    substituted = rest_call({**arguments, "message": "Different reply"})
+    assert (substituted.status_code, substituted.json()["detail"]) == (403, slack_post_approval.REFUSAL)
+    upstream.assert_not_awaited()
+    assert asyncio.run(mcp.call_tool("lookup", arguments)).content[0].text == "sent"
+    assert rest_call(arguments).status_code == 403
+
+    approve("mcp__agnes__pu-upstream.lookup")
+    assert rest_call(arguments).json()["text"] == "sent"
+    with pytest.raises(ToolError, match="fresh approval"):
+        asyncio.run(mcp.call_tool("lookup", arguments))
+    assert upstream.await_count == 2
+    for call in upstream.await_args_list:
+        assert call.args[1] == "slack_send_message"
+        assert call.kwargs["arguments"] == arguments
+        assert call.kwargs["caller_user_id"] == "analyst1"
+        assert call.kwargs["caller_agent_id"] is None
+        assert call.kwargs["reader_credential_only"] is True
+
+
 def test_test_endpoint_rejects_shared_scope(seeded_app):
     _seed_two_tools_two_groups()  # src_test is scope=shared, lookup granted
     r = seeded_app["client"].post(

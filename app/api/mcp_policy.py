@@ -1350,13 +1350,35 @@ def connection_error_text(
     return text
 
 
+def _slack_connection_remedy(source: dict[str, Any], error: str) -> str | None:
+    from app.services.slack_mcp import is_slack_source
+
+    if not is_slack_source(source):
+        return None
+    codes = set(re.findall(r"[a-z][a-z_]+", error))
+    if "missing_scope" in codes:
+        return (
+            "The Slack connection lacks permission for this action. Ask your administrator to check its Slack scopes."
+        )
+    if codes & {"channel_not_found", "not_in_channel", "no_permission", "team_access_not_granted"}:
+        return "Slack could not open that conversation. Check the link and your access in Slack."
+    if codes & {"invalid_auth", "missing_authorization_header", "not_authed", "token_expired", "token_revoked"}:
+        if uses_personal_login(source):
+            return f"Slack rejected your sign-in. Reconnect Slack at /connections/{source['id']}."
+        return "Slack rejected the connection's credential. Ask your administrator to check the Slack connection."
+    return None
+
+
 def upstream_failure_text(exc: BaseException, source: dict[str, Any], *, is_admin: bool) -> str:
     from src import mcp_source_health
 
     diag = getattr(exc, "mcp_diagnosis", None) or mcp_source_health.diagnose(exc)
     if diag is None:
         diag = mcp_source_health.Diag(outcome=None, phase="call", error_class="Other")
-    return connection_error_text(source, diag, mcp_source_health.last_ok_at(source.get("id")), is_admin=is_admin)
+    remedy = _slack_connection_remedy(source, diag.message or "")
+    return remedy or connection_error_text(
+        source, diag, mcp_source_health.last_ok_at(source.get("id")), is_admin=is_admin
+    )
 
 
 def tool_error_text(
@@ -1367,6 +1389,9 @@ def tool_error_text(
 
     label = source_label(source)
     detail = scrub(scrubbed if scrubbed is not None else text, (), limit=TOOL_ERROR_TEXT_LIMIT)
+    remedy = _slack_connection_remedy(source, detail)
+    if remedy:
+        return remedy
     if not is_admin:
         detail = _hide_source_address(detail, source, label)
     return f"Tool {_quoted(tool_name)} on MCP source {_quoted(label)} returned an error: {detail}"
