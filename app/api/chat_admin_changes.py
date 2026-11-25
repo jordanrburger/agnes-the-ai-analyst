@@ -11,7 +11,7 @@ import anyio
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_chat_access
 from app.auth.dependencies import credential_chat_session_id, get_current_user, require_session_token
@@ -99,6 +99,11 @@ class OutsideContentState(BaseModel):
 
 class OutsideContentClearRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    seen_up_to: datetime | None = Field(
+        default=None,
+        description="The latest first_seen_at the banner showed; only marks first seen by then are cleared.",
+    )
 
 
 class OutsideContentCleared(BaseModel):
@@ -369,7 +374,7 @@ def clear_outside_content(
     _require_same_origin(request)
     _owned_session(request, chat_id, person)
     repo = _outside()
-    cleared = int(repo.clear(chat_id, by_user_id=str(person["id"]), now=_now()))
+    cleared = int(repo.clear(chat_id, by_user_id=str(person["id"]), now=_now(), seen_up_to=body.seen_up_to))
     _audit(
         str(person["id"]),
         "chat.outside_content.clear",

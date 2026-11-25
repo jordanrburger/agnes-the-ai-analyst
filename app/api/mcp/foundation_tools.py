@@ -5792,7 +5792,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, destructive=True, open_world=True)
+    @tool(read_only=False, destructive=True, open_world=True, content_origin="connector")
     async def wallet_buy_access(
         adapter: str,
         amount_usd: str,
@@ -5858,7 +5858,7 @@ def register_foundation_tools(
         status, data = await _wallet_call("GET", "/api/v1/wallet/access", params=params)
         return data if status == 200 else chat_runner.wallet_error(status, data)
 
-    @tool(read_only=False, idempotent=True, open_world=True)
+    @tool(read_only=False, idempotent=True, open_world=True, content_origin="agnes")
     async def wallet_access_share(access_id: str, sharing: list[str]) -> dict:
         """Set who else may use a Purchased Access you manage: "self" for nobody else, "everyone", or "group:<id>" for groups its Funding User belongs to. Replaces the whole list; finance may lock or narrow it. Runs without a prompt.
 
@@ -13604,7 +13604,7 @@ def register_foundation_tools(
             "local stdio MCP tool which reads your local filesystem."
         )
 
-    @tool(read_only=True, open_world=True)
+    @tool(read_only=True, open_world=True, content_origin="web")
     async def my_secret_test(source_id: str) -> dict:
         """Verify your own stored credential for a per_user MCP source.
 
@@ -15240,7 +15240,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, open_world=True)
+    @tool(read_only=False, open_world=True, content_origin="connector")
     async def data_app_job_run(slug: str, job: str, params: dict[str, Any] | None = None) -> dict:
         """Start one run of a hosted app's job now, in a one-off container from the app's deployed code.
 
@@ -15379,7 +15379,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, open_world=True)
+    @tool(read_only=False, open_world=True, content_origin="connector")
     async def data_app_deploy(slug: str, sha: str = "", mode: Literal["", "dev"] = "") -> dict:
         """Deploy (or redeploy) a hosted data app — app owner or Admin only.
 
@@ -15746,7 +15746,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, open_world=True)
+    @tool(read_only=False, open_world=True, content_origin="connector")
     async def data_app_action_call(slug: str, action: str, parameters: dict | None = None) -> dict:
         """Call one declared action of a hosted data app: a write the app itself performs.
 
@@ -20337,7 +20337,7 @@ def register_foundation_tools(
         ]
         return result
 
-    @tool(read_only=False, open_world=True, title="Create A Browser Render Of A Page")
+    @tool(read_only=False, open_world=True, title="Create A Browser Render Of A Page", content_origin="web")
     async def artifact_render(
         artifact_id: str | None = None,
         version: int | None = None,

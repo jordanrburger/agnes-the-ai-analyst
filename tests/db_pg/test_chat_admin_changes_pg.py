@@ -107,6 +107,15 @@ def test_taint_clears_but_values_stay(outside):
     assert outside.is_tainted("s") is False and outside.value_hits("s", [_h("dana@outside.example")])
 
 
+def test_clear_leaves_a_mark_first_seen_after_the_banner(outside):
+    later = NOW + timedelta(seconds=5)
+    outside.mark(session_id="s2", source_kind="web", source_label="seen.example", turn_id="t", now=NOW)
+    outside.mark(session_id="s2", source_kind="web", source_label="unseen.example", turn_id="t", now=later)
+    assert outside.clear("s2", by_user_id="u1", now=later, seen_up_to=NOW) == 1
+    assert outside.is_tainted("s2") is True
+    assert [m["source_label"] for m in outside.uncleared("s2")] == ["unseen.example"]
+
+
 def test_the_value_cap_fails_closed(outside, monkeypatch):
     monkeypatch.setattr("src.repositories.chat_outside_content_pg.VALUE_CAP", 2)
     outside.add_values("s", [(_h(str(n)), "identifier", "web", "x") for n in range(3)], NOW)

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
+import logging
 import posixpath
 import re
 import threading
@@ -13,6 +15,8 @@ from typing import Any, Literal
 from urllib.parse import unquote, urlparse
 
 from app.instance_config import chat_admin_trust, get_public_url
+
+logger = logging.getLogger(__name__)
 
 FOUNDATION_SERVER = "agnes-foundation"
 FOUNDATION_WIRE_PREFIX = "agnes-foundation-"
@@ -121,7 +125,7 @@ def _bash_targets(command: str) -> dict[str, list[str]]:
     try:
         text = command
         for data_url, times in hook._catalogued_urls(command).items():
-            text = text.replace(data_url, "", times)
+            text = re.sub(re.escape(data_url) + r"(?=[\s'\"]|$)", "", text, count=times)
         targets: dict[str, list[str]] = {}
         for match in re.finditer(r"https?://[^\s'\"]+", text):
             url = match.group(0)
@@ -151,13 +155,25 @@ def _normalise_host(host: str) -> str | None:
         return None
 
 
-def _split_target(value: str) -> tuple[str, str] | None:
+_DEFAULT_PORTS = {"https": 443, "http": 80}
+
+
+@dataclass(frozen=True)
+class _Target:
+    host: str
+    path: str
+    scheme: str
+    port: int | None
+
+
+def _split_target(value: str) -> _Target | None:
     text = value.strip()
     if not text:
         return None
     parsed = urlparse(text if "//" in text else f"//{text}")
     try:
         raw_host = parsed.hostname or ""
+        port = parsed.port
     except ValueError:
         return None
     host = _normalise_host(raw_host)
@@ -168,20 +184,25 @@ def _split_target(value: str) -> tuple[str, str] | None:
         path = posixpath.normpath("/" + path.lstrip("/"))
         if text.endswith("/") and not path.endswith("/"):
             path += "/"
-    return host, path
+    scheme = (parsed.scheme or "").lower()
+    if port is None:
+        port = _DEFAULT_PORTS.get(scheme or "https")
+    return _Target(host, path, scheme, port)
 
 
 def matches_web_prefix(url_or_host: str, prefixes: tuple[str, ...]) -> bool:
     target = _split_target(url_or_host) if isinstance(url_or_host, str) else None
     if target is None:
         return False
-    host, path = target
+    host, path = target.host, target.path
     for prefix in prefixes:
         split = _split_target(prefix)
         if split is None:
             continue
-        p_host, p_path = split
-        if p_host != host:
+        p_host, p_path = split.host, split.path
+        if p_host != host or split.port != target.port:
+            continue
+        if (split.scheme or "https") != (target.scheme or "https"):
             continue
         if not p_path or p_path == "/":
             return True
@@ -206,7 +227,7 @@ def _fetch_source(arguments: dict, prefixes: tuple[str, ...]) -> Source:
     if not isinstance(url, str) or not url.strip():
         return Source(False, "web", "WebFetch")
     split = _split_target(url)
-    label = split[0] if split else "WebFetch"
+    label = split.host if split else "WebFetch"
     return Source(matches_web_prefix(url, prefixes), "web", label)
 
 
@@ -248,6 +269,17 @@ def foundation_origin(name: str) -> str | None:
     if name not in TOOL_CONTENT_ORIGIN:
         _ensure_origins()
     return TOOL_CONTENT_ORIGIN.get(name)
+
+
+@functools.lru_cache(maxsize=1)
+def stdio_static_tool_names() -> frozenset[str]:
+    try:
+        from cli.mcp import server as stdio_server
+
+        return frozenset(t.name for t in stdio_server.mcp._tool_manager.list_tools())
+    except Exception:
+        logger.warning("outside content: could not list the static stdio Agnes tools", exc_info=True)
+        return frozenset()
 
 
 def connector_source_id(name: str) -> str | None:
@@ -334,7 +366,6 @@ def _mail_sources(label: str, text: str, trusted_domains: frozenset[str]) -> lis
 
 
 def classify_result(tool: str, arguments: dict, result_text: str) -> list[Source]:
-    trust = chat_admin_trust()
     args = arguments if isinstance(arguments, dict) else {}
     if tool in SEARCH_TOOLS:
         return [Source(False, "search", tool)]
@@ -343,8 +374,16 @@ def classify_result(tool: str, arguments: dict, result_text: str) -> list[Source
         return [call or Source(True, "local", tool)]
     if tool in FETCH_TOOLS:
         return [call or Source(False, "web", tool)]
-    if tool in LOCAL_TOOLS or tool.startswith(STDIO_AGNES_PREFIX):
+    if tool in LOCAL_TOOLS:
         return [Source(True, "local", tool)]
+    if tool.startswith(STDIO_AGNES_PREFIX):
+        name = tool[len(STDIO_AGNES_PREFIX) :]
+        if name in stdio_static_tool_names():
+            origin = foundation_origin(name)
+            if origin in ("web", "exchange", "connector"):
+                return [Source(False, origin, name)]
+            return [Source(True, "agnes", name)]
+        return _connector_sources(name, tool, None, result_text)
     if tool.startswith(FOUNDATION_CLAUDE_PREFIX):
         name = tool[len(FOUNDATION_CLAUDE_PREFIX) :]
         origin = foundation_origin(name)
@@ -352,10 +391,15 @@ def classify_result(tool: str, arguments: dict, result_text: str) -> list[Source
             return [Source(True, "agnes", name)]
         if origin in ("web", "exchange"):
             return [Source(False, origin, name)]
-        source_id = connector_source_id(name) if origin is None else None
-        if source_id is None:
-            return [Source(False, "connector" if origin == "connector" else "unknown", tool)]
-        if source_id in trust.mail_connectors:
-            return _mail_sources(source_id, result_text, trust.trusted_email_domains)
-        return [Source(source_id in trust.trusted_connectors, "connector", source_id)]
+        return _connector_sources(name, tool, origin, result_text)
     return [Source(False, "unknown", tool)]
+
+
+def _connector_sources(name: str, tool: str, origin: str | None, result_text: str) -> list[Source]:
+    trust = chat_admin_trust()
+    source_id = connector_source_id(name) if origin is None else None
+    if source_id is None:
+        return [Source(False, "connector" if origin == "connector" else "unknown", tool)]
+    if source_id in trust.mail_connectors:
+        return _mail_sources(source_id, result_text, trust.trusted_email_domains)
+    return [Source(source_id in trust.trusted_connectors, "connector", source_id)]

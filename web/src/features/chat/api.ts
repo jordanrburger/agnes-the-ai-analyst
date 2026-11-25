@@ -155,11 +155,11 @@ export const chatApi = (api: ApiClient) => {
       call(
         api.GET('/api/chat/sessions/{chat_id}/outside-content', { params: { path: path(chatId) } }),
       ),
-    clearOutsideContent: (chatId: string): Promise<OutsideContentCleared> =>
+    clearOutsideContent: (chatId: string, seenUpTo?: string): Promise<OutsideContentCleared> =>
       call(
         api.POST('/api/chat/sessions/{chat_id}/outside-content/clear', {
           params: { path: path(chatId) },
-          body: {},
+          body: seenUpTo ? { seen_up_to: seenUpTo } : {},
         }),
       ),
     myAdminChanges: async (before?: string): Promise<AdminChangeView[]> =>

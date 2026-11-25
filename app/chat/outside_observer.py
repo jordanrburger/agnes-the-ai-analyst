@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import hashlib
 import json
 import logging
 import threading
@@ -28,7 +29,7 @@ UNCLASSIFIED = Source(False, "unclassified", "unclassified")
 _lock = threading.Lock()
 _eligible: dict[str, float] = {}
 _observed: set[str] = set()
-_seen: collections.OrderedDict[tuple[str, str], None] = collections.OrderedDict()
+_seen: collections.OrderedDict[tuple[str, str, str], None] = collections.OrderedDict()
 _pending_calls: collections.Counter[str] = collections.Counter()
 
 
@@ -88,8 +89,12 @@ def _is_eligible(session_id: str) -> bool:
     return True
 
 
-def _first_seen(session_id: str, call_id: str) -> bool:
-    key = (session_id, call_id)
+def _seen_key(session_id: str, call_id: str, text: str) -> tuple[str, str, str]:
+    return session_id, call_id, hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
+
+
+def _first_seen(session_id: str, call_id: str, text: str) -> bool:
+    key = _seen_key(session_id, call_id, text)
     with _lock:
         if key in _seen:
             _seen.move_to_end(key)
@@ -100,9 +105,9 @@ def _first_seen(session_id: str, call_id: str) -> bool:
         return True
 
 
-def _forget(session_id: str, call_id: str) -> None:
+def _forget(session_id: str, call_id: str, text: str) -> None:
     with _lock:
-        _seen.pop((session_id, call_id), None)
+        _seen.pop(_seen_key(session_id, call_id, text), None)
 
 
 def _remember_observed(session_id: str) -> None:
@@ -344,7 +349,7 @@ def _observe(session_id: str, wire: Wire, body: bytes) -> None:
         turn_id, turn_read = _turn_id(session_id), True
         record_call_taint(session_id, turn_id, UNCLASSIFIED)
     for call_id, name, arguments, text in results:
-        if call_id and not _first_seen(session_id, call_id):
+        if call_id and not _first_seen(session_id, call_id, text):
             continue
         try:
             tool = canonical_tool_name(name, wire="anthropic" if wire == "anthropic" else "openai")
@@ -360,7 +365,7 @@ def _observe(session_id: str, wire: Wire, body: bytes) -> None:
             chat_outside_content_repo().add_values(session_id, rows, now)
         except Exception:
             if call_id:
-                _forget(session_id, call_id)
+                _forget(session_id, call_id, text)
             raise
     if full:
         _mark_observed(session_id)

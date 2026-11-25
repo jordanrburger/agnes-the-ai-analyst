@@ -136,7 +136,8 @@ def test_ordinary_and_opt_in_routes(shared_app, monkeypatch):
     assert classify(shared_app, "GET", "/api/me/home-stats").kind == "pass"
     rc = classify(shared_app, "POST", "/api/data-apps")
     assert (rc.kind, rc.category) == ("admin_on_refusal", "data_apps")
-    assert classify(shared_app, "POST", "/api/admin/register-table").category == "tables"
+    assert classify(shared_app, "POST", "/api/admin/register-table").category == "other_admin"
+    assert classify(shared_app, "POST", "/api/admin/metadata/t1").category == "tables"
 
 
 def test_body_classifiers(shared_app, monkeypatch):
@@ -183,3 +184,13 @@ def test_credential_returning_user_routes_are_fixed_deny_while_a_plain_create_is
     assert create({"email": "a@example.com", "name": "A", "send_invite": True}) == "fixed:durable_credential"
     assert create({"email": "a@example.com", "name": "A", "send_invite": "yes"}) == "fixed:durable_credential"
     assert create(None) == "fixed:durable_credential"
+
+
+@pytest.mark.parametrize("raw", [False, "off", "denied", 0, ["deny"]])
+def test_an_invalid_policy_value_never_resolves_past_ask(monkeypatch, raw):
+    from app import switches
+    from src.chat_admin_policy import policy_for
+
+    monkeypatch.setattr(switches, "switch_value", lambda name: raw)
+    assert policy_for("tables") == "ask"
+    assert policy_for("deletes_and_purges") == "ask"

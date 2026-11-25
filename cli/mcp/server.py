@@ -1278,7 +1278,7 @@ def data_app_get(slug: str) -> dict:
         raise ValueError(_mcp_error(f"data_app_get({slug})", exc)) from exc
 
 
-@tool(read_only=False, open_world=True)
+@tool(read_only=False, open_world=True, content_origin="connector")
 def data_app_deploy(slug: str, sha: str = "", mode: Literal["", "dev"] = "") -> dict:
     """Deploy (or redeploy) a hosted data app — app owner or Admin only.
 
@@ -1603,7 +1603,7 @@ def data_app_view_read(slug: str, view: str, parameters: dict | None = None) -> 
         raise ValueError(_mcp_error(f"data_app_view_read({slug}, {view})", exc)) from exc
 
 
-@tool(read_only=False, open_world=True)
+@tool(read_only=False, open_world=True, content_origin="connector")
 def data_app_action_call(slug: str, action: str, parameters: dict | None = None) -> dict:
     """Call one declared action of a hosted data app: a write the app itself performs.
 
@@ -2765,7 +2765,7 @@ def data_app_jobs_list(slug: str) -> dict:
         raise ValueError(_mcp_error(f"data_app_jobs_list({slug})", exc)) from exc
 
 
-@tool(read_only=False, open_world=True)
+@tool(read_only=False, open_world=True, content_origin="connector")
 def data_app_job_run(slug: str, job: str, params: dict | None = None) -> dict:
     """Start one run of a hosted app's job now, in a one-off container from the app's deployed code.
 

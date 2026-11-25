@@ -70,6 +70,18 @@ def test_a_mail_connector_is_never_trusted_as_a_whole(monkeypatch):
     assert not classify_result(tool, {}, _mail_json("a@evil.example"))[0].trusted
 
 
+def test_a_stdio_passthrough_tool_is_judged_by_its_connector(monkeypatch):
+    _trust(monkeypatch, trusted_connectors={"crm"}, mail_connectors={"gmail"}, trusted_email_domains={"acme.com"})
+    monkeypatch.setattr(oc, "stdio_static_tool_names", lambda: frozenset({"catalog"}))
+    sources = {"gmail_search": "gmail", "crm_lookup": "crm", "slack_read": "slack"}
+    monkeypatch.setattr(oc, "connector_source_id", lambda name: sources.get(name))
+    assert not classify_result("mcp__agnes__gmail_search", {}, _mail_json("a@evil.example"))[0].trusted
+    assert classify_result("mcp__agnes__crm_lookup", {}, "x")[0].trusted
+    assert not classify_result("mcp__agnes__slack_read", {}, "x")[0].trusted
+    assert not classify_result("mcp__agnes__x-from-another-server", {}, "x")[0].trusted
+    assert classify_result("mcp__agnes__catalog", {}, "x") == [Source(True, "agnes", "catalog")]
+
+
 def test_a_trusted_connector_and_a_trusted_web_prefix_do_not_taint(monkeypatch):
     _trust(monkeypatch, trusted_connectors={"crm"}, trusted_web_prefixes=("github.com/acme/",))
     assert classify_result(_connector(monkeypatch, "crm"), {}, "x")[0].trusted
@@ -188,3 +200,31 @@ def test_connector_source_ids_are_compared_exactly(monkeypatch):
     assert classify_result(tool, {}, "x") == [Source(False, "connector", "crm")]
     tool = _connector(monkeypatch, "CRM")
     assert classify_result(tool, {}, "x") == [Source(True, "connector", "CRM")]
+
+
+def test_every_open_world_tool_declares_where_its_content_comes_from():
+    import importlib
+
+    from mcp.server.mcpserver import MCPServer
+
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES, register_foundation_tools
+    from src.mcp_tooling import OPEN_WORLD_WITHOUT_ORIGIN
+
+    register_foundation_tools(MCPServer("origin-check"), base_url="http://probe", headers_fn=dict)
+    stdio = importlib.import_module("cli.mcp.server")
+    names = set(FOUNDATION_TOOL_NAMES) | {t.name for t in stdio.mcp._tool_manager.list_tools()}
+    assert not OPEN_WORLD_WITHOUT_ORIGIN & names
+
+
+@pytest.mark.parametrize(
+    "url,trusted",
+    [
+        ("https://github.com/acme/repo", True),
+        ("https://github.com:443/acme/repo", True),
+        ("http://github.com/acme/repo", False),
+        ("https://github.com:8443/acme/repo", False),
+    ],
+)
+def test_a_web_prefix_without_a_scheme_or_port_means_https_on_the_default_port(url, trusted):
+    assert matches_web_prefix(url, ("github.com/acme/",)) is trusted
+    assert matches_web_prefix(url, ("http://github.com/acme/",)) is (url == "http://github.com/acme/repo")

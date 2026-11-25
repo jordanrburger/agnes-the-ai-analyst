@@ -198,6 +198,15 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
 
 const newClientMsgId = () => crypto.randomUUID()
 
+const latestFirstSeen = (sources: readonly { firstSeenAt?: string }[]): string | undefined =>
+  sources.reduce<string | undefined>(
+    (latest, source) =>
+      source.firstSeenAt && (!latest || Date.parse(source.firstSeenAt) > Date.parse(latest))
+        ? source.firstSeenAt
+        : latest,
+    undefined,
+  )
+
 const messageText = (state: TranscriptState, clientMsgId: string) => {
   for (const item of state.items) {
     if (item.kind === 'message' && item.message.clientMsgId === clientMsgId) {
@@ -1688,10 +1697,15 @@ export const useChatSession = ({
     const id = live.current.chatId
     if (!id) return
     try {
-      const outcome = await live.current.client.clearOutsideContent(id)
+      const { client: current } = live.current
+      const seenUpTo = latestFirstSeen(live.current.state.outsideContent.sources)
+      const outcome = await current.clearOutsideContent(id, seenUpTo)
+      const remaining = outcome.tainted ? await current.outsideContent(id) : null
       dispatch({
         type: 'frame',
-        frame: { type: 'outside_content', tainted: outcome.tainted, sources: [] },
+        frame: remaining
+          ? outsideContentFrame(remaining)
+          : { type: 'outside_content', tainted: false, sources: [] },
         now: Date.now(),
         brand: live.current.brand,
       })

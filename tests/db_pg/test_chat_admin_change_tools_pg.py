@@ -42,12 +42,12 @@ def _listed(world, monkeypatch, *, token: str | None = None) -> dict[str, str]:
 
 def test_listed_admin_tools_follow_the_policy(admin_change_world, monkeypatch):
     world = admin_change_world
-    world.set_policy("tables", "deny")
+    world.set_policy("other_admin", "deny")
     assert "admin_register_table" not in _listed(world, monkeypatch)
-    world.set_policy("tables", "allow")
+    world.set_policy("other_admin", "allow")
     listed = _listed(world, monkeypatch)
     assert ADMIN_CHANGE_CARD_NOTE in listed["admin_register_table"]
-    world.set_policy("tables", "ask")
+    world.set_policy("other_admin", "ask")
     assert "admin_register_table" in _listed(world, monkeypatch)
 
 
@@ -71,7 +71,7 @@ def test_a_tool_without_a_category_set_is_never_listed(admin_change_world, monke
 
 def test_the_listing_is_unchanged_when_not_eligible(admin_change_world, monkeypatch):
     world = admin_change_world
-    world.set_policy("tables", "allow")
+    world.set_policy("other_admin", "allow")
     world.overrides["chat_admin_writes"] = False
     names = _listed(world, monkeypatch)
     assert "admin_register_table" not in names
@@ -88,7 +88,7 @@ def test_tool_docs_hide_exactly_the_admin_write_tools_the_listing_hides(admin_ch
     from app.api.mcp.tools_generator import current_admin_hidden_tool_names
 
     world = admin_change_world
-    world.set_policy("tables", "allow")
+    world.set_policy("other_admin", "allow")
     assert "admin_register_table" in _listed(world, monkeypatch)
     monkeypatch.setattr(mcp_streamable, "_admin_gate_closed", lambda: False)
     monkeypatch.setattr(mcp_streamable, "_admin_reads_only", lambda: True)
@@ -96,6 +96,6 @@ def test_tool_docs_hide_exactly_the_admin_write_tools_the_listing_hides(admin_ch
     mcp = MCPServer("test")
     register_foundation_tools(mcp, base_url="http://agnes", headers_fn=dict)
     assert "admin_register_table" not in current_admin_hidden_tool_names(mcp)
-    world.set_policy("tables", "deny")
+    world.set_policy("other_admin", "deny")
     assert "admin_register_table" not in _listed(world, monkeypatch)
     assert "admin_register_table" in current_admin_hidden_tool_names(mcp)

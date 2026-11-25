@@ -113605,7 +113605,21 @@
       },
       "OutsideContentClearRequest": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "seen_up_to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest first_seen_at the banner showed; only marks first seen by then are cleared.",
+            "title": "Seen Up To"
+          }
+        },
         "title": "OutsideContentClearRequest",
         "type": "object"
       },

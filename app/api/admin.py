@@ -7146,7 +7146,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "options": ["allow", "ask", "deny"],
             "default": "allow",
             "hint": (
-                "What an admin's own web chat does for registering, editing and syncing tables and their metadata. allow: runs the change at "
+                "What an admin's own web chat does for editing table descriptions and metadata, and syncing tables. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
                 "Applies only while features.chat_admin_writes is on. Read on every request."
             ),
@@ -7176,7 +7176,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "options": ["allow", "ask", "deny"],
             "default": "allow",
             "hint": (
-                "What an admin's own web chat does for semantic models, metrics and certified queries. allow: runs the change at "
+                "What an admin's own web chat does for semantic models, certified queries and semantic checks. allow: runs the change at "
                 "once and shows it. ask: holds it for the person to approve on a card. deny: refuses it. "
                 "Applies only while features.chat_admin_writes is on. Read on every request."
             ),

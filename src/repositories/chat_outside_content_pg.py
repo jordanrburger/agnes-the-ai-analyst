@@ -68,12 +68,14 @@ class ChatOutsideContentPgRepository:
         with self._engine.connect() as conn:
             return conn.execute(stmt).first() is not None
 
-    def clear(self, session_id: str, *, by_user_id: str, now: datetime) -> int:
+    def clear(self, session_id: str, *, by_user_id: str, now: datetime, seen_up_to: datetime | None = None) -> int:
         stmt = (
             sa.update(_MARKS)
             .where(_MARKS.c.session_id == session_id, _MARKS.c.cleared_at.is_(None))
             .values(cleared_at=now, cleared_by_user_id=by_user_id)
         )
+        if seen_up_to is not None:
+            stmt = stmt.where(_MARKS.c.first_seen_at <= seen_up_to)
         with self._engine.begin() as conn:
             return conn.execute(stmt).rowcount
 

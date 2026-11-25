@@ -44931,7 +44931,9 @@ export interface components {
             title: string;
             title_hidden: boolean;
         };
-        OutsideContentClearRequest: Record<string, never>;
+        OutsideContentClearRequest: {
+            seen_up_to?: string | null;
+        };
         OutsideContentCleared: {
             cleared: number;
             tainted: boolean;

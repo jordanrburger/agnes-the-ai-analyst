@@ -20,10 +20,10 @@ CATEGORIES: dict[str, str] = {
 
 CATEGORY_DESCRIPTIONS: dict[str, str] = {
     "data_apps": "creating, changing, starting and stopping hosted data apps",
-    "tables": "registering, editing and syncing tables and their metadata",
+    "tables": "editing table descriptions and metadata, and syncing tables",
     "jobs_routine": "starting and re-running routine background jobs",
     "knowledge": "corporate memory items, reviews and standing instructions",
-    "semantic": "semantic models, metrics and certified queries",
+    "semantic": "semantic models, certified queries and semantic checks",
     "other_peoples_content": "changing content that belongs to other people",
     "ownership_transfers": "handing the ownership of a resource to another person",
     "authority_graph": "groups, memberships, grants and access policies",
@@ -54,7 +54,11 @@ def policy_for(category: str) -> str:
     from app.switches import switch_value
 
     value = switch_value(f"chat_admin_policy_{category}")
-    return value if value in POLICIES else CATEGORIES[category]
+    if isinstance(value, str) and value in POLICIES:
+        return value
+    if value is None:
+        return CATEGORIES[category]
+    return stricter(CATEGORIES[category], "ask")
 
 
 def stricter(a: str, b: str) -> str:
