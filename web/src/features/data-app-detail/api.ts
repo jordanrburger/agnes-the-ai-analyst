@@ -291,6 +291,12 @@ export function dataAppDetailApi(api: ApiClient) {
           response: Response
         }>,
       ),
+    refreshSignals: (slug: string): Promise<unknown> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/signals/refresh', {
+          params: { path: { slug } },
+        } as never) as unknown as Promise<{ data?: unknown; error?: unknown; response: Response }>,
+      ),
     agentAccess: (slug: string): Promise<AgentAccess> =>
       unwrap(
         api.GET('/api/data-apps/{slug}/agent-access', {

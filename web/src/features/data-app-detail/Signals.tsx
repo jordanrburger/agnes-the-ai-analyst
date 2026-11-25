@@ -10,7 +10,15 @@ import { toast } from '../../patterns/toast'
 import { agentAccessNeedsPostgres, agentViewsSwitchedOff, dataAppDetailApi } from './api'
 import { SIGNALS_QUERY_KEY } from './keys'
 
-export function SignalsBlock({ api, slug }: { api: ApiClient; slug: string }) {
+export function SignalsBlock({
+  api,
+  slug,
+  canManage,
+}: {
+  api: ApiClient
+  slug: string
+  canManage: boolean
+}) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const key = SIGNALS_QUERY_KEY(slug)
@@ -23,6 +31,15 @@ export function SignalsBlock({ api, slug }: { api: ApiClient; slug: string }) {
       toast('Your signals are updated.', 'success')
     },
     onError: (error) => toast.error(`Couldn't change this setting. ${humanError(error)} Try again.`),
+  })
+  const refresh = useMutation({
+    meta: { errorShownInline: true },
+    mutationFn: () => client.refreshSignals(slug),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: key })
+      toast('Signals are up to date.', 'success')
+    },
+    onError: (error) => toast.error(`Couldn't ask the app for its signals. ${humanError(error)} Try again.`),
   })
   if (agentViewsSwitchedOff(query.error) || agentAccessNeedsPostgres(query.error)) return null
   if (query.isPending) return <StateView state="loading" message="Loading signals…" />
@@ -51,6 +68,18 @@ export function SignalsBlock({ api, slug }: { api: ApiClient; slug: string }) {
   const open = (kind: string) => data.signals.filter((s) => s.kind === kind).length
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
+      {canManage && data.source && (
+        <div>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={refresh.isPending}
+            onClick={() => refresh.mutate()}
+          >
+            Refresh
+          </Button>
+        </div>
+      )}
       {data.kinds.map((kind) => (
         <SettingRow
           key={kind.kind}

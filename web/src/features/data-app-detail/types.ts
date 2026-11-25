@@ -206,6 +206,7 @@ export interface AppSignalKind {
 export interface AppSignals {
   app: string
   declared: boolean
+  source?: string
   kinds: AppSignalKind[]
   following: string[]
   follows_all: boolean

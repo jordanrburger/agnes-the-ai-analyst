@@ -1439,7 +1439,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       title: 'Signals',
       meta: 'Which signals from this app reach your Inbox and Home',
       collapsible: 'closed',
-      body: <SignalsBlock api={ctx.api} slug={app.slug} />,
+      body: <SignalsBlock api={ctx.api} slug={app.slug} canManage={ctx.canManage} />,
     })
   }
   if (app.kind === 'hosted') {

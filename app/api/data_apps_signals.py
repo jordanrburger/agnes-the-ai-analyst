@@ -49,6 +49,7 @@ class SignalsStateOut(BaseModel):
 
     app: str
     declared: bool
+    source: str = ""
     kinds: list[dict[str, Any]] = Field(default_factory=list)
     following: list[str] = Field(default_factory=list)
     follows_all: bool = False
@@ -143,6 +144,53 @@ async def publish_data_app_signals(
         action="data_app.signals_published",
         resource=f"data_app:{slug}",
         params={"via": via, **counts},
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+    return SignalsPublishOut(app=slug, **counts)
+
+
+@router.post(
+    "/{slug}/signals/refresh",
+    response_model=SignalsPublishOut,
+    dependencies=[Depends(reject_keboola_header_credential)],
+)
+@_rate_limiter.limit("12/minute")
+async def refresh_data_app_signals(request: Request, slug: str, user: Any = Depends(get_current_user)):
+    _gate()
+    row = await run_in_threadpool(_usable_row, slug, user)
+    via, _, actor_id = _authorize_publisher(request, user, row, slug, allow_viewer=False)
+    declaration = await run_in_threadpool(_declaration, row, required=True)
+    try:
+        try:
+            counts = await run_in_threadpool(signals_service.refresh, row, declaration)
+        except signals_service.SignalError as exc:
+            if exc.code != "app_not_running" or exc.detail.get("state") != "sleeping":
+                raise
+            from app.api.data_apps_proxy import _trigger_wake
+            from app.api.data_apps_views import _settle_woken_app
+
+            await _trigger_wake(row)
+            state, ready = await run_in_threadpool(_settle_woken_app, slug, user)
+            if not (ready and state == "running"):
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error": "app_waking",
+                        "message": "The app was asleep and is starting. Refresh again in about 30 seconds.",
+                    },
+                    headers={"Retry-After": "30"},
+                ) from exc
+            row = await run_in_threadpool(_get_row_or_404, slug, user=user)
+            counts = await run_in_threadpool(signals_service.refresh, row, declaration)
+    except signals_service.SignalError as exc:
+        status = exc.detail.get("status") if isinstance(exc.detail.get("status"), int) else 409
+        raise HTTPException(status_code=status, detail={"error": exc.code, **exc.detail}) from exc
+    log_safe(
+        user_id=actor_id,
+        action="data_app.signals_published",
+        resource=f"data_app:{slug}",
+        params={"via": f"{via}:refresh", **counts},
         result="success",
         client_kind=client_kind_from_user(user),
     )

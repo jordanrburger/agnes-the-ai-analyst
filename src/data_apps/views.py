@@ -232,9 +232,11 @@ class ViewsDeclaration:
     actions: tuple[ActionDeclaration, ...] = ()
     identity_headers: tuple[tuple[str, str], ...] = ()
     signals: tuple[SignalKindDeclaration, ...] = ()
+    signals_source: str = ""
 
     def get_signal_kind(self, kind: str) -> SignalKindDeclaration | None:
         return next((s for s in self.signals if s.kind == kind), None)
+
     ui_targets: tuple[UiTargetDeclaration, ...] = ()
 
     def get_ui_target(self, name: str) -> UiTargetDeclaration | None:
@@ -621,17 +623,36 @@ def _parse_signal_kind(raw: Any) -> SignalKindDeclaration:
     return SignalKindDeclaration(kind=kind, label=label, description=description)
 
 
-def _parse_signal_kinds(raw: Any) -> tuple[SignalKindDeclaration, ...]:
+def _parse_signals(raw: Any, actions: tuple[ActionDeclaration, ...]) -> tuple[tuple[SignalKindDeclaration, ...], str]:
     if raw is None:
-        return ()
+        return (), ""
+    source = ""
+    if isinstance(raw, dict):
+        unknown = sorted(str(k) for k in set(raw) - {"kinds", "source"})
+        if unknown:
+            raise _invalid("signals_invalid", keys=unknown, allowed=["kinds", "source"])
+        source = raw.get("source", "")
+        if not isinstance(source, str):
+            raise _invalid("signals_source_invalid", field="source")
+        raw = raw.get("kinds", [])
+    if source:
+        action = next((a for a in actions if a.name == source), None)
+        if action is None or not action.read_only:
+            raise _invalid("signals_source_invalid", source=source, expected="a declared action with read_only true")
+    return _parse_signal_kinds(raw), source
+
+
+def _parse_signal_kinds(raw: Any) -> tuple[SignalKindDeclaration, ...]:
     if not isinstance(raw, list):
-        raise _invalid("views_file_invalid_shape", expected='"signals" is a list')
+        raise _invalid("views_file_invalid_shape", expected='"signals" is a list of kinds or {"kinds", "source"}')
     if len(raw) > MAX_SIGNAL_KINDS:
         raise _invalid("views_file_too_many_signal_kinds", max=MAX_SIGNAL_KINDS)
     kinds = tuple(_parse_signal_kind(k) for k in raw)
     if len({k.kind for k in kinds}) != len(kinds):
         raise _invalid("signal_kind_duplicate")
     return kinds
+
+
 def _parse_ui_target(raw: Any) -> UiTargetDeclaration:
     if not isinstance(raw, dict):
         raise _invalid("ui_target_invalid", expected="each target is an object")
@@ -750,7 +771,7 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
     identity_headers = _parse_identity_headers(data.get("identity_headers"))
     if actions and not identity_headers:
         raise _invalid("identity_headers_missing")
-    signals = _parse_signal_kinds(data.get("signals"))
+    signals, signals_source = _parse_signals(data.get("signals"), actions)
     ui_targets = _parse_ui(data.get("ui"))
     tab_ids = {t.id for t in tabs}
     for kind, items in (
@@ -772,6 +793,7 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
         actions=actions,
         identity_headers=identity_headers,
         signals=signals,
+        signals_source=signals_source,
         ui_targets=ui_targets,
     )
 

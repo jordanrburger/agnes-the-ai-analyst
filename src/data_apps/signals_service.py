@@ -168,6 +168,35 @@ def publish(row: Mapping[str, Any], declaration: ViewsDeclaration, raw: Any) -> 
     }
 
 
+def _answer_signals(body: Any) -> list[Any]:
+    raw = body.get("signals") if isinstance(body, dict) else body
+    if not isinstance(raw, list):
+        raise SignalError("signals_source_answer_invalid", {"expected": "a list of signals or {signals: [...]}"})
+    return raw
+
+
+def refresh(row: Mapping[str, Any], declaration: ViewsDeclaration) -> dict[str, int]:
+    from src.data_apps import views_service
+    from src.repositories import users_repo
+
+    if not declaration.signals_source:
+        raise SignalError("signals_source_not_declared")
+    owner = users_repo().get_by_id(row["owner_user_id"])
+    if not owner:
+        raise SignalError("signals_source_owner_unavailable")
+    try:
+        result, _ = views_service.run_action(
+            row, declaration.signals_source, {}, owner, declaration=declaration, require_read_only=True
+        )
+    except views_service.ViewAccessError as exc:
+        raise SignalError(exc.code, {"status": exc.status, **exc.detail}) from exc
+    if not result["ok"] or result["truncated"]:
+        raise SignalError(
+            "signals_source_failed", {"status_code": result["status_code"], "truncated": result["truncated"]}
+        )
+    return publish(row, declaration, _answer_signals(result["body"]))
+
+
 def state_for(row: Mapping[str, Any], declaration: ViewsDeclaration | None, user_id: str) -> dict[str, Any]:
     from src.repositories import data_app_signals_repo
 
@@ -179,6 +208,7 @@ def state_for(row: Mapping[str, Any], declaration: ViewsDeclaration | None, user
     return {
         "app": row["slug"],
         "declared": bool(kinds),
+        "source": declaration.signals_source if declaration else "",
         "kinds": kinds,
         "following": following,
         "follows_all": follow is None

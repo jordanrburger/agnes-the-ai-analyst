@@ -1091,26 +1091,39 @@ resolved. It is part of agent access to data apps, so it works once an admin has
 that on.
 
 **For the person who builds the app.** List the kinds of signal in
-`agnes-config/views.json`, then publish what is open right now:
+`agnes-config/views.json` and name a read-only action that returns what is open
+right now. The action is declared like any other, with `"read_only": true`
+(see [Letting agents write through the app](#letting-agents-write-through-the-app)):
 
 ```json
 {
-  "signals": [
-    {"kind": "month-end", "label": "Month-end findings", "description": "Checks that failed for the open month."},
-    {"kind": "cash", "label": "Cash warnings"}
-  ]
+  "actions": [
+    {"name": "list-signals", "description": "What needs a person right now.", "method": "POST",
+     "path": "/api/signals", "read_only": true}
+  ],
+  "identity_headers": {"x-user-email": "{email}"},
+  "signals": {
+    "source": "list-signals",
+    "kinds": [
+      {"kind": "month-end", "label": "Month-end findings", "description": "Checks that failed for the open month."},
+      {"kind": "cash", "label": "Cash warnings"}
+    ]
+  }
 }
 ```
 
-The app sends the full list of open signals with its own token, each time it knows
-them: `PUT /api/data-apps/<slug>/signals` with
-`{"signals": [{"id": "invoice-4411", "kind": "month-end", "title": "Two bank items have no match",
-"body": "optional detail", "severity": "warning", "tab": "bank"}]}`.
-From a terminal, `agnes app signals publish <slug> --file signals.json`. The `id` is
-yours and stays the same for the same thing, so sending it again changes nothing, and
-a signal left out of the list is resolved. `severity` is `info`, `warning` (the default)
-or `critical`; `tab` must be a tab the app declares. Publish only what a person has to
-act on: every signal lands in Needs you. Draft apps and linked apps cannot publish.
+The action answers `{"signals": [{"id": "invoice-4411", "kind": "month-end",
+"title": "Two bank items have no match", "body": "optional detail",
+"severity": "warning", "tab": "bank"}]}`. **Refresh** in the Signals section of the
+app page, `agnes app signals refresh <slug>` or `POST /api/data-apps/<slug>/signals/refresh`
+runs it as the app's owner and the app has to be running. The `id` is yours and stays
+the same for the same thing, so asking again changes nothing, and a signal missing from
+the answer is resolved. `severity` is `info`, `warning` (the default) or `critical`;
+`tab` must be a tab the app declares. Publish only what a person has to act on: every
+signal lands in Needs you. Draft apps and linked apps cannot publish. An app can also
+push the full list itself with its own token (`PUT /api/data-apps/<slug>/signals`,
+`agnes app signals publish <slug> --file signals.json`); then `signals` may be just the
+list of kinds and `source` is not needed.
 
 **For everyone who uses the app.** The app's owner sees every kind until they choose.
 Anyone else who can open the app chooses what reaches them in the **Signals** section

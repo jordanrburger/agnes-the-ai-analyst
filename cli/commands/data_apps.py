@@ -4196,6 +4196,30 @@ def signals_publish(
     typer.echo("source: server")
 
 
+@signals_app.command("refresh")
+def signals_refresh(
+    slug: str = typer.Argument(..., help="App slug"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Ask the app for its signals now, through the read-only action it names as the signals source.
+
+    For the app's owner, an admin or the app's own token. The action runs as the app's owner, its answer
+    replaces the open signals like `publish` does, and a signal it no longer lists is resolved. The app must
+    be running and declare `signals.source` in agnes-config/views.json.
+
+    Server-only: there is no --scope. Text output ends with `source: server`.
+    """
+    resp = api_post(f"/api/data-apps/{slug}/signals/refresh", json={})
+    if resp.status_code != 200:
+        _signals_fail(resp, slug)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"{body['open']} open: {body['added']} added, {body['changed']} changed, {body['resolved']} resolved.")
+    typer.echo("source: server")
+
+
 @signals_app.command("follow")
 def signals_follow(
     slug: str = typer.Argument(..., help="App slug"),
