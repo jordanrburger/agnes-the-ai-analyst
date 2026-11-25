@@ -2109,7 +2109,7 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
         ]
         missing = verification.get("missing_columns")
         if missing:
-            origin.append(("Missing input columns", html.escape(", ".join(missing_columns.qualified(missing)))))
+            origin.append(("Input columns missing in every row", html.escape(", ".join(missing_columns.qualified(missing)))))
         if verification.get("locked"):
             behind = verification.get("behind")
             lock = "Locked to an earlier version" if behind else "Locked to this version"

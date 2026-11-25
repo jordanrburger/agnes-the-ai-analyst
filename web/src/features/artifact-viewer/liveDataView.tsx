@@ -247,9 +247,9 @@ export function liveItems(state: LiveDataState, on: LiveNoteActions): NoteItem[]
         id: 'data-missing-columns',
         tone: 'warn',
         title: 'Some numbers are not verified.',
-        detail: `Missing in every row: ${missing
+        detail: `Input columns missing in every row: ${missing
           .map(({ query, column }) => (query ? `${column} (${query})` : column))
-          .join(', ')}.`,
+          .join(', ')}. Ask the query's owner to check its inputs.`,
       })
     if (s.last_error)
       items.push({

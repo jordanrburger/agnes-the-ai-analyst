@@ -250,13 +250,17 @@ export function useReportActionPage({
                       ? undefined
                       : 'warn',
                 },
-                ...Object.entries(input.verification?.missing_columns ?? {}).map(
-                  ([name, columns]) => ({
-                    label: 'Missing in every row',
-                    value: columns.map((column) => `${name}.${column}`).join(', '),
-                    tone: 'warn' as const,
-                  }),
-                ),
+                ...(input.verification?.missing_columns
+                  ? [
+                      {
+                        label: 'Input columns missing in every row',
+                        value: Object.entries(input.verification.missing_columns)
+                          .flatMap(([name, columns]) => columns.map((column) => `${name}.${column}`))
+                          .join(', '),
+                        tone: 'warn' as const,
+                      },
+                    ]
+                  : []),
               ]}
             />
           ))}

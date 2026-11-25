@@ -811,7 +811,7 @@
     Object.keys(missingColumns).forEach(function (input) {
       missingColumns[input].forEach(function (column) { missing.push(input + "." + column); });
     });
-    if (missing.length) { row("Missing in every row", missing.join(", ")); }
+    if (missing.length) { row("Input columns missing in every row", missing.join(", ")); }
     if (verification && isVerifiedStatus(verification.status)) {
       if (verification.metric_name) { row("Metric", verification.metric_name); }
       if (verification.approved_by_email) { row("Approved by", verification.approved_by_email); }

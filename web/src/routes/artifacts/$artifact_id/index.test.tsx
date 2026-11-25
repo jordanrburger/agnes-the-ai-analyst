@@ -960,7 +960,9 @@ describe('artifact viewer parity with the reader', () => {
     mount('read', { data_mode: 'viewer' })
     expect(await screen.findByText('Some numbers are not verified.')).toBeInTheDocument()
     expect(
-      screen.getByText('Missing in every row: sales.<b>amount (mrr), crm.amount (churn).'),
+      screen.getByText(
+        "Input columns missing in every row: sales.<b>amount (mrr), crm.amount (churn). Ask the query's owner to check its inputs.",
+      ),
     ).toBeInTheDocument()
     over = { missing_columns, held: { state: 'pending', message: 'A security check is running.' } }
     cleanup()
