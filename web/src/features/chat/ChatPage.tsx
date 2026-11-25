@@ -2108,6 +2108,7 @@ export const ChatPage = ({
             paneErrored={appPreview.paneErrored}
             onOpenApp={appPreview.open}
             runCards={runCards.views}
+            runCardApi={api}
             onRunDetails={openRunFacts}
             pinToHome={pinToHome ? pinHome : undefined}
             onBadAnswer={quickChoices ? badAnswer : undefined}

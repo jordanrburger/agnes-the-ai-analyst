@@ -91,7 +91,6 @@ function mount(path: string, switches: Partial<NonNullable<Bootstrap['switches']
     routes: [{ path: path.split('?')[0]!, spa: true }],
     switches: {
       plugins_destination: true,
-      agents_inbox_next: false,
       knowledge: true,
       ...switches,
     },

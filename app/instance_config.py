@@ -1430,12 +1430,6 @@ def get_knowledge_enabled() -> bool:
     return bool(switch_value("knowledge"))
 
 
-def get_agents_inbox_next_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("agents_inbox_next"))
-
-
 def graph_enabled() -> bool:
     from app.switches import switch_value
 

@@ -36,10 +36,7 @@ export function useNeedsYou(
   api: ApiClient,
   isAdmin: boolean,
   timing: NeedsYouTiming = {},
-  {
-    agents: withAgents = true,
-    agentProfiles = true,
-  }: { agents?: boolean; agentProfiles?: boolean } = {},
+  { agentProfiles = true }: { agentProfiles?: boolean } = {},
 ) {
   const inbox = useMemo(() => notificationsApi(api), [api])
   const home = useMemo(() => homeDashboardApi(api), [api])
@@ -51,8 +48,8 @@ export function useNeedsYou(
     ...timing,
   })
   const counts = useQuery({ queryKey: COUNTS_KEY, queryFn: inbox.unreadCount, ...timing })
-  const agentsOn = withAgents && agentProfiles
-  const agentsOff = withAgents && !agentProfiles
+  const agentsOn = agentProfiles
+  const agentsOff = !agentProfiles
   const agents = useQuery({ queryKey: AGENTS_KEY, queryFn: home.agents, enabled: agentsOn })
   const schedules = useQuery({
     queryKey: SCHEDULES_KEY,
@@ -62,7 +59,7 @@ export function useNeedsYou(
   const signals = useQuery({
     queryKey: SIGNALS_KEY,
     queryFn: home.signals,
-    enabled: isAdmin && withAgents,
+    enabled: isAdmin,
   })
   const items = useMemo(
     () => notifications.data?.pages.flatMap((page) => page.items),
@@ -84,13 +81,13 @@ export function useNeedsYou(
   const bell = counts.data
   const fetchedAt = counts.dataUpdatedAt
   useEffect(() => {
-    if (!withAgents || !bell || !settled) return
+    if (!bell || !settled) return
     syncRailBadge({
       needs_you: total,
       needs_you_new: bell.needs_you_new,
       updates_unread: bell.updates_unread,
     })
-  }, [withAgents, bell, settled, total, fetchedAt])
+  }, [bell, settled, total, fetchedAt])
   return {
     notifications,
     counts,

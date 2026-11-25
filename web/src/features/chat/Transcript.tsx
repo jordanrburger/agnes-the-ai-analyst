@@ -1,3 +1,4 @@
+import type { ApiClient } from '../../api/client'
 import { ChatThinking, chatColumn } from '../../patterns'
 import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -74,6 +75,7 @@ export interface TranscriptProps {
   onOpenApp?: OpenDataApp
   pinToHome?: PinToHome
   runCards?: readonly RunCardView[]
+  runCardApi?: ApiClient
   onRunDetails?: (runId: string) => void
   onBadAnswer?: SendBadAnswer
   canFixAnswer?: boolean
@@ -153,6 +155,7 @@ export const Transcript = ({
   onOpenApp,
   pinToHome,
   runCards = [],
+  runCardApi,
   onRunDetails,
   onBadAnswer,
   canFixAnswer = false,
@@ -227,7 +230,7 @@ export const Transcript = ({
       .flatMap(([, entries]) => entries)
       .flatMap((entry) => {
         const view = viewByKey.get(entry.key)
-        return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} />] : []
+        return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} api={runCardApi} />] : []
       })
   const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
   const waiting = state.activity?.kind === 'tool_input' ? null : waitingLabel

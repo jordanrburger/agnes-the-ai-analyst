@@ -715,7 +715,6 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "get_instance_brand", lambda: "Agnes")
     monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Agnes")
     monkeypatch.setattr(spa, "client_flags", lambda request, user: {"guards": {}})
-    monkeypatch.setattr(spa, "get_agents_inbox_next_enabled", lambda: False)
     data = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
     assert data == {
         "user": {

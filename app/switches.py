@@ -1190,27 +1190,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="agents_inbox_next",
-        purpose="rollout",
-        introduced="2026-10-22",
-        issue=5324,
-        default_on_since="2026-11-25",
-        config_keys=("features", "agents_inbox_next_enabled"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Agents and Inbox workflow: Inbox items resolved in place with Undo and keyboard keys "
-            "(j, k, a, Enter, Esc), one-click fixes on a failed run card, and run reading "
-            "on Agents: a resizable agent panel with Expand, long reports folded in the chat, run "
-            "rows that open in place and tables that fade at a cut edge. Off: Inbox and Agents work "
-            "as before."
-        ),
-    ),
-    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",

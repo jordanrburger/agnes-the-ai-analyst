@@ -54,7 +54,6 @@ export interface InboxListProps {
   onLongPress: (item: NotificationItem) => void
   rowRef: (id: string, el: HTMLElement | null) => void
   footer?: ReactNode
-  next?: boolean
   leaving?: ReadonlySet<string>
   rowAction?: (item: NotificationItem) => ReactNode
   rowBelow?: (item: NotificationItem) => ReactNode
@@ -813,7 +812,6 @@ export function InboxList({
   onLongPress,
   rowRef,
   footer,
-  next = false,
   leaving,
   rowAction,
   rowBelow,
@@ -895,72 +893,41 @@ export function InboxList({
                   const inline = rowAction?.(item)
                   return (
                     <li key={item.id}>
-                      {next || inline ? (
-                        <ResolveRow leaving={leaving?.has(item.id)}>
-                          {lookNext ? (
-                            <InboxRow
-                              item={item}
-                              inline={inline}
-                              actionable={!state.phone && !isHandled(item) && state.needsYouTab}
-                              open={item.id === openId}
-                              menuOpen={item.id === menuId}
-                              state={state}
-                              now={now}
-                              search={search}
-                              actions={actions}
-                              onOpen={onOpen}
-                              onMenu={onMenu}
-                              onLongPress={onLongPress}
-                              rowRef={rowRef}
-                            />
-                          ) : (
-                            <ClassicInboxRow
-                              item={item}
-                              inline={inline}
-                              open={item.id === openId}
-                              menuOpen={item.id === menuId}
-                              state={state}
-                              now={now}
-                              search={search}
-                              actions={actions}
-                              onOpen={onOpen}
-                              onMenu={onMenu}
-                              onLongPress={onLongPress}
-                              rowRef={rowRef}
-                            />
-                          )}
-                          {rowBelow?.(item)}
-                        </ResolveRow>
-                      ) : lookNext ? (
-                        <InboxRow
-                          item={item}
-                          actionable={false}
-                          open={item.id === openId}
-                          menuOpen={item.id === menuId}
-                          state={state}
-                          now={now}
-                          search={search}
-                          actions={actions}
-                          onOpen={onOpen}
-                          onMenu={onMenu}
-                          onLongPress={onLongPress}
-                          rowRef={rowRef}
-                        />
-                      ) : (
-                        <ClassicInboxRow
-                          item={item}
-                          open={item.id === openId}
-                          menuOpen={item.id === menuId}
-                          state={state}
-                          now={now}
-                          search={search}
-                          actions={actions}
-                          onOpen={onOpen}
-                          onMenu={onMenu}
-                          onLongPress={onLongPress}
-                          rowRef={rowRef}
-                        />
-                      )}
+                      <ResolveRow leaving={leaving?.has(item.id)}>
+                        {lookNext ? (
+                          <InboxRow
+                            item={item}
+                            inline={inline}
+                            actionable={!state.phone && !isHandled(item) && state.needsYouTab}
+                            open={item.id === openId}
+                            menuOpen={item.id === menuId}
+                            state={state}
+                            now={now}
+                            search={search}
+                            actions={actions}
+                            onOpen={onOpen}
+                            onMenu={onMenu}
+                            onLongPress={onLongPress}
+                            rowRef={rowRef}
+                          />
+                        ) : (
+                          <ClassicInboxRow
+                            item={item}
+                            inline={inline}
+                            open={item.id === openId}
+                            menuOpen={item.id === menuId}
+                            state={state}
+                            now={now}
+                            search={search}
+                            actions={actions}
+                            onOpen={onOpen}
+                            onMenu={onMenu}
+                            onLongPress={onLongPress}
+                            rowRef={rowRef}
+                          />
+                        )}
+                        {rowBelow?.(item)}
+                      </ResolveRow>
                     </li>
                   )
                 })}

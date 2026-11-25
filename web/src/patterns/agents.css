@@ -1694,11 +1694,6 @@
   line-height: var(--lhr-13);
 }
 
-.run-card__label .status-mark {
-  vertical-align: top;
-  margin-right: 6px;
-}
-
 .run-card__note {
   display: flex;
   flex-direction: column;

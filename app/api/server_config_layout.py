@@ -3698,14 +3698,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Definitions, decisions and company memory get one Knowledge place; the Library keeps data and files.",
         "control": "toggle",
     },
-    "features.agents_inbox_next_enabled": {
-        "label": "Resolve in Inbox",
-        "area": "look",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "Approve, retry and fix from the Inbox with Undo.",
-        "control": "toggle",
-    },
     "features.library_knowledge_map": {
         "label": "Knowledge map in Library",
         "area": "knowledge",
