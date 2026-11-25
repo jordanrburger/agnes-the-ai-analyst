@@ -3618,7 +3618,10 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def collections_list(document_calculations_after: str | None = "") -> dict:
+    async def collections_list(
+        document_calculations_after: str | None = "",
+        document_calculations_operation: Literal["list", "sum", "join"] | None = None,
+    ) -> dict:
         """List the file Collections you can access (RBAC-filtered), each with its ``source`` — the connected system it mirrors (e.g. SharePoint) and the folders there that hold a document you can open, or null for a hand-uploaded collection. A connected file source (SharePoint, OneDrive, a shared drive) is reachable ONLY through its collection: there is no mount, connector CLI or Microsoft 365 MCP server to look for, so call this before ever saying you have no access to such a system. For a complete list, total or relationship, look here for a matching Approved Calculation and follow the calculation cursor.
 
         A Collection is a set of files Agnes has indexed — uploaded by a
@@ -3628,30 +3631,27 @@ def register_foundation_tools(
         (``{type, type_label, connection_name, paths, label}`` or ``null``).
         Use ``collection_get`` for the files in one collection.
 
-        For an exact list, total or relationship from connected documents,
-        look for a matching ``document_calculations`` entry across the listed
-        Collections. Follow ``document_calculations_next_after`` using the
-        ``document_calculations_after`` argument until you find a match or
-        the cursor is absent or null. Pass null to list Collections without calculations.
-        Use ``collections_prepare_calculation`` with the Collection ID and
-        the matching calculation key and revision.
+        For a total, start with ``document_calculations_operation="sum"``.
+        Use ``"list"`` for a complete list and ``"join"`` for a relationship.
+        With an operation this returns only matching approved calculations.
+        Follow ``document_calculations_next_after`` with the same operation, even
+        on an empty page, until a match or a null cursor. When a calculation matches,
+        call ``collections_prepare_calculation`` with its Collection ID, key and
+        revision without fetching the Collection again. To list Collections without
+        calculations, pass a null cursor and omit the operation.
 
         A mirror's ``source.paths`` can name hundreds of folders. If truncated,
         ``truncated_lists`` gives the kept and total counts. A missing folder
         may still exist: only folders with a document you can open are named.
         """
-        from cli.lib.document_query import compact_collection_listing
+        from cli.lib.document_query import collection_listing_params, compact_collection_listing
 
-        params = (
-            {"document_calculations_after": document_calculations_after}
-            if document_calculations_after is not None
-            else None
-        )
+        params = collection_listing_params(document_calculations_after, document_calculations_operation)
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/collections", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             result = r.json()
-        return compact_collection_listing(result)
+        return compact_collection_listing(result, operation=document_calculations_operation)
 
     @tool(read_only=True)
     async def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str = "") -> dict:

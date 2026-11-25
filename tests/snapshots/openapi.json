@@ -256899,6 +256899,29 @@
             }
           },
           {
+            "description": "Discover only approved calculations with this operation. Keep it when following the cursor.",
+            "in": "query",
+            "name": "document_calculations_operation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "list",
+                    "sum",
+                    "join"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Discover only approved calculations with this operation. Keep it when following the cursor.",
+              "title": "Document Calculations Operation"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

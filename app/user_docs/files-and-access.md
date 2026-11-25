@@ -376,6 +376,7 @@ In a web conversation that you own and can keep private, ask Agnes to prepare
 a private document result. Agnes can find the table and column names when an
 administrator has published them for the Collection. An Approved Calculation
 lets Agnes use the approved scope and unit when you ask in ordinary language.
+Agnes can look for an approved list, total or relationship based on what you ask.
 Approved totals of percentage rates can display the sum in percentage points.
 Name the subjects you want included. When the card shows **Selected names**,
 enter or verify the full names, one per line, and select **Confirm names and show result**.

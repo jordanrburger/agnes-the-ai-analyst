@@ -274,7 +274,8 @@ For an approved sum of rates, set `total_unit` to `"percentage points"` when the
 that unit. The source rows still have to match the declared `query.unit` exactly. This option
 accepts `percent`, `pct` and `%` as source units and keeps the numeric sum and citations intact.
 
-The Collection detail publishes the names and an operation revision. Opening the private result
+The Collection detail publishes the names and an operation revision. The MCP tool `collections_list`
+can discover available calculations for one operation, such as `sum` for a total. Opening the private result
 resolves that exact revision against the current approval. If the definition is changed or withdrawn,
 ask Agnes to prepare a fresh result. When rolling back, restore a manifest digest supported by the
 target version before starting it, then refresh reader access.

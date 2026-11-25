@@ -99136,6 +99136,7 @@ export interface operations {
         parameters: {
             query?: {
                 document_calculations_after?: string | null;
+                document_calculations_operation?: ("list" | "sum" | "join") | null;
             };
             header?: {
                 authorization?: string | null;

@@ -217,6 +217,25 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
         assert calculation["selection"].splitlines()[1:-1] == ["Record names"]
         assert "document_query_schema" not in row and "files" not in row
         assert digest not in json.dumps(listing) and file_id not in json.dumps(listing)
+    filtered = {"document_calculations_operation": "list"}
+    for listing in (collections_list(**filtered), asyncio.run(remote_list(**filtered))):
+        assert listing["untrusted"] is True
+        assert listing["document_calculations_next_after"] is None
+        (row,) = listing["items"]
+        assert set(row) == {"id", "name", "document_calculations"}
+        assert row["id"] == collection_id
+        assert row["document_calculations"]["named_records"]["revision"] == revision
+        assert "UNTRUSTED_ARTIFACT_CONTENT" in row["document_calculations"]["named_records"]["title"]
+        assert digest not in json.dumps(listing) and file_id not in json.dumps(listing)
+    empty = {"document_calculations_operation": "sum"}
+    assert (
+        collections_list(**empty)
+        == asyncio.run(remote_list(**empty))
+        == {
+            "items": [],
+            "document_calculations_next_after": None,
+        }
+    )
     for plain_listing in (collections_list(None), asyncio.run(remote_list(None))):
         assert "document_calculations_next_after" not in plain_listing
         assert all("document_calculations" not in item for item in plain_listing["items"])
@@ -436,6 +455,20 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
             "connection_id": "calculation-decoy",
             "collection_id": decoy,
             "documents": {decoy_blob.sha256: {"records": []}},
+            "calculations": {
+                "related_names": {
+                    "title": "Related records",
+                    "query": {
+                        "operation": "join",
+                        "table": "records",
+                        "key": "key",
+                        "field": "key",
+                        "join_table": "records",
+                        "join_key": "key",
+                        "join_field": "name",
+                    },
+                },
+            },
         }
     )
 
@@ -544,6 +577,22 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
         assert resumed.json()["document_calculations_next_after"] == decoy
         assert {row["id"] for row in resumed.json()["items"] if "document_calculations" in row} == {primary, decoy}
         assert loaded == [*evidence_ids, primary, decoy]
+        loaded.clear()
+        by_operation = {"document_calculations_operation": "join"}
+        filtered_page = client.get(list_path, params=by_operation, headers=direct_analyst)
+        assert filtered_page.headers["Cache-Control"] == "private, no-store"
+        assert filtered_page.json() == {"items": [], "document_calculations_next_after": evidence_ids[7]}
+        assert loaded == evidence_ids[:8]
+        filtered_resumed = client.get(
+            list_path, params={**by_operation, "document_calculations_after": evidence_ids[7]}, headers=direct_analyst
+        )
+        assert filtered_resumed.status_code == 200
+        assert filtered_resumed.json()["document_calculations_next_after"] is None
+        (matched,) = filtered_resumed.json()["items"]
+        assert matched["id"] == decoy
+        assert set(matched["document_calculations"]) == {"related_names"}
+        assert loaded == [*evidence_ids, *collection_order]
+        assert not any(value in filtered_resumed.text for value in (member, hidden_digest, member_file, "hidden_name"))
 
     beyond = client.get(list_path, params={"document_calculations_after": "unknown"}, headers=direct_analyst)
     assert beyond.json() == {**plain, "document_calculations_next_after": None}

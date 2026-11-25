@@ -20,3 +20,4 @@
 - Chat validates a document calculation before offering its private result. Opening the result checks the reader's current access.
 - Access administration excludes reader-specific files from previews and searches for grantable resources.
 - Private document results show the original fields of a combined record identifier.
+- Chat can find approved calculations for the operation requested in the question.

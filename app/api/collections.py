@@ -424,7 +424,7 @@ def _accessible_corpus_ids(user) -> list[str]:
     return [r["id"] for r in rows if r["id"] in allowed]
 
 
-def _add_document_calculations(items: list[dict], after: str) -> str | None:
+def _add_document_calculations(items: list[dict], after: str, operation: str | None) -> str | None:
     from app.api.document_queries import current_review_manifest
     from src.ingest.document_source_access import collections_reserved_for_connections
     from src.ingest.document_source_config import reviewed_manifest_approvals
@@ -437,9 +437,13 @@ def _add_document_calculations(items: list[dict], after: str) -> str | None:
     )
     published = 0
     for examined, item in enumerate(candidates[:_DOCUMENT_CALCULATION_MANIFEST_SCAN_LIMIT], start=1):
-        if (manifest := current_review_manifest(item["id"])) and (calculations := reviewed_calculations(manifest)):
-            item["document_calculations"] = calculations
-            published += 1
+        if manifest := current_review_manifest(item["id"]):
+            calculations = reviewed_calculations(manifest)
+            if operation is not None:
+                calculations = {name: entry for name, entry in calculations.items() if entry["operation"] == operation}
+            if calculations:
+                item["document_calculations"] = calculations
+                published += 1
         if (
             published == _DOCUMENT_CALCULATION_COLLECTION_PAGE_SIZE
             or examined == _DOCUMENT_CALCULATION_MANIFEST_SCAN_LIMIT
@@ -458,6 +462,12 @@ def list_collections(
             description="Discover approved calculations. Send an empty string for the first page, or the returned cursor.",
         ),
     ] = None,
+    document_calculations_operation: Annotated[
+        Literal["list", "sum", "join"] | None,
+        Query(
+            description="Discover only approved calculations with this operation. Keep it when following the cursor."
+        ),
+    ] = None,
     user=Depends(get_current_user),
 ):
     """List accessible Collections and optionally discover their approved calculations."""
@@ -466,9 +476,15 @@ def list_collections(
     sources = collection_sources(reader)
     items = [_collection_out(r, sources.get(r["id"])) for r in rows]
     payload: dict[str, Any] = {"items": items}
-    if document_calculations_after is not None and not isinstance(user, ChannelPrincipal):
+    if (document_calculations_after is not None or document_calculations_operation is not None) and not isinstance(
+        user, ChannelPrincipal
+    ):
         response.headers["Cache-Control"] = "private, no-store"
-        payload["document_calculations_next_after"] = _add_document_calculations(items, document_calculations_after)
+        payload["document_calculations_next_after"] = _add_document_calculations(
+            items, document_calculations_after or "", document_calculations_operation
+        )
+        if document_calculations_operation is not None:
+            payload["items"] = [item for item in items if item.get("document_calculations")]
     return payload
 
 

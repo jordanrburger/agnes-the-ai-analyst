@@ -144,7 +144,19 @@ _COLLECTION_LIST_NEXT_STEP = (
 )
 
 
-def compact_collection_listing(result: dict, *, compact_base: bool = True) -> dict:
+def collection_listing_params(after: str | None, operation: str | None) -> dict[str, str]:
+    if operation is not None:
+        return {"document_calculations_after": after or "", "document_calculations_operation": operation}
+    return {"document_calculations_after": after} if after is not None else {}
+
+
+def _select_calculations(calculations: dict, operation: str | None) -> dict:
+    if operation is None:
+        return calculations
+    return {name: entry for name, entry in calculations.items() if entry.get("operation") == operation}
+
+
+def compact_collection_listing(result: dict, *, compact_base: bool = True, operation: str | None = None) -> dict:
     from src.mcp_tooling import (
         MCPOutputTooLarge,
         compact_nested_lists,
@@ -154,15 +166,22 @@ def compact_collection_listing(result: dict, *, compact_base: bool = True) -> di
     )
 
     calculation_rows = [
-        {**item, "document_calculations": _protect_calculations(item["document_calculations"])}
+        {**item, "document_calculations": _protect_calculations(calculations)}
         for item in result.get("items", [])
-        if item.get("document_calculations")
+        if (calculations := _select_calculations(item.get("document_calculations") or {}, operation))
     ]
-    if calculation_rows:
+    if operation is not None:
+        result = {
+            "items": [{key: item[key] for key in ("id", "name", "document_calculations")} for item in calculation_rows],
+            "document_calculations_next_after": result.get("document_calculations_next_after"),
+        }
+    elif calculation_rows:
         by_id = {item["id"]: item for item in calculation_rows}
-        result = mark_knowledge_json({**result, "items": [by_id.get(item["id"], item) for item in result["items"]]})
+        result = {**result, "items": [by_id.get(item["id"], item) for item in result["items"]]}
     elif "document_calculations_next_after" in result and result["document_calculations_next_after"] is None:
         result = {key: value for key, value in result.items() if key != "document_calculations_next_after"}
+    if calculation_rows:
+        result = mark_knowledge_json(result)
     discovering = "document_calculations_next_after" in result
     if not discovering and not compact_base:
         return result

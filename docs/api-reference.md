@@ -9816,7 +9816,11 @@ by the administrator. It contains no document data. The Collection grant is requ
 disappears when the approval is removed. The MCP tool `collection_get` fences authored descriptions.
 
 Collection detail can also return `document_calculations`, a map from approved calculation IDs to
-`title`, nullable `selection`, `operation` and `revision`. In web chat,
+`title`, nullable `selection`, `operation` and `revision`. To discover an exact list, total or
+relationship, pass `document_calculations_operation=list`, `sum` or `join` to the Collection list or
+the MCP tool `collections_list`. The filtered page includes only Collections with matching approved
+calculations. Keep the operation when passing `document_calculations_next_after` back as
+`document_calculations_after`, including when the current page is empty. In web chat,
 `collections_prepare_calculation` checks the caller can read the Collection and the approved calculation
 matches its current revision and selection requirements before creating a private result card. When the entry
 is unavailable, the tool asks the caller to find the current entry again. Preparation returns no calculated

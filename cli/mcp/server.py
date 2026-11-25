@@ -269,24 +269,29 @@ def catalog() -> dict:
 
 
 @tool(read_only=True)
-def collections_list(document_calculations_after: str | None = "") -> dict:
+def collections_list(
+    document_calculations_after: str | None = "",
+    document_calculations_operation: Literal["list", "sum", "join"] | None = None,
+) -> dict:
     """List the file Collections you can access (RBAC-filtered). Discover Approved Calculations for complete lists, totals and relationships.
 
-    Look for a matching ``document_calculations`` entry when a question calls
-    for an exact list, total or relationship from connected documents. Follow
-    ``document_calculations_next_after`` using ``document_calculations_after``
-    until you find a match or the cursor is absent or null. Pass null to list Collections
-    without calculations. Use ``collections_prepare_calculation`` with the
-    Collection ID and the matching calculation key and revision.
+    For a total, start with ``document_calculations_operation="sum"``.
+    Use ``"list"`` for a complete list and ``"join"`` for a relationship.
+    With an operation this returns only matching approved calculations.
+    Follow ``document_calculations_next_after`` with the same operation, even
+    on an empty page, until a match or a null cursor. When a calculation matches,
+    call ``collections_prepare_calculation`` with its Collection ID, key and
+    revision without fetching the Collection again. To list Collections without
+    calculations, pass a null cursor and omit the operation.
     Use ``collection_get`` for the files in one Collection.
     """
-    from cli.lib.document_query import compact_collection_listing
+    from cli.lib.document_query import collection_listing_params, compact_collection_listing
 
-    params = (
-        {"document_calculations_after": document_calculations_after} if document_calculations_after is not None else {}
-    )
+    params = collection_listing_params(document_calculations_after, document_calculations_operation)
     try:
-        return compact_collection_listing(api_get_json("/api/collections", **params), compact_base=False)
+        return compact_collection_listing(
+            api_get_json("/api/collections", **params), compact_base=False, operation=document_calculations_operation
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error("collections_list", exc)) from exc
 

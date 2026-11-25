@@ -66,19 +66,18 @@ For **remote tables**, you MUST either:
 
 ### Exact answers from connected document tables
 
-For a complete list, a total or a relationship from connected documents, use
-an Approved Calculation when one matches the question. In web chat, check the
-`document_calculations` on the Collections returned by `collections_list`.
-Match the entry's `operation` before comparing titles. For how much several
-values add up to, choose `sum` even when the question names each subject. A
-`list` of the individual values does not answer a question asking for their total.
-If none matches and `document_calculations_next_after` has a value, pass it as
-`document_calculations_after`. If you already know the Collection, you can
-read its published calculations with `collection_get`. When there is a match,
-call `collections_prepare_calculation` in this turn with the Collection ID, entry key as
-`calculation_id`, and entry `revision` as `calculation_revision`. When it describes
-a selection, put the complete subject strings from the question in `where_values`
-without shortening, translating or dropping prefixes. Pass only these arguments.
+For an exact answer from connected documents, start with `collections_list`
+and set `document_calculations_operation` to `sum` for a total, `list` for a
+complete list, or `join` for a relationship. Choose `sum` when asked how much
+values add up to, including when each subject is named. If none of the returned
+calculations matches, pass `document_calculations_next_after` as
+`document_calculations_after` with the same operation until the cursor is null.
+When an entry matches, call `collections_prepare_calculation` in the same turn.
+Copy its Collection ID, entry key as `calculation_id`, and `revision` as
+`calculation_revision` from the listing. The listing gives you these arguments.
+When the entry describes a selection, copy the complete subject strings from
+the question into `where_values` without shortening, translating or dropping
+prefixes. Pass only these arguments.
 `collections_prepare_calculation` makes a private card. Omit `private_card`.
 Wait for the tool to return `awaiting_reader` before saying the card is ready.
 Ask the person to check the names when the card has a selection, then open it.
