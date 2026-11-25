@@ -289,12 +289,7 @@ export function useArtifactSharing({
     const nameOf = (userId: string) =>
       draft.grants.find((g) => g.kind === 'person' && g.id === userId)?.name ?? 'A person'
     try {
-      const { outcomes, ...next } = await saveSharing(
-        client,
-        baseline ?? actual,
-        draft,
-        approval,
-      )
+      const { outcomes, ...next } = await saveSharing(client, baseline ?? actual, draft, approval)
       const left = leftOutOf(outcomes, nameOf)
       publish(next)
       setBaseline(null)

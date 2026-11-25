@@ -20,7 +20,8 @@ const context = {
   is_page_admin: true,
   public_links: true,
   owner_label: 'Olga',
-} as PageContext
+  reach: { who: { text: '' } },
+} as unknown as PageContext
 const ANN = { user_id: 'u1', email: 'ann@example.test', name: 'Ann', level: 'read' }
 const BO = { user_id: 'u2', email: 'bo@example.test', name: 'Bo', level: 'read' }
 
