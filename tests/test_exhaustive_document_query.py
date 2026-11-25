@@ -1,3 +1,5 @@
+import hashlib
+import json
 from dataclasses import replace
 
 import pytest
@@ -7,6 +9,13 @@ from src.ingest.exhaustive import (
     EvidenceSnapshot,
     ExhaustiveQuery,
     execute_exhaustive_query,
+)
+from src.ingest.reviewed_text_evidence import (
+    InvalidReviewedEvidence,
+    load_review_manifest,
+    reviewed_query_schema,
+    reviewed_table_rows,
+    reviewed_text_evidence,
 )
 
 
@@ -186,8 +195,6 @@ def test_failed_release_check_drops_results():
 
 
 def test_sum_from_a_source_html_table_through_shared_document_preparation(tmp_path):
-    import hashlib
-
     from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
 
     path = tmp_path / "invoices.html"
@@ -218,3 +225,92 @@ def test_csv_with_an_ambiguous_record_keeps_search_text_without_coverage(tmp_pat
     path.write_text(raw, encoding="utf-8")
     prepared = preparation_with_table_evidence(prepare_document)(path, "text/csv")
     assert prepared.markdown == raw and prepared.table_evidence is None
+
+
+def _load_manifest(tmp_path, *, tables, documents, **optional):
+    body = {"version": 1, "connection_id": "source", "collection_id": "col", "tables": tables, "documents": documents}
+    raw = json.dumps({**body, **optional}).encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    directory = tmp_path / "document-evidence"
+    directory.mkdir(exist_ok=True)
+    (directory / f"{digest}.json").write_bytes(raw)
+    return load_review_manifest(tmp_path, digest, "source", "col")
+
+
+def test_reviewed_manifest_publishes_opt_in_schema_without_changing_evidence_rows(tmp_path):
+    original = "Spring EU 17"
+    revision = hashlib.sha256(original.encode()).hexdigest()
+    tables = {
+        "advertising": {"columns": ["campaign", "market", "rate"], "key": ["campaign", "market"], "numeric": ["rate"]},
+        "private": {"columns": ["owner"]},
+    }
+    documents = {revision: {"advertising": [[[1, 0, 6], [1, 7, 9], [1, 10, 12]]], "private": []}}
+    legacy = _load_manifest(tmp_path, tables=tables, documents=documents)
+    assert reviewed_query_schema(legacy) == {}
+    published = _load_manifest(
+        tmp_path,
+        tables=tables,
+        documents=documents,
+        planning={
+            "advertising": {
+                "title": "Slevy kampaní",
+                "key": "record_id",
+                "columns": {"record_id": "Campaign and market key", "rate": "Advertised discount"},
+            }
+        },
+    )
+    assert legacy.manifest_sha256 != published.manifest_sha256
+    assert reviewed_query_schema(published) == {
+        "advertising": {
+            "title": "Slevy kampaní",
+            "key": "record_id",
+            "columns": [
+                {"name": "record_id", "description": "Campaign and market key", "numeric": False},
+                {"name": "rate", "description": "Advertised discount", "numeric": True},
+            ],
+        }
+    }
+    for manifest in (legacy, published):
+        evidence = reviewed_text_evidence(manifest, revision, original)
+        assert evidence is not None
+        headers, (row,) = reviewed_table_rows(evidence, original, "advertising")
+        assert headers == ("campaign", "market", "rate", "record_id")
+        assert row.values == ("Spring", "EU", "17", '["Spring","EU"]')
+    with pytest.raises(InvalidReviewedEvidence):
+        _load_manifest(
+            tmp_path,
+            tables=tables,
+            documents=documents,
+            planning={"advertising": {"title": "Campaigns", "key": "campaign", "columns": {"campaign": "Campaign"}}},
+        )
+
+
+@pytest.mark.parametrize(
+    "planning",
+    [
+        {"unknown": {"title": "Discounts", "key": "code", "columns": {"code": "Campaign code"}}},
+        {"advertising": {"title": "Discounts", "key": "code", "columns": {"rate": "Discount"}}},
+        {"advertising": {"title": "Discounts", "key": "record_id", "columns": {"record_id": "Generated key"}}},
+        {"advertising": {"title": "Discounts\nCampaigns", "key": "code", "columns": {"code": "Campaign code"}}},
+    ],
+)
+def test_reviewed_manifest_rejects_invalid_planning_metadata(tmp_path, planning):
+    with pytest.raises(InvalidReviewedEvidence):
+        _load_manifest(
+            tmp_path,
+            tables={"advertising": {"columns": ["code", "rate"]}},
+            documents={"a" * 64: {"advertising": []}},
+            planning=planning,
+        )
+
+
+@pytest.mark.parametrize("table_count,column_count,description", [(9, 1, "Code"), (2, 13, "Code"), (8, 3, "ž" * 160)])
+def test_reviewed_manifest_bounds_planning_schema(tmp_path, table_count, column_count, description):
+    columns = [f"column_{i}" for i in range(column_count)]
+    tables = {f"table_{i}": {"columns": columns} for i in range(table_count)}
+    planning = {
+        name: {"title": "Discounts", "key": columns[0], "columns": dict.fromkeys(columns, description)}
+        for name in tables
+    }
+    with pytest.raises(InvalidReviewedEvidence):
+        _load_manifest(tmp_path, tables=tables, documents={"a" * 64: {next(iter(tables)): []}}, planning=planning)

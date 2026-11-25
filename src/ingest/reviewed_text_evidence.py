@@ -20,6 +20,9 @@ _MAX_TABLES = 32
 _MAX_COLUMNS = 128
 _MAX_ROWS = 25_000
 _MAX_LINE_CHARS = 2_048
+_MAX_PLANNING_BYTES = 4_096
+_MAX_PLANNING_TABLES = 8
+_MAX_PLANNING_COLUMNS = 24
 _RECORD_ID = "record_id"
 _SHA256_PATTERN = r"^[0-9a-f]{64}$"
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -52,6 +55,10 @@ class _TableDefinition(BaseModel):
     numeric: Annotated[tuple[_Name, ...], Field(max_length=_MAX_COLUMNS)] = ()
     key: Annotated[tuple[_Name, ...], Field(max_length=_MAX_COLUMNS)] = ()
 
+    @property
+    def headers(self) -> tuple[str, ...]:
+        return (*self.columns, _RECORD_ID) if self.key else self.columns
+
     @model_validator(mode="after")
     def _validate_columns(self) -> Self:
         columns = set(self.columns)
@@ -67,6 +74,25 @@ class _TableDefinition(BaseModel):
         return self
 
 
+class _PlanningTable(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    title: Annotated[str, StringConstraints(min_length=1, max_length=80)]
+    key: _Name
+    columns: Annotated[
+        dict[_Name, Annotated[str, StringConstraints(min_length=1, max_length=160)]],
+        Field(min_length=1, max_length=_MAX_PLANNING_COLUMNS),
+    ]
+
+    @model_validator(mode="after")
+    def _validate_public_columns(self) -> Self:
+        if self.key not in self.columns:
+            raise ValueError("The planning key must be a published column")
+        if any(value != value.strip() or not value.isprintable() for value in (self.title, *self.columns.values())):
+            raise ValueError("Planning labels must be printable single-line text")
+        return self
+
+
 class _ManifestBody(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
@@ -75,6 +101,7 @@ class _ManifestBody(BaseModel):
     collection_id: _ScopeId
     tables: Annotated[dict[_Name, _TableDefinition], Field(min_length=1, max_length=_MAX_TABLES)]
     documents: Annotated[dict[_Sha256, _Coverage], Field(min_length=1, max_length=_MAX_DOCUMENTS)]
+    planning: dict[_Name, _PlanningTable] = Field(default_factory=dict, max_length=_MAX_PLANNING_TABLES)
 
     @model_validator(mode="after")
     def _validate_coverage(self) -> Self:
@@ -90,6 +117,7 @@ class ReviewManifest:
     manifest_sha256: str
     tables: Mapping[str, _TableDefinition]
     documents: Mapping[str, Mapping[str, _Records]]
+    _planning_json: bytes = b"{}"
 
 
 class _CoveredTable(BaseModel):
@@ -125,6 +153,30 @@ class ReviewedTextRecord:
     lines: tuple[int, ...]
 
 
+def _encode_planning(body: _ManifestBody) -> bytes:
+    if sum(len(table.columns) for table in body.planning.values()) > _MAX_PLANNING_COLUMNS:
+        raise ValueError("Reviewed planning schema exceeds the column limit")
+    schema = {}
+    for name, table in body.planning.items():
+        definition = body.tables.get(name)
+        if definition is None or not set(table.columns).issubset(definition.headers):
+            raise ValueError("Reviewed planning schema refers to undeclared evidence")
+        if definition.key and table.key != _RECORD_ID and definition.key != (table.key,):
+            raise ValueError("Reviewed planning key does not match the record key")
+        schema[name] = {
+            "title": table.title,
+            "key": table.key,
+            "columns": [
+                {"name": column, "description": description, "numeric": column in definition.numeric}
+                for column, description in table.columns.items()
+            ],
+        }
+    raw = json.dumps(schema, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(raw) > _MAX_PLANNING_BYTES:
+        raise ValueError("Reviewed planning schema exceeds the size limit")
+    return raw
+
+
 def load_review_manifest(data_dir: Path, digest: str, connection_id: str, collection_id: str) -> ReviewManifest:
     from src.ingest.docling_batch import _directory, _regular_input, _unique_object
 
@@ -141,6 +193,7 @@ def load_review_manifest(data_dir: Path, digest: str, connection_id: str, collec
     try:
         json.loads(raw, object_pairs_hook=_unique_object)
         body = _ManifestBody.model_validate_json(raw)
+        planning = _encode_planning(body)
     except (ValueError, RecursionError):
         raise InvalidReviewedEvidence("Invalid reviewed manifest") from None
     if body.connection_id != connection_id or body.collection_id != collection_id:
@@ -149,7 +202,12 @@ def load_review_manifest(data_dir: Path, digest: str, connection_id: str, collec
         digest,
         MappingProxyType(body.tables),
         MappingProxyType({revision: MappingProxyType(tables) for revision, tables in body.documents.items()}),
+        planning,
     )
+
+
+def reviewed_query_schema(manifest: ReviewManifest) -> dict[str, dict]:
+    return json.loads(manifest._planning_json)
 
 
 def _text_digest(text: str) -> str:
@@ -207,8 +265,7 @@ def _table_rows(table: _CoveredTable, text_lines: list[str]) -> tuple[tuple[str,
         if budget < 0:
             raise InvalidReviewedEvidence("Reviewed table exceeds the evidence size limit")
         records.append(ReviewedTextRecord(tuple(values), (*kinds, "text") if key_indices else kinds, lines))
-    headers = (*definition.columns, _RECORD_ID) if key_indices else definition.columns
-    return headers, tuple(records)
+    return definition.headers, tuple(records)
 
 
 def reviewed_text_evidence(manifest: ReviewManifest, source_sha256: str, markdown: str) -> ReviewedTextEvidence | None:

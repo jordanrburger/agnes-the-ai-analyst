@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,8 +14,9 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
     seeded_app_both, cli_client_both, monkeypatch, tmp_path
 ):
     import src.repositories as repos
+    from app import instance_config
     from app.api.mcp import foundation_tools
-    from cli.mcp.server import collections_exhaustive_query
+    from cli.mcp.server import collection_get, collections_exhaustive_query
     from mcp.server.mcpserver import MCPServer
     from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
     from tests.db_pg.test_exhaustive_snapshot_pg import _add
@@ -120,17 +122,81 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
     ordinary = sessions.create_session(user_email=person["email"], surface=Surface.WEB)
     monkeypatch.setitem(client.app.state._state, "chat_repo", ChatRepository(None))
     chat_token = mint_session_jwt(person["email"], ordinary.id)
+    detail_path = f"/api/collections/{collection_id}"
+    assert "document_query_schema" not in client.get(detail_path, headers=headers).json()
+    manifest = json.dumps(
+        {
+            "version": 1,
+            "connection_id": "query-source",
+            "collection_id": collection_id,
+            "tables": {"records": {"columns": ["key", "name"]}, "unpublished": {"columns": ["key"]}},
+            "documents": {blob.sha256: {"records": []}},
+            "planning": {
+                "records": {
+                    "title": "Listed records",
+                    "key": "key",
+                    "columns": {"key": "Record ID", "name": "Display name"},
+                }
+            },
+        }
+    ).encode()
+    digest = hashlib.sha256(manifest).hexdigest()
+    staging = Path(seeded_app_both["data_dir"]) / "document-evidence"
+    staging.mkdir()
+    (staging / f"{digest}.json").write_bytes(manifest)
+    approvals = {"query-source": digest}
+    read_config = instance_config.get_value
+
+    def live_config(*path, **kwargs):
+        if path == ("document_sources", "reviewed_manifests"):
+            return approvals
+        return read_config(*path, **kwargs)
+
+    monkeypatch.setattr(instance_config, "get_value", live_config)
+    planned = client.get(detail_path, headers={"Authorization": f"Bearer {chat_token}"})
+    assert planned.status_code == 200 and planned.json()["files"] == []
+    schema = planned.json()["document_query_schema"]
+    assert schema == {
+        "records": {
+            "title": "Listed records",
+            "key": "key",
+            "columns": [
+                {"name": "key", "description": "Record ID", "numeric": False},
+                {"name": "name", "description": "Display name", "numeric": False},
+            ],
+        }
+    }
+    assert (
+        client.get(detail_path, headers={"Authorization": f"Bearer {seeded_app_both['analyst_token']}"}).status_code
+        == 403
+    )
+    remote_detail = server._tool_manager.get_tool("collection_get").fn
+    for detail in (collection_get(collection_id), asyncio.run(remote_detail(collection_id))):
+        assert detail["untrusted"] is True
+        published = detail["document_query_schema"]["records"]
+        assert published["key"] == "key" and published["title"].splitlines()[1] == "Listed records"
+        assert [column["name"] for column in published["columns"]] == ["key", "name"]
+        assert published["columns"][1]["description"].splitlines()[1] == "Display name"
+    approvals.clear()
+    assert "document_query_schema" not in client.get(detail_path, headers=headers).json()
     blocked = client.post(path, headers={"Authorization": f"Bearer {chat_token}"}, json={"query": params})
     assert blocked.status_code == 200, blocked.text
     assert blocked.json()["status"] == "incomplete" and blocked.json()["items"] == []
     local_card = collections_exhaustive_query(collection_id, **params, private_card=True)
     assert local_card == asyncio.run(foundation("missing", **params, private_card=True))
     assert local_card["render"] == "private_document_query" and "sample" not in json.dumps(local_card)
-    invalid = {**params, "where_values": []}
-    with pytest.raises(ValueError, match="invalid evidence filter values"):
-        collections_exhaustive_query(collection_id, **invalid, private_card=True)
-    with pytest.raises(ValueError, match="invalid evidence filter values"):
-        asyncio.run(foundation(collection_id, **invalid, private_card=True))
+    for changes, message in (
+        ({"where_values": []}, "invalid evidence filter values"),
+        ({"table": "Invalid table"}, "invalid evidence table or column name"),
+        ({"operation": "sum"}, "sum requires an explicit unit"),
+        ({"operation": "join"}, "join requires join_table"),
+        ({"additional_collection_ids": ["other"] * 8}, "select between one and 8 Collections"),
+    ):
+        invalid = {**params, **changes}
+        with pytest.raises(ValueError, match=message):
+            collections_exhaustive_query(collection_id, **invalid, private_card=True)
+        with pytest.raises(ValueError, match=message):
+            asyncio.run(foundation(collection_id, **invalid, private_card=True))
     card_headers = {**headers, "X-Agnes-Private-Chat": ordinary.id}
     revealed = client.post(path, headers=card_headers, json={"query": params})
     assert revealed.status_code == 200, revealed.text

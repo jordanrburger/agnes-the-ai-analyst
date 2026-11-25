@@ -3,6 +3,7 @@
 - Pilot Collections can return cited lists, totals and joins from complete sets of authorized tables.
 - Exact document calculations can select named subjects and require evidence for every requested value.
 - Pilot administrators can approve exact calculations on reviewed records from original text and Markdown documents with source line citations.
+- Pilot administrators can publish approved table and column names so chat can prepare an exact calculation from a plain-language question.
 - Supported connected XLSX workbooks retain exact cell values and cite the original sheet and cells.
 - Supported UTF-8 CSV files and plain HTML tables can supply exact source rows. Complete calculations require verified source coverage for every visible document.
 - Searches scoped to pilot document Collections include readable ontology aliases when embedding the question.
@@ -11,3 +12,4 @@
 - SharePoint can use a document preparation profile for an individual scope where the optional Docling runtime is installed.
 - When enabled, SharePoint documents can be indexed in a separate pilot Collection with access verified against each reader's linked Microsoft Entra account.
 - Interrupted Google Drive and Confluence imports can reuse verified preparations on the next refresh.
+- Chat validates a document calculation before offering its private result. Opening the result checks the reader's current access.

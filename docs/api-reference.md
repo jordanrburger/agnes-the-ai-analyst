@@ -9809,6 +9809,12 @@ of the latest clean reindex of the folder or a folder above it.
 - /api/collections/{collection_id}/folder-reindex
 - /api/collections/{collection_id}/folder-reindex/{job_id}
 
+`GET /api/collections/{collection_id}` can include `document_query_schema` for a pilot Collection
+with an approved Reviewed Evidence Manifest. Each published table has `title`, `key`, and a `columns`
+array with `name`, `description`, and `numeric`. The field describes the queryable schema selected
+by the administrator. It contains no document data. The Collection grant is required and the field
+disappears when the approval is removed. The MCP tool `collection_get` fences authored descriptions.
+
 For `POST /api/collections/{collection_id}/exhaustive-query`, set `query.where_field` and
 `query.where_values` together to select exact values from the left table after
 revision resolution. The array accepts one to 32 strings. Every requested

@@ -37,15 +37,41 @@ def document_query_payload(
     }
 
 
-def private_document_query_card(*, where_field: str | None = None, where_values: list[str] | None = None) -> dict:
-    from src.ingest.exhaustive import validate_evidence_filter
+def private_document_query_card(collection_id: str, payload: dict) -> dict:
+    from src.ingest.exhaustive import ExhaustiveQuery, validate_exhaustive_collections, validate_exhaustive_query
 
-    validate_evidence_filter(where_field, where_values)
+    validate_exhaustive_collections([collection_id, *payload["additional_collection_ids"]])
+    validate_exhaustive_query(ExhaustiveQuery(**payload["query"]))
     return {
         "render": "private_document_query",
         "status": "awaiting_reader",
         "hint": "Open the private result in the web conversation. Only the reader can see its answer and citations.",
     }
+
+
+def protect_document_query_schema(detail: dict) -> dict:
+    schema = detail.get("document_query_schema")
+    if not schema:
+        return detail
+
+    from src.artifacts.agent_access import fence_untrusted
+    from src.mcp_tooling import mark_knowledge_json
+
+    return mark_knowledge_json(
+        {
+            **detail,
+            "document_query_schema": {
+                name: {
+                    **table,
+                    "title": fence_untrusted(table["title"]),
+                    "columns": [
+                        {**column, "description": fence_untrusted(column["description"])} for column in table["columns"]
+                    ],
+                }
+                for name, table in schema.items()
+            },
+        }
+    )
 
 
 def protect_document_query_result(result: dict) -> dict:

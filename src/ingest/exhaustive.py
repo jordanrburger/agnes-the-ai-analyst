@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from src.ingest.workbook_evidence import CellKind, WorkbookEvidence
 
 MAX_DOCUMENTS = 256
+MAX_COLLECTIONS = 8
 MAX_DOCUMENT_CHARS = 1_000_000
 MAX_SNAPSHOT_CHARS = 4_000_000
 MAX_ROWS = 25_000
@@ -112,7 +113,14 @@ class _Row:
         return self.kinds.get(field, "empty") if self.kinds is not None else "text"
 
 
-def _validate(query: ExhaustiveQuery) -> None:
+def validate_exhaustive_collections(collection_ids: Sequence[str]) -> None:
+    if isinstance(collection_ids, str) or not 1 <= len(collection_ids) <= MAX_COLLECTIONS:
+        raise ValueError(f"select between one and {MAX_COLLECTIONS} Collections")
+    if not all(isinstance(item, str) and item and len(item) <= 255 for item in collection_ids):
+        raise ValueError("invalid Collection ID")
+
+
+def validate_exhaustive_query(query: ExhaustiveQuery) -> None:
     if query.operation not in ("list", "sum", "join"):
         raise ValueError("unsupported exhaustive query operation")
     join_parts = (query.join_table, query.join_key, query.join_field)
@@ -497,7 +505,7 @@ def _execute(query: ExhaustiveQuery, snapshot: EvidenceSnapshot) -> ExhaustiveRe
 def execute_exhaustive_query(
     query: ExhaustiveQuery, snapshot: EvidenceSnapshot, revalidate: Callable[[EvidenceSnapshot], bool]
 ) -> ExhaustiveResult:
-    _validate(query)
+    validate_exhaustive_query(query)
     if not snapshot.token or not snapshot.complete:
         return ExhaustiveResult("incomplete", "scope_unavailable")
     docs = snapshot.documents

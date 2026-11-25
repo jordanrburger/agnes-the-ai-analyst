@@ -366,7 +366,9 @@ can make an answer incomplete. Agnes withholds partial totals. After a new appro
 administrator to refresh access for your account.
 
 In a web conversation that you own and can keep private, ask Agnes to prepare
-a private document result. Select **Show private result**. Agnes makes the
+a private document result. Agnes can find the table and column names when an
+administrator has published them for the Collection. If Agnes asks, tell it
+which tables and columns to use. Select **Show private result**. Agnes makes the
 conversation private before checking sources under your account and running
 the calculation. Sharing is blocked even if no result appears. Expand
 **Source rows** to see the cited text, line and revision. Only the calculation

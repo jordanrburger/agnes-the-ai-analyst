@@ -21,13 +21,13 @@ from src.ingest.exhaustive import (
     ExhaustiveQuery,
     ExhaustiveResult,
     execute_exhaustive_query,
+    validate_exhaustive_collections,
 )
 from src.source_links import safe_source_url
 
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
 
-MAX_COLLECTIONS = 8
 _QUERY_BUDGET_MS = 12_000
 _SHA = re.compile(r"[0-9a-f]{64}")
 _TEXT_TYPES = {"md", "markdown", "txt", "text/plain", "text/markdown"}
@@ -221,10 +221,7 @@ def run_exhaustive_for_collections(
     managed_only: bool = False,
     note_file_revisions: Callable[[tuple[tuple[str, str], ...]], None] | None = None,
 ) -> ExhaustiveResult:
-    if isinstance(collection_ids, str) or not 1 <= len(collection_ids) <= MAX_COLLECTIONS:
-        raise ValueError(f"select between one and {MAX_COLLECTIONS} Collections")
-    if not all(isinstance(i, str) and i and len(i) <= 255 for i in collection_ids):
-        raise ValueError("invalid Collection ID")
+    validate_exhaustive_collections(collection_ids)
     ids = tuple(sorted(set(collection_ids)))
 
     def current(original: EvidenceSnapshot) -> bool:

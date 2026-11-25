@@ -302,6 +302,10 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
     ``collections_search`` performs inside file text. Use ``q`` to find a
     file by name, use ``collections_search`` to find a passage inside one.
 
+    When present, ``document_query_schema`` describes the approved table names,
+    keys and columns for ``collections_exhaustive_query``. It contains planning
+    metadata and gives no assurance of file access or answer completeness.
+
     Args:
         collection_id: Collection id from ``collections_list`` (``col_...``).
         limit: Max files to return in this page (default 25; server clamps to 1-200).
@@ -337,7 +341,9 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
     detail["files_truncated"] = total > (effective_offset + len(files))
     detail["files_limit"] = page.get("limit", limit)
     detail["files_offset"] = effective_offset
-    return detail
+    from cli.lib.document_query import protect_document_query_schema
+
+    return protect_document_query_schema(detail)
 
 
 @tool(read_only=True)
@@ -358,15 +364,13 @@ def collections_exhaustive_query(
     where_field: str | None = None,
     where_values: list[str] | None = None,
 ) -> dict:
-    """List distinct values, sum amounts with one unit, or join two complete named evidence tables in pilot Collections. key identifies records, field is the value or foreign key, and join_key and join_field name the target table's key and output. For sums use unit_field to select a unit column such as currency. Revisions use the highest integer version_field. To select named subjects after resolving revisions, supply where_field and 1 to 32 exact where_values. Every requested value must have evidence. Each result cites source lines or workbook cells. An incomplete result cannot answer the question. In web conversations set private_card=true to prepare a result that only the reader can open. Do not infer values from the card. Original prose requires a Reviewed Evidence Manifest."""
+    """List distinct values, sum amounts with one unit, or join two complete named evidence tables in pilot Collections. key identifies records, field is the value or foreign key, and join_key and join_field name the target table's key and output. Use operation=sum and an explicit unit for totals, and unit_field when records have a unit column. If evidence spans several Collections, set collection_id to one and put the remaining IDs in additional_collection_ids. Revisions use the highest integer version_field. To select named subjects after resolving revisions, supply where_field and 1 to 32 exact where_values. Every requested value must have evidence. Each result cites source lines or workbook cells. An incomplete result cannot answer the question. In web conversations always set private_card=true so the reader can open the result. Do not infer values from the card. Original prose requires a Reviewed Evidence Manifest."""
     from cli.lib.document_query import (
         document_query_payload,
         private_document_query_card,
         protect_document_query_result,
     )
 
-    if private_card:
-        return private_document_query_card(where_field=where_field, where_values=where_values)
     payload = document_query_payload(
         operation,
         table,
@@ -382,6 +386,8 @@ def collections_exhaustive_query(
         where_field=where_field,
         where_values=where_values,
     )
+    if private_card:
+        return private_document_query_card(collection_id, payload)
     from cli.v2_client import V2ClientError, api_post_json
 
     try:

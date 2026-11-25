@@ -72,8 +72,13 @@ Collections and the named table and columns. Give the business key and, for
 a total, the unit. Original prose requires approved records from a Reviewed Evidence Manifest.
 For named subjects, use `where_field` and one `where_values`
 entry per required subject. All requested values need current supporting records.
-Clarify any unknown table or key before computing. In the
-web chat, request `private_card=true` and tell the person to open the result
+For a question that omits table or column names, find the Collection with
+`collections_list` and read `document_query_schema` in `collection_get`.
+Use the published table, key and column names. For a total, use `operation="sum"`
+and supply the unit. If more than one Collection is needed, set `collection_id`
+to one and put the remaining IDs in `additional_collection_ids`. Clarify any
+unknown mapping before computing. In web chat, always set `private_card=true`
+and ask the person to open the result
 in the card. From an interactive CLI with the reader's own credentials, use
 `agnes collections exhaustive-query`. Present a complete answer only for a
 verified result. If verification fails, report that the complete answer is

@@ -5,8 +5,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.read_scope import require_collection_read
 from src.chat_channels.guard_rail_gate import gate_data_tool
-from src.ingest.exhaustive import ExhaustiveQuery, ExhaustiveResult
-from src.ingest.exhaustive_snapshot import MAX_COLLECTIONS, run_exhaustive_for_collections
+from src.ingest.exhaustive import MAX_COLLECTIONS, ExhaustiveQuery, ExhaustiveResult
+from src.ingest.exhaustive_snapshot import run_exhaustive_for_collections
 from src.sharepoint_access import turn_marks
 
 router = APIRouter(prefix="/api/collections", tags=["collections"])

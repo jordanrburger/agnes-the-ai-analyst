@@ -178,6 +178,33 @@ Queries based on an older manifest remain incomplete until the next successful r
 Document needs a review of its new revision. Answers a reader has already received remain in their
 conversation.
 
+To let chat find names for exact queries, add an optional `planning` block to the manifest before
+approving its digest. Name each table and its query key. Publish only columns and descriptions
+suitable for everyone who can read the Collection, including readers who cannot see every Document.
+For example, the `totals` table above can publish this schema.
+
+```json
+{
+  "planning": {
+    "totals": {
+      "title": "Reported metrics",
+      "key": "metric",
+      "columns": {"metric": "Metric name", "value": "Reported amount", "unit": "Unit of measure"}
+    }
+  }
+}
+```
+
+Each named column must exist in the declared table. For a composite key, use `record_id` as the key
+and include it among the published columns. Publish up to eight tables and 24 columns in total.
+The JSON schema returned to chat must fit in 4 KiB. Titles and descriptions are limited to 80 and
+160 characters respectively.
+Agnes exposes those names and descriptions in Collection details. Keep descriptions free of values,
+file names, and other private information. Opening the result checks the reader's current access
+and available evidence. After changing the manifest, approve the new digest and refresh access.
+Keep the previous manifest file. Before returning to a release that predates `planning`, restore
+the digest of that file in the approval map. Refresh reader access using the restored manifest.
+
 If a refresh cannot verify the staged manifest or a reviewed span, it logs the failure and continues
 publishing the verified reader inventory for search. Exact answers that depend on the unavailable
 evidence remain incomplete.
