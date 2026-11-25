@@ -957,13 +957,13 @@ describe('artifact viewer parity with the reader', () => {
     ]
     let over: Record<string, unknown> = { missing_columns }
     handlers.set(`GET /api/artifacts/${ID}/data-status`, () => json(dataStatus(over)))
-    const first = mount('read', { data_mode: 'viewer' })
+    mount('read', { data_mode: 'viewer' })
     expect(await screen.findByText('Some numbers are not verified.')).toBeInTheDocument()
     expect(
       screen.getByText('Missing in every row: sales.<b>amount (mrr), crm.amount (churn).'),
     ).toBeInTheDocument()
     over = { missing_columns, held: { state: 'pending', message: 'A security check is running.' } }
-    first.unmount()
+    cleanup()
     mount('read', { data_mode: 'viewer' })
     expect(await screen.findByText('Live data is not shown yet.')).toBeInTheDocument()
     expect(screen.queryByText('Some numbers are not verified.')).not.toBeInTheDocument()
