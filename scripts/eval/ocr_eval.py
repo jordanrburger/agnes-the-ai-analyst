@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import random
 import re
@@ -478,6 +479,12 @@ def build_lang_invoice(rng: random.Random, font: str, lang: str) -> tuple[str, s
     return lang, "\n".join(page.lines), {"page": page, "fields": fields, "cells": cells}
 
 
+def jpeg_roundtrip(image: Image.Image, quality: int) -> Image.Image:
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", quality=quality)
+    return Image.open(buffer).convert("RGB")
+
+
 def degrade(image: Image.Image, name: str, rng: random.Random) -> tuple[Image.Image, int]:
     if name == "clean":
         return image, DPI
@@ -491,22 +498,12 @@ def degrade(image: Image.Image, name: str, rng: random.Random) -> tuple[Image.Im
         noisy = array + np.random.default_rng(rng.randint(0, 2**31)).normal(0, 18, array.shape)
         return Image.fromarray(np.clip(noisy, 0, 255).astype(np.uint8)), DPI
     if name == "jpeg":
-        path = Path(f"/tmp/ocr_eval_{rng.randint(0, 2**31)}.jpg")
-        image.save(path, "JPEG", quality=20)
-        out = Image.open(path).convert("RGB")
-        out.load()
-        path.unlink()
-        return out, DPI
+        return jpeg_roundtrip(image, 20), DPI
     if name == "lowres":
         return image.resize((image.width // 3, image.height // 3), Image.BILINEAR), DPI // 3
     if name == "tiny":
         small = image.resize((int(image.width * 0.45), int(image.height * 0.45)), Image.LANCZOS)
-        path = Path(f"/tmp/ocr_eval_{rng.randint(0, 2**31)}.jpg")
-        small.save(path, "JPEG", quality=35)
-        out = Image.open(path).convert("RGB")
-        out.load()
-        path.unlink()
-        return out, int(DPI * 0.45)
+        return jpeg_roundtrip(small, 35), int(DPI * 0.45)
     if name == "heavy":
         generator = np.random.default_rng(rng.randint(0, 2**31))
         array = np.asarray(image.filter(ImageFilter.GaussianBlur(1.5)), dtype=np.float32)
@@ -528,12 +525,7 @@ def degrade(image: Image.Image, name: str, rng: random.Random) -> tuple[Image.Im
         yy, xx = np.mgrid[0:height, 0:width]
         light = 0.78 + 0.22 * (1 - np.hypot(xx / width - 0.5, yy / height - 0.5))
         array = array * light[:, :, None]
-        path = Path(f"/tmp/ocr_eval_{rng.randint(0, 2**31)}.jpg")
-        Image.fromarray(np.clip(array, 0, 255).astype(np.uint8)).save(path, "JPEG", quality=40)
-        out = Image.open(path).convert("RGB")
-        out.load()
-        path.unlink()
-        return out, DPI
+        return jpeg_roundtrip(Image.fromarray(np.clip(array, 0, 255).astype(np.uint8)), 40), DPI
     if name == "hatch":
         marked = image.copy()
         draw = ImageDraw.Draw(marked)
