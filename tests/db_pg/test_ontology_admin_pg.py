@@ -226,3 +226,73 @@ def test_http_save_evidence_required_false_survives_into_the_model(tmp_path, mon
     model = client.get(f"/api/admin/semantic-models/{saved.json()['model']['slug']}", headers=headers).json()
     document = model["document"]
     assert "NOT required" in document
+
+
+def _seed_documents(texts):
+    from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
+
+    corpus_id = file_corpora_repo().create(name="propose-src", slug="propose-src", description=None, created_by="u1")
+    for index, text in enumerate(texts):
+        file_id = corpus_files_repo().add(
+            corpus_id=corpus_id,
+            filename=f"doc{index}.md",
+            sha256=f"s{index}",
+            file_type="md",
+            size_bytes=len(text),
+            storage_path=f"/x{index}",
+        )
+        corpus_files_repo().set_status(file_id, status="indexed", detail={})
+        corpus_chunks_repo().add_many([{"corpus_id": corpus_id, "file_id": file_id, "ordinal": 0, "text": text}])
+    return corpus_id
+
+
+def test_http_propose_fills_an_empty_draft_from_a_sample_and_refuses_a_full_one(
+    tmp_path, monkeypatch, pg_engine_at_head
+):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
+    headers = _auth(admin_token)
+    corpus_id = _seed_documents(
+        ["The billing application is owned by the payments squad.", "Runbook: restart billing."]
+    )
+    seen = {}
+
+    class _FakeExtractor:
+        def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None):
+            seen.update(prompt=prompt, schema_name=schema_name)
+            return {
+                "name": "Company Wiki",
+                "entity_types": [
+                    {
+                        "name": "Service",
+                        "description": "A system. Signal - a named system.",
+                        "synonyms": ["application"],
+                    },
+                    {"name": "team", "description": "Owners. Signal - a named team.", "synonyms": ["squad"]},
+                ],
+                "relationship_types": [
+                    {"name": "owned_by", "from": "service", "to": "team", "description": "The team runs it."},
+                    {"name": "related_to", "from": "service", "to": "team"},
+                    {"name": "runs_in", "from": "service", "to": "nowhere"},
+                ],
+            }
+
+    import app.api.ontology as ontology_mod
+
+    monkeypatch.setattr(ontology_mod, "_make_extractor", lambda: _FakeExtractor())
+    draft_id = client.post("/api/admin/ontology/drafts", json={"name": "wiki"}, headers=headers).json()["id"]
+
+    r = client.post(
+        f"/api/admin/ontology/drafts/{draft_id}/propose", json={"collection_id": corpus_id}, headers=headers
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert set(body["draft"]["node_types"]) == {"service", "team"}
+    assert body["draft"]["node_types"]["service"]["synonyms"] == ["application"]
+    assert set(body["draft"]["edge_types"]) == {"owned_by"}
+    assert {s["filename"] for s in body["sampled"]} == {"doc0.md", "doc1.md"}
+    assert "billing application" in seen["prompt"] and seen["schema_name"] == "ontology_proposal"
+
+    again = client.post(
+        f"/api/admin/ontology/drafts/{draft_id}/propose", json={"collection_id": corpus_id}, headers=headers
+    )
+    assert again.status_code == 409 and again.json()["detail"]["error"] == "draft_not_empty"
