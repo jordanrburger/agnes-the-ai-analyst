@@ -997,7 +997,7 @@ def _search_with_meta(
             raise _too_broad("capped_no_match")
         return {"results": [], "truncated": False, "cap": None, "truncated_source": None, "timed_out": False}
 
-    q_vec = embed_query(rank_query)
+    q_vec = embed_query(query)
     if q_vec is not None and body_chunks:
         shortlist_ids = _lexical_shortlist_ids(body_chunks, rank_query, limit=_VECTOR_SHORTLIST_SIZE)
         embeddings = chunks_repo.list_embeddings_for_ids(scope, list(shortlist_ids))

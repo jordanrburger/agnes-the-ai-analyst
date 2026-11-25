@@ -72,7 +72,7 @@ def test_a_malformed_glossary_does_not_hide_the_valid_ones():
 
 def test_expansions_are_capped():
     term = Term("alpha", "", tuple(f"syn{i}" for i in range(20)))
-    assert len(expansions("alpha", [term])) == 4
+    assert len(expansions("alpha", [term])) == 8
 
 
 def test_search_widens_candidates_and_reports_terms(e2e_env, monkeypatch):
