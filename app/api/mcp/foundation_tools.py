@@ -6355,8 +6355,10 @@ def register_foundation_tools(
     async def package_access_offer(package: str = "", tables: str = "") -> dict:
         """Show the person a card in this chat for tables of a data package that are restricted for them.
 
-        A query response that carries `row_scope.restricted_tables` already shows this card in a web chat, so do not
-        call it for those packages. Call it for a 403 with `restricted_by="source"`, or when asked about a package. Pass the package `slug` from `request_access_packages`, the restricted table ids
+        In a web chat, a result of the `query` tool that carries `row_scope.restricted_tables` already shows this
+        card, so do not call it for those. Call it for a 403 with `restricted_by="source"`, for restricted tables
+        met through `agnes query` in Bash, or when asked about a package. Pass the package `slug` from
+        `request_access_packages`, the restricted table ids
         as comma-separated `tables`, or both. The card lists the restricted tables and, when the operator set up
         a destination, has a Request access button that sends the request to the operator's own approval process;
         it never grants access. Without a destination it only links to the package page. In your reply, say in one
@@ -8475,10 +8477,12 @@ def register_foundation_tools(
         ``request_access_packages`` link; never state, bold or present its empty,
         zero or masked result as a figure, and never answer "no data". A 403 whose
         detail has ``restricted_by="source"`` means the data source refused this
-        person's own permission: say so the same way and give the link. In the same
-        turn in a web chat a Request access card is shown by itself: say in one
-        sentence that it is shown, and do not call ``package_access_offer`` again or
-        repeat its link. Elsewhere give the package page link.
+        person's own permission: say so the same way and give the link, and in a web
+        chat call ``package_access_offer`` for it, since no card is shown by itself
+        for a refusal. For ``restricted_tables`` in a web chat a Request access card
+        is shown by itself: say in one sentence that it is shown, and do not call
+        ``package_access_offer`` or repeat its link. Elsewhere give the package page
+        link.
 
         ``semantic_validation`` is present only when the semantic layer has
         something to say about the statement — an error-severity constraint

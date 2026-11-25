@@ -85,18 +85,31 @@ export const queryAccessOffersOf = (part: ToolPart): QueryAccessOffer[] => {
   return [...bySlug].map(([slug, { name, tables }]) => ({ slug, name, tables }))
 }
 
-export const offeredPackageSlugs = (parts: readonly ToolPart[]): Set<string> =>
-  new Set(parts.flatMap((part) => packageAccessCardOf(part)?.package.slug ?? []))
-
 export const allQueryAccessOffers = (
   parts: readonly ToolPart[],
 ): { key: string; offer: QueryAccessOffer }[] => {
-  const shown = offeredPackageSlugs(parts)
-  return parts.flatMap((part) =>
-    queryAccessOffersOf(part).flatMap((offer) => {
-      if (shown.has(offer.slug)) return []
-      shown.add(offer.slug)
-      return [{ key: `${part.tool_use_id}:${offer.slug}`, offer }]
-    }),
-  )
+  const covered = new Map<string, Set<string>>()
+  for (const part of parts) {
+    const card = packageAccessCardOf(part)
+    if (!card) continue
+    const known = covered.get(card.package.slug) ?? new Set<string>()
+    card.tables.forEach((t) => known.add(t.id))
+    covered.set(card.package.slug, known)
+  }
+  const merged = new Map<string, { key: string; offer: QueryAccessOffer }>()
+  for (const part of parts) {
+    for (const offer of queryAccessOffersOf(part)) {
+      const known = merged.get(offer.slug)
+      const tables = [...new Set([...(known?.offer.tables ?? []), ...offer.tables])]
+      merged.set(offer.slug, {
+        key: known?.key ?? `${part.tool_use_id}:${offer.slug}`,
+        offer: { ...offer, tables },
+      })
+    }
+  }
+  return [...merged.values()].flatMap(({ key, offer }) => {
+    const done = covered.get(offer.slug)
+    const tables = done ? offer.tables.filter((t) => !done.has(t)) : offer.tables
+    return tables.length > 0 ? [{ key, offer: { ...offer, tables } }] : []
+  })
 }

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { AppLink, ChatCard, ChatCardActions, ChatCardHead, StateView } from '../../patterns'
-import { packageAccessCardKey, type PackageAccessClient } from './api'
+import { packageAccessCardKey, tablesParam, type PackageAccessClient } from './api'
 import type { QueryAccessOffer } from './packageAccessCardResult'
 import { PackageAccessOfferCard } from './PackageAccessOfferCard'
 
@@ -26,7 +26,7 @@ export function QueryAccessOfferCard({
   offer: QueryAccessOffer
   client: PackageAccessClient
 }) {
-  const ids = offer.tables.join(',')
+  const ids = tablesParam(offer.tables)
   const card = useQuery({
     queryKey: packageAccessCardKey(offer.slug, ids),
     queryFn: () => client.card(offer.slug, ids),

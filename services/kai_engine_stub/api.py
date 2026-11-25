@@ -268,13 +268,7 @@ def _connection_card_scenario(message: str) -> list[dict] | None:
     )
 
 
-def _restricted_query_scenario(message: str) -> list[dict] | None:
-    if "restrictedquery" not in (message or "").lower():
-        return None
-    table = _remember_token(message, "table", "orders")
-    slug = _remember_token(message, "slug", "orders-pkg")
-    value = int(_remember_token(message, "value", "0"))
-    restricted = _remember_token(message, "restricted", "1") == "1"
+def _restricted_result(table: str, slug: str, value: int, restricted: bool) -> dict:
     row_scope: dict[str, Any] = {
         "policied_tables": [table],
         "note": "rows are filtered by an access policy",
@@ -288,19 +282,35 @@ def _restricted_query_scenario(message: str) -> list[dict] | None:
                 "request_access_packages": [{"slug": slug, "name": slug, "url": f"http://localhost/catalog/p/{slug}"}],
             }
         ]
-    result = {"columns": ["row_count"], "rows": [[value]], "truncated": False, "row_scope": row_scope}
+    return {"columns": ["row_count"], "rows": [[value]], "truncated": False, "row_scope": row_scope}
+
+
+def _restricted_query_scenario(message: str) -> list[dict] | None:
+    if "restrictedquery" not in (message or "").lower():
+        return None
+    table = _remember_token(message, "table", "orders")
+    tables = [table] * (2 if "twice=1" in message else 1)
+    if "table2=" in message:
+        tables.append(_remember_token(message, "table2", table))
+    slug = _remember_token(message, "slug", "orders-pkg")
+    value = int(_remember_token(message, "value", "0"))
+    restricted = _remember_token(message, "restricted", "1") == "1"
     events: list[dict] = [_text("Checking the table. ")]
-    for index in range(2 if "twice=1" in message else 1):
+    for index, name in enumerate(tables):
         call_id = f"call_rq{index}"
-        events += [
-            _tool_call(call_id, "mcp__agnes__query", {"sql": f"SELECT COUNT(*) AS row_count FROM {table}"}),
-            _tool_output(call_id, _mcp_envelope(result)),
-        ]
+        events.append(_tool_call(call_id, "mcp__agnes__query", {"sql": f"SELECT COUNT(*) AS row_count FROM {name}"}))
+        if "refusal=1" in message:
+            events.append(
+                _tool_error(call_id, "The data source refused your own permission. restricted_by=source: " + name)
+            )
+        else:
+            events.append(_tool_output(call_id, _mcp_envelope(_restricted_result(name, slug, value, restricted))))
     if "offer=1" in message:
+        offered = _remember_token(message, "offertable", table)
         events += [
             _tool_call("call_rqo", "mcp__agnes-foundation__package_access_offer", {"package": slug}),
             _tool_output(
-                "call_rqo", _mcp_envelope({"status": "shown", "package_access_card": _offer_card(table, slug)})
+                "call_rqo", _mcp_envelope({"status": "shown", "package_access_card": _offer_card(offered, slug)})
             ),
         ]
     events += [_text("That table is restricted for you."), {"type": "finish"}]
