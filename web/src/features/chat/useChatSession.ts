@@ -1199,7 +1199,8 @@ export const useChatSession = ({
         ? queryClient
             .query({
               queryKey: historyKey(chatId),
-              queryFn: () => live.current.client.messages(chatId, live.current.newestFirst === true),
+              queryFn: () =>
+                live.current.client.messages(chatId, live.current.newestFirst === true),
             })
             .then((page) => {
               takePrefetchedHistory(queryClient, chatId)
