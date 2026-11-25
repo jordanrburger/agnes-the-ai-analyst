@@ -120,7 +120,7 @@ def _seed_uploader(user_id: str) -> None:
     users_repo().create(id=user_id, email=f"{user_id}@test.com", name=user_id)
 
 
-def _seed_collection(*, collection_id: str, created_by: str) -> str:
+def _seed_collection(*, collection_id: str, created_by: str, shared: bool = True) -> str:
     from src.repositories import file_corpora_repo
 
     with_id = file_corpora_repo()
@@ -136,7 +136,8 @@ def _seed_collection(*, collection_id: str, created_by: str) -> str:
             {"id": collection_id, "slug": collection_id, "name": collection_id, "by": created_by},
         )
     del with_id
-    _share_with_an_empty_group(collection_id)
+    if shared:
+        _share_with_an_empty_group(collection_id)
     return collection_id
 
 

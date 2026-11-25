@@ -813,8 +813,7 @@ def require_admin_all_surface(
     return user
 
 
-def require_full_data_access(
-    request: Request,
+def require_full_data_right(
     user=Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -822,6 +821,10 @@ def require_full_data_access(
 
     if not isinstance(user, dict) or not user.get("id") or not holds_full_data_access(user["id"], conn):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=FULL_DATA_ACCESS_REQUIRED)
+    return user
+
+
+def require_full_data_access(request: Request, user=Depends(require_full_data_right)):
     table_id = request.path_params.get("table_id")
     if table_id:
         from src.audit_context import note_admin_bypass
