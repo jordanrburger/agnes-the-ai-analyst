@@ -25,6 +25,18 @@ def require_supported_corpora(documents: Sequence[Mapping[str, Any]]) -> None:
         raise IngestManagedDocumentScope("This graph producer cannot ingest managed document Collections")
 
 
+def ordinary_graph_collection_files(files_repo: Any, collection_id: str) -> list[dict[str, Any]]:
+    from src.repositories import use_pg
+    from src.sharepoint_access.scope import ReadScope
+
+    if not use_pg():
+        return files_repo.list_for_corpus(collection_id)
+    scope = ReadScope(
+        principal=None, reader=None, sp_enforced=False, bypass=False, known_readable=None, managed_documents=True
+    )
+    return files_repo.list_for_corpus(collection_id, scope=scope)
+
+
 def resolve_ordinary_document(conn: Connection, doc_id: str, corpora: Sequence[str] | None = None) -> Row | None:
     where = "AND cfs.corpus_id = ANY(:corpus_ids)" if corpora is not None else ""
     params: dict[str, Any] = {"doc_id": doc_id}

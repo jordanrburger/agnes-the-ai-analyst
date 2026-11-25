@@ -977,9 +977,9 @@ def test_fleet_total_does_not_deduplicate_two_genuinely_different_runs(tmp_path,
 
     from src.llm_pricing import aggregate_cost_usd
 
-    expected_total = aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=1000, output_tokens=100) + aggregate_cost_usd(
-        model="claude-haiku-4-5", input_tokens=2000, output_tokens=200
-    )
+    expected_total = aggregate_cost_usd(
+        model="claude-haiku-4-5", input_tokens=1000, output_tokens=100
+    ) + aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=2000, output_tokens=200)
     assert body["totals"]["estimated_cost_usd"] == pytest.approx(expected_total, abs=1e-4)
 
 
@@ -2406,3 +2406,40 @@ def test_status_survives_a_malformed_scopes_value(tmp_path, monkeypatch, pg_engi
     body = r.json()
     assert body["indexed_documents"] is None
     assert body["runs_total"] == 0
+
+
+def test_a_collection_extraction_is_refused_until_facts_are_on_then_enqueues_once(tmp_path, monkeypatch, pg_engine):
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    url = "/api/admin/graph/collections/{}/extract"
+    assert client.post(url.format("missing"), headers=_auth(token)).status_code == 404
+
+    created = client.post("/api/collections", json={"name": "Plain uploads"}, headers=_auth(token))
+    collection_id = created.json()["id"]
+    refused = client.post(url.format(collection_id), headers=_auth(token))
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["error"] == "facts_extraction_disabled"
+
+    fed = client.post("/api/collections", json={"name": "From SharePoint"}, headers=_auth(token)).json()["id"]
+    connection = client.post(
+        "/api/admin/source-connections",
+        json={
+            "name": "routes-a-collection",
+            "source_type": "sharepoint",
+            "config": {"tenant_id": "t1", "client_id": "c1", "scopes": [{"collection_id": fed}]},
+        },
+        headers=_auth(token),
+    )
+    assert connection.status_code == 201, connection.text
+    routed = client.post(url.format(fed), headers=_auth(token))
+    assert routed.status_code == 409
+    assert routed.json()["detail"]["error"] == "collection_fed_by_sharepoint"
+
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    queued = client.post(url.format(collection_id), headers=_auth(token))
+    assert queued.status_code == 202, queued.text
+    assert queued.json()["status"] == "queued"
+
+    again = client.post(url.format(collection_id), headers=_auth(token))
+    assert again.status_code == 409
+    assert again.json()["detail"]["error"] == "facts_extraction_already_running"

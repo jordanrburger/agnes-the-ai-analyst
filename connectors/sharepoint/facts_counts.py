@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, Dict, Optional, Tuple
+
+from src.sharepoint_access.graph_ingest import has_managed_document_collections
 
 from connectors.sharepoint.document_dates import document_date
 from connectors.sharepoint.facts_exclusions import (
@@ -14,7 +16,6 @@ from connectors.sharepoint.facts_exclusions import (
 from connectors.sharepoint.facts_ledger import is_current_version, is_up_to_date
 from connectors.sharepoint.facts_ontology import ontology_vocabulary, render_ontology
 from connectors.sharepoint.facts_pass_limits import facts_reread_cost_estimate
-from src.sharepoint_access.graph_ingest import has_managed_document_collections
 
 logger = logging.getLogger(__name__)
 
@@ -69,20 +70,47 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
     ledger, which is a JSON blob) still runs in Python, over that single
     already-narrow result set.
     """
+    from src.facts.collection_scope import collection_id_of, requires_reader_scope
+    from src.repositories import corpus_file_sources_repo, source_connections_repo, use_pg
+
+    collection_id = collection_id_of(connection_id)
+    if collection_id is not None:
+        if requires_reader_scope(collection_id):
+            return 0, 0
+        return count_candidates(
+            connection_id,
+            lambda: corpus_file_sources_repo().pending_extraction_candidates([collection_id], source_anchored=False),
+        )
+    connection = source_connections_repo().get(connection_id)
+    if connection is None or connection.get("source_type") != "sharepoint":
+        return 0, 0
+
+    corpus_ids = collection_ids_for(connection)
+    if use_pg() and has_managed_document_collections(set(corpus_ids)):
+        return 0, 0
+    wanted = {str(d) for d in doc_ids} if doc_ids else None
+    since = None if wanted is not None else resolve_extract_since(connection)
+    return count_candidates(
+        connection_id,
+        lambda: corpus_file_sources_repo().pending_extraction_candidates(corpus_ids, **excluded_path_filter(connection)),
+        wanted=wanted,
+        since=since,
+    )
+
+
+def count_candidates(
+    ledger_key: str,
+    fetch_rows: Callable[[], Sequence[Dict[str, Any]]],
+    *,
+    wanted: Optional[set] = None,
+    since: Any = None,
+) -> Tuple[int, int]:
     from connectors.sharepoint.facts_extraction import (
         _TERMINAL_SKIP_STATUSES,
         _model,
         _ontology_models,
         load_state,
     )
-    from src.repositories import corpus_file_sources_repo, source_connections_repo, use_pg
-
-    connection = source_connections_repo().get(connection_id)
-    if connection is None or connection.get("source_type") != "sharepoint":
-        return 0, 0
-    corpus_ids = collection_ids_for(connection)
-    if use_pg() and has_managed_document_collections(set(corpus_ids)):
-        return 0, 0
 
     ontology_models = _ontology_models()
     if not ontology_models:
@@ -102,15 +130,12 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
     fingerprint = prompt_fingerprint(system_prompt)
     model = _model()
 
-    state = load_state(connection_id)
+    state = load_state(ledger_key)
     docs_state: Dict[str, Any] = state["docs"]
-    sources_repo = corpus_file_sources_repo()
 
-    wanted = {str(d) for d in doc_ids} if doc_ids else None
-    since = None if wanted is not None else resolve_extract_since(connection)
     pending = 0
     older_version = 0
-    for row in sources_repo.pending_extraction_candidates(corpus_ids, **excluded_path_filter(connection)):
+    for row in fetch_rows():
         if wanted is not None and str(row.get("source_doc_id")) not in wanted:
             continue
         if modified_before(row.get("source_modified_at"), since):
