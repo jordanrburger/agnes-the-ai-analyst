@@ -161,7 +161,6 @@ structure (a type, a guard in CI) before it becomes another rule —
 | Regression-test a release candidate; bring the macOS app up to the web (explicit only) | [`agnes-rc-regression`](.claude/skills/agnes-rc-regression/SKILL.md), [`macos-desktop-parity`](.claude/skills/macos-desktop-parity/SKILL.md) |
 | Wait, act or escalate on your own PR (a hook runs it after `git push` and `gh pr create\|ready\|merge`) | [`pr-next-step`](.claude/skills/pr-next-step/SKILL.md): `python3 scripts/dev/pr_next_step.py <N>`, `--watch` in the background on WAIT; a merge-queue ejection: [`merge-queue-babysit`](.claude/skills/merge-queue-babysit/SKILL.md) |
 | Find out why PRs are stuck | [`stale-pr-sweep`](.claude/skills/stale-pr-sweep/SKILL.md): `python3 scripts/dev/stale_pr_sweep.py` (`--post` comments each author) |
-| Check that a client's instance still answers that client's questions right (question set with known answers, scorecard, regressions) | [`docs/eval/client-question-sets.md`](docs/eval/client-question-sets.md): `python -m scripts.eval.client_set validate\|try\|ask\|grade` |
 | Query real Agnes data (any instance); production SQL | read `cli/skills/agnes-data-querying.md` first (discovery, snapshots for remote tables); SQL: `EXPLAIN` first, [runbook](docs/runbooks/querying-production-db.md) |
 
 Agents live in `.claude/agents/`, commands in `.claude/commands/`, skills in
