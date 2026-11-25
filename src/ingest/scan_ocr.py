@@ -125,6 +125,7 @@ from typing import Any, Callable, Optional, Sequence
 # direction — ``convert`` reaches back into this module only from inside
 # ``_convert_pdf``, so there is no cycle.
 from src.ingest.convert import ENGINE_OCR, PAGE_BREAK
+from src.pdfium_lock import PDFIUM_LOCK
 
 logger = logging.getLogger(__name__)
 
@@ -1299,6 +1300,10 @@ class ScanTranscriber:
     # -- rendering ---------------------------------------------------------
 
     def _render_page(self, pdf: Any, index: int) -> tuple[bytes, str]:
+        with PDFIUM_LOCK:
+            return self._render_page_locked(pdf, index)
+
+    def _render_page_locked(self, pdf: Any, index: int) -> tuple[bytes, str]:
         """One page → ``(image bytes, media type)``. Raises :class:`_PageFailed`."""
         page = None
         try:
@@ -1488,12 +1493,14 @@ class ScanTranscriber:
         self._ensure_client()
 
         try:
-            pdf = pdfium.PdfDocument(str(path))
+            with PDFIUM_LOCK:
+                pdf = pdfium.PdfDocument(str(path))
         except Exception as exc:  # noqa: BLE001 — not a PDF, or unreadable
             raise ScanOcrUnavailable(f"could not open the PDF for transcription ({type(exc).__name__})") from exc
 
         try:
-            total = len(pdf)
+            with PDFIUM_LOCK:
+                total = len(pdf)
             # The cap bounds what is SUBMITTED, on both paths: a 500-page scan
             # never renders — let alone sends — its 51st page.
             limit = min(total, max(1, self.settings.max_pages))
@@ -1526,7 +1533,8 @@ class ScanTranscriber:
             close = getattr(pdf, "close", None)
             if callable(close):
                 try:
-                    close()
+                    with PDFIUM_LOCK:
+                        close()
                 except Exception:  # noqa: BLE001 — best-effort release
                     logger.debug("scan OCR: document close failed", exc_info=True)
 
