@@ -314,6 +314,19 @@ def test_a_tiered_collection_whose_text_is_withheld_returns_no_passages(world, m
     assert data_sources.search_collection(OWNER, world.collection, "anything", 5)[0]["text"] == "secret"
 
 
+def test_managed_document_collections_cannot_be_read_into_workflow_outputs(world, monkeypatch):
+    from src.repositories import document_reader_access_repo, source_connections_repo
+
+    assert data_sources.owner_can_read_collection(OWNER, world.collection)
+    source_connections_repo().create(id="managed-source", name="Managed source", source_type="test", config={})
+    assert document_reader_access_repo().reserve_collection("managed-source", world.collection)
+    assert not data_sources.owner_can_read_collection(OWNER, world.collection)
+    monkeypatch.setattr("src.ingest.retrieval.search_with_meta", lambda *args, **kwargs: pytest.fail("read pilot"))
+    with pytest.raises(ActionRefused) as refused:
+        data_sources.search_collection(OWNER, world.collection, "anything", 5)
+    assert refused.value.code == "collection_not_readable"
+
+
 def _red(report) -> set[str]:
     return {c.code for c in report.checks if c.status == "red"}
 

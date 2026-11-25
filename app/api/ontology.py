@@ -44,6 +44,7 @@ from app.auth.access import require_admin, require_graph_enabled
 from app.auth.read_scope import get_read_scope
 from scripts.ontology.import_ontology import translate_ontology
 from src.facts.ontology_attrs import format_attribute, resolve_vocabulary_refs
+from src.ingest.document_source_access import reserved_connection_id
 from src.ontology_proposal import (
     DOCUMENT_CHARS,
     PROPOSE_SCHEMA,
@@ -336,7 +337,7 @@ def propose_ontology(
 
     from src.repositories import corpus_files_repo, file_corpora_repo
 
-    if not file_corpora_repo().get(body.collection_id):
+    if reserved_connection_id(body.collection_id) or not file_corpora_repo().get(body.collection_id):
         raise HTTPException(status_code=404, detail="collection_not_found")
     candidates = corpus_files_repo().list_for_corpus(
         body.collection_id, limit=SAMPLE_CANDIDATES, status="indexed", order="newest", scope=scope
@@ -413,7 +414,7 @@ def _resolve_document_text(collection_id: str, file_id: str, user: dict, scope: 
     from app.auth.access import can_user_access_collection
     from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
-    if not file_corpora_repo().get(collection_id):
+    if reserved_connection_id(collection_id) or not file_corpora_repo().get(collection_id):
         raise HTTPException(status_code=404, detail="collection_not_found")
     file_row = corpus_files_repo().get(file_id)
     if not file_row or file_row.get("corpus_id") != collection_id:
@@ -435,7 +436,8 @@ def _dry_run_attribute_lines(attrs: Any) -> List[str]:
         return []
     lines = []
     for attr_name in sorted(attrs):
-        spec = attrs.get(attr_name) if isinstance(attrs.get(attr_name), dict) else {}
+        value = attrs.get(attr_name)
+        spec = value if isinstance(value, dict) else {}
         lines.append(
             "    - "
             + format_attribute(
@@ -578,7 +580,7 @@ async def ontology_dry_run(
     """One document, the draft's current types, no persistence — the
     sample-driven test the ontology-building skill calls "the valuable half"
     of authoring: what got captured, and what didn't."""
-    text = _resolve_document_text(body.collection_id, body.file_id, user, scope)
+    text = await run_in_threadpool(_resolve_document_text, body.collection_id, body.file_id, user, scope)
     if not text.strip():
         raise HTTPException(status_code=422, detail={"error": "document_has_no_text"})
     text = text[:_DRY_RUN_CHAR_BUDGET]

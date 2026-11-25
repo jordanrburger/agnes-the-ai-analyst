@@ -80,6 +80,8 @@ instance `sync_documents` stops when it builds its sink, before it reads a chang
 
 - The knowledge graph is built from collection files only through a SharePoint connection
   (`run_facts_extraction`), so a new source fills search but not the graph until TEAG-2045.
+- The shared ontology builder samples ordinary Collections. Managed pilot Collections require
+  per-reader access and stay outside the builder's document previews and proposals.
 - Chunking is 3200 characters with 400 overlap, with no awareness of headings or table rows, and
   the embedded text carries no title (TEAG-2397).
 - SharePoint still uses its own writer (`connectors/sharepoint/crawler.py::_Ingestor`); moving it

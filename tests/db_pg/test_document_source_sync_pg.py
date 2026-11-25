@@ -438,6 +438,19 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
         assert retrieval.search_with_meta(scope, "dissimilar vocabulary", document_pilot=True)["results"] == []
     assert publish(readers.begin_refresh("source", "second", "subject-two"), [second_file])
 
+    source_urls = retrieval.source_urls_for_files
+
+    def revoked_before_citation(scope, file_ids):
+        readers.revoke("source", "second")
+        return source_urls(scope, file_ids)
+
+    broad = replace(scope, narrow_to=None)
+    assert retrieval.search_with_meta(broad, "common")["results"]
+    with monkeypatch.context() as context:
+        context.setattr(retrieval, "source_urls_for_files", revoked_before_citation)
+        assert retrieval.search_with_meta(broad, "common")["results"] == []
+    assert publish(readers.begin_refresh("source", "second", "subject-two"), [second_file])
+
     with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("UPDATE file_corpora SET created_by = 'first' WHERE id = :id"), {"id": CORPUS_ID})
     assert _readable_file_or_404(CORPUS_ID, first_file, {"id": "first"})["id"] == first_file

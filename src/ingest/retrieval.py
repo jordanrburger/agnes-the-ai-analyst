@@ -85,6 +85,7 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 
 from src.db_pg import exceeded_statement_bound
+from src.ingest.document_source_access import reserved_collection_ids
 from src.ingest.embeddings import (
     builtin_capability,
     builtin_min_cosine,
@@ -852,8 +853,6 @@ _PILOT_DENSE_TOP = 50
 def _document_pilot_scope(scope: ReadScope, requested: bool) -> bool:
     if not requested or not scope.managed_documents or not scope.narrow_to:
         return False
-    from src.ingest.document_source_access import reserved_collection_ids
-
     return scope.narrow_to <= reserved_collection_ids()
 
 
@@ -1137,11 +1136,17 @@ def _search_with_meta(
     )
 
     source_urls = source_urls_for_files(scope, (ch.get("file_id") for _score, ch in top))
-    current = scope.current_chunk_passages([ch["id"] for _, ch in top]) if pilot else None
+    reserved = reserved_collection_ids() if not pilot and scope.managed_documents and top else frozenset()
+    managed_chunk_ids = {ch["id"] for _, ch in top if pilot or ch.get("corpus_id") in reserved}
+    current = scope.current_chunk_passages(sorted(managed_chunk_ids)) if managed_chunk_ids else {}
     results: list[dict[str, Any]] = []
     for score, ch in top:
         filename = _filename(ch.get("file_id"))
-        if current is not None and current.get(ch["id"]) != (ch.get("text"), filename, ch.get("section_path")):
+        if ch.get("id") in managed_chunk_ids and current.get(ch["id"]) != (
+            ch.get("text"),
+            filename,
+            ch.get("section_path"),
+        ):
             continue
         results.append(
             {
