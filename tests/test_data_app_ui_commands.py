@@ -177,3 +177,18 @@ def test_declared_values_are_enforced_and_read_only_is_declared():
     with pytest.raises(ViewsError) as bad_ui:
         bind_ui_target(declaration.get_ui_target("filter"), {"status": "void"})
     assert bad_ui.value.code == "invalid_parameter"
+
+
+def test_closing_one_tab_keeps_the_other_tab_present_and_polling():
+    async def scenario():
+        hub = ui_commands.UiCommandHub()
+        first = asyncio.create_task(hub.poll("u1", "app", 5))
+        second = asyncio.create_task(hub.poll("u1", "app", 0.2))
+        await asyncio.sleep(0.05)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert hub.viewer_seen("u1", "app")
+        assert await second == []
+
+    asyncio.run(scenario())

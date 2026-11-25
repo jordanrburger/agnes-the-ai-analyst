@@ -97,11 +97,17 @@ export function useAppUiCommands({
       })
 
     const handle = async (command: UiCommand) => {
-      if (expired(command)) return
+      if (expired(command)) {
+        deadlines.delete(command.id)
+        return
+      }
       let report: UiCommandReport
       if (command.destructive) {
         const allowed = await confirm(command)
-        if (allowed === null) return
+        if (allowed === null) {
+          deadlines.delete(command.id)
+          return
+        }
         report = allowed ? await forward(command) : DECLINED_REPORT
       } else {
         report = await forward(command)

@@ -1668,6 +1668,22 @@ def data_app_ui_command(slug: str, target: str, parameters: dict | None = None) 
         raise ValueError(_mcp_error(f"data_app_ui_command({slug}, {target})", exc)) from exc
 
 
+def _require_declared_safe(slug: str, kind: str, name: str) -> None:
+    body = api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/agent-access")
+    if kind == "action":
+        item = next((a for a in body.get("actions") or [] if a.get("name") == name), None)
+        safe = bool(item and item.get("read_only") is True)
+        what = "declared read_only"
+    else:
+        item = next((t for t in body.get("ui_targets") or [] if t.get("name") == name), None)
+        safe = bool(item and item.get("destructive") is False)
+        what = "declared non-destructive"
+    if not safe:
+        raise ValueError(
+            f"{name} is not {what} by this server, so it was not run; use the call that asks for approval."
+        )
+
+
 @tool(read_only=True, open_world=True)
 def data_app_action_read(slug: str, action: str, parameters: dict | None = None) -> dict:
     """Read through one declared read-only action of a hosted data app, without an approval card.
@@ -1689,6 +1705,7 @@ def data_app_action_read(slug: str, action: str, parameters: dict | None = None)
     ``agnes app actions call --read-only``.
     """
     try:
+        _require_declared_safe(slug, "action", action)
         return api_post_json(
             f"/api/data-apps/{_app_segment(slug, 'slug')}/actions/{_app_segment(action, 'action')}/call",
             {"parameters": parameters or {}, "require_read_only": True},
@@ -1717,6 +1734,7 @@ def data_app_ui_step(slug: str, target: str, parameters: dict | None = None) -> 
     ``agnes app ui run --non-destructive``.
     """
     try:
+        _require_declared_safe(slug, "ui", target)
         return api_post_json(
             f"/api/data-apps/{_app_segment(slug, 'slug')}/ui-commands",
             {"target": target, "parameters": parameters or {}, "require_non_destructive": True},

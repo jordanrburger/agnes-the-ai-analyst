@@ -1444,6 +1444,24 @@ def views_read(
     typer.echo("source: server")
 
 
+def _refuse_unless_declared_safe(slug: str, kind: str, name: str) -> None:
+    resp = api_get(f"/api/data-apps/{slug}/agent-access")
+    if resp.status_code != 200:
+        _agent_access_fail(resp, slug)
+    body = resp.json()
+    if kind == "action":
+        item = next((a for a in body.get("actions") or [] if a.get("name") == name), None)
+        safe = bool(item and item.get("read_only") is True)
+        what = "declared read_only"
+    else:
+        item = next((t for t in body.get("ui_targets") or [] if t.get("name") == name), None)
+        safe = bool(item and item.get("destructive") is False)
+        what = "declared non-destructive"
+    if not safe:
+        typer.echo(f"Error: {name} is not {what} by this server, so it was not run.", err=True)
+        raise typer.Exit(1)
+
+
 @actions_app.command("call")
 def actions_call(
     slug: str = typer.Argument(..., help="App slug"),
@@ -1471,6 +1489,8 @@ def actions_call(
             typer.echo(f"Error: --param must be name=value, got {item!r}", err=True)
             raise typer.Exit(2)
         parameters[name] = value
+    if read_only:
+        _refuse_unless_declared_safe(slug, "action", action)
     resp = api_post(
         f"/api/data-apps/{slug}/actions/{action}/call",
         json={"parameters": parameters, "require_read_only": read_only},
@@ -1522,6 +1542,8 @@ def ui_run(
             typer.echo(f"Error: --param must be name=value, got {item!r}", err=True)
             raise typer.Exit(2)
         parameters[name] = value
+    if non_destructive:
+        _refuse_unless_declared_safe(slug, "ui", target)
     resp = api_post(
         f"/api/data-apps/{slug}/ui-commands",
         json={"target": target, "parameters": parameters, "require_non_destructive": non_destructive},

@@ -152,14 +152,17 @@ class UiCommandHub:
         except asyncio.TimeoutError:
             pass
         except asyncio.CancelledError:
-            slot.last_poll = None
+            if entry in slot.pollers:
+                slot.pollers.remove(entry)
+            if not slot.pollers:
+                slot.last_poll = None
             raise
         finally:
             if entry in slot.pollers:
                 slot.pollers.remove(entry)
-            if slot.last_poll is not None:
-                slot.last_poll = monotonic()
-        self._purge(slot, slot.last_poll)
+        now = monotonic()
+        slot.last_poll = now
+        self._purge(slot, now)
         return self._take(slot)
 
     def submit_result(self, user_id: str, slug: str, command_id: str, result: dict[str, Any]) -> bool:

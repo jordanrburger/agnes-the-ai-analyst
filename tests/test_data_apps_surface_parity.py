@@ -218,6 +218,8 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "views_read": ("", "exempt: views are read by agents, the app page shows the same data to people"),
     "action_call": ("", "exempt: actions are called by agents, people use the app itself"),
     "ui_command": ("", "exempt: UI commands are sent by agents, the person watches them run in the viewer"),
+    "action_read": ("", "exempt: an agent's read-only action call, the person sees nothing change"),
+    "ui_step": ("", "exempt: UI steps are sent by agents, the person watches them run in the viewer"),
     "ui_commands_poll": ("web/src/features/data-app-view/useAppUiCommands.ts", "ui-commands"),
     "ui_command_result": ("web/src/features/data-app-view/useAppUiCommands.ts", "ui-commands"),
     "agent_info": ("web/src/features/data-app-detail/AgentAccess.tsx", "AgentAccessBlock"),
