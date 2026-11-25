@@ -314,3 +314,22 @@ def test_note_ranking_follows_the_serving_model_before_and_after_the_flip(memory
     assert emb.promote_if_complete() is True
 
     assert (before, first()) == (ids[1], ids[0])
+
+
+def test_a_finished_fill_queues_one_delayed_continuation_in_the_real_job_queue(memory, world):
+    from datetime import UTC, datetime
+
+    from src.knowledge_repository import indexer
+
+    job = {"kind": "knowledge-repository-index", "payload_json": {"user_id": "u1"}}
+    result = {"status": "current", "fill_rest_seconds": 600.0}
+
+    indexer.continue_fill(job, result)
+    indexer.continue_fill(job, result)
+
+    with world.connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT idempotency_key, run_after FROM jobs WHERE kind = 'knowledge-repository-index'")
+        ).all()
+    assert [r[0] for r in rows] == ["knowledge-repository-index:u1:fill"]
+    assert rows[0][1] > datetime.now(UTC)
