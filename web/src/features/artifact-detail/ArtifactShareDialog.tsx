@@ -100,7 +100,7 @@ export function ArtifactShareDialog({
   const audiences = audienceItems(brand, sharing.publicLinks || draft?.audience === 'public')
   const audienceHint = audiences.find((item) => item.value === draft?.audience)?.hint
   const close = () => {
-    if (sharing.allowing || sharing.revoking) return
+    if (sharing.busy || sharing.allowing || sharing.revoking) return
     sharing.cancel()
     onClose()
   }
