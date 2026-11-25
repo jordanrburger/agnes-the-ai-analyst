@@ -6964,7 +6964,6 @@ FIELDS: dict[str, _Field] = {
                 "MiniLM, many languages",
                 "About 0.75 s for 10 passages on 4 cores. Raise the search time limit above 3000 ms.",
             ],
-            "minilm-en": ["MiniLM, English", "English only, about three times faster than the multilingual model."],
         },
     },
     "search.reranker.url": {

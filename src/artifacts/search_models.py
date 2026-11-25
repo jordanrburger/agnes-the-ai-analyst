@@ -496,7 +496,7 @@ def reranker_config() -> RerankerConfig | None:
 
 
 def _builtin_reranker_config() -> RerankerConfig | None:
-    from src.ingest.embeddings import BUILTIN_RERANKERS
+    from src.ingest.builtin_models import BUILTIN_RERANKERS
 
     model = BUILTIN_RERANKERS.get(_text("reranker", "builtin_model").lower(), "")
     if not model:

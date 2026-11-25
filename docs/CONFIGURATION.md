@@ -517,7 +517,7 @@ arrays and each app process ranks them in memory, up to
 | Vector length of an endpoint (the built-in model always has 384); changing it, the model, the endpoint address or the revision re-indexes every artifact | `search.embeddings.dimensions` | `1024` |
 | Wait for a query's embedding, milliseconds | `search.embeddings.timeout_ms` | `300` |
 | Sections per embeddings request while indexing | `search.embeddings.batch` | `32` |
-| Re-ranking model built into the image, on the CPU, used when the address and model below are empty (`none`, `minilm-multilingual` or `minilm-en`; about 0.75 s and 0.25 s for 10 passages of 400 characters on 4 cores, so raise `search.deadline_ms` above 3000); an endpoint is faster and more accurate | `search.reranker.builtin_model` | `none` |
+| Re-ranking model built into the image, on the CPU, used when the address and model below are empty (`none` or `minilm-multilingual`; about 0.75 s for 10 passages of 400 characters on 4 cores, so raise `search.deadline_ms` above 3000); an endpoint is faster and more accurate | `search.reranker.builtin_model` | `none` |
 | Rerank endpoint (vLLM/Jina shape: `POST {model, query, documents: [str]}` answers `results: [{index, relevance_score}]`); with the model empty too, the built-in model above or no re-ranking | `search.reranker.url` | empty |
 | Rerank model, for example `BAAI/bge-reranker-v2-m3` or `Qwen/Qwen3-Reranker-4B` | `search.reranker.model` | empty |
 | Prompt wrapping: `none`, or `qwen3` for Qwen3 rerankers | `search.reranker.prompt_template` | `none` |
