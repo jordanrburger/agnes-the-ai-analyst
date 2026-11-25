@@ -27,6 +27,11 @@ if your company signs in to Google through the same single sign-on, you are
 not asked for a password again. If you decline, you still land where you were
 going and can connect later.
 
+You need a Google account with the same email address as your {{ brand }}
+account; {{ brand }} refuses any other. If you do not have one, ask your
+administrator: signing in to {{ brand }} through your company's single
+sign-on does not create it.
+
 If you skipped that step, or need to reconnect:
 
 1. Open [Settings › Connections](/settings/connections).

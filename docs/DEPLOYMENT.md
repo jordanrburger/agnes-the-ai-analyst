@@ -2515,6 +2515,31 @@ Google credential instead of the service identity. What it changes and every ref
   the alias host loses the session cookie at the callback and has to start
   again from the canonical host. A domain migration adds the new host's
   callback before the cutover, like the sign-in one.
+- **A Google identity for every person who queries.** The connect step
+  accepts only a Google account whose verified email equals the person's
+  Agnes email, and answers `identity_mismatch` otherwise. This is true on an
+  instance where people sign in through Entra, Okta or another single
+  sign-on too: Agnes sign-in and the Google identity BigQuery checks are
+  separate. Use Google Workspace or Cloud Identity users in the organization
+  that owns the OAuth client's Cloud project, so the consent screen can stay
+  **Internal**; a company on Microsoft 365 typically federates Cloud Identity
+  with Entra, so the Google step reuses the Microsoft sign-in. Google
+  accounts outside that organization (for example a personal Google account
+  created for the work address) need an **External** consent screen, which
+  for `cloud-platform.read-only` needs Google's verification; an External
+  client left in the *Testing* publishing status issues refresh tokens that
+  expire after seven days, so people would have to reconnect every week.
+- **Sign-in through single sign-on, Google only for BigQuery.** The connect
+  step reads `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` directly and does not
+  check `auth.providers`. To keep the Google button off the login page, set
+  `auth.providers` without `google` (for example `[sso, password]`); the
+  Google sign-in routes then answer `404`, and only
+  `/api/source-credentials/callback` is needed on the client, not
+  `/auth/google/callback`. With `google` left in (or `auth.providers` unset),
+  the client also opens Google sign-in, and `auth.allowed_domain` is then the
+  only gate on who can self-provision through it. After someone signs in
+  through single sign-on, Agnes sends them to Google's consent screen once to
+  connect.
 - **Consent screen scopes.** The connect flow asks for `openid`, `email` and
   `https://www.googleapis.com/auth/cloud-platform.read-only` with offline
   access. While any BigQuery connection or table is passthrough, Google sign-in (`/auth/google/login`) asks for the

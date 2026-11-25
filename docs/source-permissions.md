@@ -144,15 +144,30 @@ Prerequisites:
    origin live in Postgres only. On the DuckDB app-state backend the
    `/api/source-credentials` routes answer the typed `501
    requires_postgres_backend`.
-2. **Google sign-in is configured** (`GOOGLE_CLIENT_ID` /
-   `GOOGLE_CLIENT_SECRET`). Passthrough reuses that OAuth client; there is no
-   second client and no new secret. On the client, add the redirect URI
+2. **A Google OAuth client is configured** (`GOOGLE_CLIENT_ID` /
+   `GOOGLE_CLIENT_SECRET`), even when nobody signs in to Agnes with Google.
+   Passthrough reuses that client for the connect step; there is no second
+   client and no new secret. On the client, add the redirect URI
    `https://<your-host>/api/source-credentials/callback` (built from the
    instance's public URL, which must be set) and, on a Google
    Workspace domain, mark the app **Trusted** so session control does not
-   revoke the refresh tokens. Details:
+   revoke the refresh tokens. An instance whose people sign in through
+   Entra or another single sign-on can keep Google off the login page by
+   leaving `google` out of `auth.providers`; the connect step does not depend
+   on it. Details:
    [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
-3. **Every person who will query has, in Google Cloud:** `roles/bigquery.jobUser`
+3. **Every person who will query has a Google identity with the same email
+   address as their Agnes account.** The connect step accepts only a Google
+   account whose verified email matches the Agnes account's email (case
+   aside), and refuses any other with `identity_mismatch`. This holds however
+   the person signs in to Agnes: signing in through Entra or Microsoft 365
+   does not replace the Google identity, because BigQuery checks permissions
+   against Google identities. The identity can be a Google Workspace or Cloud
+   Identity user in the organization that owns the Cloud project, or a Google
+   account created for the work address. A company on Microsoft 365 usually
+   uses Cloud Identity federated with Entra, so its people pass Google's
+   sign-in through Microsoft without a second password.
+4. **Every person who will query has, in Google Cloud:** `roles/bigquery.jobUser`
    and `roles/serviceusage.serviceUsageConsumer` on the billing project Agnes
    uses (`data_source.bigquery.billing_project`, or `project` when unset), which
    is also their quota project, and read access to the data itself. If either
@@ -160,7 +175,7 @@ Prerequisites:
    billing project and the missing role. Results download through the BigQuery REST API,
    never the Storage Read API, which refuses a `cloud-platform.read-only`
    token; `roles/bigquery.readSessionUser` is therefore not needed.
-4. **No `materialized` table would become passthrough.** A materialized table
+5. **No `materialized` table would become passthrough.** A materialized table
    is a server-side copy, which passthrough forbids. A change that would make
    one passthrough (a connection's mode, a table's override, a table moved to
    another connection) is refused with `409 passthrough_blocked_by_materialized`
@@ -172,7 +187,7 @@ Prerequisites:
    every read of it (`/api/query`, scan, estimate, sample, download, the
    per-table MCP lookup) is refused `passthrough_path_unsupported`, and the
    manifest withholds its parquet.
-5. **The analytics backend is not DuckLake with a DuckDB-file catalog.** That
+6. **The analytics backend is not DuckLake with a DuckDB-file catalog.** That
    topology shares one DuckDB connection between the reader and the writer,
    and the writer holds the service identity. Making a connection or a table
    passthrough is refused with `409 passthrough_blocked_by_ducklake_file_catalog`;

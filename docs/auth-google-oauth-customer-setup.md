@@ -70,6 +70,31 @@ tenants. That case needs an External client (theirs or the operator's) with
 every domain in `auth.allowed_domain`, and the allowlist is then the whole
 boundary. Ask which shape the customer has.
 
+## The same client for BigQuery passthrough
+
+When the instance reads BigQuery as each person
+([`source-permissions.md`](source-permissions.md)), passthrough reuses this
+client, so ask the customer's Google admin for three additions:
+
+- the redirect URI `https://<agnes-host>/api/source-credentials/callback`,
+  next to the sign-in one;
+- the scope `https://www.googleapis.com/auth/cloud-platform.read-only`. It
+  is sensitive, which an Internal consent screen accepts without Google's
+  verification;
+- the app marked **Trusted** under API controls and exempted from Google
+  Cloud session control, otherwise the refresh tokens end at every
+  reauthentication interval.
+
+**When the customer signs in through Entra or another single sign-on**,
+they still register this client, because BigQuery checks Google
+identities: every person who queries needs a Google Workspace or Cloud
+Identity user with the same email as their Agnes account. Then the client
+is for BigQuery only: the sign-in redirect URI and `openid email profile`
+on their own are not needed, `auth.allowed_domain` does not gate it, and
+`auth.providers` leaves `google` out (for example `[sso, password]`) so the
+login page shows no Google button. Details:
+[`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
+
 ## Operator side
 
 1. **Store both values, and grant the VM read access — they are two

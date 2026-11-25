@@ -197,6 +197,30 @@ that group's grants.
 Groups refresh at sign-in only. A change in Entra reaches Agnes at the
 user's next SSO sign-in.
 
+## BigQuery passthrough on an Entra sign-in instance
+
+People can sign in to Agnes through Entra or Microsoft 365 and still read
+BigQuery as themselves, but two Google pieces stay necessary, because
+BigQuery checks permissions against Google identities, not Entra ones:
+
+- **A Google OAuth client** (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`)
+  with the redirect URI `https://<agnes-host>/api/source-credentials/callback`
+  and the `cloud-platform.read-only` scope. It does not have to be a login
+  method: leave `google` out of `auth.providers` (for example
+  `[sso, password]`) and the login page keeps only the Entra button.
+- **A Google identity for every person who queries**, with a verified email
+  equal to their Agnes email. The connect step refuses any other account with
+  `identity_mismatch`. For a company on Microsoft 365 the usual shape is
+  Cloud Identity users in the Google organization that owns the BigQuery
+  project, federated with Entra, so the Google consent step reuses the
+  Microsoft sign-in and asks for no second password.
+
+Right after an Entra sign-in Agnes sends the person to Google's consent
+screen once to connect. The full checklist, including the IAM roles every
+person needs, is in
+[`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials)
+and [`source-permissions.md`](source-permissions.md#turning-passthrough-on).
+
 ## Trust model — the domain allowlist is the boundary
 
 **The external tenant's admin can assert any email.** Entra (like any IdP)
