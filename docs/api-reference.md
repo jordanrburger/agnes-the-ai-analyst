@@ -10097,6 +10097,16 @@ not an analyst query (no CLI/MCP analogue).
 - /api/graph/corrections
 - /api/graph/corrections/{subject_kind}/{subject_id}
 
+**Extract facts from a Collection (TEAG-2045).** `POST /api/admin/graph/collections/{collection_id}/extract`
+(admin) enqueues the `sharepoint-facts-extraction` job for a Collection that no SharePoint connection feeds,
+under the ledger key `collection-<id>`. It reads the indexed documents that are new or changed since their last
+extraction, and gives a plain upload a source row first (`source_doc_id` from the content hash, an existing
+`source_stable_id` kept). Responses: `202` with `job_id`, `status` and `jobs`; `404 collection_not_found`;
+`409 collection_fed_by_sharepoint` (use the connection's `facts-extract`); the readiness refusal when
+`extraction.facts.enabled` or `graph.enabled` is off; `409 facts_extraction_already_running` when the job is
+already queued. Deliberately not MCP-exposed: it spends model tokens, an operator decision.
+`agnes admin graph collection extract <id>` is the CLI form.
+
 **Collection-stats summary rebuild (TCRD-296 synthesis E.21).** `search`/
 `type-map`/`facets`, the Library index's per-collection counts, and the
 admin graph-counts card all read candidacy from a maintained summary

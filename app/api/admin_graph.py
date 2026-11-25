@@ -76,6 +76,48 @@ def facts_stats_rebuild(
     return {**result, "acl_membership_collections_rebuilt": acl["collections_rebuilt"]}
 
 
+class CollectionExtractJob(BaseModel):
+    job_id: str
+    status: str
+
+
+class CollectionExtractResult(CollectionExtractJob):
+    jobs: List[CollectionExtractJob]
+
+
+@router.post("/collections/{collection_id}/extract", status_code=202, response_model=CollectionExtractResult)
+def graph_collection_extract(collection_id: str, user: dict = Depends(require_admin)) -> CollectionExtractResult:
+    from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes, facts_extraction_readiness
+    from src.facts.collection_scope import ledger_key
+    from src.repositories import file_corpora_repo
+    from src.sharepoint_access.connection_removal import collection_routed
+
+    if file_corpora_repo().get(collection_id) is None:
+        raise HTTPException(status_code=404, detail="collection_not_found")
+    if collection_routed(collection_id):
+        raise HTTPException(status_code=409, detail={"error": "collection_fed_by_sharepoint"})
+    ready, refusal = facts_extraction_readiness()
+    if not ready:
+        raise HTTPException(status_code=409, detail=refusal)
+    jobs = enqueue_facts_extraction_passes(ledger_key(collection_id))
+    if all(job["deduped"] for job in jobs):
+        raise HTTPException(
+            status_code=409, detail={"error": "facts_extraction_already_running", "job_id": jobs[0]["id"]}
+        )
+    user_id, _email = identity_for_audit(user)
+    log_safe(
+        user_id=user_id,
+        action="graph.collection.extract",
+        resource=f"collection:{collection_id}",
+        params={"jobs": len(jobs)},
+    )
+    return CollectionExtractResult(
+        job_id=jobs[0]["id"],
+        status=jobs[0]["status"],
+        jobs=[CollectionExtractJob(job_id=job["id"], status=job["status"]) for job in jobs],
+    )
+
+
 # Retired `/api/admin/facts/*` path — one release of grace, same rationale as
 # `app/api/graph.py`'s `legacy_router`, which documents it in full.
 legacy_router = APIRouter(prefix="/api/admin/facts", tags=["admin"], include_in_schema=False)
@@ -475,7 +517,15 @@ class SeparateResult(BaseModel):
     extraction_in_flight: Optional[ExtractionInFlight] = None
 
 
-@router.post("/merges/apply", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_admin_all_surface), Depends(require_graph_merge_tools)])
+@router.post(
+    "/merges/apply",
+    dependencies=[
+        Depends(require_admin),
+        Depends(refuse_agent_surface_credential),
+        Depends(require_admin_all_surface),
+        Depends(require_graph_merge_tools),
+    ],
+)
 def graph_merges_apply(body: MergeApplyRequest, user: dict = Depends(require_admin_all_surface)) -> MergeApplyResult:
     """Apply a reviewed list of Node merges, each in its own transaction.
 
@@ -515,7 +565,15 @@ def graph_merges_apply(body: MergeApplyRequest, user: dict = Depends(require_adm
     return MergeApplyResult(**result, extraction_in_flight=in_flight)
 
 
-@router.get("/merges", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_admin_all_surface), Depends(require_graph_merge_tools)])
+@router.get(
+    "/merges",
+    dependencies=[
+        Depends(require_admin),
+        Depends(refuse_agent_surface_credential),
+        Depends(require_admin_all_surface),
+        Depends(require_graph_merge_tools),
+    ],
+)
 def graph_merges_list(
     limit: int = Query(default=50, ge=1, le=200),
     cursor: Optional[int] = Query(default=None, ge=1),
@@ -527,7 +585,15 @@ def graph_merges_list(
     return MergeLogPage(**graph_merge_repo().list_entries(limit=limit, before_seq=cursor))
 
 
-@router.post("/merges/{merge_id}/undo", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_admin_all_surface), Depends(require_graph_merge_tools)])
+@router.post(
+    "/merges/{merge_id}/undo",
+    dependencies=[
+        Depends(require_admin),
+        Depends(refuse_agent_surface_credential),
+        Depends(require_admin_all_surface),
+        Depends(require_graph_merge_tools),
+    ],
+)
 def graph_merges_undo(merge_id: str, user: dict = Depends(require_admin_all_surface)) -> MergeUndoResult:
     """Undo one merge or separation.
 
@@ -547,7 +613,9 @@ def graph_merges_undo(merge_id: str, user: dict = Depends(require_admin_all_surf
     except MergeLogEntryNotFound as exc:
         raise HTTPException(status_code=404, detail="Merge not found") from exc
     except MergeRefused as exc:
-        raise HTTPException(status_code=409, detail={"reason": exc.reason, "message": exc.message, **exc.detail}) from exc
+        raise HTTPException(
+            status_code=409, detail={"reason": exc.reason, "message": exc.message, **exc.detail}
+        ) from exc
     except SubjectNotFound as exc:
         raise HTTPException(
             status_code=409,
@@ -555,8 +623,18 @@ def graph_merges_undo(merge_id: str, user: dict = Depends(require_admin_all_surf
         ) from exc
 
 
-@router.post("/nodes/{node_id}/separate", dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential), Depends(require_admin_all_surface), Depends(require_graph_merge_tools)])
-def graph_node_separate(node_id: str, body: SeparateRequest, user: dict = Depends(require_admin_all_surface)) -> SeparateResult:
+@router.post(
+    "/nodes/{node_id}/separate",
+    dependencies=[
+        Depends(require_admin),
+        Depends(refuse_agent_surface_credential),
+        Depends(require_admin_all_surface),
+        Depends(require_graph_merge_tools),
+    ],
+)
+def graph_node_separate(
+    node_id: str, body: SeparateRequest, user: dict = Depends(require_admin_all_surface)
+) -> SeparateResult:
     """Move chosen claims and aliases off a Node onto a new one.
 
     Choose claims by `claim_ids` or by `file_glob`, matched against each
@@ -578,7 +656,9 @@ def graph_node_separate(node_id: str, body: SeparateRequest, user: dict = Depend
             dry_run=body.dry_run,
         )
     except MergeRefused as exc:
-        raise HTTPException(status_code=409, detail={"reason": exc.reason, "message": exc.message, **exc.detail}) from exc
+        raise HTTPException(
+            status_code=409, detail={"reason": exc.reason, "message": exc.message, **exc.detail}
+        ) from exc
     except SubjectNotFound as exc:
         raise HTTPException(status_code=404, detail="Node not found") from exc
     if body.dry_run:

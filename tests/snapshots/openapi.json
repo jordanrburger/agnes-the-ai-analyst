@@ -42493,6 +42493,50 @@
         "title": "ColleagueOut",
         "type": "object"
       },
+      "CollectionExtractJob": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "title": "CollectionExtractJob",
+        "type": "object"
+      },
+      "CollectionExtractResult": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionExtractJob"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "jobs"
+        ],
+        "title": "CollectionExtractResult",
+        "type": "object"
+      },
       "CollectionFact": {
         "properties": {
           "claim_count": {
@@ -198541,6 +198585,70 @@
           }
         },
         "summary": "Alias Provenance Rebuild",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/graph/collections/{collection_id}/extract": {
+      "post": {
+        "operationId": "graph_collection_extract_api_admin_graph_collections__collection_id__extract_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionExtractResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Graph Collection Extract",
         "tags": [
           "admin"
         ]

@@ -2735,6 +2735,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/graph/collections/{collection_id}/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["graph_collection_extract_api_admin_graph_collections__collection_id__extract_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/graph/merges": {
         parameters: {
             query?: never;
@@ -34258,6 +34274,15 @@ export interface components {
             email: string;
             name: string;
         };
+        CollectionExtractJob: {
+            job_id: string;
+            status: string;
+        };
+        CollectionExtractResult: {
+            job_id: string;
+            jobs: components["schemas"]["CollectionExtractJob"][];
+            status: string;
+        };
         CollectionFact: {
             claim_count: number;
             conflicts: components["schemas"]["CollectionFactConflict"][];
@@ -64042,6 +64067,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AliasProvenanceRebuildResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_collection_extract_api_admin_graph_collections__collection_id__extract_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionExtractResult"];
                 };
             };
             401: {

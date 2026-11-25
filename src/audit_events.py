@@ -551,6 +551,11 @@ CATALOG: dict[str, AuditEvent] = {
     "graph.stats.rebuild": AuditEvent(
         "graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."
     ),
+    "graph.collection.extract": AuditEvent(
+        "graph.collection.extract",
+        "mutation",
+        "Fact extraction over the documents of one Collection was queued by hand.",
+    ),
     "graph.alias_provenance.rebuild": AuditEvent(
         "graph.alias_provenance.rebuild",
         "mutation",
@@ -2890,7 +2895,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "ontology_draft.update": AuditEvent("ontology_draft.update", "mutation", "An ontology draft was updated."),
     "ontology_draft.propose": AuditEvent(
-        "ontology_draft.propose", "mutation", "An ontology draft was filled with a proposal drafted from a sample of documents."
+        "ontology_draft.propose",
+        "mutation",
+        "An ontology draft was filled with a proposal drafted from a sample of documents.",
     ),
     "data_package.builder_turn": AuditEvent(
         "data_package.builder_turn", "mutation", "An admin exchanged one turn with the data-package builder assistant."
