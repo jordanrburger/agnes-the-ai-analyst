@@ -13,6 +13,14 @@ const send = async (page: Page, text: string) => {
   await composer(page).press('Enter')
 }
 
+const isToken = (payload: string | Buffer) => {
+  try {
+    return (JSON.parse(String(payload)) as { type?: unknown }).type === 'token'
+  } catch {
+    return false
+  }
+}
+
 const sessionOf = (page: Page) => new URL(page.url()).searchParams.get('session')
 
 test.describe('chat on the scripted engine', () => {
@@ -52,7 +60,7 @@ test.describe('chat on the scripted engine', () => {
     const streaming = new Promise<void>((resolve) => {
       page.on('websocket', (socket) =>
         socket.on('framereceived', ({ payload }) => {
-          if (String(payload).includes('Section 1')) resolve()
+          if (isToken(payload)) resolve()
         }),
       )
     })
