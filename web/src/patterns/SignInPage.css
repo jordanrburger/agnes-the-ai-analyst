@@ -226,9 +226,7 @@
 
 .sign-in-showcase__card {
   border-radius: var(--ds-radius-card);
-  background: color-mix(in srgb, var(--ds-surface) 78%, transparent);
-  -webkit-backdrop-filter: blur(20px) saturate(1.2);
-  backdrop-filter: blur(20px) saturate(1.2);
+  background: color-mix(in srgb, var(--ds-surface) 88%, transparent);
   box-shadow: var(--ds-shadow-md);
 }
 

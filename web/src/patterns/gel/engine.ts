@@ -452,8 +452,14 @@ function settle(b: Bot) {
   draw(b)
 }
 
+const FRAME_MS = 33
+
 function tick(now: number) {
   frame = 0
+  if (now - last < FRAME_MS - 2) {
+    schedule()
+    return
+  }
   const dt = Math.min(0.05, (now - last) / 1000)
   last = now
   const still = reducedMotion()
