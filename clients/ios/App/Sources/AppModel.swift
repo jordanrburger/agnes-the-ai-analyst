@@ -86,6 +86,7 @@ final class AppModel {
 
   let push: PushRegistrar
   let commentDrafts: CommentDraftStore
+  let openings = OpenedHere()
   let outbox: CommentOutbox
   let offline: OfflineLibrary
   let reconciler: NotificationReconciler
@@ -400,6 +401,7 @@ final class AppModel {
     needsYouListShowing = false
     path = []
     drafts = DraftStore()
+    openings.clear()
     tab = .needsYou
     needsYou = NeedsYouModel()
   }
@@ -480,6 +482,10 @@ final class AppModel {
 
   func expire(rejecting api: AgnesAPI) {
     if let account = account(of: api) { expire(account) }
+  }
+
+  func rejection(of api: AgnesAPI) -> @MainActor () -> Void {
+    { [weak self] in self?.expire(rejecting: api) }
   }
 
   func commentDrafts(for api: AgnesAPI) -> CommentDraftScope? {

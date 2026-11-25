@@ -4832,6 +4832,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_read_aloud",
+        purpose="kill",
+        config_keys=("features", "artifact_read_aloud"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Read aloud: a play button on an artifact page reads the document in a voice that runs on the "
+            "instance (ZONOS3-Mini on the CPU), in the document's language or one the reader picks. Audio is "
+            "prepared by a background job when a version is published and kept; the model is fetched once from "
+            "artifacts.read_aloud.model_url. On by default; this is a kill switch for an instance short on CPU or "
+            "without access to the model download. Off: the play button is hidden, no audio is prepared and the "
+            "read-aloud routes answer 404 artifact_read_aloud_disabled."
+        ),
+    ),
+    Switch(
         name="artifact_content_and_design_separation",
         purpose="rollout",
         issue=2982,

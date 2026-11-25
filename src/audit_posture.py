@@ -1285,6 +1285,7 @@ POSTURE: dict[str, str] = {
     "POST /api/issue-connector/v1/comments": "issue.connector_comment_added",
     "POST /api/issue-connector/v1/resolve": "issue.connector_resolved",
     "POST /api/issue-connector/v1/answer": "issue.connector_answered",
+    "POST /api/issue-connector/v1/followups": "issue.connector_followup_added",
     "POST /api/issue-connector/v1/acks": "issue.connector_acked",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
@@ -3002,6 +3003,8 @@ READ_POSTURE: dict[str, str] = {
     # per-query data reads, the same action as every other artifact read.
     "GET /api/artifacts/{artifact_id}/content": "artifact.read",
     "GET /api/artifacts/{artifact_id}/markdown": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/read-aloud": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/read-aloud/{index}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/sheet": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/workbook": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/range": "artifact.sheet.read",
@@ -3413,6 +3416,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifact-webhook-deliver": "job.run",
     "data-app-alert-deliver": "job.run",
     "artifact-mention-deliver": "job.run",
+    "artifact-read-aloud-render": "job.run",
     "artifact-reply-deliver": "job.run",
     # Readers' watch digests and the relay of a watch agent's answer.
     "artifact-watch-deliver": "job.run",

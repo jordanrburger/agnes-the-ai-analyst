@@ -2332,7 +2332,7 @@ How this differs from the other ways numbers leave the instance:
 
 The `ops_export` switch (off by default) makes the worker push the operating
 numbers of the views above. Once a day (`ops_export.interval_hours`,
-checked by an hourly `ops-export` job that the scheduler registers while the instance is provisioned, by the operator's provisioning call or `agnes admin ops-export setup`) it reads the `ops_*` views with the
+checked by an hourly `ops-export` job that the scheduler registers while the instance is provisioned, by the operator's provisioning call or `agnes admin ops-export setup`; with an interval of a whole number of days a run is due at a fixed slot between 00:10 and 01:10 UTC, the minute chosen per instance name, so it starts by about 02:10 UTC with the previous UTC day closed, and any other interval is counted from the last attempt; a daily table's window reaches back to the UTC date of its last success, so a run less than a day after the previous one still re-sends that day) it reads the `ops_*` views with the
 application's own database rights, takes each destination table's columns and
 primary key from the Storage API, and for every table sends one gzipped CSV of
 all its columns through the Storage import service: the daily tables are deleted

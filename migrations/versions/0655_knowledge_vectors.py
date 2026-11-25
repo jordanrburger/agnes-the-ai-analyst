@@ -1,7 +1,7 @@
 """knowledge_repository_chunk_vectors
 
-Revision ID: 0654_knowledge_vectors
-Revises: 0653_embedding_serving
+Revision ID: 0655_knowledge_vectors
+Revises: 0654_issue_comment_automated
 Create Date: 2026-11-25
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0654_knowledge_vectors"
-down_revision: str | Sequence[str] | None = "0653_embedding_serving"
+revision: str = "0655_knowledge_vectors"
+down_revision: str | Sequence[str] | None = "0654_issue_comment_automated"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

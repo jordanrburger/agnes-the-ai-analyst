@@ -92,7 +92,7 @@ struct MainTabView: View {
     guard let api = app.api else { return }
     if loader == nil { loader = CoverLoader(api: api) }
     async let artifactState = FeatureState.probe {
-      _ = try await api.artifacts(scope: .all, query: "", offset: 0, limit: 1)
+      _ = try await api.artifacts(ArtifactQuery(), offset: 0, limit: 1)
     }
     async let appState = FeatureState.probe {
       _ = try await api.dataApps(scope: .mine, query: "")

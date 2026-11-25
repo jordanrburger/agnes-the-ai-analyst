@@ -2665,6 +2665,9 @@ class TestIssueConnectorsSmoke:
         answer = {"thread_ref": "T1", "verdict": "escalate"}
         unheld = client.post("/api/issue-connector/v1/answer", json=answer, headers=token)
         assert unheld.status_code == 409 and unheld.json()["detail"]["error"] == "not_held", unheld.text
+        followup = {"thread_ref": "T1", "message_id": "M4", "body": "Also try Y."}
+        unanswered = client.post("/api/issue-connector/v1/followups", json=followup, headers=token)
+        assert unanswered.status_code == 409 and unanswered.json()["detail"]["error"] == "not_answered", unanswered.text
         feed = client.get("/api/issue-connector/v1/feed", params={"from": "now"}, headers=token)
         assert feed.status_code == 200 and feed.json()["events"] == [], feed.text
         acks = {"acks": [{"event_id": "ice_missing", "message_id": "M3"}]}

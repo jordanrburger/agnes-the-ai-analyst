@@ -131,8 +131,10 @@ struct AgentListView: View {
           ConversationScreen(route: agent, api: api) { sessionID, seq in
             model.markRead(sessionID: sessionID, seq: seq)
           }
-        case .artifact(let artifact):
+        case .artifact(let artifact), .space(let artifact):
           ArtifactScreen(route: artifact, api: api)
+        case .recent, .spaces:
+          EmptyView()
         }
       }
     }
