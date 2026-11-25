@@ -97,7 +97,9 @@ _ALLOWED_POST_PATHS = (
     re.compile(r"^/api/query(/[A-Za-z0-9_-]+)?$"),
     re.compile(r"^/api/v1/agent-posts$"),
     re.compile(r"^/api/v1/agent-tasks/(wait|continue|ask)$"),
+    re.compile(r"^/api/graph/(search|neighbors|edges|aggregate)$"),
 )
+
 
 def refuses_replay(session: Any, method: str, path: str) -> bool:
     if str(method).upper() in _READ_METHODS:
@@ -179,7 +181,9 @@ def refusal_response(refused: list[tuple[Any, str]]) -> list[dict[str, Any]]:
 _PROVIDER_POST_PATHS = frozenset({"/v1/messages", "/v1/messages/count_tokens"})
 
 
-def refused_provider_request(method: str, path: str, *, vertex: bool, content_encoding: str | None, body: bytes) -> str | None:
+def refused_provider_request(
+    method: str, path: str, *, vertex: bool, content_encoding: str | None, body: bytes
+) -> str | None:
     if str(method).upper() != "POST":
         return None
     if path not in _PROVIDER_POST_PATHS and not vertex:

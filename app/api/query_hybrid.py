@@ -13,6 +13,7 @@ applied to this endpoint's whole body instead of to one direct-path
 reference inside a larger, otherwise-policied query.
 """
 
+import asyncio
 import logging
 import time
 
@@ -24,6 +25,7 @@ from app.api.query import _assert_sql_within_length_cap
 from app.auth.access import require_admin_all_surface, require_full_data_access
 from app.auth.dependencies import _get_db
 from connectors.bigquery.labels import job_labels_for
+from src.audit_context import note_admin_bypass
 from src.audit_helpers import client_kind_from_user
 from src.db import get_analytics_db_readonly
 from src.remote_query import RemoteQueryEngine, RemoteQueryError, load_config
@@ -57,18 +59,17 @@ def _gate_refusal_status(error: RemoteQueryError) -> int:
     return 400
 
 
-def _note_bypassed_tables(sql: str) -> None:
+def _policied_tables(sql: str) -> list[str]:
     from app.api.query import resolve_table_dependencies
-    from src.audit_context import note_admin_bypass
     from src.repositories import table_registry_repo
 
     try:
         ids = resolve_table_dependencies(sql, require_resolved=False)
     except Exception:
         logger.warning("query.hybrid: tables of the statement could not be resolved for the audit mark", exc_info=True)
-        return
+        return []
     registry = table_registry_repo()
-    note_admin_bypass(tables=[t for t in ids if (registry.get(t) or {}).get("access_policy_sql")])
+    return [t for t in ids if (registry.get(t) or {}).get("access_policy_sql")]
 
 
 class HybridQueryRequest(BaseModel):
@@ -89,7 +90,7 @@ async def hybrid_query(
     refuse_passthrough_statement(user, request.sql)
     refuse_unregistered_bigquery_paths(user, request.sql)
     assert_catalog_names_only(user, request.sql, admin=True)
-    _note_bypassed_tables(request.sql)
+    note_admin_bypass(tables=await asyncio.to_thread(_policied_tables, request.sql))
     t0 = time.monotonic()
     bq_table = next(iter(request.register_bq), None) if request.register_bq else None
     resource = (f"hybrid:{bq_table}" if bq_table else "hybrid:multi" if request.register_bq else "hybrid:local")[:256]

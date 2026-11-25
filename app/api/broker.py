@@ -832,7 +832,8 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
     if outside_text.refuses_replay(session_row, method, match_path):
-        log_safe(
+        await asyncio.to_thread(
+            log_safe,
             action="broker_outside_text_write_rejected",
             params={"path": match_path, "method": method, "session_id": row.get("session_id")},
             result="denied",
@@ -1109,7 +1110,8 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
         outside_text.refused_tool_calls, request.app, outside_session, await request.body()
     )
     if outside_refused:
-        log_safe(
+        await asyncio.to_thread(
+            log_safe,
             action="broker_outside_text_write_rejected",
             params={"tools": [name for _id, name in outside_refused][:10], "session_id": row.get("session_id")},
             result="denied",
@@ -2132,7 +2134,8 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             content_encoding=request.headers.get("content-encoding"),
             body=raw_body,
         ):
-            log_safe(
+            await asyncio.to_thread(
+                log_safe,
                 action="broker_outside_text_write_rejected",
                 params={"method": request.method, "path": request.url.path, "session_id": row.get("session_id")},
                 result="denied",

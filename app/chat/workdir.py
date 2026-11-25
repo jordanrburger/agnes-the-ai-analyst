@@ -875,6 +875,10 @@ class WorkdirManager:
             entries.append("CLAUDE.local.md")
         if channel_session:
             entries = [e for e in entries if e not in _CHANNEL_WITHHELD_ENTRIES]
+            for withheld in _CHANNEL_WITHHELD_ENTRIES:
+                stale = sdir / withheld
+                if stale.is_symlink():
+                    stale.unlink()
         # A profile owns .claude (copied, see below) and CLAUDE.md (persona) —
         # skip symlinking those two so we don't link-through to the workspace.
         profile_owned = {".claude", "CLAUDE.md"} if profile is not None else set()

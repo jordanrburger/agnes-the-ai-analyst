@@ -5,7 +5,6 @@ import uuid
 from app.auth.pat_resolver import resolve_token_to_user
 from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal
 from app.chat.types import Surface
-from src.db import get_system_db
 from src.repositories import (
     agents_repo,
     chat_session_repo,
@@ -13,17 +12,15 @@ from src.repositories import (
     table_registry_repo,
     user_group_members_repo,
     user_groups_repo,
+    users_repo,
 )
-from src.repositories.users import UserRepository
 
 
 def _setup():
     tag = uuid.uuid4().hex[:8]
     user_id = f"chan_user_{tag}"
     email = f"chan_{tag}@test.com"
-    conn = get_system_db()
-    UserRepository(conn).create(id=user_id, email=email, name="Channel Reach")
-    conn.close()
+    users_repo().create(id=user_id, email=email, name="Channel Reach")
     own_group = user_groups_repo().create(name=f"chan-own-{tag}")
     user_group_members_repo().add_member(user_id, own_group["id"], "admin")
     everyone = user_groups_repo().get_by_name("Everyone")
