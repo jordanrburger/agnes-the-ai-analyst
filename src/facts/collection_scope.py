@@ -32,6 +32,7 @@ def resolve_scope(connection_id: str) -> Optional[Dict[str, Any]]:
 
 
 def drop_ledger(collection_id: str) -> None:
-    from src.repositories import sharepoint_state_repo
+    from src.repositories import sharepoint_state_repo, use_pg
 
-    sharepoint_state_repo().delete(ledger_key(collection_id), "facts")
+    if use_pg():
+        sharepoint_state_repo().delete(ledger_key(collection_id), "facts")

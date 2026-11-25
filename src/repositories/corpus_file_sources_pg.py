@@ -259,7 +259,11 @@ class CorpusFileSourcesPgRepository:
                         + " corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
                         "WHERE cf.corpus_id = ANY(:corpus_ids) "
                         "AND cf.processing_status = 'indexed'"
-                        + (" AND cfs.source_doc_id IS NOT NULL" if source_anchored else "")
+                        + (
+                            " AND cfs.source_doc_id IS NOT NULL"
+                            if source_anchored
+                            else " AND cf.parent_file_id IS NULL"
+                        )
                         + (" AND (cf.path IS NULL OR NOT cf.path ILIKE ANY(:likes))" if excluded_path_likes else "")
                     ),
                     {"corpus_ids": list(corpus_ids), "likes": list(excluded_path_likes)},
@@ -275,21 +279,22 @@ class CorpusFileSourcesPgRepository:
                 sa.text(
                     "INSERT INTO corpus_file_sources "
                     "(corpus_file_id, corpus_id, source_stable_id, source_doc_id, source_sha256) "
-                    "SELECT cf.id, cf.corpus_id, 'upload:' || cf.id, LEFT(cf.sha256, 16), cf.sha256 "
+                    "SELECT cf.id, cf.corpus_id, 'upload:' || cf.id, cf.id, cf.sha256 "
                     "FROM corpus_files cf "
                     "LEFT JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
                     "WHERE cf.corpus_id = :corpus_id AND cf.processing_status = 'indexed' "
-                    "AND cfs.corpus_file_id IS NULL AND cf.sha256 <> '' "
+                    "AND cf.parent_file_id IS NULL AND cfs.corpus_file_id IS NULL AND cf.sha256 <> '' "
                     "ON CONFLICT (corpus_file_id) DO NOTHING"
                 ),
                 {"corpus_id": corpus_id},
             )
             conn.execute(
                 sa.text(
-                    "UPDATE corpus_file_sources cfs SET source_doc_id = LEFT(cf.sha256, 16) "
+                    "UPDATE corpus_file_sources cfs SET source_doc_id = cf.id "
                     "FROM corpus_files cf "
                     "WHERE cf.id = cfs.corpus_file_id AND cf.corpus_id = :corpus_id "
-                    "AND cf.processing_status = 'indexed' AND cfs.source_doc_id IS NULL AND cf.sha256 <> ''"
+                    "AND cf.processing_status = 'indexed' AND cf.parent_file_id IS NULL "
+                    "AND cfs.source_doc_id IS NULL AND cf.sha256 <> ''"
                 ),
                 {"corpus_id": corpus_id},
             )

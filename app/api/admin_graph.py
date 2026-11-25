@@ -85,14 +85,23 @@ class CollectionExtractResult(CollectionExtractJob):
     jobs: List[CollectionExtractJob]
 
 
-@router.post("/collections/{collection_id}/extract", status_code=202, response_model=CollectionExtractResult)
-def graph_collection_extract(collection_id: str, user: dict = Depends(require_admin)) -> CollectionExtractResult:
+@router.post(
+    "/collections/{collection_id}/extract",
+    status_code=202,
+    response_model=CollectionExtractResult,
+    dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential)],
+)
+def graph_collection_extract(
+    collection_id: str, user: dict = Depends(require_admin_all_surface)
+) -> CollectionExtractResult:
     from app.api.facts_run_options import facts_run_plan
     from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
     from src.facts.collection_scope import ledger_key
-    from src.repositories import file_corpora_repo
+    from src.repositories import file_corpora_repo, use_pg
     from src.sharepoint_access.connection_removal import collection_routed
 
+    if not use_pg():
+        raise HTTPException(status_code=501, detail="requires_postgres_backend")
     if file_corpora_repo().get(collection_id) is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
     if collection_routed(collection_id):

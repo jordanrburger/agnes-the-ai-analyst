@@ -340,16 +340,14 @@ class TestSharePointSwitch:
 
     def test_the_facts_job_for_a_collection_key_needs_no_sharepoint(self, monkeypatch):
         from app.worker import kinds
+        from connectors.sharepoint.facts_extraction import FactsExtractionDisabled
 
-        calls: list[tuple] = []
-        monkeypatch.setattr(
-            "connectors.sharepoint.facts_extraction.run_standalone_facts_extraction",
-            lambda *a, **kw: calls.append(a) or {"ok": True},
-        )
         monkeypatch.delenv("AGNES_SHAREPOINT_ENABLED", raising=False)
-        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
-        assert kinds._run_sharepoint_facts_extraction({"connection_id": "collection-x"}) == {"ok": True}
-        assert calls == [("collection-x",)]
+        monkeypatch.delenv("AGNES_EXTRACTION_FACTS_ENABLED", raising=False)
+        with pytest.raises(RuntimeError, match="sharepoint.enabled is false"):
+            kinds._run_sharepoint_facts_extraction({"connection_id": "conn-1"})
+        with pytest.raises(FactsExtractionDisabled):
+            kinds._run_sharepoint_facts_extraction({"connection_id": "collection-x"})
 
     def test_resolves_through_the_registry(self, monkeypatch):
         import app.switches as sw

@@ -5199,6 +5199,11 @@ _EXEMPT: dict[str, str] = {
         "deliberately not MCP-exposed: an unscoped call recomputes every "
         "collection in the graph, an operator decision no analyst query needs"
     ),
+    "/api/admin/graph/collections/{collection_id}/extract": (
+        "admin/ops trigger for fact extraction over one Collection — CLI-reachable "
+        "(agnes admin graph collection extract) but deliberately not MCP-exposed: it spends model tokens "
+        "on every new or changed document, an operator decision no analyst query needs"
+    ),
     "/api/admin/graph/merges": (
         "admin Knowledge Graph repair — CLI-reachable (agnes admin graph merges) but not MCP-exposed, "
         "because the undo and apply routes beside it rewrite which evidence a Node holds"

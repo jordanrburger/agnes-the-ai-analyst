@@ -593,6 +593,13 @@ def test_a_collection_without_a_connection_counts_its_pending_documents_from_its
             ),
             {"corpus_id": CORPUS_A},
         )
+        conn.execute(
+            sa.text(
+                "INSERT INTO corpus_files (id, corpus_id, filename, sha256, processing_status, parent_file_id) "
+                "VALUES ('cf_member', :corpus_id, 'inside.md', 'sha-md-cf_member', 'indexed', 'cf_1')"
+            ),
+            {"corpus_id": CORPUS_A},
+        )
 
     sources = corpus_file_sources_repo()
     assert [r["file_id"] for r in sources.pending_extraction_candidates([CORPUS_A])] == ["cf_1"]
@@ -642,8 +649,8 @@ def test_a_pass_over_a_collection_without_a_connection_extracts_an_upload_and_ke
         return _stream({**node, "evidence": [{"doc_id": doc_id, "quote": quote}]})
 
     replies = {
-        "Northwind": fact(upload_sha[:16], "northwind", "rollout began in March"),
-        "Contoso": fact(kept_sha[:16], "contoso", "audit ended in May"),
+        "Northwind": fact("cf_up", "northwind", "rollout began in March"),
+        "Contoso": fact("cf_keep", "contoso", "audit ended in May"),
     }
     first = run_facts_extraction(ledger_key(CORPUS_A), extractor=StubExtractor(replies), transport="sync")
     assert first["docs_extracted"] == 2

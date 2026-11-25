@@ -72,9 +72,9 @@ def collection_extract(
     collection_id: str = typer.Argument(..., help="Collection id"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
-    """Extract facts from the documents of a Collection that no SharePoint connection feeds.
+    """Extract facts from the documents of a Collection.
 
-    Enqueues the same fact-extraction job a SharePoint connection uses, over
+    For a Collection that no SharePoint connection feeds. Enqueues the same fact-extraction job a SharePoint connection uses, over
     the Collection's indexed documents: a document that is new or changed
     since its last extraction is read, the rest is skipped. Needs
     `extraction.facts.enabled` and `graph.enabled`, and stops at the daily
