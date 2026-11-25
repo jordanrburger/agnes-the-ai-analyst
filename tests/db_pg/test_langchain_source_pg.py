@@ -166,8 +166,10 @@ def test_a_listing_that_would_remove_most_documents_is_refused_unless_forced_and
     assert run("a").deleted == 1
 
     run("a", "b", "c", prefix="grow")
-    with pytest.raises(UnsafeDeletion):
-        run("a", "x", "y", "z", prefix="grow", guard_floor=2)
+    for _ in range(2):
+        with pytest.raises(UnsafeDeletion):
+            run("a", "x", "y", "z", prefix="grow", guard_floor=2)
+    assert sources.resolve(CORPUS_ID, "grow:x") is None
 
     for bad in ("", "wiki:archive"):
         with pytest.raises(ValueError):

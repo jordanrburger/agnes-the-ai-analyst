@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator
+from dataclasses import replace
 from itertools import groupby
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -60,27 +63,31 @@ class LangChainSource:
         self._guard_floor = guard_floor
         self._allow_mass_delete = allow_mass_delete
         self._collection_id = collection_id
-        self._pending: dict[str, IncomingDocument] = {}
+        self._pending: dict[str, tuple[IncomingDocument, Path]] = {}
+        self._spool: TemporaryDirectory[str] | None = None
 
     def changes(self, cursor: str | None) -> Iterator[SourceChange]:
         from src.repositories import corpus_file_sources_repo
 
         stored = corpus_file_sources_repo().stable_ids(self._collection_id, self._prefix)
-        seen: set[str] = set()
-        for document in self._documents():
-            if document.stable_id in seen:
+        self._pending = {}
+        self._spool = TemporaryDirectory(prefix="agnes-loader-")
+        for index, document in enumerate(self._documents()):
+            if document.stable_id in self._pending:
                 raise DuplicateDocumentId(document.stable_id)
-            seen.add(document.stable_id)
-            self._pending[document.stable_id] = document
-            yield SourceChange(document.stable_id)
-        if seen:
-            gone = sorted(stored - seen)
-            if self._refuses(len(stored), len(gone)):
-                raise UnsafeDeletion(
-                    f"{len(gone)} of {len(stored)} stored documents under {self._prefix} are missing from the listing"
-                )
-            for stable_id in gone:
-                yield SourceChange(stable_id, deleted=True)
+            spooled = Path(self._spool.name) / str(index)
+            spooled.write_text(document.markdown, encoding="utf-8", errors="surrogatepass")
+            self._pending[document.stable_id] = (replace(document, markdown=""), spooled)
+        seen = set(self._pending)
+        gone = sorted(stored - seen) if seen else []
+        if self._refuses(len(stored), len(gone)):
+            raise UnsafeDeletion(
+                f"{len(gone)} of {len(stored)} stored documents under {self._prefix} are missing from the listing"
+            )
+        for stable_id in list(self._pending):
+            yield SourceChange(stable_id)
+        for stable_id in gone:
+            yield SourceChange(stable_id, deleted=True)
 
     def _refuses(self, stored: int, gone: int) -> bool:
         if self._allow_mass_delete or stored < self._guard_floor:
@@ -88,7 +95,8 @@ class LangChainSource:
         return gone > self._max_delete_share * stored
 
     def download(self, stable_id: str) -> IncomingDocument:
-        return self._pending.pop(stable_id)
+        document, spooled = self._pending.pop(stable_id)
+        return replace(document, markdown=spooled.read_text(encoding="utf-8", errors="surrogatepass"))
 
     def _documents(self) -> Iterator[IncomingDocument]:
         for source, group in groupby(self._loader.lazy_load(), key=self._source_of):
@@ -113,10 +121,14 @@ class LangChainSource:
         )
 
     def _title_of(self, item: LoaderDocument) -> str:
+        if not self._title_key:
+            return ""
         title = _UNSAFE_FILENAME.sub(" ", str(item.metadata.get(self._title_key) or "")).strip()
         return title[:MAX_TITLE_CHARS].strip()
 
     def _modified_of(self, item: LoaderDocument) -> datetime | None:
+        if not self._modified_key:
+            return None
         value = item.metadata.get(self._modified_key)
         if isinstance(value, str):
             try:
