@@ -78,7 +78,6 @@ def access_binding(state: certified_entries.Current, user_id: str | None) -> str
         specs = query_inputs.normalize_inputs((state.definition or {}).get("inputs"))
         return fetch_live._digest(
             {
-                "format": RESULT_FORMAT,
                 "switch": query_inputs.enabled(),
                 "user": user_id,
                 "lapse": state.lapse,
@@ -95,7 +94,7 @@ def access_binding(state: certified_entries.Current, user_id: str | None) -> str
 
 def binding(state: certified_entries.Current, user_id: str | None) -> Bound:
     access = access_binding(state, user_id)
-    return Bound(access, fetch_live._digest([access, fetch_live.today().isoformat()]))
+    return Bound(access, fetch_live._digest([RESULT_FORMAT, access, fetch_live.today().isoformat()]))
 
 
 def _current_binding(query: Any, user_id: str | None) -> Bound:

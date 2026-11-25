@@ -808,6 +808,8 @@ async def _page(
         if wait is None:
             break
         await asyncio.sleep(wait)
+        _check_deadline(state)
+        await _admit(state, admit, fetch)
     if outcome.kind != OK:
         raise _Failure(
             outcome.kind,

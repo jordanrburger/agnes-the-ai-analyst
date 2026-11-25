@@ -14,6 +14,7 @@ import {
 } from './activity'
 
 const ACTIVITY_KEY = ['agents-activity'] as const
+const RAIL_KEY = ['chat', 'rail'] as const
 const REFRESH_MS = 30_000
 const NONE: ConversationActivity[] = []
 const CONVERSATIONS_OFF: ReadonlySet<number> = new Set([409, 501])
@@ -51,7 +52,9 @@ export function useAgentActivity(api: ApiClient, enabled: boolean): AgentActivit
       const { data, response } = await api.GET('/api/v1/agent-conversations')
       if (CONVERSATIONS_OFF.has(response.status)) return { ok: false, rows: NONE }
       if (!response.ok) throw new Error(`agent conversations: ${response.status}`)
-      return { ok: true, rows: Array.isArray(data) ? data : NONE }
+      const rows = Array.isArray(data) ? data : NONE
+      queryClient.setQueryData(RAIL_KEY, rows)
+      return { ok: true, rows }
     },
     refetchInterval: REFRESH_MS,
     meta: { errorShownInline: true },

@@ -269,7 +269,7 @@ def rows_sha256(relation: InputRelation) -> str:
         _canonical([_canonical_cell(value, column_type) for value, column_type in zip(row, types)])
         for row in relation.rows
     )
-    return hashlib.sha256(("[" + ",".join(rows) + "]").encode("utf-8")).hexdigest()
+    return hashlib.sha256(("[" + ",".join(rows) + "]").encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _fingerprint(relation: InputRelation, fetched_at: datetime) -> dict[str, Any]:
@@ -352,6 +352,8 @@ def _run_admission(declared: dict[str, Fetch], specs: list[ParamSpec], owner: An
     from src.artifacts.mcp_fetch import AdmissionRefused
 
     def admit(fetch: dict[str, Any]) -> None:
+        if not enabled():
+            raise AdmissionRefused(UNAVAILABLE, "feature_disabled", "MCP inputs of certified queries are turned off")
         spec = declared.get(str(fetch.get("name")))
         if spec is None:
             raise AdmissionRefused(FORBIDDEN, "fetch_not_declared", "this call is not an input of the query")

@@ -14,13 +14,15 @@ The request path never calls BQ.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.encoders import jsonable_encoder
 
 from app.api.v2_cache import TTLCache
 from app.auth.dependencies import _get_db, get_current_user
@@ -551,6 +553,25 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
     }
 
 
+def _json_fragment(value: Any) -> bytes:
+    try:
+        text = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    except TypeError:
+        text = json.dumps(jsonable_encoder(value), ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return text.encode("utf-8")
+
+
+def encode_catalog(result: dict) -> bytes:
+    members = []
+    for key, value in result.items():
+        if key == "tables":
+            encoded = b"[" + b",".join(_json_fragment(table) for table in value) + b"]"
+        else:
+            encoded = _json_fragment(value)
+        members.append(json.dumps(key, ensure_ascii=False).encode("utf-8") + b":" + encoded)
+    return b"{" + b",".join(members) + b"}"
+
+
 @router.get("/catalog", dependencies=[Depends(request_memo_scope)])
 def catalog(
     request: Request,
@@ -569,6 +590,7 @@ def catalog(
     try:
         surface = "mcp" if request.query_params.get("surface") == "mcp" else "cli"
         result = build_catalog(conn, user, surface)
+        body = encode_catalog(result)
         try:
             audit_repo().log(
                 user_id=audit_user_id,
@@ -583,7 +605,7 @@ def catalog(
             )
         except Exception:
             logger.exception("audit_log write failed for catalog.list; continuing")
-        return result
+        return Response(content=body, media_type="application/json")
     except Exception as exc:
         try:
             audit_repo().log(

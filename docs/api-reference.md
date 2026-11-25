@@ -8713,10 +8713,11 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   decimal string with zero tolerance. An amount sent as a JSON number is exact only up
   to 15 significant digits: a longer one is `input_type_mismatch` when it still shows
   more than 15 digits after parsing, but it can be rounded before Agnes reads it, so
-  longer amounts must arrive as strings. A call the source throttles (Agnes's own per-tool rate limit, or an
+  longer amounts must arrive as strings. In a certify, check or run call, a call the source throttles (Agnes's own per-tool rate limit, or an
   upstream HTTP 429 with `Retry-After`) is repeated after the wait it names, at least one
   second, when that wait ends before the run deadline (a source on the legacy SSE
-  transport does not pass `Retry-After` on, so its 429 is not repeated); otherwise it is `input_throttled` at once. A
+  transport does not pass `Retry-After` on, so its 429 is not repeated); otherwise it is `input_throttled` at once. An artifact refresh
+  never waits. A
   certification stores `input_fingerprints`, per input `{row_count, rows_sha256,
   fetched_at}`, returned in `reference`; each check adds `rows_sha256`, `fetched_at` and
   `changed` to its per-input detail, and `check.inputs_changed` lists the inputs whose
@@ -15077,7 +15078,15 @@ No CLI command: the owner confirms on the page at `/agents/schedule-proposals/{p
 
 `GET /api/v1/agents/index` — `200 {agents: [...], attention_total, chat_enabled, can_chat, is_admin}`: every agent the caller owns or has been shared, shaped for the agents page. Each row carries its ownership and sharing, `attention` (schedules waiting on the owner), `failed` (a schedule's newest run failed and the owner hasn't marked it handled), `running`, `stuck` (a schedule's newest run has been active longer than the shared stuck threshold). `attention`, `failed`, `running` and `stuck` describe the caller's own schedules only: for an agent shared with the caller they are never set, so a recipient never sees the owner's schedule or run status. `counts.schedules` is the caller's own schedule count for their agents and, for an agent shared with them, the number of the owner's enabled schedules, so a recipient can tell it runs on a schedule. The per-agent reads stay on `/api/v1/agents`.
 
+`listed` on each row says whether the agent shows in the caller's Agents list: always `true` for the caller's own agents and the default agent; an agent shared with them is listed once they add it, or once they have written to it in one of their own direct conversations (web chat, a Slack or Teams DM; not a channel thread or a delegated turn), unless they took it off the list. On a DuckDB-backed instance every agent is listed. The response's `listing_available` says whether the caller can change their list (Postgres only).
+
 - /api/v1/agents/index
+
+### `/api/v1/agents/{agent_id}/listing` — which shared agents the caller lists
+
+`PUT /api/v1/agents/{agent_id}/listing` — body `{listed: bool}` → `200 {agent_id, listed}`. Adds an agent shared with the caller to their own Agents list, or takes it off. It changes only the caller's list, never the share: an agent left off the list still opens by its link, still runs and still answers `agnes chat` and MCP by name. Browser session only, gated by `require_resource_access(agent, {agent_id})`: `403` unless the agent is shared with the caller (their own agents are always listed); `400 own_agent` for an admin's own agent or the default agent; `501 listing_unavailable` on a DuckDB-backed instance. Stored per person in `user_agent_listings` (Postgres-only). No CLI or MCP surface: it arranges the web page.
+
+- /api/v1/agents/{agent_id}/listing
 
 ### `/api/v1/agents/avatar-looks` and `/api/v1/agents/{agent_id}/avatar` — agent avatars
 

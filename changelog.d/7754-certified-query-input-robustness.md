@@ -5,7 +5,7 @@
   type error and nothing is rounded by Agnes (a longer JSON number is refused when the
   loss is visible, but can be rounded before Agnes reads it, so send it as text), so a sum
   certifies against a decimal string with zero tolerance; Artifact fetches accept the type
-  too. When a tool call of a certified query is throttled and names a wait (Agnes's own
+  too. When a tool call of certifying, the daily check or a direct run is throttled and names a wait (Agnes's own
   rate limit, or an upstream HTTP 429 with `Retry-After`), Agnes waits and calls again
   (after at least one second) while the wait ends before the run deadline, instead of
   failing with `input_throttled`. A declared column that is in no row of an answer stops
@@ -20,4 +20,7 @@
 - **An upstream HTTP 429 on an MCP passthrough call is reported as throttled.** The call
   service returns `throttled` / `upstream_rate_limited` with the upstream's `Retry-After`
   instead of a generic upstream error; `POST /api/mcp/passthrough/tools/{tool_id}/call` still answers
-  502, and an Artifact fetch still fails without a retry.
+  502, and an Artifact, with fetches or certified queries, still fails without a retry.
+- **A certified query with an input column that was never in the data fails its next daily check.**
+  Artifacts that show it are then no longer marked verified, until the column path is corrected and the
+  query certified again.
