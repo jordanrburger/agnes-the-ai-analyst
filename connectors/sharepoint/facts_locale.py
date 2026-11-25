@@ -48,6 +48,7 @@ _SCALE_WORDS = {
 
 _LETTER = r"[^\W\d_]"
 NUMBER = (
+    rf"(?<!{_LETTER})"
     r"\d{1,3}(?:(?: \d{3})+|(?:\u00a0\d{3})+|(?:\u202f\d{3})+|(?:['\u2019]\d{3})+|(?:\.\d{3})+|(?:,\d{3})+)(?:[.,]\d+)?"
     r"|\d+(?:[.,]\d+)?"
 )
@@ -65,7 +66,7 @@ _GROUPED_START = (
     r"(?<!\d)(?<!\d[.,'\u2019])"
     rf"(?<!(?<!\w)\d{_GROUP_SPACE})(?<!(?<!\w)\d\d{_GROUP_SPACE})(?<!(?<!\w)\d\d\d{_GROUP_SPACE})"
 )
-_SPACED_LETTER = r"[A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff]"
+_SPACED_LETTER = r"[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u0370-\u03ff\u0400-\u04ff]"
 _START = rf"{_GROUPED_START}(?<!{_SPACED_LETTER})"
 _PREFIXED_NUMBER = rf"{_GROUPED_START}(?>{NUMBER})"
 _AMOUNT_NUMBER = rf"{_START}(?>{NUMBER})"
