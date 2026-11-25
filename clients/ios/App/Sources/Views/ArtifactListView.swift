@@ -122,15 +122,6 @@ struct ArtifactListView: View {
         if scope == .saved { savedList } else { content }
       }
       .listStyle(.insetGrouped)
-      .confirmationDialog(
-        OfflineText.removeTitle, isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-        titleVisibility: .visible, presenting: removing
-      ) { id in
-        Button(OfflineText.remove, role: .destructive) { app.offline.remove(id, origin: session.origin) }
-        Button(PhoneText.cancel, role: .cancel) {}
-      } message: { _ in
-        Text(OfflineText.removeMessage)
-      }
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
       .navigationTitle(PhoneText.artifactsTitle)

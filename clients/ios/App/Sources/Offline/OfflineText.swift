@@ -14,7 +14,7 @@ enum OfflineText {
   static let recentlyRead = "Recently read"
   static let settings = "Offline"
   static let savesAutomatically = "Save what I read"
-  static let removeTitle = "Remove this artifact from this phone?"
+  static func removeTitle(_ title: String) -> String { "Remove \u{201C}\(title)\u{201D} from this phone?" }
   static let removeMessage = "Nothing changes on the server."
   static let recentSaved = "Recently read, saved on this phone"
 
