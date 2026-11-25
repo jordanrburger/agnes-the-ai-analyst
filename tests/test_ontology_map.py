@@ -56,6 +56,20 @@ def test_expansions_add_the_other_names_of_a_named_term(query, expected):
     assert expansions(query, terms) == expected
 
 
+def test_a_malformed_glossary_does_not_hide_the_valid_ones():
+    broken = {
+        "model": {
+            "datasets": [{"name": "team", "source": "ontology_node_type:team"}],
+            "custom_extensions": [
+                {"vendor_name": "AGNES", "data": json.dumps({"glossary": 7})},
+                {"vendor_name": "AGNES", "data": json.dumps({"glossary": [{"term": "team", "see_also": 5}, "x"]})},
+            ],
+        }
+    }
+    names = {t.name: t.synonyms for t in terms_from_models([broken, MODEL])}
+    assert names == {"team": (), "service": ("microservice", "app"), "runbook": ()}
+
+
 def test_expansions_are_capped():
     term = Term("alpha", "", tuple(f"syn{i}" for i in range(20)))
     assert len(expansions("alpha", [term])) == 4

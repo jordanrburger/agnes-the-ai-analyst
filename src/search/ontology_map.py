@@ -42,8 +42,9 @@ def _glossary(model: Mapping[str, Any]) -> list[Mapping[str, Any]]:
                 data = json.loads(data)
             except ValueError:
                 continue
-        if isinstance(data, Mapping):
-            out.extend(item for item in data.get("glossary") or [] if isinstance(item, Mapping))
+        glossary = data.get("glossary") if isinstance(data, Mapping) else None
+        if isinstance(glossary, list):
+            out.extend(item for item in glossary if isinstance(item, Mapping))
     return out
 
 
@@ -70,7 +71,10 @@ def terms_from_models(models: Iterable[Mapping[str, Any]]) -> list[Term]:
             if not definitions.get(name):
                 definitions[name] = str(item.get("definition") or "")
             known = synonyms[name]
-            known.extend(str(s) for s in item.get("see_also") or [] if str(s) and str(s) not in known)
+            see_also = item.get("see_also")
+            for synonym in see_also if isinstance(see_also, list) else []:
+                if str(synonym) and str(synonym) not in known:
+                    known.append(str(synonym))
     return [Term(name, definitions.get(name, ""), tuple(synonyms.get(name, ()))) for name in definitions]
 
 
