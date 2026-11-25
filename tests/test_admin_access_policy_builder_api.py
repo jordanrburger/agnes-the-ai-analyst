@@ -195,8 +195,7 @@ class TestPolicyBuilderColumns:
         assert params["table_id"] == "policy_builder_invoices"
         assert params["column_count"] == len(body["columns"])
         assert params["samples_included"] is True
-        assert set(params.keys()) == {"table_id", "column_count", "samples_included", "admin_bypass"}
-        assert params["admin_bypass"] == {"tables": ["policy_builder_invoices"]}
+        assert set(params.keys()) == {"table_id", "column_count", "samples_included"}
 
         # None of the real sample values leak into the audit params, neither
         # under a known key nor smuggled anywhere else.

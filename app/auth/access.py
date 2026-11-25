@@ -828,8 +828,10 @@ def require_full_data_access(request: Request, user=Depends(require_full_data_ri
     table_id = request.path_params.get("table_id")
     if table_id:
         from src.audit_context import note_admin_bypass
+        from src.repositories import table_registry_repo
 
-        note_admin_bypass(tables=[str(table_id)])
+        if (table_registry_repo().get(str(table_id)) or {}).get("access_policy_sql"):
+            note_admin_bypass(tables=[str(table_id)])
     return user
 
 
