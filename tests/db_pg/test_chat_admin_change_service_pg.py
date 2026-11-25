@@ -303,6 +303,15 @@ def test_an_idempotency_key_is_sealed_with_the_held_request(service_world):
     assert verify_replay(change_id=row["id"], jti="j1", held=args["held"], now=now, **who) is None
     assert verify_replay(change_id=row["id"], jti="j1", held=keyed, now=now, **who) is not None
     assert not admin_changes.holdable(replace(keyed, idempotency_key="x" * 256))
+
+
+def test_a_pending_change_under_another_key_is_refused_not_merged(service_world):
+    args = service_world.hold_args()
+    first = hold(**{**args, "held": replace(args["held"], idempotency_key="k1")})
+    assert hold(**{**args, "held": replace(args["held"], idempotency_key="k1")})["id"] == first["id"]
+    with pytest.raises(HoldRefused) as refused:
+        hold(**{**args, "held": replace(args["held"], idempotency_key="k2")})
+    assert refused.value.code == "admin_change_pending_other_key"
     assert timedelta(minutes=1) < admin_changes.STALE_APPROVED
 
 

@@ -57,6 +57,11 @@ _REFUSALS: dict[str, tuple[int, str]] = {
         403,
         "The person declined several admin changes in this chat. New ones are paused for 30 minutes.",
     ),
+    "admin_change_pending_other_key": (
+        409,
+        "The same admin change already waits on a card with another Idempotency-Key. "
+        "Wait for the person to answer that card before sending it again.",
+    ),
     "admin_change_body_not_holdable": (
         403,
         "This admin change cannot be held for approval from a chat. Ask the person to make it in the web app.",
@@ -726,6 +731,11 @@ def hold(
     finally:
         _announce_expired(expired)
     if not created:
+        sealed = unseal_request(row)
+        if sealed is None or sealed[2] != held.idempotency_key:
+            raise _refuse_hold(
+                session_id, user_id, route_template, "pending_other_key", "admin_change_pending_other_key"
+            )
         return row
     _audit(
         user_id,
