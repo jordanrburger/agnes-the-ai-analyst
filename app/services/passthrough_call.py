@@ -34,6 +34,8 @@ from app.api.mcp_policy import (
     tool_error_text,
     upstream_failure_text,
 )
+from app.chat import slack_post_approval
+from app.services.slack_mcp import is_slack_source
 from connectors.mcp.client import (
     PerUserCredentialUnavailable,
     ReaderCredentialRequired,
@@ -114,6 +116,7 @@ class PassthroughContext:
     max_response_bytes: int | None = None
     executor: Any = None
     sessions: Any = None
+    chat_session_id: str | None = None
 
     @property
     def reader_only(self) -> bool:
@@ -278,7 +281,8 @@ def _gate(
     except (OwnerLoginNotLent, ReaderSignInRequired, GrantDenied, MutatingNotAllowed) as exc:
         _deny(authority, tool_id, type(exc).__name__)
         return PassthroughOutcome(FORBIDDEN, "sign_in_refused", str(exc), source_id=source["id"], tool=tool)
-    forwarded_agent_id = forward_agent_id(authority, ctx.agent_id)
+    slack_post = slack_post_approval.is_slack_post(source, tool)
+    forwarded_agent_id = None if slack_post else forward_agent_id(authority, ctx.agent_id)
     try:
         enforce_per_user_credential(source, sign_in_user, agent_id=forwarded_agent_id)
     except PerUserCredentialMissing as exc:
@@ -364,6 +368,16 @@ async def call_passthrough(
     tool, source = plan.tool, plan.source
     source_id = source["id"]
 
+    slack_post = slack_post_approval.is_slack_post(source, tool)
+    if slack_post:
+        try:
+            arguments = slack_post_approval.post_arguments(tool, arguments)
+        except slack_post_approval.InvalidPostArguments as exc:
+            _deny(authority, tool_id, "slack_post_invalid_arguments")
+            return PassthroughOutcome(
+                FORBIDDEN, "slack_post_invalid_arguments", str(exc), source_id=source_id, tool=tool
+            )
+
     try:
         guard = await asyncio.to_thread(prepare_guard, authority, tool, source, arguments, action_recheck(authority))
     except DispatchRefused as exc:
@@ -377,6 +391,20 @@ async def call_passthrough(
         if held is not None:
             return replace(held, source_id=held.source_id or source_id, tool=tool)
 
+    if slack_post and not await asyncio.to_thread(
+        slack_post_approval.take,
+        source,
+        tool,
+        forwarded_arguments,
+        session_id=ctx.chat_session_id,
+        user_id=plan.sign_in_user,
+        actor_user_id=authority.rate_limit_user_id,
+    ):
+        _deny(authority, tool_id, "slack_post_approval_required")
+        return PassthroughOutcome(
+            FORBIDDEN, "slack_post_approval_required", slack_post_approval.REFUSAL, source_id=source_id, tool=tool
+        )
+
     images_policy = image_policy()
     try:
         result = await forward_guarded(
@@ -388,7 +416,11 @@ async def call_passthrough(
                 caller_user_id=plan.sign_in_user,
                 caller_agent_id=plan.forwarded_agent_id,
                 **({"before_call": before_call} if before_call is not None else {}),
-                **({"reader_credential_only": True} if ctx.reader_credential_only or ctx.reader_only else {}),
+                **(
+                    {"reader_credential_only": True}
+                    if ctx.reader_credential_only or ctx.reader_only or slack_post
+                    else {}
+                ),
                 **({"max_text_bytes": ctx.max_response_bytes} if ctx.max_response_bytes is not None else {}),
                 **({"sessions": ctx.sessions} if ctx.sessions is not None else {}),
             ),
@@ -498,14 +530,12 @@ def _shape(
     text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
     if not result.is_error:
         return text, data, None
+    scrubbed = getattr(result, "error_text", None)
     if pii_fields:
-        safe = _pii_safe_error_text(result, pii_fields)
-        detail = tool_error_text(source, tool["original_name"], safe, is_admin=is_admin, scrubbed=safe)
-        return safe, data, detail
-    detail = tool_error_text(
-        source, tool["original_name"], text, is_admin=is_admin, scrubbed=getattr(result, "error_text", None)
-    )
-    return text, data, detail
+        text = _pii_safe_error_text(result, pii_fields)
+        scrubbed = text
+    detail = tool_error_text(source, tool["original_name"], text, is_admin=is_admin, scrubbed=scrubbed)
+    return (detail if is_slack_source(source) else text), data, detail
 
 
 def _audit_call(

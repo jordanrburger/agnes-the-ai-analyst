@@ -69,6 +69,7 @@ def test_body_is_the_spec_shape(client):
         "first_name",
         "email",
         "is_admin",
+        "person_is_admin",
         "is_super_admin",
         "admin_elevated",
         "credential",

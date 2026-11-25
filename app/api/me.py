@@ -137,6 +137,7 @@ def _me_payload(request: Request, user: dict) -> dict:
         "first_name": name.split()[0] if name.split() else "",
         "email": auth.email,
         "is_admin": auth.is_admin,
+        "person_is_admin": auth.person_is_admin,
         "is_super_admin": is_super_admin_session(user) if super_admin_mode() else auth.is_admin,
         "admin_elevated": auth.admin_elevated,
         "credential": auth.credential,

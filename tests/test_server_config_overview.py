@@ -904,14 +904,16 @@ def test_the_computers_area_says_whether_computers_can_take_a_conversation(monke
     from types import SimpleNamespace
 
     from app.api import server_config_overview as overview
+    from app.version import APP_VERSION
 
     class Runner:
         reachable = False
+        images: list[str] = []
 
         def probe(self):
             if not self.reachable:
                 raise OSError("no sidecar")
-            return {}
+            return {"kvm": False, "images": self.images}
 
     runner = Runner()
     rows = [{"status": "running"}, {"status": "hibernated"}]
@@ -924,6 +926,9 @@ def test_the_computers_area_says_whether_computers_can_take_a_conversation(monke
     assert overview._computers_area(SimpleNamespace(provider="kai-agent")).status == "warn"
     assert "setting computers up" in overview._computers_area(docker).summary
     runner.reachable = True
+    runner.images = [f"agnes-computer/{APP_VERSION.replace('+', '_')}"]
+    assert overview._computers_area(docker).status == "warn"
+    runner.images.append(f"{runner.images[0]}/container")
     assert overview._computers_area(docker).model_dump() == {"status": "ok", "summary": "On, 2 computers, 1 running"}
 
 

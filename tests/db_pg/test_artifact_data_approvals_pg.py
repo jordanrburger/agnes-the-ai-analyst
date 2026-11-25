@@ -561,7 +561,7 @@ def test_an_admin_shares_and_allows_the_data_in_one_save(world):
         (world.owner, 403),
         (_pat("admin1"), 403),
         (_chat_bound("admin1"), 403),
-        ({**world.admin, "Cookie": "agnes_elevation=paused"}, 403),
+        ({**world.admin, "Cookie": "agnes_elevation=paused"}, 404),
     ):
         assert _put(world, headers, **body).status_code == status, headers
     for wrong, code in (

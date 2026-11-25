@@ -787,7 +787,7 @@ def test_narrowed_admin_credential_gets_no_all_answer_from_the_artifact_reader(r
 def test_paused_admin_gets_no_all_answer_from_the_artifact_reader(repo, monkeypatch):
     from src.source_anchors import read_kind
 
-    monkeypatch.setattr("app.auth.elevation.admin_bypass_paused", lambda _user_id: True)
+    monkeypatch.setattr("app.auth.elevation.elevation_paused", lambda _user_id: True)
     assert read_kind("artifact", _user(ADMIN, is_admin=True)) is not None
 
 

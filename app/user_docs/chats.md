@@ -195,37 +195,24 @@ does not mean the remaining work finished.
 
 ### Following what {{ brand }} is doing
 
-An answer can start with a short sentence explaining what {{ brand }} will
-check next. It continues working without waiting for another message; any
-required approvals still appear for you to confirm.
-
-While {{ brand }} works, a single line under its message says what it is
-doing right now, such as "Querying orders", with a timer once a step takes a
-while. When the answer is done, the line folds into a short summary such as
-"4 steps · 1 retried". Open it to see each step by name, the result of a
-query as a table, or what went wrong in plain words. In the new look, each
-finished step shows an icon for what it worked with, the same icons used across {{ brand }}:
-data, definitions, documents, files, artifacts, apps, agents,
-skills, the web, a plan, a command, or a plug for a connected tool. If a step needed a
-connection you don't have yet, a line under the steps says which one and
-links to where you can connect it.
-
-Where your admin has switched on agent work in the main chat, the line names
-the step in plain words while it runs, such as "Querying orders…", and folds
-into a one-line summary such as "Queried data 3 times · 2 more steps" when the
-answer is done. It does not open into a list of steps.
-
-Your administrator can also have {{ brand }} talk the way a colleague texts.
-It then writes short messages, each in its own bubble: a line when it finds
+{{ brand }} talks the way a colleague texts. It writes short messages, each in
+its own bubble: a line before it starts working, a line when it finds
 something worth telling you, such as the table it picked, and a short answer
 last, with a card, chart or view under it when a number says it best. Each
-message arrives whole, not word by word. While it works, one pulsing line in
-its own words says what it is doing, such as "Calculating MRR", and changes
-with each step; it disappears when the answer arrives, and the steps are not
-listed afterwards. When the work ended on a step that failed, or a
-step came back with a warning about a definition, a line with the reason or
-warning stays. Sources, questions and requests for permission show as
-before.
+message arrives whole, not word by word. It continues working without waiting
+for another message; any required approvals still appear for you to confirm,
+and a line it writes after you approve something shows below that approval.
+
+While it works, one pulsing line in its own words says what it is doing, such
+as "Calculating MRR", and changes with each step; it disappears when the
+answer arrives, and the steps are not listed afterwards. When the work ended
+on a step that failed, or a step came back with a warning about a definition,
+a line with the reason or warning stays. If a step needed a connection you
+don't have yet, a line says which one and links to where you can connect it.
+Sources, questions and requests for permission show as before.
+
+In Slack, Teams and other places where a reply arrives as one message,
+{{ brand }} sends only the answer.
 
 ### Commands {{ brand }} will not run
 
@@ -540,7 +527,7 @@ Where your administrator has turned on the answer card, an answer whose result i
 
 ### An answer you can work with
 
-Where your administrator has turned on interactive chat answers, an answer you will work with can come as a view inside the answer instead of a long list: key numbers, a chart or table you can filter, sort and search, a checklist, a week planner, options side by side, a timeline of runs or progress toward a goal. A short question still gets a short answer.
+Where your administrator has turned on interactive chat answers, an answer you will work with comes as a view inside the answer instead of a markdown table or a long list: several key numbers, a chart or table you can filter, sort and search, a checklist, a week planner, options side by side, a timeline of runs or progress toward a goal. A definition, a yes or no, one or two figures or a short list still comes as plain text.
 
 - **Charts and tables** have **Expand** to open them larger, **Copy** and **Download CSV**. A filter and the chart or table switch sit in the card they change. On a phone a table becomes a list of cards with its own **Sort by**.
 - **Ask about this row** puts that row into the message box as a quoted chip and leaves the box empty for your question.
@@ -548,7 +535,7 @@ Where your administrator has turned on interactive chat answers, an answer you w
 - **Your next message carries what you selected.** It shows above the message box as a chip you can remove before sending, and on your sent message, so "compare the second and third" works without repeating yourself. Looking at another day or tab is browsing and is never sent.
 - **Buttons** in a view only send a message, open a link or copy text. **Choose** in a comparison sends your choice as your message. Anything that changes data still goes through {{ brand }}'s usual steps and approvals.
 
-Slack and Microsoft Teams show the same answer as headings, tables and charts.
+Slack and Microsoft Teams show the same answer as headings, tables and charts, with the answer's assumptions listed under it. `agnes chat` prints it as text, with a chart's numbers as a table.
 
 ### What the answer rests on
 
@@ -557,6 +544,8 @@ When an answer used data, a **Sources** row under it lists what it rested on: a 
 With the new look, what opens beside the conversation takes the room it needs: a preview of an artifact, a deck or an app gets half the chat area, a source's detail or the agent panel a narrower column. Drag the divider to change the width; it is kept for each kind until you reload the page. On a screen narrower than 1280 pixels a preview folds the navigation to icons while it is open and brings it back when you close it; if you open the navigation yourself in the meantime, it stays as you left it.
 
 **How I got this** opens the steps behind the answer: each query with its SQL (which you can copy), the filters it applied and how many rows it returned, the definitions it read and the documents it matched.
+
+With the new look this is one quiet line, such as "6 sources · 1 not checked · 5 assumptions · 1 on own judgment". Select it to see the sources grouped by whether they were used, what the answer is based on (the period and what it is compared with), and every assumption, with the ones {{ brand }} chose on its own marked. A key number's own basis lives in the same list rather than under the number.
 
 An answer that cites nothing shows no row, unless it shows a table, a chart or a diagram. Then the row says **none declared**, so a figure with nothing behind it does not pass for a sourced one.
 

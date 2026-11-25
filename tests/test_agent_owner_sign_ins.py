@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -208,7 +207,7 @@ def test_the_agents_own_credential_is_not_the_owners_sign_in(seeded_app, monkeyp
 
 
 def test_rest_refuses_only_me_with_403(seeded_app, monkeypatch):
-    from fastapi import HTTPException
+    from fastapi import HTTPException, Request
 
     from app.api.mcp_passthrough import InvokeRequest, invoke_passthrough_tool
 
@@ -219,7 +218,7 @@ def test_rest_refuses_only_me_with_403(seeded_app, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(
             invoke_passthrough_tool(
-                seed["tool_id"], InvokeRequest(arguments={}), SimpleNamespace(state=SimpleNamespace()), principal
+                seed["tool_id"], InvokeRequest(arguments={}), Request({"type": "http", "headers": []}), principal
             )
         )
     assert exc.value.status_code == 403

@@ -5,8 +5,6 @@ from typing import Any
 from app.chat import runner
 from app.chat.types import Surface
 
-SWITCH = "approval_ask_again"
-
 REFUSED_STEP_TEXT = {
     "timeout": "Waited for your OK; not done.",
     "deny": "You said no; not done.",
@@ -14,15 +12,7 @@ REFUSED_STEP_TEXT = {
 }
 
 
-def enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
-
-
 def reply_mode(surface: Any) -> str:
-    if not enabled():
-        return ""
     return runner.TIMEOUT_REPLY_CARD if surface == Surface.WEB else runner.TIMEOUT_REPLY_SENTENCE
 
 
@@ -45,7 +35,7 @@ def _buffered_call(turn_buffer: list, key: str) -> dict | None:
 
 
 def stamp_action(turn_buffer: list, frame: dict, request: dict | None, held: dict[str, str]) -> None:
-    if frame.get("decision") != "timeout" or not enabled():
+    if frame.get("decision") != "timeout":
         return
     action = action_of(request)
     if not action:

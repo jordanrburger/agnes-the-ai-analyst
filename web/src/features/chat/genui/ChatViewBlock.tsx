@@ -549,7 +549,8 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
     () => activeFilters(ctx.view, ctx.values, block.filters, keys),
     [ctx.view, ctx.values, block.filters, keys],
   )
-  const searchable = block.search ?? block.rows.length > 12
+  const empty = block.rows.length === 0
+  const searchable = !empty && (block.search ?? block.rows.length > 12)
   const rows = useMemo(() => {
     const narrowed = filterRows(block.rows, (row) => row, filters)
     const needle = query.trim().toLowerCase()
@@ -611,7 +612,7 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
           actions={
             <>
               {frame?.switcher}
-              {frame ? (
+              {empty ? null : frame ? (
                 frame.expand
               ) : (
                 <ExpandButton
@@ -620,35 +621,39 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
                   render={(inner) => <TableView block={block} ctx={inner} />}
                 />
               )}
-              <Tooltip tooltip="Copy rows" placement="top" triggerAsChild>
-                <Button
-                  variant="invisible"
-                  size="icon-xs"
-                  aria-label="Copy rows"
-                  onClick={() =>
-                    void copyText(tableTsv(exportOf()), {
-                      copied: 'Rows copied. They paste as columns in Sheets and Excel.',
-                    })
-                  }
-                >
-                  <Copy aria-hidden />
-                </Button>
-              </Tooltip>
-              <Tooltip tooltip="Download CSV" placement="top" triggerAsChild>
-                <Button
-                  variant="invisible"
-                  size="icon-xs"
-                  aria-label="Download CSV"
-                  onClick={() =>
-                    downloadText(
-                      `${exportName(block.title ?? ctx.view.title)}.csv`,
-                      tableCsv(exportOf()),
-                    )
-                  }
-                >
-                  <Download aria-hidden />
-                </Button>
-              </Tooltip>
+              {!empty && (
+                <>
+                  <Tooltip tooltip="Copy rows" placement="top" triggerAsChild>
+                    <Button
+                      variant="invisible"
+                      size="icon-xs"
+                      aria-label="Copy rows"
+                      onClick={() =>
+                        void copyText(tableTsv(exportOf()), {
+                          copied: 'Rows copied. They paste as columns in Sheets and Excel.',
+                        })
+                      }
+                    >
+                      <Copy aria-hidden />
+                    </Button>
+                  </Tooltip>
+                  <Tooltip tooltip="Download CSV" placement="top" triggerAsChild>
+                    <Button
+                      variant="invisible"
+                      size="icon-xs"
+                      aria-label="Download CSV"
+                      onClick={() =>
+                        downloadText(
+                          `${exportName(block.title ?? ctx.view.title)}.csv`,
+                          tableCsv(exportOf()),
+                        )
+                      }
+                    >
+                      <Download aria-hidden />
+                    </Button>
+                  </Tooltip>
+                </>
+              )}
             </>
           }
         />
@@ -677,6 +682,7 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
         key: column.key,
         label: column.label ?? column.key,
         numeric: numeric[at],
+        nowrap: numeric[at] || column.kind === 'date' || column.kind === 'status',
       }))}
       rows={shown.map((row, index) => ({
         key: `${current}-${index}`,

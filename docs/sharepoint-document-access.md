@@ -102,10 +102,6 @@ not yet follow each person's SharePoint permissions in every case:
 - **Documents whose SharePoint origin is not proven** — #4670 "SharePoint
   Origin: GLOSSARY promises fail-closed for unproven origin, classifier marks
   only four cases". Such a document follows the collection rule only.
-- **Paused admin mode while `admin_pause_covers_reads` is off** — the
-  document read scope follows the pause only with that rollout switch on
-  ([`feature-flags.md`](feature-flags.md#current-flags), #4737); with it off,
-  the default, an admin who paused admin mode still gets the admin bypass.
 - **Memory review** — #4063, [sixth to eighth case](https://github.com/keboola/agnes-the-ai-analyst/issues/4063#issuecomment-6336285729). Curators and admins see the text of memory proposals and
   items, with their history and evidence, without the document check. A
   proposal that contradicts existing items copies their text into a decision

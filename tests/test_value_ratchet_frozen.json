@@ -487,6 +487,7 @@
     "tests/test_client_launch.py": 1,
     "tests/test_codex_acceptance_harness.py": 3,
     "tests/test_codex_hook.py": 3,
+    "tests/test_computers_host_script.py": 1,
     "tests/test_credential_endpoint_egress.py": 2,
     "tests/test_data_app_waking_script.py": 1,
     "tests/test_data_apps_deploy_check.py": 1,

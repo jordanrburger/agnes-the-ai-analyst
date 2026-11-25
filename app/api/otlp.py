@@ -12,6 +12,7 @@ from starlette.requests import ClientDisconnect
 
 from app.api.otlp_outcomes import REFUSAL_ATTRIBUTE, CountedRoute, request_timings, usable_bearer, watch_client
 from app.auth.pat_resolver import TELEMETRY_SCOPE, resolve_token_to_user
+from app.worker.kinds_brain_fast_path import enqueue_telemetry_fast_path
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.observability.otlp_scrub import empty_export_response
 from src.repositories import client_sessions_repo
@@ -181,6 +182,7 @@ async def receive(signal: str, request: Request, user: dict = Depends(require_ot
         timings.slot_released()
     if result.changed_sessions:
         await run_in_threadpool(enqueue_projections, result.changed_sessions, paced=True)
+        await run_in_threadpool(enqueue_telemetry_fast_path, result.changed_sessions)
     if result.conflicts:
         logger.warning(
             "otlp ingest: token %s sent %d session(s) owned by another account; their events were skipped",

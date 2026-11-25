@@ -46,6 +46,8 @@ from typing import Any, Callable, Iterable, Sequence
 import duckdb
 import yaml
 
+from src.how_to_talk import HOW_TO_TALK
+
 
 QUESTIONS_PATH = Path(__file__).resolve().parents[1] / "fixtures" / "semantic_eval_questions.yaml"
 _TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "config" / "claude_md_template.txt"
@@ -381,8 +383,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         "company_decisions": {"enabled": False},
         "cant_answer_reports": {"enabled": False},
         "metric_governance": {"enabled": False},
-        "short_answers": {"enabled": False},
-        "texting_style": {"enabled": False},
+        "how_to_talk": HOW_TO_TALK,
         "answer_card": {"enabled": False},
         "quick_choices": {"enabled": False},
         "agent_chat_setup": {"enabled": False},

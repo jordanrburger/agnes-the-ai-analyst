@@ -70,9 +70,10 @@ import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
 import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
 import { stripTrailerFences } from './trailerFences'
-import { heldKey, liveStatus, textingStyleOn, updateKeys } from './textingStyle'
+import { heldKey, liveStatus, updateKeys } from './textingStyle'
 import { TextBubble } from './TextBubble'
 import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
+import { viewShowsFigures } from './genui/fence'
 
 const COLLAPSE_AFTER_PX = 2500
 const OLDER_COLLAPSE_AFTER_PX = 1200
@@ -202,9 +203,8 @@ export const AssistantMessage = ({
       true,
     )
   }, [next, live, message.id, message.parts])
-  const texting = textingStyleOn()
-  const updates = texting ? updateKeys(segments) : new Set<string>()
-  const held = texting && live ? heldKey(segments) : null
+  const updates = updateKeys(segments)
+  const held = live ? heldKey(segments) : null
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const settledCards = segments.flatMap((segment) => {
     const card = segment.kind === 'decision' ? decisions[segment.requestId] : undefined
@@ -234,15 +234,16 @@ export const AssistantMessage = ({
       segments.slice(index + 1).some((later) => later.kind === 'text'),
   )
   const shows = answerShows(message, segments, decisions, paneErrored)
-  const askAgain = decisionHandlers.askAgain === true
-  const timedOut =
-    askAgain && !live ? timedOutFromHistory(message.parts, decisions, decisionHandlers.brand) : []
+  const timedOut = !live
+    ? timedOutFromHistory(message.parts, decisions, decisionHandlers.brand)
+    : []
   const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
   const claims = live ? [] : (message.sources?.claims ?? [])
   const apps = next && !live ? dataAppsOf(message.parts) : []
   const card = cardOf(message)
+  const viewed = card !== null && viewShowsFigures(messageText(message.parts))
   const cardSegment = card
     ? segments.reduce((last, segment, index) => (segment.kind === 'text' ? index : last), -1)
     : -1
@@ -361,7 +362,7 @@ export const AssistantMessage = ({
   const segmentView = (segment: (typeof segments)[number], index: number) => {
     if (segment.kind === 'decision') {
       const card = decisions[segment.requestId]
-      if (askAgain && card?.kind === 'approval' && card.decision === 'timeout')
+      if (card?.kind === 'approval' && card.decision === 'timeout')
         return (
           <TimedOutApprovalCard
             key={segment.key}
@@ -429,14 +430,14 @@ export const AssistantMessage = ({
             claims={claims}
             citations={citations}
             anchor={message.id}
+            tile={!viewed}
           />
         </ViewHostProvider>
       )
     }
-    const Text = texting ? TextBubble : Fragment
     return (
       <ViewHostProvider key={segment.key} host={viewHost}>
-        <Text>
+        <TextBubble>
           <div data-answer-text>
             <AnswerMarkdown
               text={
@@ -448,11 +449,11 @@ export const AssistantMessage = ({
               components={ANSWER_COMPONENTS}
             />
           </div>
-        </Text>
+        </TextBubble>
       </ViewHostProvider>
     )
   }
-  const status = texting && live ? liveStatus(processSteps, held !== null) : null
+  const status = live ? liveStatus(processSteps, held !== null) : null
   if (!shows && apps.length === 0) return null
   return (
     <ChatAnswerFrame latest={latest} after={suggestions}>
@@ -471,7 +472,7 @@ export const AssistantMessage = ({
           </MessageBubble>
         ) : null,
       )}
-      <div hidden={texting && bodyEmpty}>
+      <div hidden={bodyEmpty}>
         <MessageBubble
           variant="assistant"
           createdAt={message.createdAt}

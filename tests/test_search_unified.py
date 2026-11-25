@@ -539,10 +539,8 @@ def test_chunk_hits_empty_list_means_no_chunk_results_not_default_fetch():
 
 
 def test_relevance_floor_keeps_each_hits_own_score_and_ignores_question_words(monkeypatch):
-    from src.ingest import retrieval
     from src.search import unified
 
-    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
     assert unified._table_scores("what is the capital", TABLES) == []
     scored = unified._table_scores("orders revenue", TABLES)
     assert [h["score"] for h in scored] == [1.0]
@@ -561,10 +559,8 @@ def test_relevance_floor_keeps_each_hits_own_score_and_ignores_question_words(mo
 
 
 def test_relevance_floor_scores_a_glossary_hit_by_term_overlap(monkeypatch):
-    from src.ingest import retrieval
     from src.search import unified
 
-    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
     monkeypatch.setattr(unified, "_chunk_search", lambda scope, query, k=10: [])
     monkeypatch.setattr(unified, "_glossary_search", _fake_glossary)
     partial = unified.unified_search("recurring churn", scope=collection_scope([]), tables=[])
@@ -574,7 +570,6 @@ def test_relevance_floor_scores_a_glossary_hit_by_term_overlap(monkeypatch):
 
 
 def test_relevance_floor_looks_past_glossary_rows_that_only_stem_match(monkeypatch):
-    from src.ingest import retrieval
     from src.search import unified
 
     rows = [
@@ -582,7 +577,6 @@ def test_relevance_floor_looks_past_glossary_rows_that_only_stem_match(monkeypat
         {"id": "g2", "term": "Runtime", "definition": "Time a job takes."},
         {"id": "g3", "term": "Run", "definition": "One execution."},
     ]
-    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
     monkeypatch.setattr(unified, "_chunk_search", lambda scope, query, k=10: [])
     monkeypatch.setattr(unified, "_glossary_search", lambda query, limit=10: rows)
     hits = unified.unified_search("run", scope=collection_scope([]), tables=[])
@@ -590,7 +584,6 @@ def test_relevance_floor_looks_past_glossary_rows_that_only_stem_match(monkeypat
 
 
 def test_relevance_floor_glossary_cap_keeps_the_best_overlap_not_the_first_rows(monkeypatch):
-    from src.ingest import retrieval
     from src.search import unified
 
     rows = [
@@ -598,7 +591,6 @@ def test_relevance_floor_glossary_cap_keeps_the_best_overlap_not_the_first_rows(
         {"id": "g2", "term": "Churn", "definition": "Customers lost."},
         {"id": "g3", "term": "Recurring revenue churn", "definition": "Lost recurring revenue."},
     ]
-    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
     monkeypatch.setattr(unified, "_chunk_search", lambda scope, query, k=10: [])
     monkeypatch.setattr(unified, "_glossary_search", lambda query, limit=10: rows)
     hits = unified.unified_search("recurring revenue churn", scope=collection_scope([]), tables=[])
