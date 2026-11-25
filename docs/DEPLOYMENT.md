@@ -2549,7 +2549,8 @@ Google credential instead of the service identity. What it changes and every ref
   Without them, people see `credential_expired` until they reconnect.
 - **IAM for every person who queries.** `roles/bigquery.jobUser` and
   `roles/serviceusage.serviceUsageConsumer` on the billing project
-  (`data_source.bigquery.billing_project`, or `project` when unset) plus read access to the data (`roles/bigquery.dataViewer` on the
+  (`data_source.bigquery.billing_project`, or `project` when unset) plus
+  read access to the data (`roles/bigquery.dataViewer` on the
   datasets or tables, or authorized views, and fine-grained or masked reader
   on any policy tags they should see). `roles/bigquery.readSessionUser` is not
   needed: results download through the BigQuery REST API, because the Storage

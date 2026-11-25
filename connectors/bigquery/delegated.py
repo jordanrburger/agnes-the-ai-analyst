@@ -186,8 +186,9 @@ _PROJECT_PERMISSION_RE = re.compile(
 )
 _QUOTA_PROJECT_RE = re.compile(
     r"(?:Caller does not have required permission to use project|"
-    r"does not have serviceusage\.services\.use access to the Google Cloud project) "
-    r"'?([A-Za-z0-9_\-.:]{1,256}?)'?\.?(?=[\s;,]|$)"
+    r"does not have serviceusage\.services\.use access to the Google Cloud project|"
+    r"serviceusage\.services\.use'? denied on resource(?: project)?) "
+    r"'?(?:projects/)?([A-Za-z0-9_\-.:]{1,256}?)'?\.?(?=[\s;,)]|$)"
 )
 _PROJECT_ROLE = {"jobs": "roles/bigquery.jobUser", "readsessions": "roles/bigquery.readSessionUser"}
 _SERVICE_USAGE_ROLE = "roles/serviceusage.serviceUsageConsumer"
@@ -239,19 +240,20 @@ def _reasons_and_messages(exc) -> tuple[list[str], list[str]]:
 def _project_permission(messages: list[str], user_id: str | None) -> SourceAccessRefusal | None:
     try:
         for text in messages:
-            quota = _QUOTA_PROJECT_RE.search(text)
-            if quota:
-                project = quota.group(1)
+            if "serviceusage" in text.lower():
+                quota = _QUOTA_PROJECT_RE.search(text)
+                project = quota.group(1) if quota else None
+                where = f"project {project}" if project else "the BigQuery billing project"
                 return SourceAccessRefusal(
                     "protected_in_source",
                     connection=_CONNECTION,
                     user_id=user_id,
                     hint=(
-                        f"You need permission to use project {project} for BigQuery "
+                        f"You need permission to use {where} for BigQuery "
                         f"(role {_SERVICE_USAGE_ROLE}). Ask your BigQuery administrator."
                     ),
-                    object=project,
                     required_role=_SERVICE_USAGE_ROLE,
+                    **({"object": project} if project else {}),
                 )
             found = _PROJECT_PERMISSION_RE.search(text)
             if found:

@@ -472,7 +472,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
 - **Shared mode:** `artifact_refresh(id)` (or `agnes artifact data ID
   --refresh`), wait, then `artifact_data(id)` until every query has a
-  snapshot. Check `last_error` and `truncated`. Inside the cadence the
+  snapshot. Check `last_error` and `truncated`; `last_error` is the
+  readers' sentence, so run a failing query with `agnes query` to see the
+  source's own message. Inside the cadence the
   refresh answers `429 refresh_too_soon` with `next_allowed_at`.
 - **Viewer mode:** `artifact_data` shows no rows (they belong to each
   reader). Check `artifact_code_review(id)`: `data_released: true` means

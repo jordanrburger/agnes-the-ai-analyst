@@ -1,16 +1,3 @@
-"""The one line an artifact reader sees when a live-data query fails.
-
-The query layer reports failures in several shapes: an ``HTTPException``
-whose ``detail`` is a plain string or a dict (``{"kind", "message", ...}``
-from BigQuery, ``{"reason", ...}`` from the caps and Databricks), a
-:class:`~src.source_access.refusals.SourceAccessRefusal`, a
-:class:`~connectors.bigquery.access.BqAccessError`, or any other exception.
-:func:`reader_text` turns each into one plain sentence: what is missing, where,
-and who to ask. It never returns a dict repr, a provider's raw message or a
-URL, and it never cuts a word in half. The full detail stays in the server
-log and the query audit row.
-"""
-
 from __future__ import annotations
 
 import re
@@ -20,7 +7,7 @@ from typing import Any
 MAX_CHARS = 500
 
 _ADMIN = "Ask your Agnes administrator."
-_AUTHOR = "Ask the artifact's author to check the query."
+_AUTHOR = "Running the query directly in Agnes shows the source's own reason; ask the artifact's author."
 _UPSTREAM = "The data source could not run this query. Ask the artifact's author or your Agnes administrator."
 _RAW_UPSTREAM = re.compile(r"://|googleapis\.com", re.IGNORECASE)
 
@@ -53,6 +40,13 @@ _REASON_TEXT = {
     "concurrent_scans_exceeded": "Too many queries are running at once. Try again in a moment.",
     "concurrent_slot_exceeded": "Too many queries are running at once. Try again in a moment.",
     "daily_byte_cap_exceeded": "The daily limit on data scanned has been reached. Try again tomorrow.",
+}
+
+_REFUSAL_TEXT = {
+    "credential_missing": "This data is read with your own account. Connect it in Agnes, then reload this page.",
+    "credential_expired": "Your connection to this data has expired. Connect it again in Agnes, then reload this page.",
+    "passthrough_path_unsupported": f"This data cannot be read this way. {_AUTHOR}",
+    "local_copy_forbidden": f"This data cannot be read this way. {_AUTHOR}",
 }
 
 
@@ -94,12 +88,18 @@ def _dict_text(detail: Mapping[str, Any]) -> str:
     return _UPSTREAM
 
 
+def _refusal_text(refusal: Any) -> str:
+    if not refusal.hint and refusal.reason in _REFUSAL_TEXT:
+        return _REFUSAL_TEXT[refusal.reason]
+    return one_line(refusal.to_detail()["hint"])
+
+
 def reader_text(exc: BaseException) -> str:
     from connectors.bigquery.access import BqAccessError
     from src.source_access.refusals import SourceAccessRefusal
 
     if isinstance(exc, SourceAccessRefusal):
-        return one_line(exc.to_detail()["hint"])
+        return _refusal_text(exc)
     if isinstance(exc, BqAccessError):
         return _dict_text({"kind": exc.kind, "message": exc.message, **(exc.details or {})})
     detail = getattr(exc, "detail", None)

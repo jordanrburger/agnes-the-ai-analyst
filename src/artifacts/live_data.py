@@ -2931,14 +2931,7 @@ class LiveDataService:
 
     @staticmethod
     def _error_text(exc: BaseException) -> str:
-        """One line a reader may see — never a stack, never a SQL echo.
-
-        A query error can quote literal values from an access policy's body
-        (the same reason ``app/api/query.py`` does not surface policy
-        internals), and this string is rendered in a document's chrome, so it
-        is one plain sentence (:func:`src.artifacts.error_text.reader_text`),
-        never the provider's own message.
-        """
+        """One line a reader may see — never a stack, never a SQL echo."""
         from src.artifacts import error_text
 
         if isinstance(exc, ArtifactError):

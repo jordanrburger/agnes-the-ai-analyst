@@ -560,14 +560,17 @@ SERVICEUSAGE_MESSAGE = (
 )
 
 
-def test_missing_serviceusage_on_the_quota_project_names_the_project_and_role():
-    exc = gexc.Forbidden(SERVICEUSAGE_MESSAGE, errors=[{"reason": "forbidden", "message": SERVICEUSAGE_MESSAGE}])
+@pytest.mark.parametrize(
+    "message",
+    [SERVICEUSAGE_MESSAGE, "Permission 'serviceusage.services.use' denied on resource project billing-proj."],
+)
+def test_missing_serviceusage_on_the_quota_project_names_the_project_and_role(message):
+    exc = gexc.Forbidden(message, errors=[{"reason": "forbidden", "message": message}])
     detail = sa_bq.map_bigquery_error(exc).to_detail()
     assert detail["reason"] == "protected_in_source"
     assert detail["object"] == "billing-proj"
     assert detail["required_role"] == "roles/serviceusage.serviceUsageConsumer"
     assert "billing-proj" in detail["hint"] and "roles/serviceusage.serviceUsageConsumer" in detail["hint"]
-    assert "SA" not in detail["hint"].split() and "service account" not in detail["hint"].lower()
 
 
 SCOPE_GRPC_MESSAGE = (

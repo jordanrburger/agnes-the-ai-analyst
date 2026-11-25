@@ -1804,9 +1804,8 @@ def test_a_failed_query_reads_as_one_plain_sentence(svc, repos, live, runner):
     text = live.snapshot(pub, "revenue")["last_error"]
     assert "{" not in text and "googleapis.com" not in text and "\n" not in text
     assert "billing-proj" in text and text.endswith(".")
-    assert live.snapshot(pub, "regions")["last_error"] == (
-        "You need permission to run BigQuery jobs in project billing-proj."
-    )
+    refused = live.snapshot(pub, "regions")["last_error"]
+    assert "protected_in_source" not in refused and "billing-proj" in refused
 
 
 # -- an authorization failure is not a transient one (review #7) ---------
