@@ -4,36 +4,21 @@ import argparse
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import yaml
 
 ONTOLOGY_FILE = Path(__file__).with_suffix(".ontology.yaml")
 SWITCH = "ontology_query_map"
-ENTITIES_EN = ["payments", "checkout", "search", "billing", "inventory", "shipping", "catalog", "reporting"]
-ENTITIES_CS = ["platby", "objednávky", "sklad", "fakturace", "katalog", "reporty"]
+ENTITIES = {
+    "en": ["payments", "checkout", "search", "billing", "inventory", "shipping", "catalog", "reporting"],
+    "cs": ["platby", "objednávky", "sklad", "fakturace", "katalog", "reporty"],
+}
 CZECH_TYPES = ("service", "runbook", "incident")
-CZECH_NAMES = frozenset(
-    {
-        "služba",
-        "komponenta",
-        "aplikace",
-        "systém",
-        "postup",
-        "příručka",
-        "výpadek",
-        "porucha",
-        "rozhodnutí",
-        "usnesení",
-        "tým",
-        "skupina",
-    }
-)
+CZECH_NAMES = frozenset({"služba", "komponenta", "aplikace", "systém", "postup", "příručka", "výpadek", "porucha"})
 INFLECTED = {
     "služba": "službě",
     "komponenta": "komponentě",
@@ -44,9 +29,16 @@ INFLECTED = {
     "výpadek": "výpadku",
     "porucha": "poruše",
 }
-EN_TEXT = "# {entity} {name}\n\nThis page covers the {entity} {name}. It was last reviewed by the owners in the second quarter.\n"
-CS_TEXT = "# {entity} {name}\n\nTato stránka popisuje {name} {entity}. Naposledy ji zkontrolovali vlastníci ve druhém čtvrtletí.\n"
+TEXT = {
+    "en": "# {entity} {name}\n\nThis page covers the {entity} {name}. It was last reviewed by the owners in the second quarter.\n",
+    "cs": "# {entity} {name}\n\nTato stránka popisuje {name} {entity}. Naposledy ji zkontrolovali vlastníci ve druhém čtvrtletí.\n",
+}
+METRICS = ("hit@1", "mrr", "recall")
+SEARCH_K = 10
 ENUMERATE_K = 20
+CACHE_SECONDS = 61
+FILE_PAGE = 200
+INDEX_TIMEOUT_S = 3600
 
 
 @dataclass(frozen=True)
@@ -56,7 +48,6 @@ class Doc:
     entity: str
     name: str
     language: str
-    text: str
 
 
 @dataclass(frozen=True)
@@ -64,7 +55,7 @@ class Question:
     category: str
     text: str
     gold: frozenset[str]
-    k: int = 10
+    k: int = SEARCH_K
 
 
 def load_names() -> dict[str, dict[str, list[str]]]:
@@ -72,41 +63,28 @@ def load_names() -> dict[str, dict[str, list[str]]]:
     names: dict[str, dict[str, list[str]]] = {}
     for type_name, spec in document["node_types"].items():
         synonyms = spec.get("synonyms") or []
-        english = [type_name] + [s for s in synonyms if s not in CZECH_NAMES]
-        czech = [s for s in synonyms if s in CZECH_NAMES]
-        names[type_name] = {"en": english, "cs": czech}
+        names[type_name] = {
+            "en": [type_name] + [s for s in synonyms if s not in CZECH_NAMES],
+            "cs": [s for s in synonyms if s in CZECH_NAMES],
+        }
     return names
 
 
 def build_docs(names: dict[str, dict[str, list[str]]]) -> list[Doc]:
     docs: list[Doc] = []
     for type_index, (type_name, by_language) in enumerate(names.items()):
-        for entity_index, entity in enumerate(ENTITIES_EN):
-            name = by_language["en"][entity_index % len(by_language["en"])]
-            docs.append(
-                Doc(
-                    f"d{len(docs):03d}.md",
-                    type_name,
-                    entity,
-                    name,
-                    "en",
-                    EN_TEXT.format(entity=entity.capitalize(), name=name),
-                )
-            )
-        if type_name in CZECH_TYPES:
-            for entity_index, entity in enumerate(ENTITIES_CS):
-                name = by_language["cs"][(entity_index + type_index) % len(by_language["cs"])]
-                docs.append(
-                    Doc(
-                        f"d{len(docs):03d}.md",
-                        type_name,
-                        entity,
-                        name,
-                        "cs",
-                        CS_TEXT.format(entity=entity.capitalize(), name=name),
-                    )
-                )
+        for language, entities in ENTITIES.items():
+            if language == "cs" and type_name not in CZECH_TYPES:
+                continue
+            pool = by_language[language]
+            for entity_index, entity in enumerate(entities):
+                name = pool[(entity_index + type_index) % len(pool)]
+                docs.append(Doc(f"d{len(docs):03d}.md", type_name, entity, name, language))
     return docs
+
+
+def render_doc(doc: Doc) -> str:
+    return TEXT[doc.language].format(entity=doc.entity.capitalize(), name=doc.name)
 
 
 def build_questions(docs: list[Doc], names: dict[str, dict[str, list[str]]]) -> list[Question]:
@@ -128,21 +106,12 @@ def build_questions(docs: list[Doc], names: dict[str, dict[str, list[str]]]) -> 
     return questions
 
 
-def reciprocal_rank(found: list[str], gold: frozenset[str], k: int) -> float:
-    for rank, name in enumerate(found[:k], start=1):
-        if name in gold:
-            return 1.0 / rank
-    return 0.0
-
-
 def score(question: Question, found: list[str]) -> dict[str, float]:
     window = found[: question.k]
-    hits = len(question.gold & set(window))
     return {
-        "hit@1": float(bool(found[:1]) and found[0] in question.gold),
-        "hit@10": float(bool(question.gold & set(found[:10]))),
-        "mrr": reciprocal_rank(found, question.gold, question.k),
-        "recall": hits / len(question.gold),
+        "hit@1": float(bool(window) and window[0] in question.gold),
+        "mrr": next((1.0 / rank for rank, name in enumerate(window, 1) if name in question.gold), 0.0),
+        "recall": len(question.gold & set(window)) / len(question.gold),
     }
 
 
@@ -150,7 +119,7 @@ def summarize(rows: list[tuple[Question, dict[str, float]]]) -> dict[str, dict[s
     out: dict[str, dict[str, float]] = {}
     for category in sorted({q.category for q, _ in rows}):
         scored = [s for q, s in rows if q.category == category]
-        out[category] = {key: sum(s[key] for s in scored) / len(scored) for key in scored[0]}
+        out[category] = {metric: sum(s[metric] for s in scored) / len(scored) for metric in METRICS}
         out[category]["n"] = float(len(scored))
     return out
 
@@ -163,106 +132,112 @@ def agnes(*args: str) -> str:
 
 
 def set_switch(enabled: bool) -> None:
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
+    with tempfile.NamedTemporaryFile("w", suffix=".yaml") as handle:
         handle.write(f"features:\n  {SWITCH}: {'true' if enabled else 'false'}\n")
-    agnes("admin", "config", "apply", handle.name)
-    os.unlink(handle.name)
+        handle.flush()
+        agnes("admin", "config", "apply", handle.name)
 
 
 def import_ontology() -> None:
-    from cli.client import api_post
+    from cli.client import api_delete, api_post
 
     created = api_post("/api/admin/ontology/drafts", json={"name": "ontology_map_eval"})
     created.raise_for_status()
-    draft_id = created.json()["id"]
-    imported = api_post(
-        f"/api/admin/ontology/drafts/{draft_id}/import", json={"text": ONTOLOGY_FILE.read_text()}, timeout=60
-    )
-    imported.raise_for_status()
-    saved = api_post(f"/api/admin/ontology/drafts/{draft_id}/save", json={}, timeout=60)
-    saved.raise_for_status()
+    draft = f"/api/admin/ontology/drafts/{created.json()['id']}"
+    try:
+        api_post(f"{draft}/import", json={"text": ONTOLOGY_FILE.read_text()}, timeout=60).raise_for_status()
+        api_post(f"{draft}/save", json={}, timeout=60).raise_for_status()
+    finally:
+        api_delete(draft)
+    time.sleep(CACHE_SECONDS)
 
 
-def upload_corpus(docs: list[Doc], directory: Path) -> str:
-    from cli.client import api_get_json
+def collection_files(collection_id: str) -> list[dict]:
+    from cli.v2_client import api_get_json
 
+    rows: list[dict] = []
+    while True:
+        page = api_get_json(f"/api/collections/{collection_id}/files", limit=FILE_PAGE, offset=len(rows))
+        rows += page["files"]
+        if not page["files"] or len(rows) >= int(page.get("total") or 0):
+            return rows
+
+
+def upload_corpus(docs: list[Doc]) -> str:
     created = json.loads(agnes("collections", "create", "--name", f"ontology-map-eval-{int(time.time())}", "--json"))
     collection_id = created["id"]
-    for doc in docs:
-        (directory / doc.filename).write_text(doc.text)
-    paths = [str(directory / doc.filename) for doc in docs]
-    for start in range(0, len(paths), 20):
-        agnes("collections", "upload", collection_id, *paths[start : start + 20])
-    deadline = time.monotonic() + 3600
+    with tempfile.TemporaryDirectory() as directory:
+        paths = []
+        for doc in docs:
+            path = Path(directory) / doc.filename
+            path.write_text(render_doc(doc))
+            paths.append(str(path))
+        for start in range(0, len(paths), 20):
+            agnes("collections", "upload", collection_id, *paths[start : start + 20])
+    deadline = time.monotonic() + INDEX_TIMEOUT_S
     while time.monotonic() < deadline:
-        files = api_get_json(f"/api/collections/{collection_id}/files", limit=500).get("files", [])
-        statuses = {f["processing_status"] for f in files}
-        if statuses & {"failed", "rejected"}:
-            raise SystemExit(f"ingest failed for part of the corpus: {sorted(statuses)}")
-        if len(files) >= len(docs) and statuses <= {"indexed"}:
+        statuses = [f["processing_status"] for f in collection_files(collection_id)]
+        if {"failed", "rejected"} & set(statuses):
+            raise SystemExit(f"ingest failed for part of the corpus: {sorted(set(statuses))}")
+        if len(statuses) >= len(docs) and set(statuses) == {"indexed"}:
             return collection_id
-        time.sleep(15)
+        time.sleep(5)
     raise SystemExit("the corpus was not indexed within an hour")
 
 
-def search(collection_id: str, question: Question) -> tuple[list[str], list[str]]:
-    from cli.client import api_get_json
+def run_arm(collection_id: str, questions: list[Question]) -> tuple[list[tuple[Question, dict[str, float]]], float]:
+    from cli.v2_client import api_get_json
 
-    body = api_get_json("/api/collections/search", q=question.text, k=question.k, corpus_id=collection_id)
-    return [r["filename"] for r in body.get("results", [])], list(body.get("ontology_terms") or [])
-
-
-def run_arm(
-    collection_id: str, questions: list[Question]
-) -> tuple[list[tuple[Question, dict[str, float]]], float, list[str]]:
     rows: list[tuple[Question, dict[str, float]]] = []
     expanded = 0
-    misses: list[str] = []
     for question in questions:
-        found, terms = search(collection_id, question)
-        expanded += bool(terms)
-        metrics = score(question, found)
-        rows.append((question, metrics))
-        if question.category == "synonym" and not metrics["hit@10"]:
-            misses.append(question.text)
-    return rows, expanded / len(questions), misses
+        body = api_get_json("/api/collections/search", q=question.text, k=question.k, corpus_id=collection_id)
+        expanded += bool(body.get("ontology_terms"))
+        rows.append((question, score(question, [r["filename"] for r in body.get("results", [])])))
+    return rows, expanded / len(questions)
 
 
-def render(results: dict[str, Any], docs: int, questions: int) -> str:
+def render(results: dict[str, dict], docs: int, questions: int) -> str:
     arms = list(results)
-    categories = sorted({c for arm in arms for c in results[arm]["summary"]})
+    header = " | ".join(f"{arm} {metric}" for arm in arms for metric in METRICS)
     lines = [
         "# Ontology query map: measurement",
         "",
-        f"Documents: {docs}. Questions: {questions}. Search: Collections, one collection, `k` 10 (enumerate: {ENUMERATE_K}).",
+        f"Documents: {docs}. Questions: {questions}. One collection. `k` {SEARCH_K}, enumerate {ENUMERATE_K}.",
+        "Every English entity word appears in five documents, so a question finds its document in the top 10 "
+        "through the entity word alone; the signal is the rank (hit@1, mrr), and the enumerate recall.",
         "",
-        "| Category | n | " + " | ".join(f"{a} hit@1 | {a} hit@10 | {a} MRR | {a} recall" for a in arms) + " |",
-        "|---|---|" + "|".join("---|---|---|---|" for _ in arms),
+        f"| Category | n | {header} |",
+        "|---|---|" + "---|" * (len(arms) * len(METRICS)),
     ]
-    for category in categories:
-        first = results[arms[0]]["summary"][category]
-        cells = []
-        for arm in arms:
-            s = results[arm]["summary"][category]
-            cells += [f"{s['hit@1']:.2f}", f"{s['hit@10']:.2f}", f"{s['mrr']:.2f}", f"{s['recall']:.2f}"]
+    for category, first in results[arms[0]]["summary"].items():
+        cells = [f"{results[arm]['summary'][category][metric]:.2f}" for arm in arms for metric in METRICS]
         lines.append(f"| {category} | {int(first['n'])} | " + " | ".join(cells) + " |")
     lines.append("")
     for arm in arms:
-        lines.append(f"* `{arm}`: searches with ontology terms in the answer: {results[arm]['expanded']:.0%}.")
-        if results[arm]["misses"]:
-            lines.append(
-                f"* `{arm}`: synonym questions without the gold document in the top 10: {', '.join(results[arm]['misses'][:12])}."
-            )
+        lines.append(f"* `{arm}`: searches that listed ontology terms: {results[arm]['expanded']:.0%}.")
+    expected = results.get("off", {}).get("expanded", 0) == 0 and results.get("on", {}).get("expanded", 1) > 0
+    if not expected:
+        lines.append("* WARNING: expected no ontology terms with the switch off and some with it on.")
     return "\n".join(lines) + "\n"
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Measure the ontology query map against plain search on one instance.")
+    parser = argparse.ArgumentParser(
+        description=(
+            "Measure Collections search with the ontology query map off and on over a synthetic corpus. "
+            f"Leaves the {SWITCH} switch ON when it ends."
+        )
+    )
     parser.add_argument("--profile", help="agnes CLI profile of the instance (default: the active profile)")
-    parser.add_argument("--import-ontology", action="store_true", help="save the measurement ontology first (run once)")
+    parser.add_argument(
+        "--import-ontology",
+        action="store_true",
+        help=f"save the measurement ontology first, then wait {CACHE_SECONDS} s",
+    )
     parser.add_argument("--collection", help="reuse an indexed collection created by an earlier run")
     parser.add_argument("--out", default="ontology_map_eval.md")
-    parser.add_argument("--dry-run", action="store_true", help="print the corpus and question counts and exit")
+    parser.add_argument("--dry-run", action="store_true", help="print the document and question counts and exit")
     args = parser.parse_args()
 
     names = load_names()
@@ -277,17 +252,15 @@ def main() -> None:
         os.environ["AGNES_PROFILE"] = args.profile
     if args.import_ontology:
         import_ontology()
-    with tempfile.TemporaryDirectory() as directory:
-        collection_id = args.collection or upload_corpus(docs, Path(directory))
-    results: dict[str, Any] = {}
+    collection_id = args.collection or upload_corpus(docs)
+    results: dict[str, dict] = {}
     for arm, enabled in (("off", False), ("on", True)):
         set_switch(enabled)
-        time.sleep(2)
-        rows, expanded, misses = run_arm(collection_id, questions)
-        results[arm] = {"summary": summarize(rows), "expanded": expanded, "misses": misses}
-    Path(args.out).write_text(render(results, len(docs), len(questions)))
-    print(f"collection {collection_id}; report {args.out}")
-    sys.stdout.write(Path(args.out).read_text())
+        rows, expanded = run_arm(collection_id, questions)
+        results[arm] = {"summary": summarize(rows), "expanded": expanded}
+    report = render(results, len(docs), len(questions))
+    Path(args.out).write_text(report)
+    print(f"collection {collection_id}; report {args.out}\n{report}")
 
 
 if __name__ == "__main__":

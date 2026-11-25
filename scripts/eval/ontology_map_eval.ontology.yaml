@@ -18,12 +18,12 @@ node_types:
       name: {type: string, identity: true}
   decision:
     description: A recorded choice between options, with its reason.
-    synonyms: [resolution, ruling, verdict, rozhodnutí, usnesení]
+    synonyms: [resolution, ruling, verdict]
     attrs:
       name: {type: string, identity: true}
   team:
     description: A group of people who own a set of services.
-    synonyms: [squad, guild, crew, tým, skupina]
+    synonyms: [squad, guild, crew]
     attrs:
       name: {type: string, identity: true}
 edge_types:
