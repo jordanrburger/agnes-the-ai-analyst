@@ -20,6 +20,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '5s'")
     op.create_table(
         "knowledge_repository_chunk_vectors",
         sa.Column("chunk_id", sa.BigInteger(), nullable=False),

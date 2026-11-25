@@ -298,7 +298,6 @@ def run(payload: dict) -> dict:
                 base = result.get("base_sha")
             if result["status"] != "indexed" or storage.head(user_id) == result.get("head_sha"):
                 break
-    fill_target_vectors(user_id)
     head = storage.head(user_id) if storage.exists(user_id) else None
     if head is not None and head != result.get("head_sha") and result["status"] in ("indexed", "current"):
         enqueue(user_id, follow_up=head)
@@ -306,7 +305,22 @@ def run(payload: dict) -> dict:
         from src.knowledge_repository import capture
 
         capture.after_index(user_id, str(result["head_sha"]), base)
+    try:
+        rest = fill_target_vectors(user_id)
+    except Exception:
+        logger.exception("could not fill the target vectors of %s", user_id)
+        rest = None
+    if rest is not None:
+        result = {**result, "fill_rest_seconds": rest}
     return result
+
+
+def continue_fill(job: dict, result: dict | None) -> None:
+    rest = (result or {}).get("fill_rest_seconds")
+    user_id = str((job.get("payload_json") or {}).get("user_id") or "")
+    if rest is None or not user_id:
+        return
+    enqueue(user_id, follow_up="fill", run_after=datetime.now(UTC) + timedelta(seconds=float(rest)))
 
 
 class VectorSource:
@@ -321,16 +335,15 @@ def _transitioning() -> bool:
     return embeddings.transition_enabled() and embeddings.vector_model_key() != embeddings.target_model_key()
 
 
-def fill_target_vectors(user_id: str) -> int:
+def fill_target_vectors(user_id: str) -> float | None:
     from src.ingest.embeddings import embed_builtin_texts
 
-    if not _transitioning():
-        return 0
+    if not embeddings.transition_enabled():
+        return None
     target = embeddings.target_model_key()
     _, index = _repos()
     reader = RepositoryReader.indexer(user_id)
     started = time.monotonic()
-    stored = 0
     more = True
     while time.monotonic() - started < FILL_SECONDS:
         rows = index.list_missing_embeddings(reader=reader, model=target, limit=FILL_BATCH)
@@ -339,16 +352,12 @@ def fill_target_vectors(user_id: str) -> int:
             break
         vectors = embed_builtin_texts([row["text"] for row in rows], target)
         if not vectors or len(vectors) != len(rows):
-            return stored
-        stored += index.set_missing_embeddings(
-            {row["id"]: v for row, v in zip(rows, vectors)}, reader=reader, model=target
-        )
+            return None
+        index.set_missing_embeddings({row["id"]: v for row, v in zip(rows, vectors)}, reader=reader, model=target)
     if more:
-        rest = embeddings.background_rest_seconds(time.monotonic() - started)
-        enqueue(user_id, follow_up="fill", run_after=datetime.now(UTC) + timedelta(seconds=rest))
-    else:
-        embeddings.promote_if_complete()
-    return stored
+        return embeddings.background_rest_seconds(time.monotonic() - started)
+    embeddings.promote_if_complete()
+    return None
 
 
 def run_relabel_sweep(_payload: dict) -> dict:
@@ -362,19 +371,15 @@ def run_relabel_sweep(_payload: dict) -> dict:
         classifier_version=privacy.CLASSIFIER_VERSION,
         limit=RELABEL_SWEEP_LIMIT,
     )
-    if _transitioning():
-        owners = list(
-            dict.fromkeys(
-                owners
-                + index.owners_missing_embeddings(
-                    reader=RepositoryReader.relabel_sweep(),
-                    model=embeddings.target_model_key(),
-                    limit=RELABEL_SWEEP_LIMIT,
-                )
-            )
-        )
     for owner_id in owners:
         enqueue(owner_id)
+    if _transitioning():
+        for owner_id in index.owners_missing_embeddings(
+            reader=RepositoryReader.relabel_sweep(), model=embeddings.target_model_key(), limit=RELABEL_SWEEP_LIMIT
+        ):
+            if owner_id not in owners:
+                enqueue(owner_id, follow_up="fill")
+                owners.append(owner_id)
     return {"status": "ok", "queued": len(owners)}
 
 
