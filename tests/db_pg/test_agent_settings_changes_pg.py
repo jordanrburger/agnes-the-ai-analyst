@@ -853,6 +853,7 @@ def test_a_resumed_approval_carries_no_outcome_note_and_the_next_prompt_does(set
     assert resumed.outcome is DeliveryOutcome.ACCEPTED_LOCAL
     assert told_after_resume == {}
     assert texts[0] == ""
-    assert texts[1].startswith("[What happened to settings cards") and texts[1].endswith("\nwhat changed?")
+    assert f"Change {applied} " in texts[1] and ": applied: " in texts[1]
+    assert texts[1].endswith("\nwhat changed?")
     assert told == {applied: "applied"}
     assert texts[2] == "thanks"
