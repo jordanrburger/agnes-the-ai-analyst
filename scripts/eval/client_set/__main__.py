@@ -16,6 +16,7 @@ from scripts.eval.client_set.judge import ClaudeCliJudge, SafeJudge
 from scripts.eval.client_set.report import describe, grade_attempts, write_report
 from scripts.eval.client_set.run import AskPlan, ask_set, default_surfaces, load_attempts
 from scripts.eval.client_set.spec import SetError, load_set
+from scripts.eval.client_set.truth import resolve_all
 
 
 def _judge(args: argparse.Namespace) -> SafeJudge | None:
@@ -75,9 +76,31 @@ def _cmd_ask(args: argparse.Namespace) -> int:
         agent_override=args.agent,
         pause_s=args.pause,
     )
+    if not args.no_truth:
+        _print_truth(resolve_all(plan.checks, args.base_url, token, out_dir))
     ask_set(plan, default_surfaces(args.base_url, args.agent))
     print(f"[client_set] attempts in {out_dir}")
     return _finish(qs, out_dir, args)
+
+
+def _print_truth(results: list[dict]) -> None:
+    for r in results:
+        if r["status"] == "error":
+            print(f"[truth] {r['check_id']}: error: {r['detail']}")
+            continue
+        changed = [f"{n} {f['stored']} → {f['live']}" for n, f in (r.get("fields") or {}).items() if not f["same"]]
+        print(f"[truth] {r['check_id']}: {r['status']}" + (f" ({', '.join(changed)})" if changed else ""))
+
+
+def _cmd_truth(args: argparse.Namespace) -> int:
+    qs = load_set(Path(args.set))
+    token = os.environ.get(args.token_env)
+    if not token:
+        print(f"error: environment variable {args.token_env} is empty", file=sys.stderr)
+        return 2
+    results = resolve_all(qs.select(args.only), args.base_url, token, Path(args.out))
+    _print_truth(results)
+    return 1 if any(r["status"] != "ok" for r in results) else 0
 
 
 def _cmd_grade(args: argparse.Namespace) -> int:
@@ -119,8 +142,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--pause", type=float, default=0.0)
     p.add_argument("--out", default=None)
     p.add_argument("--compare", default=None, help="a previous run directory")
+    p.add_argument("--no-truth", action="store_true", help="skip recomputing truth.sql before asking")
     _judge_args(p)
     p.set_defaults(func=_cmd_ask)
+
+    p = sub.add_parser("truth", help="recompute every truth.sql on the instance; no model calls")
+    p.add_argument("set")
+    p.add_argument("--base-url", required=True)
+    p.add_argument("--token-env", required=True)
+    p.add_argument("--only", nargs="*", default=None)
+    p.add_argument("--out", required=True)
+    p.set_defaults(func=_cmd_truth)
 
     p = sub.add_parser("grade", help="grade (or re-grade) a run directory")
     p.add_argument("set")

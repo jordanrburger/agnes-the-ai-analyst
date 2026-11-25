@@ -79,11 +79,20 @@ score counts stable checks only. `--judge claude` grades `claims` with headless 
 output); with `--judge none` those checks are `needs_review`. Use `--judge-config-dir` to run the judge on the account
 allowed to see the client's data.
 
+## True numbers from the instance
+
+A check may carry `truth.sql`, a read-only query whose first row is the true answer (one value for a `number`; columns
+named like the fields for a `record`). `ask` runs every truth query first, through `/api/query` as the same caller;
+`truth` runs only them, with no model calls, so it can follow every data sync. When the instance's number no longer
+matches the file, the check is `held_truth_drift`: shown, not graded and never a regression, until the expert confirms
+the new value in the file. Grading against the recomputed number automatically could approve a broken metric.
+
 ## Commands
 
 ```bash
 .venv/bin/python -m scripts.eval.client_set validate <set.yaml>
 .venv/bin/python -m scripts.eval.client_set try <set.yaml> --id revenue-q1 --answer "Revenue was 1 250 400 Kč."
+.venv/bin/python -m scripts.eval.client_set truth <set.yaml> --base-url https://<instance> --token-env <VAR> --out <dir>
 .venv/bin/python -m scripts.eval.client_set ask <set.yaml> --base-url https://<instance> --token-env <VAR> --out <dir>
 .venv/bin/python -m scripts.eval.client_set grade <set.yaml> --run <dir> --compare <previous dir> --judge claude
 ```

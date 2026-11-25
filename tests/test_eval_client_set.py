@@ -17,7 +17,7 @@ from scripts.eval.client_set.grade import (
     grade,
 )
 from scripts.eval.client_set.numbers import find_amounts
-from scripts.eval.client_set.report import grade_attempts, write_report
+from scripts.eval.client_set.report import grade_attempts, summarise, write_report
 from scripts.eval.client_set.spec import SetError, load_set
 
 SET = """
@@ -144,3 +144,15 @@ def test_set_file_errors(tmp_path: Path):
     path.write_text(SET.replace("id: future", "id: revenue"))
     with pytest.raises(SetError, match="duplicate"):
         load_set(path)
+
+
+def test_truth_drift_holds_the_check_out_of_the_score(question_set):
+    attempts = [{"check_id": "revenue", "repeat": r, "answer": "1 250 400"} for r in (1, 2)]
+    drift = {
+        "revenue": {"status": "drift", "fields": {"value": {"stored": "1250400", "live": "1250900", "same": False}}}
+    }
+    previous = {"checks": {"revenue": {"outcome": "correct"}}}
+    summary = summarise(question_set, grade_attempts(question_set, attempts, None), previous, drift)
+    assert summary["checks"]["revenue"]["outcome"] == "held_truth_drift"
+    assert (summary["stable_scored"], summary["regressions"]) == (0, [])
+    assert list(summary["truth_drift"]) == ["revenue"]

@@ -17,8 +17,11 @@ from scripts.eval.client_set.grade import (
     grade,
 )
 from scripts.eval.client_set.spec import Check, QuestionSet
+from scripts.eval.client_set.truth import DRIFT, TRUTH_ERROR
+from scripts.eval.client_set.truth import load as load_truth
 
 GRADED = "graded.jsonl"
+HELD = "held_truth_drift"
 SCORECARD_JSON = "scorecard.json"
 SCORECARD_MD = "scorecard.md"
 _MARK = {
@@ -31,6 +34,7 @@ _MARK = {
     NEEDS_REVIEW: "🔎",
     ERROR: "⛔",
     "incomplete": "◐",
+    HELD: "⏸️",
 }
 
 
@@ -58,7 +62,13 @@ def _latest(rows: list[dict[str, Any]]) -> dict[tuple[str, Any], dict[str, Any]]
     return out
 
 
-def summarise(qs: QuestionSet, graded: list[dict[str, Any]], previous: dict[str, Any] | None) -> dict[str, Any]:
+def summarise(
+    qs: QuestionSet,
+    graded: list[dict[str, Any]],
+    previous: dict[str, Any] | None,
+    truth: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    truth = truth or {}
     latest = _latest(graded)
     per_check: dict[str, Any] = {}
     for check in qs.checks:
@@ -66,6 +76,8 @@ def summarise(qs: QuestionSet, graded: list[dict[str, Any]], previous: dict[str,
         if not attempts:
             continue
         outcome = check_outcome([Grade(r["outcome"], r["detail"]) for r in attempts])
+        if (truth.get(check.id) or {}).get("status") == DRIFT:
+            outcome = HELD
         labels = sorted({label for r in attempts for label in r.get("known_wrong") or []})
         per_check[check.id] = {
             "outcome": outcome,
@@ -79,14 +91,14 @@ def summarise(qs: QuestionSet, graded: list[dict[str, Any]], previous: dict[str,
             "details": [r["detail"] for r in attempts],
         }
     stable = {k: v for k, v in per_check.items() if v["stability"] == "stable"}
-    scored = {k: v for k, v in stable.items() if v["outcome"] != ERROR}
+    scored = {k: v for k, v in stable.items() if v["outcome"] not in (ERROR, HELD)}
     right = sum(v["outcome"] == CORRECT for v in scored.values())
     regressions, fixes = [], []
     if previous:
         before = previous.get("checks") or {}
         for cid, now in per_check.items():
             was = (before.get(cid) or {}).get("outcome")
-            if was == CORRECT and now["outcome"] not in (CORRECT, ERROR):
+            if was == CORRECT and now["outcome"] not in (CORRECT, ERROR, HELD):
                 regressions.append(cid)
             if was not in (None, CORRECT) and now["outcome"] == CORRECT:
                 fixes.append(cid)
@@ -104,6 +116,9 @@ def summarise(qs: QuestionSet, graded: list[dict[str, Any]], previous: dict[str,
         "needs_review": [k for k, v in per_check.items() if v["outcome"] == NEEDS_REVIEW],
         "known_wrong": {k: v["known_wrong"] for k, v in per_check.items() if v["known_wrong"]},
         "regressions": regressions,
+        "truth_drift": {k: v.get("fields") for k, v in truth.items() if v.get("status") == DRIFT},
+        "truth_errors": {k: v.get("detail") for k, v in truth.items() if v.get("status") == TRUTH_ERROR},
+        "truth_checked": len(truth),
         "fixes": fixes,
         "checks": per_check,
     }
@@ -128,6 +143,18 @@ def render(summary: dict[str, Any], manifest: dict[str, Any] | None) -> str:
         f"- Confident wrong answers: **{len(summary['confident_wrong'])}** {', '.join(summary['confident_wrong'])}"
     )
     lines.append(f"- Needs a person: {len(summary['needs_review'])} {', '.join(summary['needs_review'])}")
+    if summary.get("truth_checked"):
+        drift = summary.get("truth_drift") or {}
+        held = "; ".join(
+            f"{cid} ({', '.join(f'{n}: {f["stored"]} → {f["live"]}' for n, f in (fields or {}).items() if not f['same'])})"
+            for cid, fields in drift.items()
+        )
+        lines.append(
+            f"- True numbers recomputed from the instance: {summary['truth_checked']}; "
+            f"changed since the set was written: {len(drift)} {held}".rstrip()
+        )
+        if summary.get("truth_errors"):
+            lines.append(f"- Truth queries that failed: {', '.join(summary['truth_errors'])}")
     if summary["regressions"] or summary["fixes"]:
         lines.append(f"- Regressions since last run: {', '.join(summary['regressions']) or 'none'}")
         lines.append(f"- Fixed since last run: {', '.join(summary['fixes']) or 'none'}")
@@ -157,7 +184,7 @@ def write_report(out_dir: Path, qs: QuestionSet, graded: list[dict[str, Any]], c
     previous = None
     if compare is not None and (compare / SCORECARD_JSON).exists():
         previous = json.loads((compare / SCORECARD_JSON).read_text())
-    summary = summarise(qs, graded, previous)
+    summary = summarise(qs, graded, previous, load_truth(out_dir))
     manifest_path = out_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
     (out_dir / SCORECARD_JSON).write_text(json.dumps(summary, indent=2, default=str))
