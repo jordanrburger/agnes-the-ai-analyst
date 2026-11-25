@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import os
+import re
 import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -11,7 +13,10 @@ import duckdb
 from src.duckdb_conn import _open_duckdb
 from src.parquet_publish import atomic_publish
 
+logger = logging.getLogger(__name__)
+
 _SET_ASIDE_SUFFIX = ".prev"
+_SET_ASIDE_IDENTITY = re.compile(r"\d+-\d+-\d+")
 
 
 def _db_identity(db_file: Path) -> str | None:
@@ -35,20 +40,18 @@ def _restore_wal(set_aside: Path, wal: Path, db_file: Path) -> None:
 
 
 def _recover_set_aside_wal(db_file: Path, wal: Path) -> None:
-    for set_aside in wal.parent.glob(f"{wal.name}.*{_SET_ASIDE_SUFFIX}"):
-        _restore_wal(set_aside, wal, db_file)
+    prefix = f"{wal.name}."
+    for candidate in wal.parent.glob(f"{wal.name}.*{_SET_ASIDE_SUFFIX}"):
+        identity = candidate.name[len(prefix) : -len(_SET_ASIDE_SUFFIX)]
+        if _SET_ASIDE_IDENTITY.fullmatch(identity) and candidate.is_file() and not candidate.is_symlink():
+            _restore_wal(candidate, wal, db_file)
 
 
-def _set_aside_wal(db_file: Path, wal: Path) -> Path | None:
-    identity = _db_identity(db_file)
-    if not wal.exists():
-        return None
-    if identity is None:
-        wal.unlink(missing_ok=True)
-        return None
-    set_aside = _set_aside_path(wal, identity)
-    os.replace(wal, set_aside)
-    return set_aside
+def _discard_set_aside_wal(set_aside: Path) -> None:
+    try:
+        set_aside.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("Could not remove the superseded WAL %s, the next edit removes it: %s", set_aside, exc)
 
 
 @contextmanager
@@ -71,10 +74,15 @@ def edit_extract(db_file: Path) -> Iterator[duckdb.DuckDBPyConnection]:
                 conn.execute("CHECKPOINT")
             finally:
                 conn.close()
-            set_aside = _set_aside_wal(db_file, wal)
+            identity = _db_identity(db_file)
+            if identity is None:
+                wal.unlink(missing_ok=True)
+            elif wal.exists():
+                set_aside = _set_aside_path(wal, identity)
+                os.replace(wal, set_aside)
     except BaseException:
-        if set_aside is not None:
+        if set_aside is not None and set_aside.exists():
             _restore_wal(set_aside, wal, db_file)
         raise
     if set_aside is not None:
-        set_aside.unlink(missing_ok=True)
+        _discard_set_aside_wal(set_aside)

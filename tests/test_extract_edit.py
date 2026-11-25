@@ -35,6 +35,10 @@ def _ids(db_file: Path) -> list[int]:
         conn.close()
 
 
+class _PublishFailed(OSError):
+    pass
+
+
 def test_failed_publish_keeps_the_rows_only_the_live_wal_holds(tmp_path, monkeypatch):
     db_file = tmp_path / "extract.duckdb"
     wal = _db_with_uncheckpointed_row(db_file)
@@ -42,11 +46,11 @@ def test_failed_publish_keeps_the_rows_only_the_live_wal_holds(tmp_path, monkeyp
 
     def failing_publish(src, dst, *args, **kwargs):
         if Path(dst) == db_file:
-            raise OSError(28, "No space left on device")
+            raise _PublishFailed(28, "No space left on device")
         return real_replace(src, dst, *args, **kwargs)
 
     monkeypatch.setattr(os, "replace", failing_publish)
-    with pytest.raises(OSError), edit_extract(db_file) as conn:
+    with pytest.raises(_PublishFailed), edit_extract(db_file) as conn:
         conn.execute("INSERT INTO t VALUES (3)")
     monkeypatch.setattr(os, "replace", real_replace)
 
