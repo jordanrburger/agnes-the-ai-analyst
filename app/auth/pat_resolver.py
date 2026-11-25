@@ -788,8 +788,10 @@ def resolve_token_to_user(
             return agent_principal, None
 
         session = chat_session_repo().get_session(chat_session_id)
-        from src.source_access.channel_reach import is_channel_session
+        from src.source_access.channel_reach import CHANNEL_SESSION_CLAIM, is_channel_session
 
+        if session is None and payload.get(CHANNEL_SESSION_CLAIM) is True:
+            return None, "invalid_token"
         channel_session = session if is_channel_session(session) else None
         if session is not None and getattr(session, "channel_thread_id", None):
             return None, "invalid_token"

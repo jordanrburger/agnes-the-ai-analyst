@@ -34,6 +34,13 @@ def is_channel_session(session: Any) -> bool:
     return effective_origin(session) in CHANNEL_ORIGINS or _surface_value(session) in CHANNEL_SURFACES
 
 
+CHANNEL_SESSION_CLAIM = "channel_session"
+
+
+def channel_claims(session: Any) -> dict[str, bool]:
+    return {CHANNEL_SESSION_CLAIM: True} if is_channel_session(session) else {}
+
+
 def is_channel_principal(user: Any) -> bool:
     from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal
 

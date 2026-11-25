@@ -927,6 +927,9 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
         extra_claims = {"scope": "mcp-oauth", "chat_session_id": session_id}
         if shape.admin_gate_closed:
             extra_claims = {"scope": "chat", "chat_session_id": session_id, ADMIN_GATE_CLOSED_CLAIM: True}
+        from src.source_access.channel_reach import channel_claims
+
+        extra_claims.update(channel_claims(session))
         token = create_access_token(
             user_id=user["id"],
             email=user["email"],

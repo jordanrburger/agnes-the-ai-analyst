@@ -1497,7 +1497,7 @@ def require_collection_edit(path_template: str):
     return dep
 
 
-def mint_session_jwt(user_email: str, chat_id: str, *, ttl_seconds: int = 3600) -> str:
+def mint_session_jwt(user_email: str, chat_id: str, *, ttl_seconds: int = 3600, channel: bool = False) -> str:
     """Mint a short-lived service JWT scoped to one chat session.
 
     Used by ChatManager._spawn_runner to inject AGNES_TOKEN into the
@@ -1533,6 +1533,10 @@ def mint_session_jwt(user_email: str, chat_id: str, *, ttl_seconds: int = 3600) 
         "chat_session_id": chat_id,
         "email": user_email,
     }
+    if channel:
+        from src.source_access.channel_reach import CHANNEL_SESSION_CLAIM
+
+        payload[CHANNEL_SESSION_CLAIM] = True
     return jwt.encode(payload, get_signing_secret(), algorithm=ALGORITHM)
 
 

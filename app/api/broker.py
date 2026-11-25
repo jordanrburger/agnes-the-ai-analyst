@@ -749,6 +749,9 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     extra_claims: dict[str, Any] = {"scope": "chat", "chat_session_id": session_id}
     if admin_gate_closed:
         extra_claims[ADMIN_GATE_CLOSED_CLAIM] = True
+    from src.source_access.channel_reach import channel_claims
+
+    extra_claims.update(channel_claims(session))
     return create_access_token(user_id=user["id"], email=user["email"], extra_claims=extra_claims)
 
 

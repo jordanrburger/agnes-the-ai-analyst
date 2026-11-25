@@ -42,10 +42,10 @@ def _setup():
     return user_id, email, tables
 
 
-def _token_for(email, session_id):
+def _token_for(email, session_id, channel=False):
     from app.auth.access import mint_session_jwt
 
-    return mint_session_jwt(email, session_id)
+    return mint_session_jwt(email, session_id, channel=channel)
 
 
 def _session(email, surface, origin, agent_id=None):
@@ -143,6 +143,13 @@ def test_mcp_transport_resolves_an_unbound_channel_session_to_the_narrowed_princ
     caller = mcp_streamable._current_passthrough_caller()
     assert isinstance(caller, ChannelAnswerPrincipal)
     assert caller_authority(caller).user_id is None
+
+
+def test_token_of_a_vanished_channel_session_fails_closed(e2e_env):
+    user_id, email, tables = _setup()
+    token = _token_for(email, uuid.uuid4().hex, channel=True)
+    principal, reason = resolve_token_to_user(None, token)
+    assert principal is None and reason == "invalid_token"
 
 
 def test_channel_refusal_of_a_table_carries_the_hint_and_personal_logins_are_not_forwarded(e2e_env):
