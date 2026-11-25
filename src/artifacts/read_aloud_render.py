@@ -152,6 +152,11 @@ def run_render_job(payload: dict) -> dict:
 def _synthesize(
     artifact_id: str, number: int, chosen: Any, manifest: dict, pending: list[int], continuation: int
 ) -> dict:
+    if manifest.get("status") != "preparing":
+        manifest["status"] = "preparing"
+        manifest.pop("error", None)
+        manifest["updated_at"] = time.time()
+        read_aloud.write_manifest(artifact_id, number, chosen.id, manifest)
     started = time.monotonic()
     made = 0
     timings: list[float] = []
