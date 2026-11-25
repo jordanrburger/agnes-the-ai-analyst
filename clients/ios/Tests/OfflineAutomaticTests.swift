@@ -370,8 +370,8 @@ final class OfflineAutomaticTests: XCTestCase {
         XCTAssertNil(library.activity("art_1", origin: origin), name)
         backend.onRead(nil)
         lowPower.value = false
+        library.setSavesAutomatically(true, origin: origin)
         library.end(origin: origin)
-        defaults.removePersistentDomain(forName: suite)
         let again = await relaunched()
         XCTAssertTrue(again.copies(origin: origin).isEmpty, name)
         again.end(origin: origin)
@@ -568,6 +568,46 @@ final class OfflineAutomaticTests: XCTestCase {
     XCTAssertEqual(recentIDs(again), ["art_1"])
     await checkAll(again, serverTime: connected.addingTimeInterval(14 * day))
     XCTAssertTrue(recentIDs(again).isEmpty)
+  }
+
+  func testASaveAnchorsAndRemovesWhatIsDueLikeACheck() async throws {
+    let library = await begun()
+    let truth = clock.now
+    backend.setTime(truth)
+    pass(-100 * day)
+    await read(library, "art_1")
+    pass(100 * day)
+    XCTAssertEqual(library.kept("art_1", origin: origin), .until(truth.addingTimeInterval(14 * day)))
+    backend.setTime(truth.addingTimeInterval(14 * day - 1))
+    await read(library, "art_2")
+    XCTAssertEqual(Set(recentIDs(library)), ["art_1", "art_2"])
+    backend.setTime(truth.addingTimeInterval(14 * day))
+    await save(library, "art_3")
+    XCTAssertEqual(recentIDs(library), ["art_2"])
+  }
+
+  func testOneCheckOfSeveralOpeningsKeepsTheirOrder() async throws {
+    let library = await begun(makeLibrary(limits: OfflineShelfLimits(bytes: 3 * size)))
+    for number in 1...3 { await readDistinct(library, number) }
+    for id in ["art_2", "art_1", "art_3"] {
+      pass(60)
+      library.opened(id, origin: origin)
+    }
+    await checkAll(library, serverTime: clock.now)
+    XCTAssertEqual(recentIDs(library), ["art_3", "art_1", "art_2"])
+    await readDistinct(library, 4)
+    XCTAssertEqual(recentIDs(library), ["art_4", "art_3", "art_1"])
+    let again = await relaunched()
+    XCTAssertEqual(recentIDs(again), ["art_4", "art_3", "art_1"])
+  }
+
+  func testTheSavedVersionIsTheCurrentOneEvenWhenItIsNewerThanTheOneRead() async throws {
+    backend.set("head_version", .number(4))
+    serve(nil, version: 4)
+    let library = await begun()
+    await read(library, version: 3)
+    XCTAssertEqual(manifest(library)?.document(pageID: nil)?.version, 4)
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .open)
   }
 
   func testWithoutServerTimeAClockSetForwardOrBackRemovesNothing() async throws {
