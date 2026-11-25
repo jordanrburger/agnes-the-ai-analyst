@@ -643,7 +643,7 @@ html.agnes-presenting .pubstatus-badge {
       }
     }
     if (!notes.length) {
-      if (fetchBar) { fetchBar.parentNode.removeChild(fetchBar); fetchBar = null; }
+      if (fetchBar) { fetchBar.parentNode.removeChild(fetchBar); fetchBar = null; resize(); }
       return;
     }
     if (!fetchBar) {
@@ -661,6 +661,7 @@ html.agnes-presenting .pubstatus-badge {
       fetchBar.appendChild(el("span", null, " "));
       fetchBar.appendChild(link);
     }
+    resize();
   }
 
   var progressBar = null;

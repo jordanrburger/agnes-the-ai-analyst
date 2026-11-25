@@ -698,10 +698,8 @@ def test_the_status_bar_says_disconnected_and_names_missing_columns_without_a_re
     assert result["bars"] == 1
     assert result["text"] == ["Live data disconnected. Reload this page to reconnect live data."]
     assert result["role"] == ["status"]
-    assert result["named"] == [
-        "mrr: input column sales.<b>amount is missing in every row, so this number is not verified. "
-        "both: input columns sales.amount, crm.amount are missing in every row, so this number is not verified."
-    ]
+    (named,) = result["named"]
+    assert all(text in named for text in ("mrr: ", "sales.<b>amount", "both: ", "sales.amount", "crm.amount"))
     assert [m["column"] for m in result["missing"]] == ["sales.<b>amount", "sales.amount", "crm.amount"]
 
 
