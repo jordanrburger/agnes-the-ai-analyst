@@ -9,7 +9,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.ingest.embeddings import builtin_dimension
+from src.ingest.embeddings import BUILTIN_MODELS, builtin_dimension, vector_model_key
 from src.knowledge_repository.privacy import scope_text
 from src.knowledge_repository.reader import SHARED, RepositoryReader
 from src.search.words import words
@@ -208,14 +208,24 @@ class KnowledgeRepositoryIndexPgRepository:
         if note_type:
             filters += " AND f.type = :type"
             params["type"] = note_type
+        model = vector_model_key()
+        embedding_column = "c.embedding"
+        vector_join = ""
+        if model is not None:
+            embedding_column = (
+                "COALESCE(v.embedding, CASE WHEN cardinality(c.embedding) = :vdim THEN c.embedding END) AS embedding"
+            )
+            vector_join = " LEFT JOIN knowledge_repository_chunk_vectors v ON v.chunk_id = c.id AND v.model = :vmodel"
+            params.update({"vmodel": model, "vdim": BUILTIN_MODELS[model][1]})
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT c.id, c.path, c.path AS file_id, c.ordinal, c.section_path, c.text, c.embedding, "
+                        "SELECT c.id, c.path, c.path AS file_id, c.ordinal, c.section_path, c.text, "
+                        f"{embedding_column}, "
                         "f.title, f.type, "
                         "f.kind, f.visibility, f.commit_sha, f.blob_sha "
-                        "FROM knowledge_repository_chunks c JOIN knowledge_repository_files f "
+                        f"FROM knowledge_repository_chunks c{vector_join} JOIN knowledge_repository_files f "
                         "ON f.user_id = c.user_id AND f.path = c.path "
                         f"WHERE c.user_id = :u AND c.tsv @@ ({tsquery}){filters} "
                         f"ORDER BY ts_rank_cd(c.tsv, {tsquery}) DESC, c.id LIMIT :cap"
@@ -328,17 +338,106 @@ class KnowledgeRepositoryIndexPgRepository:
             ).all()
         return [row.user_id for row in rows]
 
-    def paths_with_other_embeddings(self, *, reader: RepositoryReader, dimension: int) -> list[str]:
+    def paths_with_other_embeddings(
+        self, *, reader: RepositoryReader, dimension: int, model: str | None = None
+    ) -> list[str]:
+        user_id = reader.require_indexer()
+        covered = ""
+        params: dict[str, Any] = {"u": user_id, "dim": dimension}
+        if model is not None:
+            covered = (
+                " AND NOT EXISTS (SELECT 1 FROM knowledge_repository_chunk_vectors v "
+                "WHERE v.chunk_id = c.id AND v.model = :model)"
+            )
+            params["model"] = model
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT path FROM knowledge_repository_chunks c WHERE user_id = :u "
+                    f"AND embedding IS NOT NULL AND cardinality(embedding) <> :dim{covered} ORDER BY path"
+                ),
+                params,
+            ).all()
+        return [row.path for row in rows]
+
+    @staticmethod
+    def _missing_clause(model: str) -> str:
+        return (
+            "(c.embedding IS NULL OR cardinality(c.embedding) <> :dim) AND c.text <> '' "
+            "AND NOT EXISTS (SELECT 1 FROM knowledge_repository_chunk_vectors v "
+            "WHERE v.chunk_id = c.id AND v.model = :model)"
+        )
+
+    def has_missing_embeddings(self, *, reader: RepositoryReader, model: str) -> bool:
+        reader.require_vector_state()
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        f"SELECT EXISTS (SELECT 1 FROM knowledge_repository_chunks c WHERE {self._missing_clause(model)})"
+                    ),
+                    {"dim": BUILTIN_MODELS[model][1], "model": model},
+                ).scalar()
+            )
+
+    def stored_models(self, *, reader: RepositoryReader) -> set[str]:
+        reader.require_vector_state()
+        found: set[str] = set()
+        with self._engine.connect() as conn:
+            for key, (_, dim) in BUILTIN_MODELS.items():
+                if conn.execute(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM knowledge_repository_chunks WHERE cardinality(embedding) = :dim) "
+                        "OR EXISTS (SELECT 1 FROM knowledge_repository_chunk_vectors WHERE model = :model)"
+                    ),
+                    {"dim": dim, "model": key},
+                ).scalar():
+                    found.add(key)
+        return found
+
+    def owners_missing_embeddings(self, *, reader: RepositoryReader, model: str, limit: int) -> list[str]:
+        reader.require_relabel_sweep()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT user_id FROM (SELECT DISTINCT c.user_id FROM knowledge_repository_chunks c "
+                    f"WHERE {self._missing_clause(model)}) AS missing ORDER BY random() LIMIT :limit"
+                ),
+                {"dim": BUILTIN_MODELS[model][1], "model": model, "limit": limit},
+            ).all()
+        return [row.user_id for row in rows]
+
+    def list_missing_embeddings(self, *, reader: RepositoryReader, model: str, limit: int) -> list[dict[str, Any]]:
         user_id = reader.require_indexer()
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT DISTINCT path FROM knowledge_repository_chunks WHERE user_id = :u "
-                    "AND embedding IS NOT NULL AND cardinality(embedding) <> :dim ORDER BY path"
+                    "SELECT c.id, c.text FROM knowledge_repository_chunks c "
+                    f"WHERE c.user_id = :u AND {self._missing_clause(model)} ORDER BY c.id LIMIT :limit"
                 ),
-                {"u": user_id, "dim": dimension},
+                {"u": user_id, "dim": BUILTIN_MODELS[model][1], "model": model, "limit": limit},
             ).all()
-        return [row.path for row in rows]
+        return [{"id": row.id, "text": row.text} for row in rows]
+
+    def set_missing_embeddings(self, vectors: dict[int, list[float]], *, reader: RepositoryReader, model: str) -> int:
+        user_id = reader.require_indexer()
+        dim = BUILTIN_MODELS[model][1]
+        for embedding in vectors.values():
+            if len(embedding) != dim:
+                raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
+        stored = 0
+        with self._engine.begin() as conn:
+            for chunk_id, embedding in vectors.items():
+                result = conn.execute(
+                    sa.text(
+                        "INSERT INTO knowledge_repository_chunk_vectors (chunk_id, model, embedding) "
+                        "SELECT id, :model, :embedding FROM knowledge_repository_chunks "
+                        "WHERE id = :id AND user_id = :u ON CONFLICT (chunk_id, model) DO NOTHING"
+                    ),
+                    {"id": chunk_id, "u": user_id, "model": model, "embedding": list(embedding)},
+                )
+                stored += result.rowcount or 0
+        return stored
 
     def has_stale_labels(self, *, reader: RepositoryReader, classifier_version: int) -> bool:
         user_id = reader.require_indexer()

@@ -75,6 +75,7 @@ final class CommentComposer {
   private var keptForLater = false
   private var queueing: CommentQueueing?
   @ObservationIgnored private var seen: Int?
+  @ObservationIgnored private var kept: CommentQueueing.State?
   @ObservationIgnored private let now: () -> Date
   private(set) var savedCount = 0
   var passageGone = false
@@ -241,6 +242,7 @@ final class CommentComposer {
     text = draft?.text ?? ""
     keptForLater = draft?.later ?? false
     queueing = draft?.queueing
+    kept = queueing?.state
     seen = drafts?.revision(key)
     message = queueing?.state == .refused ? queueing?.reason : nil
     chosen = draft?.mentions ?? []
@@ -527,6 +529,7 @@ final class CommentComposer {
     queueing = nil
     drafts?.remove(key)
     seen = drafts?.revision(key)
+    kept = nil
     draftFailed = false
     phase = .editing
     postedCount += 1
@@ -557,6 +560,10 @@ final class CommentComposer {
       text.isEmpty && attempt == nil ? !drafts.remove(key) : !drafts.save(current, for: key)
     drafts.block(draftFailed, key)
     seen = drafts.revision(key)
+    if !draftFailed, kept != queueing?.state {
+      kept = queueing?.state
+      drafts.shownChanged()
+    }
     return !draftFailed
   }
 

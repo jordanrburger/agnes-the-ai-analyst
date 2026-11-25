@@ -188,7 +188,7 @@ def edge_page(
 
 def _type_first_plan(scope: ReadScope, conn: Any, edge_type: str, src_type: str | None, dst_type: str | None) -> bool:
     if scope.sp_active:
-        return _type_first_edges()
+        return True
     if not (src_type or dst_type):
         return False
     return edge_type in _CORE_EDGE_TYPE_NAMES or _lacks_edge_collection(scope, conn)
@@ -199,13 +199,6 @@ def _lacks_edge_collection(scope: ReadScope, conn: Any) -> bool:
     if readable is None:
         return False
     return bool(conn.execute(_LACKS_EDGE_COLLECTION, {"rs_readable": sorted(readable)}).scalar())
-
-
-def _type_first_edges() -> bool:
-    from app.switches import switch_value
-    from src.source_anchors import anchors_enabled
-
-    return bool(switch_value("graph_type_first_edges")) or anchors_enabled()
 
 
 def _type_first_edge_page(

@@ -367,10 +367,10 @@ final class OfflineCommentsTests: XCTestCase {
     }
     let overSaved = model(true)
     await overSaved.reload()
-    XCTAssertEqual(overSaved.passageMarks?.map(\.id), ["same"])
+    XCTAssertEqual(overSaved.passageMarks.map(\.id), ["same"])
     let online = model(false)
     await online.reload()
-    XCTAssertEqual(online.passageMarks?.count, 2)
+    XCTAssertEqual(online.passageMarks.count, 2)
   }
 
   private final class Gate: @unchecked Sendable {
@@ -599,7 +599,7 @@ final class OfflineCommentsTests: XCTestCase {
     let model = model(library)
     await model.reload()
     XCTAssertEqual(model.listing?.threads.map(\.id), ["now", "old"])
-    XCTAssertEqual(model.passageMarks?.map(\.id), ["now"])
+    XCTAssertEqual(model.passageMarks.map(\.id), ["now"])
     let thread = try XCTUnwrap(model.thread("now"))
     XCTAssertEqual(model.actions(thread), [])
     await model.change(.dismiss, threadID: "now")

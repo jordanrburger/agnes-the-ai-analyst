@@ -191,6 +191,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   let token: String?
   let session: URLSession
   let timeout: TimeInterval
+  var onSignal: (@Sendable (ServerSignal, ContinuousClock.Instant) -> Void)?
 
   init(origin: URL, token: String?, session: URLSession = .shared, timeout: TimeInterval = 30) {
     self.origin = origin
@@ -483,6 +484,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
     let data: Data
     let response: URLResponse
+    let started = ContinuousClock.now
     if let limit {
       request.allowsExpensiveNetworkAccess = expensive
       request.allowsConstrainedNetworkAccess = constrained
@@ -491,6 +493,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
       (data, response) = try await session.data(for: request, delegate: StayingGuard.shared)
     }
     guard let http = response as? HTTPURLResponse else { throw OfflineFailure.unreadable }
+    signal(http, data, started)
     let value = try? JSONDecoder().decode(JSONValue.self, from: data)
     if http.statusCode == 404, let detail = value?["detail"], let code = detail["error"]?.stringValue,
       empty(code, detail["message"]?.stringValue)
@@ -727,6 +730,30 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     _ = try await send("POST", "/api/notifications/seen")
   }
 
+  func alive() async -> ServerSignal? {
+    guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return nil }
+    components.percentEncodedPath = "/api/health"
+    guard let url = components.url else { return nil }
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    guard let (data, response) = try? await session.data(for: request, delegate: StayingGuard.shared),
+      let http = response as? HTTPURLResponse, isHere(http), http.statusCode < 300 || http.statusCode >= 400
+    else { return nil }
+    return ServerSignal.of(http, body: data)
+  }
+
+  static func isGateway(_ path: String) -> Bool {
+    path.hasPrefix("/api/chat/") || (path.hasPrefix("/api/v1/agents/") && path.hasSuffix("/conversation"))
+  }
+
+  private func isHere(_ http: HTTPURLResponse) -> Bool {
+    http.url.map { RedirectGuard.sameOrigin($0, origin) } ?? false
+  }
+
+  private func signal(_ http: HTTPURLResponse, _ data: Data, _ started: ContinuousClock.Instant) {
+    if let onSignal, isHere(http) { onSignal(ServerSignal.of(http, body: data), started) }
+  }
+
   func artifactsReaderOrigin() async throws -> URL? {
     let value = try await send("GET", "/api/page-data/artifacts")
     return ReaderOrigin.parse(value["origin"]?.stringValue)
@@ -791,6 +818,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     }
     let data: Data
     let response: URLResponse
+    let started = ContinuousClock.now
     do {
       (data, response) = try await session.data(for: request, delegate: witness ?? RedirectGuard.shared)
     } catch {
@@ -798,7 +826,11 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
       throw APIError.transport(error.localizedDescription)
     }
     guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+    if !Self.isGateway(path) { signal(http, data, started) }
     guard (200..<300).contains(http.statusCode) else {
+      if case .updating = ServerSignal.of(http, body: data) {
+        throw APIError.server(status: http.statusCode, code: ServerSignal.code, message: nil)
+      }
       throw APIError.normalize(
         status: http.statusCode, body: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
     }

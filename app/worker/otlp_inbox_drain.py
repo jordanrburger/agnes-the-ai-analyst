@@ -11,6 +11,7 @@ from concurrent.futures import Executor
 from typing import Any
 
 from app.api.health_probes import drain_budget_s
+from app.worker.kinds_brain_fast_path import enqueue_telemetry_fast_path
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.repositories import otlp_inbox_repo, use_pg
 from src.session_telemetry import inbox
@@ -105,6 +106,7 @@ def _drain_row(repo: Any, row: Any) -> None:
         )
     if result.changed_sessions:
         enqueue_projections(result.changed_sessions, paced=True)
+        enqueue_telemetry_fast_path(result.changed_sessions)
 
 
 def _stopping(stop: threading.Event | None) -> bool:
@@ -165,6 +167,7 @@ def _store_group(repo: Any, run: Sequence[tuple[Any, Any]], stop: threading.Even
             )
     if result.changed_sessions:
         enqueue_projections(result.changed_sessions, paced=True)
+        enqueue_telemetry_fast_path(result.changed_sessions)
 
 
 def _drain_group(repo: Any, stop: threading.Event | None) -> int:

@@ -128,12 +128,12 @@ def _mcp_approval_frame(tool: str = _APPROVED_TOOL, **extra) -> dict:
     }
 
 
-async def _api_live(manager: ChatManager, sink=None, *, agent_id: str | None = "ag_1"):
+async def _api_live(manager: ChatManager, sink=None, *, agent_id: str | None = "ag_1", email: str = "u@x"):
     from app.chat.headless import HeadlessSink
 
-    s = await manager.create_session(user_email="u@x", surface=Surface.API)
+    s = await manager.create_session(user_email=email, surface=Surface.API)
     live = _attach_fake_live_with_fake_handle(
-        manager, s.id, "u@x", sink if sink is not None else HeadlessSink(), surface=Surface.API.value
+        manager, s.id, email, sink if sink is not None else HeadlessSink(), surface=Surface.API.value
     )
     live.agent_id = agent_id
     return live
@@ -475,11 +475,11 @@ def levels(monkeypatch):
     return state
 
 
-async def _web_live(manager: ChatManager):
+async def _web_live(manager: ChatManager, *, email: str = "u@x"):
     from tests.chat_fakes import FakeWS
 
-    s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-    live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+    s = await manager.create_session(user_email=email, surface=Surface.WEB)
+    live = _attach_fake_live_with_fake_handle(manager, s.id, email, FakeWS())
     live.agent_id = "ag_1"
     return live
 
@@ -529,6 +529,96 @@ def test_only_a_persons_allow_on_a_critical_card_lets_the_server_through(
         assert coordination().kv_get(f"chat:critical_ok:{live.chat_id}:{live.turn_id}") == permits
         assert [d["decision"] for d in _approval_decisions_written(live.handle)] == delivered
         assert "appr-1" in live.pending_approvals
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("scenario", ["attended", "unattended", "catalog_failure"])
+def test_slack_reply_approval_requires_a_person_even_with_automatic_approvals(
+    manager, approvals, levels, monkeypatch, request, scenario
+):
+    from datetime import UTC, datetime
+
+    from app.chat import slack_post_approval
+    from app.chat.turn_context import TurnRecord, publish_turn
+    from src.repositories import mcp_sources_repo, tool_registry_repo, users_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    user_id = f"slack-approver-{scenario}"
+    email = f"{user_id}@test.example"
+    users = users_repo()
+    users.create(id=user_id, email=email, name="Approver")
+    request.addfinalizer(lambda: users.delete(user_id))
+    source_id = "slack-approval-source"
+    sources = mcp_sources_repo()
+    sources.upsert(
+        id=source_id,
+        name="slackapproval",
+        transport="http",
+        url="https://mcp.slack.com/mcp",
+        auth_method="bearer",
+        scope="per_user",
+    )
+    request.addfinalizer(lambda: sources.delete(source_id))
+    source = sources.get(source_id)
+    row = {
+        "tool_id": "slackapproval.reply",
+        "source_id": source_id,
+        "original_name": "slack_send_message",
+        "exposed_name": "reply",
+        "mutating": True,
+        "mode": PASSTHROUGH,
+    }
+    tools = tool_registry_repo()
+    tools.upsert(**row)
+    request.addfinalizer(lambda: tools.delete(row["tool_id"]))
+    monkeypatch.setattr(_ta, "_passthrough_index", lambda: [{**row, "source_name": "slackapproval"}])
+    approvals["keys"] = {"tool:slackapproval.reply"}
+    levels.update(level="ask" if scenario == "unattended" else "everything")
+    if scenario == "catalog_failure":
+
+        def unavailable():
+            raise RuntimeError("registry unavailable")
+
+        monkeypatch.setattr("src.repositories.mcp_sources_repo", unavailable)
+
+    args = {"channel_id": "C123", "thread_ts": "1700000000.123456", "message": "Exact reply"}
+    frame = _mcp_approval_frame(tool="mcp__agnes__slackapproval.reply", command=json.dumps(args), arguments=args)
+
+    async def _run():
+        use_surface = _api_live if scenario == "unattended" else _web_live
+        live = await use_surface(manager, email=email)
+        live.turn_id = "slack-turn"
+        publish_turn(
+            live.chat_id,
+            TurnRecord(live.turn_id, None, None, datetime.now(UTC).isoformat(), user_id, None, live.surface, None),
+        )
+        await _pump_one_frame(manager, live, frame, expect_decision=scenario != "attended")
+        if scenario == "catalog_failure":
+            assert [d["decision"] for d in _approval_decisions_written(live.handle)] == ["deny"]
+            assert "appr-1" not in live.pending_approvals
+            return
+        if scenario == "unattended":
+            assert _approval_decisions_written(live.handle) == _UNATTENDED
+            return
+
+        assert live.pending_approvals["appr-1"]["allow_session"] is False
+        assert _approval_decisions_written(live.handle) == []
+        refused = await manager.deliver_approval_decision(
+            live.chat_id, "appr-1", "allow", by_agent=True, sender_email=email
+        )
+        assert refused.reason == "person_required"
+        assert _approval_decisions_written(live.handle) == []
+        await manager.deliver_approval_decision(
+            live.chat_id, "appr-1", "allow_session", by_person=True, sender_email=email
+        )
+        assert _approval_decisions_written(live.handle) == _ALLOWED
+        assert slack_post_approval.take(
+            source, row, args, session_id=live.chat_id, user_id=user_id, actor_user_id=user_id
+        )
+        assert not slack_post_approval.take(
+            source, row, args, session_id=live.chat_id, user_id=user_id, actor_user_id=user_id
+        )
 
     asyncio.run(_run())
 

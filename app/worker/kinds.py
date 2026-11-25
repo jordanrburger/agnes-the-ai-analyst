@@ -2433,7 +2433,13 @@ def _run_chat_upload_pdf_convert(payload: dict) -> dict:
     return run_chat_upload_pdf_convert(payload)
 
 
-def _run_corporate_memory_improve(payload: dict) -> dict:
+def _run_brain_fast_path(payload: dict) -> dict | Deferred:
+    from app.worker.kinds_brain_fast_path import run_brain_fast_path
+
+    return run_brain_fast_path(payload)
+
+
+def _run_corporate_memory_improve(payload: dict) -> dict | Deferred:
     from app.worker.kinds_corporate_memory import run_corporate_memory_improve
 
     return run_corporate_memory_improve(payload)
@@ -4193,6 +4199,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_PRIVATE_BATCH_PURGE_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="brain-fast-path",
+            handler=_run_brain_fast_path,
+            lane=LIGHT_LANE,
+            lease_seconds=420,
+            retry_in_seconds=120,
         )
     )
     register_kind(

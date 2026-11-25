@@ -609,7 +609,7 @@ flowchart TB
   e_gwChatManager -->|"Records agent turns; selects trusted worker roles, routes bound task updates…"| e_gwAgentRuns
   e_gwChatManager -->|"Publishes the turn record; reads broker-metered usage [in-process]"| e_gwTurnHandoff
   e_gwChatManager -->|"chat_sessions, chat_messages, pending-turn dispatch claims, participants…"| e_appState
-  e_gwChatManager -->|"Per-user session status pub/sub; push presence for the person's open chat…"| e_coordination
+  e_gwChatManager -->|"Per-user session status pub/sub, push presence for the person's open chat, and…"| e_coordination
   e_gwChatManager -->|"Auto-title, called directly and not through the broker [HTTPS]"| e_anthropic
   e_gwChatManager -->|"Auto-title when the chat provider is Vertex [HTTPS]"| e_vertex
   e_gwRouting -->|"Acquires, renews, reads and releases the chat:{id} lease [in-process or Redis]"| e_coordination
@@ -1785,6 +1785,7 @@ flowchart LR
   e_apiMcp -->|"Substitutes the table's access policy in the per-table SELECT [in-process]"| e_apiPolicies
   e_apiMcp -->|"Records product events [in-process]"| e_apiProductEvents
   e_apiMcpSources -->|"Introspects and calls upstream tools [in-process]"| e_apiMcpConnector
+  e_apiMcpSources -->|"Consumes a one-time Slack posting permit for the approved chat call…"| e_coordination
   e_apiMcpSources -->|"Registers passthrough tools [in-process]"| e_apiMcp
   e_apiMcpSources -->|"Per-user source secrets and OAuth tokens [in-process]"| e_apiConfig
   e_apiMcpSources -->|"mcp_sources, tool_registry, tool grants and source status [SQL]"| e_appState
@@ -1951,6 +1952,7 @@ flowchart LR
   e_apiArtifacts -->|"Embeds a search query and re-ranks the best artifacts the caller may read…"| e_apiSearchModelClient
   e_apiArtifacts -->|"Plans a version read aloud and serves its audio parts [in-process]"| e_apiReadAloud
   e_apiReadAloud -->|"Queues the read-aloud render job for a published version [job queue]"| e_worker
+  e_apiReadAloud -->|"Gets the visible text of a version from one render in the isolated browser…"| e_apiRender
   e_apiArtifacts -->|"Creates, imports, edits, reads and renders Sheet workbooks in a limited child…"| e_apiSheetEngine
   e_apiSheetEngine -->|"Starts one per operation; request and workbook in as files in a private…"| e_sheetEngineWorker
   e_apiSearchModelClient -->|"Embedding and re-ranking requests from separate worker processes that keep…"| e_searchModels
@@ -1968,6 +1970,7 @@ flowchart LR
   e_apiArtifactsReader -->|"Redeems a render grant and holds a render-bound asset token only while the job…"| e_apiRender
   e_apiRender -->|"Takes one artifact preview screenshot at a time and asks for a recycle after a…"| e_appsRunner
   e_apiArtifactsReader -->|"Redeems an identity-less preview grant; preview-bound data and asset tokens…"| e_apiRender
+  e_apiArtifactsReader -->|"Redeems an identity-less read-aloud grant for one live version…"| e_apiRender
   e_apiArtifactsService -->|"Queues a preview after a live publish or head pin, and cancels previews and…"| e_apiRender
   e_apiArtifactsReader -->|"Audience, secrets and the design kit; renders a working-copy preview with the…"| e_apiArtifactsService
   e_apiArtifactsReader -->|"Serves live data and queues a refresh [in-process]"| e_apiArtifactsLiveData
@@ -2811,7 +2814,7 @@ flowchart LR
   e_gwChatManager -->|"Streams a Teams-started turn back through TeamsSinkBridge, built from the…"| e_gwSlackBot
   e_gwChatManager -->|"Checks the token budget; mints kai-agent engine session tokens [in-process]"| e_apiBroker
   e_gwChatManager -->|"chat_sessions, chat_messages, pending-turn dispatch claims, participants…"| e_appState
-  e_gwChatManager -->|"Per-user session status pub/sub; push presence for the person's open chat…"| e_coordination
+  e_gwChatManager -->|"Per-user session status pub/sub, push presence for the person's open chat, and…"| e_coordination
   e_gwChatManager -->|"Queues a push notification when an answer completes or an approval or question…"| e_apiNotify
   e_gwChatManager -->|"Auto-title, called directly and not through the broker [HTTPS]"| e_anthropic
   e_gwChatManager -->|"Auto-title when chat runs on a gateway [HTTPS]"| e_llmGateway

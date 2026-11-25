@@ -1009,6 +1009,27 @@ def memory_pipeline(
             f"rejected={row['rejected']}  open={row['open']}{automatic}"
         )
     typer.echo(f"kai notes: active={body['kai']['active']}  withdrawn={body['kai']['withdrawn']}")
+    fast = body.get("fast_path")
+    if fast is not None:
+        typer.echo(
+            f"fast path ({'on' if fast.get('enabled') else 'off'}): scored={fast.get('conversations_scored', 0)} conversations  "
+            f"flagged={fast.get('conversations_flagged', 0)}  caught={fast.get('caught', 0)} of "
+            f"{fast.get('conversations_with_learning', 0)} with a correction  precision={_percent(fast.get('precision'))}"
+        )
+        comparison = fast.get("comparison") or {}
+        typer.echo(
+            f"  early vs full analysis: both={comparison.get('both', 0)}  fast-only={comparison.get('fast_only', 0)}  "
+            f"full-only={comparison.get('normal_only', 0)}  no later analysis={comparison.get('no_later_analysis', 0)}"
+        )
+        typer.echo(
+            f"  minutes to analysis={fast.get('median_minutes_to_analysis')}  to proposal={fast.get('median_minutes_to_proposal')}  "
+            f"cost=${fast.get('cost_usd', 0):.2f}"
+        )
+        for row in fast.get("what_if") or []:
+            typer.echo(
+                f"  catch target {row['catch_target']:.2f}: analysed early={_percent(row.get('conversations_analysed_early'))}  "
+                f"caught={_percent(row.get('catch_rate'))}"
+            )
     asks = body.get("question_asks")
     if asks is not None:
         typer.echo(

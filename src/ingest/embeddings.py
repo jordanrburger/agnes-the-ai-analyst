@@ -82,13 +82,13 @@ def _source_repos() -> list:
     from src.repositories import (
         artifact_search_sections_repo,
         corpus_chunks_repo,
-        knowledge_repository_index_repo,
         session_facet_embeddings_repo,
     )
+    from src.knowledge_repository.indexer import VectorSource
 
     return [
         corpus_chunks_repo(),
-        knowledge_repository_index_repo(),
+        VectorSource(),
         artifact_search_sections_repo(),
         session_facet_embeddings_repo(),
     ]

@@ -323,16 +323,14 @@ def test_an_admins_agent_and_narrowed_credential_are_not_admin_in_the_viewer(wor
         assert body["settings"]["other_service_accounts"] == 0
 
 
-@pytest.mark.parametrize("covers_reads", [True, False])
-def test_a_paused_admin_reaches_the_viewer_as_admin_only_while_the_pause_spares_reads(world, covers_reads):
-    world.switches["admin_pause_covers_reads"] = covers_reads
+def test_a_paused_admin_does_not_reach_the_viewer_as_admin(world):
     artifact = _create(world, ADMIN)
     paused = {**world.tokens[ADMIN], "Cookie": "agnes_elevation=paused"}
     response = world.client.get(f"/api/artifacts/{artifact['id']}?include=settings", headers=paused)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["viewer"]["is_admin"] is (not covers_reads)
-    assert (body["settings"]["viewer_authors"]["group_id"] is not None) is (not covers_reads)
+    assert body["viewer"]["is_admin"] is False
+    assert body["settings"]["viewer_authors"]["group_id"] is None
 
 
 @pytest.mark.parametrize("viewer_on", [True, False])

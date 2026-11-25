@@ -263,7 +263,7 @@ final class ArtifactListModel {
   private func fail(_ error: Error, query: ArtifactQuery, onUnauthorized: @MainActor () -> Void) {
     let apiError = error as? APIError ?? .transport(error.localizedDescription)
     if apiError == .unauthorized { return onUnauthorized() }
-    if case .transport = apiError { unreachable = true } else { unreachable = false }
+    if case .transport = apiError { unreachable = true } else { unreachable = apiError.isServerAway }
     if phase == .loaded, self.query == query {
       refreshFailure = apiError.userMessage
     } else {
@@ -305,7 +305,12 @@ final class ArtifactHomeModel {
     }
   }
 
-  static func isOffline(_ network: OfflineNetwork, unreachable: Bool) -> Bool { !network.reachable || unreachable }
+  static func isOffline(
+    _ network: OfflineNetwork, unreachable: Bool, away: Bool = false, loaded: Bool = false, saved: Bool = true
+  ) -> Bool {
+    guard network.reachable, away else { return !network.reachable || unreachable }
+    return !loaded && saved && unreachable
+  }
 
   func isStale(now: Date = Date()) -> Bool {
     [recentAt, spacesAt].contains { $0.map { now.timeIntervalSince($0) > 60 } ?? true }

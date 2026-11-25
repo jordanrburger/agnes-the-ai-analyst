@@ -132,6 +132,9 @@ App/
       ArtifactBrowse.swift          the navigation of the Artifacts tab across a fold, its list and home models
       ArtifactReading.swift         embed URL, reader-host check, search snippet runs, relative times
       ReaderLinkGate.swift          whether a link activation in the reader may open something: a recent touch, the touched link, or a confirmation
+    Availability/
+      ServerWatch.swift             what the gateway answers while a server restarts, one probe per server
+      ServerViews.swift             its calm placeholder and slim line at the bottom, and the refresh of the visible screen when it is back
     Comments/
       ArtifactCommentModels.swift   threads, permissions and statuses decoded tolerantly, inert Markdown, link and mention rules
       ArtifactCommentsModel.swift   the comments of one shown Page: list, count, status changes
@@ -486,6 +489,16 @@ row is resolved, read or gone (`404 notification_not_found`; any other `404`
 removes nothing). A card that came back during the check stays. iOS may delay or drop silent pushes, so a stale
 notification can stay until the next foreground.
 
+### While a server updates
+
+`ServerSignal` reads every answer of the selected account's client and of `offlineRead`, on the server's own origin, except the routes the chat process serves behind a split deployment (`AgnesAPI.isGateway`: `/api/chat/*` and an agent's `conversation`): the health of one process says nothing about the other. A conversation waits for those by itself (`ServerPatience`: the same steps and five minutes, ended only by a connected chat or a loaded conversation), and a return of the rest of the server only makes it try once at once. A `502`, `503` or `504` with
+`X-Agnes-Maintenance` or `error: server_upgrading` is *updating*; one whose body is not JSON is *maybe*; any other answer, also a JSON `503` of the app itself, is an answer.
+In `APIError` both stay `.server` with the codes `server_upgrading` and `gateway_unavailable` (`isServerAway`), so no rule about `5xx` changes: they are not a `401`, not a
+switched-off feature and not a denial, a comment's `POST` is still of unknown outcome, and a saved copy's check is *unavailable*. `ServerWatch` (in `AppModel`, per server origin) keeps the outage and one probe,
+`GET /api/health` without the token: after `retry_after` (5 to 30 s), then 1.5 times longer up to 30 s, up to a fifth more at random, only in the foreground, at once when the app comes back, and never after the
+account is gone. An answer ends it only if it was asked for after the outage was last seen. `onServerReturn` then reloads the screen on view, hidden ones when they are opened; an open reader reads a failed comments list again, also with the comments closed, and does not reload its document; waiting comments that rest for lack of an answer are taken up again; the Artifacts home's own look for an unreachable server
+stands still meanwhile. Covers that failed and topics that could not be read are loaded again. A failure that arrives after the return is tried once more by its placeholder; only failures of these two kinds (and no connection meanwhile) look calm, a denial stays itself. After 300 s in the foreground, whether the probe is answered or not, the text offers **Try again**. A `502`-`504` of the reader host alone shows the calm text with **Try again** and starts no probe.
+
 ### Needs you
 
 `GET /api/notifications?section=needs_you&limit=100` (then `&before=<next_cursor>`
@@ -781,6 +794,11 @@ call, so nothing can be sent through it. While a saved document is on screen and
 in its own world of the locked-down reader; only offsets enter it. A draft written without a connection is an ordinary
 `CommentDraft` with `place` and `later`; `CommentDraftScope.waiting` lists those, and `WaitingCommentsView` under **More** lists all of an account's.
 
+**Marks of waiting comments.** A passage comment sent without a connection (`queueing`, not `held`) is marked in the saved and the live reader while it is queued, being posted, unconfirmed or refused: a lighter fill and a
+dashed underline, in the same highlights, limits and taps as other marks and first among the 200. Only on its own Page and version, for its own account; what was only typed, or changed since Send, has none. `ArtifactCommentsModel.passageMarks` computes them
+from the drafts, so a relaunch or a reload brings them back; a tap opens the waiting comment. Once the server lists an own open comment with the same passage, version and text, only that one is marked. A posted one keeps
+its mark (`leaving`) until the list is read again, a discarded one loses it at once. The comments button shows that something waits and VoiceOver says how many; like other marks, these are not spoken inside the page.
+
 **Comments that send themselves.** Only **Send** pressed without a connection adds `queueing` to the draft (`queuedAt`, state, reason, next try, tries), and it is announced only after the file is
 written; typing, closing the composer and drafts of older builds have none and are never sent. `CommentOutbox` is the one sender: one comment at a time, each account's oldest `queuedAt` first, only while the
 scene is active, the path is up and the account is current. It runs on activation, reconnection, sign-in, a new **Send** and its own timer, which is not a background task. A claim (`CommentDraftScope.claim`) takes
@@ -814,7 +832,7 @@ globals and built-ins, and DOM getters are taken from the prototypes so a named 
 only script message handler is registered in that world and carries one boolean, whether there is a selection. The
 script reads the rendered text (the nodes `review-helper.js` reads), the selection offsets and, when they have no place
 in it, at most 8,000 characters of the selection; at most 1,000,000 characters, 200,000 nodes and 500 ms. Above that a passage can only be quoted in a document comment.
-`PassageText` decides in Swift where a quote is. Only offsets and a read token go in: no comment text, author or id. A
+`PassageText` decides in Swift where a quote is. Only offsets, how many of them are of waiting comments and a read token go in: no comment text, author or id. A
 mark or **Show in text** is refused when the text is no longer the one that was read, a tap when the marked passage no
 longer reads as its quote (a mark whose text changes is removed shortly after, later on a page that keeps changing), a selection message only makes the
 app ask the current document, and

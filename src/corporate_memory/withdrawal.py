@@ -19,9 +19,7 @@ from src.repositories.memory_signals_pg import signal_key
 from src.session_analysis.record import Message
 from src.session_analysis.signals import USER_EVIDENCE_KINDS
 
-KEEP_QUOTED_SWITCH = "memory_keep_quoted_evidence"
 KEPT_REASON = "quote still in the conversation"
-EARLIER_CAPTURES_SWITCH = "memory_reconcile_earlier_captures"
 
 RETIRE_REASON = "its only evidence, a Kai note, was deleted upstream"
 RETIRE_REASON_CHANGED = "its only evidence, a Kai note, was changed upstream"
@@ -192,18 +190,6 @@ def quoted_in(messages: Sequence[Message], *, min_chars: int) -> Callable[[dict]
     return still_quoted
 
 
-def keep_quoted_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(KEEP_QUOTED_SWITCH))
-
-
-def earlier_captures_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(EARLIER_CAPTURES_SWITCH))
-
-
 def _pair_superseded(
     superseded: Sequence[dict], current: Sequence[dict], *, subject_end: datetime | None = None
 ) -> tuple[dict[tuple[str, str], dict], set[tuple[str, str]]]:
@@ -240,27 +226,21 @@ def reconcile_superseded(
     thread_id: str,
     conversation_end: datetime,
     prompt_version: int,
-    still_quoted: Callable[[dict], bool] | None = None,
-    earlier_ends: bool = False,
+    still_quoted: Callable[[dict], bool],
 ) -> dict[str, Any]:
     proposals = improvement_proposals_repo()
     items = memory_items_repo()
-    widened = {"earlier_ends": True} if earlier_ends else {}
-    if still_quoted is not None:
-        superseded = [
-            *superseded,
-            *proposals.kept_signal_evidence(
-                source=source,
-                thread_id=thread_id,
-                conversation_end=conversation_end,
-                conn=conn,
-                reader=MemoryReader.organisation(),
-                **widened,
-            ),
-        ]
-    repoint, withdraw = _pair_superseded(
-        superseded, current, subject_end=conversation_end if earlier_ends else None
-    )
+    superseded = [
+        *superseded,
+        *proposals.kept_signal_evidence(
+            source=source,
+            thread_id=thread_id,
+            conversation_end=conversation_end,
+            conn=conn,
+            reader=MemoryReader.organisation(),
+        ),
+    ]
+    repoint, withdraw = _pair_superseded(superseded, current, subject_end=conversation_end)
     subjects: dict[tuple[str, str], str | None] = {}
     for old in superseded:
         subjects.setdefault(
@@ -275,7 +255,6 @@ def reconcile_superseded(
         conn=conn,
         keep=still_quoted,
         subjects=subjects,
-        **widened,
     )
     out: dict[str, Any] = {
         "source": source,

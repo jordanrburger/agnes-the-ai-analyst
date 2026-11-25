@@ -322,7 +322,7 @@ def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
         catalog=Catalog(tables=frozenset(), metrics=frozenset()),
     )
     evaluation = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
-    assert (evaluation["status"], evaluation["reason"]) == ("unverified", "audience_not_checkable")
+    assert (evaluation["status"], evaluation["reason"]) == ("unverified", "audience_group_unavailable")
     assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "unverified"
     assert executor.calls == 0 and extractor.calls == 0
     with get_engine().connect() as conn:

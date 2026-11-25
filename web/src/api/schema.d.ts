@@ -13775,6 +13775,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/ui-commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["poll_data_app_ui_commands_api_data_apps__slug__ui_commands_get"];
+        put?: never;
+        post: operations["send_data_app_ui_command_api_data_apps__slug__ui_commands_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/ui-commands/{command_id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["report_data_app_ui_command_result_api_data_apps__slug__ui_commands__command_id__result_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/usage": {
         parameters: {
             query?: never;
@@ -29249,6 +29281,9 @@ export interface components {
             tabs?: {
                 [key: string]: unknown;
             }[];
+            ui_targets?: {
+                [key: string]: unknown;
+            }[];
             untrusted_data: boolean;
             views?: {
                 [key: string]: unknown;
@@ -33832,7 +33867,6 @@ export interface components {
         };
         ChatPageData: {
             agent_conversations: boolean;
-            approval_ask_again: boolean;
             artifacts: components["schemas"]["ArtifactsPageData"];
             media_upload: components["schemas"]["MediaUpload"];
             merge_follow_ups: boolean;
@@ -38652,6 +38686,50 @@ export interface components {
             row: components["schemas"]["FacetRow"];
             state: "faithful";
             transcript: string;
+        };
+        FastPathHealthOut: {
+            catch_by_language?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            catch_by_source?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            catch_rate?: number | null;
+            caught: number;
+            comparison?: {
+                [key: string]: number;
+            };
+            conversations_flagged: number;
+            conversations_scored: number;
+            conversations_with_learning: number;
+            cost_usd: number;
+            early_analyses: number;
+            early_analyses_with_learning: number;
+            enabled: boolean;
+            head_version?: string | null;
+            latency_ms_p50?: number | null;
+            latency_ms_p95?: number | null;
+            median_minutes_to_analysis?: number | null;
+            median_minutes_to_proposal?: number | null;
+            precision?: number | null;
+            proposal_statuses?: {
+                [key: string]: number;
+            };
+            turns_flagged: number;
+            turns_scored: number;
+            turns_skipped?: {
+                [key: string]: number;
+            };
+            what_if?: components["schemas"]["FastPathWhatIfOut"][];
+        };
+        FastPathWhatIfOut: {
+            catch_rate?: number | null;
+            catch_target: number;
+            conversations_analysed_early?: number | null;
         };
         FeatureAvailability: "on" | "off_admin" | "off_operator" | "not_on_this_instance";
         FeatureCapabilitiesBlock: {
@@ -45421,6 +45499,11 @@ export interface components {
             saved_by: string;
             targets: string[];
         };
+        PendingUiCommandsOut: {
+            commands?: {
+                [key: string]: unknown;
+            }[];
+        };
         PeopleAgentFacts: {
             description?: string | null;
             needs?: ("you" | "owner") | null;
@@ -45682,6 +45765,7 @@ export interface components {
             cost: components["schemas"]["CostRowOut"][];
             days: number;
             embeddings: components["schemas"]["EmbeddingsOut"];
+            fast_path?: components["schemas"]["FastPathHealthOut"] | null;
             honest_numbers: boolean;
             judgement: components["schemas"]["JudgementRowOut"][];
             kai: components["schemas"]["KaiOut"];
@@ -52966,6 +53050,21 @@ export interface components {
             state: "running" | "possibly_running" | "uncertain" | "idle";
             turns?: components["schemas"]["TurnRecordResponse"][];
         };
+        UiCommandAcceptedOut: {
+            accepted: boolean;
+        };
+        UiCommandOut: {
+            app: string;
+            message: string;
+            notice?: string | null;
+            open_url: string;
+            result?: unknown;
+            status: string;
+            target: string;
+            untrusted_data: boolean;
+        } & {
+            [key: string]: unknown;
+        };
         UiPreviewFeedbackRow: {
             comment?: string | null;
             first_seen_at?: string | null;
@@ -53896,6 +53995,9 @@ export interface components {
             declared: boolean;
             notice?: string | null;
             tabs?: {
+                [key: string]: unknown;
+            }[];
+            ui_targets?: {
                 [key: string]: unknown;
             }[];
             untrusted_data: boolean;
@@ -55202,6 +55304,7 @@ export interface components {
             parameters?: {
                 [key: string]: unknown;
             };
+            require_read_only: boolean;
         };
         _ContentIn: {
             content: string;
@@ -55236,6 +55339,19 @@ export interface components {
             base_url: string;
             expires_at: string | null;
             token: string;
+        };
+        _UiCommandBody: {
+            parameters?: {
+                [key: string]: unknown;
+            };
+            require_non_destructive: boolean;
+            target: string;
+        };
+        _UiCommandResultBody: {
+            declined: boolean;
+            message: string;
+            ok: boolean;
+            result?: unknown;
         };
         app__api__admin_dashboard__SetupStep: {
             aside?: components["schemas"]["SetupStepLink"] | null;
@@ -102521,6 +102637,146 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataAppTrashOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    poll_data_app_ui_commands_api_data_apps__slug__ui_commands_get: {
+        parameters: {
+            query?: {
+                wait?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingUiCommandsOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_data_app_ui_command_api_data_apps__slug__ui_commands_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["_UiCommandBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UiCommandOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_data_app_ui_command_result_api_data_apps__slug__ui_commands__command_id__result_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                command_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["_UiCommandResultBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UiCommandAcceptedOut"];
                 };
             };
             401: {

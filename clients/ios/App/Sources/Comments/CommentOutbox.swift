@@ -133,6 +133,7 @@ final class CommentOutbox {
   }
 
   private(set) var posted: Posted?
+  @ObservationIgnored private(set) var sent: Set<SentComment> = []
 
   @ObservationIgnored var accounts: () -> [Account] = { [] }
   @ObservationIgnored var mayRun: () -> Bool = { false }
@@ -256,6 +257,7 @@ final class CommentOutbox {
         return .stop
       }
       guard isCurrent(account) else { return .stop }
+      sent.insert(SentComment(name: key.name, queuedAt: queued.queueing.queuedAt))
       counts.posted += 1
       posted = Posted(origin: account.origin, artifactID: key.artifactID, count: (posted?.count ?? 0) + 1)
       onPosted(account, key.artifactID)
