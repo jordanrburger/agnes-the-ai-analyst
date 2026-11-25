@@ -17,7 +17,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-MAX_CHARS = 300
+MAX_CHARS = 500
 
 _ADMIN = "Ask your Agnes administrator."
 _AUTHOR = "Ask the artifact's author to check the query."
@@ -56,16 +56,22 @@ _REASON_TEXT = {
 }
 
 
+def _first_line(text: str) -> str:
+    return next((part.strip() for part in text.splitlines() if part.strip()), "")
+
+
 def one_line(text: str) -> str:
-    line = next((part.strip() for part in text.splitlines() if part.strip()), "")
+    line = _first_line(text)
     if not line:
-        return _UPSTREAM
-    if _RAW_UPSTREAM.search(line):
         return _UPSTREAM
     if len(line) <= MAX_CHARS:
         return line
     cut = line[: MAX_CHARS - 1].rsplit(" ", 1)[0].rstrip(" ,;:")
     return f"{cut}…"
+
+
+def _untrusted_line(text: str) -> str:
+    return _UPSTREAM if _RAW_UPSTREAM.search(_first_line(text)) else one_line(text)
 
 
 def _dict_text(detail: Mapping[str, Any]) -> str:
@@ -84,7 +90,7 @@ def _dict_text(detail: Mapping[str, Any]) -> str:
         return one_line(hint)
     message = detail.get("message")
     if isinstance(message, str) and message:
-        return one_line(message)
+        return _untrusted_line(message)
     return _UPSTREAM
 
 
@@ -99,4 +105,4 @@ def reader_text(exc: BaseException) -> str:
     detail = getattr(exc, "detail", None)
     if isinstance(detail, Mapping):
         return _dict_text(detail)
-    return one_line(str(detail if detail is not None else exc))
+    return _untrusted_line(str(detail if detail is not None else exc))
