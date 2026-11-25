@@ -264,7 +264,8 @@ def test_docling_plan_preserves_exact_page_sets_in_bounded_manifests(planning_pd
         ("oversize_pdf", "cannot be read safely within the size limit"),
         ("oversize_selection", "exceeds the selected page limit"),
         ("symlink", "cannot be read safely within the size limit"),
-        ("collision", "output already exists"),
+        ("invalid_basename", "'zz-name with spaces.pdf'"),
+        ("collision", "manifests already exist. Use a fresh staging directory"),
         ("not_isolated", "requires an isolated non-root Linux runner"),
         ("public_staging", "Batch staging directory must be private"),
     ],
@@ -285,6 +286,8 @@ def test_docling_plan_refuses_to_publish_any_manifest_for_invalid_input(
         monkeypatch.setattr("src.ingest.docling_batch.MAX_PAGES_CEILING", 1)
     elif problem == "symlink":
         bad.symlink_to(mixed)
+    elif problem == "invalid_basename":
+        (stage / "zz-name with spaces.pdf").write_bytes(mixed.read_bytes())
     elif problem == "collision":
         (stage / "manifest-0002.json").write_text("existing plan")
     elif problem == "not_isolated":

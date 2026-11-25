@@ -306,7 +306,7 @@ def _planned_pdf(directory: int, name: str, copy: Path) -> tuple[BatchItem | Non
     from src.pdfium_lock import PDFIUM_LOCK
 
     if re.fullmatch(PDF_BASENAME_PATTERN, name) is None:
-        raise InvalidBatch("Staged PDF names must be supported local basenames ending in .pdf")
+        raise InvalidBatch(f"Staged PDF {name!a} needs a safe local basename ending in lowercase .pdf")
     try:
         with _regular_input(directory, name, MAX_STAGED_BYTES) as source, copy.open("wb") as target:
             before = os.fstat(source.fileno())
@@ -446,9 +446,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = tuple(sys.argv[1:] if argv is None else argv)
     planning = arguments[:1] == ("plan",)
     if planning:
-        parser = argparse.ArgumentParser(description="Plan isolated OCR manifests from staged PDFs.")
+        parser = argparse.ArgumentParser(description="Write numbered OCR manifests for staged PDFs in isolated Linux.")
         parser.prog += " plan"
-        parser.add_argument("--input-directory", type=Path, required=True)
+        parser.add_argument(
+            "--input-directory",
+            type=Path,
+            required=True,
+            help="Existing directory owned by the runner with mode 0700. Stage PDFs here before planning.",
+        )
         args = parser.parse_args(arguments[1:])
     else:
         parser = argparse.ArgumentParser(
@@ -478,7 +483,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (InvalidBatch, ScanOcrUnavailable) as exc:
         parser.exit(1, f"Docling batch failed: {exc}\n")
     except FileExistsError:
-        parser.exit(1, "Docling batch failed: output already exists\n")
+        message = "manifests already exist. Use a fresh staging directory" if planning else "output already exists"
+        parser.exit(1, f"Docling batch failed: {message}\n")
     except OSError:
         parser.exit(1, "Docling batch failed: batch paths or filesystem access are invalid\n")
     return 0

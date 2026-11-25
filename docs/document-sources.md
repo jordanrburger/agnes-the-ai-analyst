@@ -389,9 +389,9 @@ network access. The CPU bundle includes the pinned CPU binary.
 The offline runner can process selected raster pages in 64 PDFs in one
 Docling invocation, up to 200 pages and 200 MiB of PDF originals. Put the
 approved originals directly in an existing staging directory owned by the
-runner UID with mode `0700`. Use
-local `.pdf` basenames that start with a letter or digit and contain only
-letters, digits, periods, hyphens or underscores. Run the planner in the
+runner UID with mode `0700`. Use lowercase `.pdf` extensions and basenames
+that start with an ASCII letter or digit and contain only ASCII letters,
+digits, periods, hyphens or underscores. Run the planner in the
 approved isolated Linux image with writable access to this directory.
 
 ```bash
@@ -401,12 +401,13 @@ python -m src.ingest.docling_batch plan --input-directory /batch/input
 The planner selects the same image-only pages as ongoing document
 preparation, preserves each PDF's full selected page set, and includes only
 one copy of each original SHA-256 and page set. It writes `manifest-0001.json`
-and further numbered manifests as needed. Its summary counts PDFs without
-OCR pages, including text-only PDFs, and duplicate originals. A malformed or
-oversized PDF or an existing `manifest-*.json` stops planning before any
-manifest is published. Keep staged originals unchanged and reserve the
-directory for a single planner. If a filesystem write fails during
-publication, retry in a fresh staging directory using the approved originals.
+and further numbered manifests as needed. The summary counts PDFs without
+OCR pages, including text-only PDFs, and duplicate originals. Zero manifests
+means there are no batches to run. A malformed or oversized PDF stops planning
+before publication. Correct the input and retry in the same directory if there
+are no manifests. Keep staged originals unchanged and use one planner per
+directory. Use a fresh directory for another plan after publication or after
+a filesystem write failure.
 
 The runner also accepts a hand-authored manifest with `version: 1` and
 items containing `id`, `file` (the local PDF basename), `sha256` of the
@@ -423,8 +424,8 @@ atomic rename. The directory and file belong to the ingest runtime UID and
 use modes `0700` and `0600`. The result expires 15 minutes after installation.
 For a larger import, run as many bounded batches as needed with
 `--output-directory /batch/output` in place of `--output`. The runner writes
-one result per original SHA-256 and selected page set. Use an existing empty
-output directory for each batch. Install the resulting files by atomic rename
+one result per original SHA-256 and selected page set. Use an existing output
+directory that is empty before the first batch. Install the resulting files by atomic rename
 into the instance's private `$DATA_DIR/docling-offline/results` directory with
 the same ownership and permissions. Copy each file without preserving its
 old modification time. Results from different batches can coexist. Keep the
@@ -487,24 +488,32 @@ docker run --rm --pull never \
   "${AGNES_CUDA_RUNNER_DIGEST}" plan --input-directory /batch/input
 ```
 
-For recognition, use a single assigned GPU. Mount the inputs read-only and
-give the runner a separate output directory and the read-only model bundle.
+For recognition, record the SHA-256 of each planned manifest and use a single
+assigned GPU. Mount the inputs read-only and give the runner a separate
+output directory and the read-only model bundle. Run every numbered manifest.
+With zero manifests, the loop finishes without starting the runner.
 
 ```bash
-docker run --rm --pull never --gpus "device=${DOC_SOURCE_GPU}" \
-  --network none --read-only --cap-drop ALL \
-  --security-opt no-new-privileges --user 999:999 \
-  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m \
-  --mount "type=bind,src=${DOC_SOURCE_GPU_INPUT},dst=/batch/input,readonly" \
-  --mount "type=bind,src=${DOC_SOURCE_GPU_OUTPUT},dst=/batch/output" \
-  --mount "type=bind,src=${DOCLING_BUNDLE}/models,dst=/opt/agnes/docling/models,readonly" \
-  "${AGNES_CUDA_RUNNER_DIGEST}" --device cuda \
-  --manifest /batch/input/manifest-0001.json --output /batch/output/result.json
+(
+  set -e
+  for manifest in "${DOC_SOURCE_GPU_INPUT}"/manifest-*.json; do
+    test -f "${manifest}" || continue
+    docker run --rm --pull never --gpus "device=${DOC_SOURCE_GPU}" \
+      --network none --read-only --cap-drop ALL \
+      --security-opt no-new-privileges --user 999:999 \
+      --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m \
+      --mount "type=bind,src=${DOC_SOURCE_GPU_INPUT},dst=/batch/input,readonly" \
+      --mount "type=bind,src=${DOC_SOURCE_GPU_OUTPUT},dst=/batch/output" \
+      --mount "type=bind,src=${DOCLING_BUNDLE}/models,dst=/opt/agnes/docling/models,readonly" \
+      "${AGNES_CUDA_RUNNER_DIGEST}" --device cuda \
+      --manifest "/batch/input/${manifest##*/}" --output-directory /batch/output
+  done
+)
 ```
 
 Run a one-page synthetic batch before admitting pilot files. For the CPU
 check on the same image, omit `--gpus`, set `NVIDIA_VISIBLE_DEVICES=void`
-and use `--device cpu`. Use a fresh output filename for each run. Compare the
+and use `--device cpu`. Use a separate empty output directory for each device. Compare the
 same PDFs, page selections and model bundle on CPU and CUDA. Record
 wall time including transfer, peak device memory, any changed evidence
 and whether every manifest page was produced. Plan GPU time with the
