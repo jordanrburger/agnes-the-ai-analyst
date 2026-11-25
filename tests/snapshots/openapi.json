@@ -46426,7 +46426,7 @@
           },
           "automated": {
             "default": false,
-            "description": "True for the answer-first connector's automated answer.",
+            "description": "True for the answer-first connector's automated or follow-up answer.",
             "title": "Automated",
             "type": "boolean"
           },
@@ -46558,6 +46558,75 @@
           "more"
         ],
         "title": "ConnectorFeedPage",
+        "type": "object"
+      },
+      "ConnectorFollowupAdded": {
+        "properties": {
+          "comment_id": {
+            "title": "Comment Id",
+            "type": "string"
+          },
+          "replayed": {
+            "default": false,
+            "title": "Replayed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "comment_id"
+        ],
+        "title": "ConnectorFollowupAdded",
+        "type": "object"
+      },
+      "ConnectorFollowupCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "description": "The follow-up answer.",
+            "maxLength": 8000,
+            "title": "Body",
+            "type": "string"
+          },
+          "message_id": {
+            "description": "The idempotency key.",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Message Id",
+            "type": "string"
+          },
+          "report_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The report's id, in place of `thread_ref`.",
+            "title": "Report Id"
+          },
+          "thread_ref": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread Ref"
+          }
+        },
+        "required": [
+          "message_id",
+          "body"
+        ],
+        "title": "ConnectorFollowupCreate",
         "type": "object"
       },
       "ConnectorLinkEntry": {
@@ -85335,7 +85404,7 @@
           },
           "automated": {
             "default": false,
-            "description": "True for the answer-first connector's automated answer to the report.",
+            "description": "True for the answer-first connector's automated answer to the report or a follow-up answer.",
             "title": "Automated",
             "type": "boolean"
           },
@@ -268591,6 +268660,82 @@
           }
         },
         "summary": "Read Connector Feed",
+        "tags": [
+          "issue-connector"
+        ]
+      }
+    },
+    "/api/issue-connector/v1/followups": {
+      "post": {
+        "description": "Add a follow-up answer to a report this answer-first connector has answered with a body. It is stored like\nthe answer, as a staff comment marked `automated`, and a report waiting on its reporter after a `solved` answer\nwaits seven working days from now. The same `message_id` and body again answers 200 with `replayed: true`.\n`404 unknown_thread`, `409 not_answered`, `409 marked_duplicate`, `409 replies_closed`, `409 message_id_taken`,\n`429 rate_limited`.",
+        "operationId": "add_connector_followup_api_issue_connector_v1_followups_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorFollowupCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorFollowupAdded"
+                }
+              }
+            },
+            "description": "A replay of a follow-up already stored."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorFollowupAdded"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Connector Followup",
         "tags": [
           "issue-connector"
         ]

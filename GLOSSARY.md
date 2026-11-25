@@ -2806,6 +2806,10 @@ _Avoid_: Escalate (in the web label), hand off, talk to a human
 The answer-first connector's one answer to a held report, stored as a staff comment named after the connector and marked automated, with a verdict: solved (the report waits on its reporter) or escalate (the report is routed).
 _Avoid_: Bot answer, auto-reply, deflection
 
+**Follow-up answer**:
+A later answer from the answer-first connector to a report it already answered with a body, stored like the automated answer and marked automated; it carries no verdict.
+_Avoid_: Second answer, re-answer, bot reply
+
 ## Issue Triage
 
 Who answers each issue report, decided when it is filed.

@@ -7334,6 +7334,16 @@ still answers the original.
   unknown_thread`, `409 not_held` with the hold's `outcome` (the hold ended, or is another
   connector's), `409 already_answered`, `409 message_id_taken`. Audited as
   `issue.connector_answered` with `verdict` and `has_body`.
+- `POST /api/issue-connector/v1/followups`: body `{thread_ref | report_id,
+  message_id, body}`, from the answer-first connector, for a report it
+  answered with a body. The body is stored as the answer is, and a hold in
+  `solved` waits seven working days from now; nothing else changes. Answers
+  `201 {comment_id, replayed: false}`; the same `message_id` and body answers
+  `200` with `replayed: true`. `404 unknown_thread`, `409 not_answered`, `409
+  marked_duplicate`, `409 replies_closed` (also once the support tracker closed
+  the ticket for good), `409 message_id_taken`, `429 rate_limited` (counted
+  against `comment_cap_per_min`). Audited as
+  `issue.connector_followup_added`.
 
 Caps count the last 60 seconds per connector: `filing_cap_per_min` new
 reports and `comment_cap_per_min` comments. Going over the filing cap again a
@@ -7403,7 +7413,7 @@ thread_ref, data}`. A connector ignores a type it does not know.
 
 | `type` | `data` |
 |---|---|
-| `comment.created` | `{comment_id, body, author: {kind, name, agnes_user_id}, files, created_at, automated}`; `kind` is `reporter`, `participant`, `staff` or `support`, `files` a count, `automated` true for an automated answer |
+| `comment.created` | `{comment_id, body, author: {kind, name, agnes_user_id}, files, created_at, automated}`; `kind` is `reporter`, `participant`, `staff` or `support`, `files` a count, `automated` true for an automated or follow-up answer |
 | `status.changed` | `{from, to, note, by}`; when `to` is `resolved`, `note` is the resolution note and `by` who resolved it, both read when served. `by` is `{name, kind}` or null: `kind` is `staff` (an Agnes user), `support` (the support tracker; `name` is the person it sent, else the tracker's name), `reporter` or `participant` (their reply to an automated answer resolved it); null when nothing acted, as in an automatic resolve, and once the report has been reopened |
 | `responder.changed` | `{responder: {id, name, kind}, move}`; `move` is the move's kind in the responder history, for example `triage`, `reassign`, `decline`, `withdraw` or `answer_routed` |
 | `thread.requested` | `{title, body, reporter: {name, email?}}`, with `thread_ref` null: open a thread for a report filed here, sent only to a connector with `opens_threads` |
