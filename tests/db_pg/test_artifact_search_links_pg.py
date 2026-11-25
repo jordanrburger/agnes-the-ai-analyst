@@ -1646,6 +1646,10 @@ def test_a_failed_or_interrupted_index_run_keeps_the_previous_windows_and_the_ne
 
     working = links.embed
     monkeypatch.setattr(links, "embed", down)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_search_sections SET embedding = NULL WHERE artifact_id = :id"), {"id": aid}
+        )
     assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
     failed = _window_rows(aid)
     assert [(r["section_id"], r["text"]) for r in failed] == [(r["section_id"], r["text"]) for r in before]
@@ -1734,6 +1738,10 @@ def test_an_older_generation_a_lower_format_or_a_switched_off_search_never_repla
         return working(cfg, texts, **kw)
 
     monkeypatch.setattr(links, "embed", switched_off_while_embedding)
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_search_sections SET embedding = NULL WHERE artifact_id = :id"), {"id": aid}
+        )
     links.index_artifact(_svc(), aid)
     assert [r["generation"] for r in _window_rows(aid)] == indexed
 
@@ -2056,7 +2064,7 @@ def test_a_failed_first_reindex_drops_windows_of_the_older_format(state_backend,
         conn.execute(
             sa.text(
                 "UPDATE artifact_search_sections SET origin = NULL, section_id = NULL, section_sha256 = NULL, "
-                "parser_version = NULL, page_version = 0, index_stamp = '2:legacy' WHERE artifact_id = :id"
+                "parser_version = NULL, page_version = 0, index_stamp = '2:legacy', embedding = NULL WHERE artifact_id = :id"
             ),
             {"id": aid},
         )
