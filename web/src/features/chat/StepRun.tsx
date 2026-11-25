@@ -18,6 +18,7 @@ export const StepRun = (props: {
   live: boolean
   recovered: boolean
   failed?: boolean
+  quietDocumentErrors?: boolean
 }) => {
   const texting = textingStyleOn()
   const handsOn = computersAvailable()
@@ -31,7 +32,7 @@ export const StepRun = (props: {
   ) : rest.length === 0 ? null : inlineAgentOutputOn() ? (
     <ProgressLine {...props} parts={rest} />
   ) : (
-    <StepGroup {...props} parts={rest} />
+    <StepGroup parts={rest} live={props.live} recovered={props.recovered} failed={props.failed} />
   )
   if (hands.length === 0) return group ? <ChatProcess>{group}</ChatProcess> : null
   return (

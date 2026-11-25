@@ -216,6 +216,9 @@ const errorText = (result: JsonValue | undefined): string => {
 
 const FRIENDLY_ERRORS: readonly (readonly [RegExp, string])[] = [
   [/graph_disabled/i, 'Company knowledge search is turned off. An admin can turn it on.'],
+  [/search_unavailable/i, 'Document search was unavailable.'],
+  [/capped_no_match/i, 'Document search ran out of time before it finished.'],
+  [/no_usable_term/i, 'That search was too general to run.'],
   [
     /remote_scan_too_large|scan (cap|limit)|bytes? (billed|scanned) .*(limit|exceed)/i,
     'That question would scan too much data. Try narrowing it.',

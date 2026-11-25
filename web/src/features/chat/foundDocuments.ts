@@ -1,14 +1,17 @@
 import type { JsonValue } from '../../api/chatFrames'
+import { withoutFence } from './factsScope'
 import type { ToolPart } from './model'
 import { plainToolName } from './stepLabels'
 import { unwrapped } from './toolText'
 
 export interface FoundDocument {
   key: string
+  fileId: string
   name: string
   url: string | null
   snippet: string
   nameOnly: boolean
+  folder: string
 }
 
 const DOCUMENT_TOOLS: ReadonlySet<string> = new Set(['collections_search'])
@@ -18,11 +21,25 @@ const SNIPPET_CHARS = 180
 const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const text = (value: JsonValue | undefined) => (typeof value === 'string' ? value.trim() : '')
+const text = (value: JsonValue | undefined) =>
+  typeof value === 'string' ? withoutFence(value).trim() : ''
 
 const httpUrl = (value: JsonValue | undefined) => {
   const url = text(value)
   return /^https?:\/\//i.test(url) ? url : null
+}
+
+export const folderLabel = (path: string) =>
+  path
+    .split('/')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(' › ')
+
+const folderOf = (value: JsonValue | undefined, name: string) => {
+  const parts = text(value).split('/').filter(Boolean)
+  if (parts.length > 0 && parts[parts.length - 1] === name) parts.pop()
+  return folderLabel(parts.join('/'))
 }
 
 const snippetOf = (value: JsonValue | undefined) => {
@@ -47,9 +64,11 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
     if (seen.has(key)) continue
     seen.set(key, {
       key,
+      fileId: text(hit.file_id),
       name,
       url: httpUrl(hit.source_url),
       snippet: snippetOf(hit.text),
+      folder: folderOf(hit.path, name),
       nameOnly:
         hit.matched_on === undefined ? hit.confidence === 'low' : hit.matched_on === 'filename',
     })
@@ -57,8 +76,22 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
   return [...seen.values()].sort((a, b) => Number(a.nameOnly) - Number(b.nameOnly))
 }
 
+export const documentLinksPlain = (documents: readonly FoundDocument[]) =>
+  documents
+    .filter((document) => document.url)
+    .map((document) => `${document.name} – ${document.url}`)
+    .join('\n')
+
 export const documentLinks = (documents: readonly FoundDocument[]) =>
   documents
     .filter((document) => document.url)
     .map((document) => `- [${document.name}](${document.url})`)
     .join('\n')
+
+export const chosenFilesContext = (documents: readonly FoundDocument[]) => ({
+  title:
+    documents.length === 1
+      ? (documents[0]?.name ?? 'Chosen file')
+      : `${documents.length} chosen files`,
+  state: documents.map((document) => document.name).join(' · '),
+})

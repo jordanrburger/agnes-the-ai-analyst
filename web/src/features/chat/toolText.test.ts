@@ -42,6 +42,11 @@ describe('tool step text', () => {
     expect(errorLine('400 Bad Request for http://localhost:8000/api/query')).toBe(
       "That lookup didn't work.",
     )
+    expect(
+      errorLine(
+        '503 Service Unavailable — Search unavailable. (search_unavailable) hint: retry shortly',
+      ),
+    ).toBe('Document search was unavailable.')
     expect(errorLine('Table with name nope does not exist!')).toBe(
       "Agnes looked for a table that doesn't exist here.",
     )
