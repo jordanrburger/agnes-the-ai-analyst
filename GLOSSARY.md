@@ -2037,7 +2037,7 @@ An MCP Source whose tools run with each person's own credential instead of one s
 _Avoid_: personal source, user-scoped connection
 
 **Connection access request**:
-A person's request to the admins to use an MCP Source an admin limited to other groups, filed with one click from a card in a chat. Every admin gets it in the Inbox; approving adds the person to the group `Connection: <name> (<source id>)`, which the approval adds to the source's member access, and the person gets a notice that links back to the chat to connect it.
+A person's request to the admins to use an MCP Source an admin limited to other groups, filed with one click from a card in a chat. Every admin gets it in the Inbox; approving adds the person to the group `Connection: <name> (<source id>)`, which the approval adds to the source's member access, and the person gets a notice that links back to the chat to connect it. A chat works without the person's admin rights, so an admin needs one too and can approve their own from the same card.
 _Avoid_: Access request (that one is for an Artifact), grant request, permission request
 
 **MCP Source instructions**:
@@ -2183,10 +2183,6 @@ _Avoid_: Agent details, agent drawer, agent profile (that is the agent's definit
 **Agent look**:
 The small bot that stands for one named agent wherever it appears: a body colour and shape that tell agents apart. Agnes chooses it from the agent's purpose and keeps it distinct from the owner's other agents; the owner can choose it by hand or let Agnes choose again. Not the agent's name or its Agent Panel.
 _Avoid_: Avatar on its own (a person has an avatar too), icon, mascot
-
-**Today digest**:
-The list on the Agents page of what a person's own agents did since the start of their day: every run of an agent they own, whatever started it except a chat turn, newest first. Read only; what still waits on the person is in the Inbox.
-_Avoid_: Activity feed, run log, daily report
 
 **Autonomous Agent**:
 An agent used as a colleague that works without anyone typing to it: it starts from a schedule or a trigger, reports into the Agent Conversation or an Agent Topic of the person it works for, and, where the instance allows it, also sends that person one Slack direct message carrying only the conversation title and a link. It is not a separate kind of agent: any agent can run unattended, and the word describes how a run was started. Not the Personal Agent that watches a person's artifacts and wakes on its own batches of events (that one has its own settings and its own owner). Exists only where autonomous agents are turned on.

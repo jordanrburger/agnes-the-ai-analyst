@@ -1121,23 +1121,6 @@ class TestRunReport:
         assert repo.next_success_id("s1", _T0 + timedelta(hours=2)) is None
 
 
-def test_list_recent_for_owner_keeps_the_owners_agent_work_in_the_window(repo):
-    _open(repo, "r_old", started=_T0 - timedelta(days=1))
-    repo.close_run("r_old", "succeeded", finished_at=_T0 - timedelta(days=1, minutes=-5))
-    _open(repo, "r_late_finish", started=_T0 - timedelta(hours=1))
-    repo.close_run("r_late_finish", "failed", finished_at=_T0 + timedelta(minutes=10))
-    _open(repo, "r_today", started=_T0 + timedelta(hours=1))
-    _open(repo, "r_chat", kind="chat", started=_T0 + timedelta(hours=2))
-    _open(repo, "r_other", owner="u_other", started=_T0 + timedelta(hours=3))
-    _open(repo, "r_long", started=_T0 - timedelta(hours=3))
-    repo.close_run("r_long", "succeeded", finished_at=_T0 + timedelta(hours=2))
-
-    ids = [r["id"] for r in repo.list_recent_for_owner("u_owner", since=_T0)]
-
-    assert ids == ["r_long", "r_today", "r_late_finish"]
-    assert [r["id"] for r in repo.list_recent_for_owner("u_owner", since=_T0, limit=1)] == ["r_long"]
-
-
 def test_latest_run_ends_reads_each_conversations_newest_run(repo):
     now = datetime.now(UTC)
     _open(repo, "older", session_id="s1", started=now - timedelta(hours=1))

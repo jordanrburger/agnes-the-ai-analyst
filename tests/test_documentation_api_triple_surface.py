@@ -4163,11 +4163,6 @@ _EXEMPT: dict[str, str] = {
     # over many runs at once — exempt for the same reason, and more so: one
     # call would silence every notice the owner has.
     "/api/v1/agent-runs/attention/acknowledge": _AGENT_RUN_ACK_REASON,
-    "/api/v1/agent-runs/recent": (
-        "the Agents page's 'Today' digest, a web summary of runs the person can already read run by run with "
-        "`agnes agent runs` and the `agent_runs`/`agent_attention` MCP tools; a second CLI and MCP door onto "
-        "the same rows would add no capability"
-    ),
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,
@@ -5473,6 +5468,11 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{agent_id}/avatar": (
         "owner's presentation choice (colour and accessory of the avatar the web UI draws) "
         "behind a rollout switch; nothing an agent or script needs, so no CLI/MCP surface"
+    ),
+    "/api/v1/agents/{agent_id}/listing": (
+        "which shared agents the caller keeps in their own /agents web list - a web-only arrangement "
+        "of that page; agents and the CLI reach a shared agent by its name whether listed or not, "
+        "so no CLI/MCP surface"
     ),
     "/api/v1/agents/index": (
         "read model for the /agents web page — the caller's own and shared agents "

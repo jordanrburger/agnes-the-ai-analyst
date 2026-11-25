@@ -1,3 +1,4 @@
+import { retryWhileServerIsAway } from '../../api/queryClient'
 import type { ReactNode } from 'react'
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
@@ -85,7 +86,7 @@ export function useConversationFiles(
     queryFn: () => conversationApi.list(agent.id),
     enabled: !sessionId && !agent.is_default,
     refetchInterval: pollEvery(refreshMs),
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
   const session = sessionId ?? live.data?.live_session_id ?? null
   const files = useQuery({
@@ -93,7 +94,7 @@ export function useConversationFiles(
     queryFn: () => conversationApi.files(session!),
     enabled: Boolean(session),
     refetchInterval: pollEvery(refreshMs),
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
   const runs = useQuery({
     queryKey: ['agent-panel-run-files', agent.id, session],
@@ -107,7 +108,7 @@ export function useConversationFiles(
     },
     enabled: Boolean(session) && !recipient,
     refetchInterval: pollEvery(refreshMs),
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
   return { recipient, live, session, files, runs }
 }

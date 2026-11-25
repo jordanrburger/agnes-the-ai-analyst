@@ -400,13 +400,11 @@ fails, that failure needs you as usual.
 If the agents page tells you that you cannot chat yet, web chat has not been
 turned on for any of your groups — ask an admin.
 
-## What your agents did today
+## Fixing a run that failed or waits on you
 
-The [Agents](/agents) page opens with **Today**: what your own agents did since the start of your day, finished, failed, still running or waiting on you, newest first, with one line per schedule. A failed run or one that waits on you offers the same one-click fix as your [Inbox](/inbox) (Retry, Allow tool, Sign in again). Chat turns you had with an agent are not listed; Today is the work agents did on their own.
+A failed run or one that waits on you offers a one-click fix (Retry, Allow tool, Sign in again) on its card inside the conversation, and the same fix in your [Inbox](/inbox), so a run that needed a tool or lost a sign-in can be fixed where you read about it.
 
-A line opens its run on the agent's page. A run of {{ brand }} itself opens the conversation it ran in when {{ brand }} has no row of its own on the Agents page; such a run with no conversation you can open shows its details in a panel on the Agents page: how it ended, when, what it cost and what it did.
-
-The same fixes appear on a run's card inside the conversation, so a run that needed a tool or lost a sign-in can be fixed where you read about it.
+When {{ brand }} has no row of its own on the Agents page, a link to one of its runs shows that run's details in a panel on the Agents page: how it ended, when, what it cost and what it did.
 
 ## How an agent looks
 
@@ -643,6 +641,19 @@ unread** (**Mark as read** while it is unread) and, on your own agents,
 and opens its chat; with no name it gets one. The magnifier next to **+**
 opens a search box. The list shows no hint about **Admin → Agents** to
 admins.
+
+In this list, agents other people shared with you show only once you add
+them or write to them directly (in chat or a Slack or Teams DM), so it holds your own agents and the shared ones you
+use. **Shared
+with you** at the bottom of the list says how many agents are shared with you
+and how many of them are in your list; it opens all of them, each with
+**Add** or **Remove**. Click an agent's name there to open it without adding
+it. A shared agent in your list has **Remove from your list** in its **⋯**
+menu, and a shared agent you opened from a link has **Add to your list** in
+the menu at the top of its page. Removing an agent from your list changes
+only your list: the agent stays shared with you, its link still works and you
+can still reach it in chat, Slack or the CLI; writing to it again does not
+bring it back, only **Add** does.
 
 ## The compact agent panel
 

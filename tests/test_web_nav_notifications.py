@@ -120,6 +120,7 @@ def test_the_bell_counts_agents_with_the_agents_inbox_switch_alone(seeded_app, m
     monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(3, 1, 0))
 
     monkeypatch.setattr(router_mod, "get_agents_inbox_next_enabled", lambda: False)
+    monkeypatch.setitem(router_mod.templates.env.globals, "agents_inbox_next_enabled", lambda: False)
     off = seeded_app["client"].get("/library", headers=headers).text
     assert _nav(seeded_app["client"], headers)["bell"]["needs_you"] == 3
     assert "data-agents-inbox-next" not in off

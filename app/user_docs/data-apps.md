@@ -1086,7 +1086,11 @@ synced, and the reasons are listed.
 
 An app's owner (or an admin) can change how a hosted app runs after it was
 created, without touching its code. How long an idle app waits before it goes to
-sleep (from 1 minute to 48 hours, chosen from a list on the app's Settings tab), and whether it is paused or recreated, take effect straight away. Plain
+sleep (from 1 minute to 48 hours, chosen from a list on the app's Settings tab), and whether it is paused or recreated, take effect straight away. Your admin can
+set the longest time an owner may choose and keep pause mode for admins
+(**Longest idle time an owner can set** and **Owners can choose pause mode** in
+the server settings); choices you cannot make are marked in the list, and an
+admin can set them for you. An app that already has such a setting keeps it. Plain
 environment variables and the app's size become part of the container, so they
 apply on the app's next deploy; {{ brand }} tells you when a redeploy is
 needed.

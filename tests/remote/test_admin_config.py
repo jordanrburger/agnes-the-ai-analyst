@@ -341,7 +341,7 @@ SWEEP: dict[str, SweptFlag] = {
     "agent_topics": SweptFlag(("features", "agent_topics_enabled"), inert_while_off=("agent_conversations",)),
     "agents_inbox_next": SweptFlag(
         ("features", "agents_inbox_next_enabled"),
-        (StatusProbe("analyst_a", "/api/v1/agent-runs/recent?since=2026-01-01T00:00:00Z", (404,), (200,)),),
+        (MarkerProbe("analyst_a", "/home", '"agents_inbox_next":true'),),
         surface_needs_on=("agent_profiles",),
     ),
     "agent_workflows": SweptFlag(
