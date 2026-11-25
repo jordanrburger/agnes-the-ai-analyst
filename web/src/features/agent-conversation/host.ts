@@ -9,6 +9,7 @@ export interface AgentMenuActions {
   saveTemplate: () => void
   duplicate: () => void
   remove: () => void
+  listing?: () => void
 }
 
 export interface AgentConversationHost {

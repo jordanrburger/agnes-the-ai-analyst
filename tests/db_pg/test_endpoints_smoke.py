@@ -7221,6 +7221,46 @@ class TestAgentSharePreviewSmoke:
         assert r.status_code == 403, r.text
 
 
+class TestAgentListingSmoke:
+    def test_shared_agent_is_opt_in_and_own_agent_refuses(self, seeded_app_both):
+        import uuid as _uuid
+
+        from src.repositories import agents_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
+
+        env = seeded_app_both
+        shared_id = str(_uuid.uuid4())
+        own_id = str(_uuid.uuid4())
+        agents_repo().create(id=shared_id, owner_user_id="admin1", name="Listing Smoke", slug="listing-smoke")
+        agents_repo().update(shared_id, status="ready")
+        agents_repo().create(id=own_id, owner_user_id="analyst1", name="Own Smoke", slug="own-smoke")
+        group = user_groups_repo().create(name="smoke-listing", description="listing", created_by="test")
+        user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="test")
+        resource_grants_repo().create(group["id"], "agent", shared_id, assigned_by="test")
+        analyst = _analyst_headers(env)
+
+        def listed() -> dict[str, bool]:
+            r = env["client"].get("/api/v1/agents/index", headers=analyst)
+            assert r.status_code == 200, r.text
+            return {a["id"]: a["listed"] for a in r.json()["agents"]}
+
+        before = listed()
+        assert before[own_id] is True
+        assert before[shared_id] is (env["backend"] == "duckdb")
+        added = env["client"].put(f"/api/v1/agents/{shared_id}/listing", json={"listed": True}, headers=analyst)
+        if env["backend"] == "duckdb":
+            assert added.status_code == 501, added.text
+            return
+        assert listed()[shared_id] is True
+        assert added.status_code == 200 and added.json() == {"agent_id": shared_id, "listed": True}
+        removed = env["client"].put(f"/api/v1/agents/{shared_id}/listing", json={"listed": False}, headers=analyst)
+        assert removed.status_code == 200, removed.text
+        assert listed()[shared_id] is False
+        own = env["client"].put(f"/api/v1/agents/{own_id}/listing", json={"listed": False}, headers=analyst)
+        assert own.status_code == 400 and own.json()["detail"]["code"] == "own_agent"
+        unknown = env["client"].put("/api/v1/agents/nope/listing", json={"listed": True}, headers=analyst)
+        assert unknown.status_code == 404, unknown.text
+
+
 class TestAgentInstructionRevisionsSmoke:
     def test_history_records_edits_restores_as_a_new_revision_and_fails_clean_on_duckdb(
         self, seeded_app_both, monkeypatch

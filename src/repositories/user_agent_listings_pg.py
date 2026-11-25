@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Engine
+
+
+class UserAgentListingsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def for_user(self, user_id: str) -> dict[str, bool]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT agent_id, listed FROM user_agent_listings WHERE user_id = :u"), {"u": user_id}
+            ).all()
+        return {str(agent_id): bool(listed) for agent_id, listed in rows}
+
+    def set_listed(self, user_id: str, agent_id: str, listed: bool) -> bool:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """INSERT INTO user_agent_listings (user_id, agent_id, listed, updated_at)
+                       VALUES (:u, :a, :l, :now)
+                       ON CONFLICT (user_id, agent_id) DO UPDATE SET
+                         listed = EXCLUDED.listed,
+                         updated_at = EXCLUDED.updated_at"""
+                ),
+                {"u": user_id, "a": agent_id, "l": listed, "now": datetime.now(UTC)},
+            )
+        return listed

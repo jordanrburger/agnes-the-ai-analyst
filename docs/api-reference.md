@@ -15060,7 +15060,15 @@ No CLI command: the owner confirms on the page at `/agents/schedule-proposals/{p
 
 `GET /api/v1/agents/index` — `200 {agents: [...], attention_total, chat_enabled, can_chat, is_admin}`: every agent the caller owns or has been shared, shaped for the agents page. Each row carries its ownership and sharing, `attention` (schedules waiting on the owner), `failed` (a schedule's newest run failed and the owner hasn't marked it handled), `running`, `stuck` (a schedule's newest run has been active longer than the shared stuck threshold). `attention`, `failed`, `running` and `stuck` describe the caller's own schedules only: for an agent shared with the caller they are never set, so a recipient never sees the owner's schedule or run status. `counts.schedules` is the caller's own schedule count for their agents and, for an agent shared with them, the number of the owner's enabled schedules, so a recipient can tell it runs on a schedule. The per-agent reads stay on `/api/v1/agents`.
 
+`listed` on each row says whether the agent shows in the caller's Agents list: always `true` for the caller's own agents and the default agent; an agent shared with them is listed only once they add it. When the table first ships, every shared agent the person had already written to is listed for them. On a DuckDB-backed instance every agent is listed.
+
 - /api/v1/agents/index
+
+### `/api/v1/agents/{agent_id}/listing` — which shared agents the caller lists
+
+`PUT /api/v1/agents/{agent_id}/listing` — body `{listed: bool}` → `200 {agent_id, listed}`. Adds an agent shared with the caller to their own Agents list, or takes it off. It changes only the caller's list, never the share: an agent left off the list still opens by its link, still runs and still answers `agnes chat` and MCP by name. Browser session only. `404` when the caller cannot see the agent, `400 own_agent` for the caller's own agent or the default agent (always listed), `501 listing_unavailable` on a DuckDB-backed instance. Stored per person in `user_agent_listings` (Postgres-only). No CLI or MCP surface: it arranges the web page.
+
+- /api/v1/agents/{agent_id}/listing
 
 ### `/api/v1/agents/avatar-looks` and `/api/v1/agents/{agent_id}/avatar` — agent avatars
 

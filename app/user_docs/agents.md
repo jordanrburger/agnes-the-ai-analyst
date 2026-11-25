@@ -642,6 +642,18 @@ and opens its chat; with no name it gets one. The magnifier next to **+**
 opens a search box. The list shows no hint about **Admin → Agents** to
 admins.
 
+In this list, agents other people shared with you show only once you add
+them, so it holds your own agents and the shared ones you picked. **Shared
+with you** at the bottom of the list says how many agents are shared with you
+and how many of them are in your list; it opens all of them, each with
+**Add** or **Remove**. Click an agent's name there to open it without adding
+it. A shared agent in your list has **Remove from your list** in its **⋯**
+menu, and a shared agent you opened from a link has **Add to your list** in
+the menu at the top of its page. Removing an agent from your list changes
+only your list: the agent stays shared with you, its link still works and you
+can still reach it in chat, Slack or the CLI. When this arrived, every shared
+agent you had already written to stayed in your list.
+
 ## The compact agent panel
 
 Where your administrator has switched on the compact agent panel, the panel
