@@ -9,6 +9,10 @@ import {
   writtenOut,
 } from './answerTables'
 import type { ToolPart } from './model'
+import {
+  allQueryAccessOffers,
+  queryAccessOffersOf,
+} from '../package-access/packageAccessCardResult'
 import { formatAbsolute, formatMonth } from '../../patterns/timeFormat'
 
 const lookup = (result: unknown, extra: Partial<ToolPart> = {}): ToolPart =>
@@ -163,5 +167,55 @@ describe('spreadsheet exports', () => {
       'name,delta\n"\'=HYPERLINK(""x"")",-5\n\'@SUM(A1),-3.5\ntiny,-1e-7',
     )
     expect(tableTsv(table).split('\n')[1]).toBe('\'=HYPERLINK("x")\t-5')
+  })
+
+  it('draws no figure for a restricted result that is empty or all zero, and offers its package once', () => {
+    const row_scope = {
+      policied_tables: ['orders'],
+      restricted_tables: [
+        {
+          table: 'orders',
+          restricted_by: 'policy',
+          state: 'no_access',
+          request_access_packages: [{ slug: 'finance', name: 'Finance', url: 'https://x/p' }],
+        },
+      ],
+    }
+    const zero = lookup({ columns: ['n'], rows: [[0]], row_scope })
+    expect(answerTableOf(zero)).toBeNull()
+    expect(answerTableOf(lookup({ columns: ['n'], rows: [[7]], row_scope }))).not.toBeNull()
+    expect(queryAccessOffersOf(zero)).toEqual([
+      { slug: 'finance', name: 'Finance', tables: ['orders'] },
+    ])
+    expect(queryAccessOffersOf(lookup({ columns: ['n'], rows: [[0]] }))).toEqual([])
+  })
+
+  it('offers one card per package with the union of restricted tables not covered by an explicit card', () => {
+    const scope = (table: string) => ({
+      restricted_tables: [
+        { table, request_access_packages: [{ slug: 'finance', name: 'Finance' }] },
+      ],
+    })
+    const query = (id: string, table: string) =>
+      lookup({ columns: ['n'], rows: [[0]], row_scope: scope(table) }, { tool_use_id: id })
+    const offer = lookup(
+      {
+        status: 'shown',
+        package_access_card: {
+          kind: 'request_access',
+          destination: 'url',
+          package: { slug: 'finance', name: 'Finance', url: 'https://x/p' },
+          tables: [{ id: 'orders', name: 'orders', state: 'no_access' }],
+        },
+      },
+      { tool: 'mcp__agnes-foundation__package_access_offer', tool_use_id: 'o1' },
+    )
+    expect(allQueryAccessOffers([query('a', 'orders'), query('b', 'refunds')])).toMatchObject([
+      { offer: { slug: 'finance', tables: ['orders', 'refunds'] } },
+    ])
+    expect(
+      allQueryAccessOffers([query('a', 'orders'), query('b', 'refunds'), offer]),
+    ).toMatchObject([{ offer: { slug: 'finance', tables: ['refunds'] } }])
+    expect(allQueryAccessOffers([query('a', 'orders'), offer])).toEqual([])
   })
 })

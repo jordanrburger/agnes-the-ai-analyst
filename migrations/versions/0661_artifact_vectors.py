@@ -1,7 +1,7 @@
 """artifact_search_sections keyed by model fingerprint
 
-Revision ID: 0660_artifact_vectors
-Revises: 0659_mcp_oauth_rejected_at
+Revision ID: 0661_artifact_vectors
+Revises: 0660_query_input_fingerprints
 Create Date: 2026-11-25
 """
 
@@ -11,8 +11,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0660_artifact_vectors"
-down_revision = "0659_mcp_oauth_rejected_at"
+revision: str = "0661_artifact_vectors"
+down_revision = "0660_query_input_fingerprints"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
