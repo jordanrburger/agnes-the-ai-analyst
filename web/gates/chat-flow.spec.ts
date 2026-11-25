@@ -49,10 +49,18 @@ test.describe('chat on the scripted engine', () => {
   })
 
   test('Stop ends a running answer before it finishes', async ({ page }) => {
+    const streaming = new Promise<void>((resolve) => {
+      page.on('websocket', (socket) =>
+        socket.on('framereceived', ({ payload }) => {
+          if (String(payload).includes('Section 1')) resolve()
+        }),
+      )
+    })
     await openChat(page)
     await send(page, 'longanswer')
+    await streaming
     const stop = page.getByRole('button', { name: 'Stop' })
-    await expect(stop).toBeVisible({ timeout: 30_000 })
+    await expect(stop).toBeVisible()
     await stop.click()
     await expect(stop).toBeHidden({ timeout: 15_000 })
     await expect(page.getByText(/^(Stopped|This answer was stopped\.)$/).first()).toBeVisible()
