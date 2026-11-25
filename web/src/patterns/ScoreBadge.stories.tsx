@@ -16,7 +16,7 @@ const meta = {
     score: { value: 87.6, max: 100 },
     grade: { label: 'Good', tone: 'good' },
     summary,
-    children: <p>The full report from the producer goes here.</p>,
+    onOpen: () => undefined,
   },
 } satisfies Meta<typeof ScoreBadge>
 
@@ -34,7 +34,7 @@ export const GradeOnly: Story = {
 }
 
 export const TableMark: Story = {
-  args: { size: 'sm', summary: undefined, children: undefined },
+  args: { size: 'sm', summary: undefined, onOpen: undefined },
 }
 
 export const Ring: Story = {
