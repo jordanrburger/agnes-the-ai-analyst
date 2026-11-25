@@ -236,6 +236,10 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
             "document_calculations_next_after": None,
         }
     )
+    with pytest.raises(ValueError, match="null cursor ends discovery"):
+        collections_list(None, "sum")
+    with pytest.raises(ValueError, match="null cursor ends discovery"):
+        asyncio.run(remote_list(None, "sum"))
     for plain_listing in (collections_list(None), asyncio.run(remote_list(None))):
         assert "document_calculations_next_after" not in plain_listing
         assert all("document_calculations" not in item for item in plain_listing["items"])
@@ -617,6 +621,12 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
         patch.setitem(client.app.dependency_overrides, get_current_user, lambda: channel)
         channel_list = client.get(list_path, params={"document_calculations_after": ""})
     assert channel_list.json() == {"items": [row for row in plain["items"] if row["id"] == primary]}
+    from cli.lib.document_query import compact_collection_listing
+
+    unavailable_discovery = compact_collection_listing(channel_list.json(), operation="list")
+    assert unavailable_discovery["status"] == "unavailable"
+    assert unavailable_discovery["items"] == []
+    assert unavailable_discovery["document_calculations_next_after"] is None
 
     select = {"calculation_id": "names", "calculation_revision": published_revision}
     server = MCPServer("test")

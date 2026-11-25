@@ -275,14 +275,17 @@ def collections_list(
 ) -> dict:
     """List the file Collections you can access (RBAC-filtered). Discover Approved Calculations for complete lists, totals and relationships.
 
-    For a total, start with ``document_calculations_operation="sum"``.
+    For a total, use ``document_calculations_operation="sum"``.
     Use ``"list"`` for a complete list and ``"join"`` for a relationship.
     With an operation this returns only matching approved calculations.
     Follow ``document_calculations_next_after`` with the same operation, even
-    on an empty page, until a match or a null cursor. When a calculation matches,
-    call ``collections_prepare_calculation`` with its Collection ID, key and
-    revision without fetching the Collection again. To list Collections without
-    calculations, pass a null cursor and omit the operation.
+    on an empty page. Stop at a null cursor. Omit the cursor to start a new search.
+    When a calculation matches, call ``collections_prepare_calculation`` with its
+    Collection ID, key and revision from this page. For a selection, pass the
+    question's full subject strings as ``where_values``. With no match, keep the
+    requested operation and use a typed calculation only if its approved table
+    and columns are known. To list Collections without calculations, pass a null
+    cursor and omit the operation.
     Use ``collection_get`` for the files in one Collection.
     """
     from cli.lib.document_query import collection_listing_params, compact_collection_listing
@@ -406,7 +409,22 @@ def collections_exhaustive_query(
     where_field: str | None = None,
     where_values: list[str] | None = None,
 ) -> dict:
-    """List distinct values, sum amounts with one unit, or join two complete named evidence tables in pilot Collections. key identifies records, field is the value or foreign key, and join_key and join_field name the target table's key and output. Use operation=sum and an explicit unit for totals, and unit_field when records have a unit column. If evidence spans several Collections, set collection_id to one and put the remaining IDs in additional_collection_ids. Revisions use the highest integer version_field. To select named subjects after resolving revisions, supply where_field and 1 to 32 exact where_values. Every requested value must have evidence. Each result cites source lines or workbook cells. An incomplete result cannot answer the question. In web conversations always set private_card=true so the reader can open the result. Do not infer values from the card. Original prose requires a Reviewed Evidence Manifest."""
+    """List, sum or join records from complete named evidence tables in pilot Collections.
+
+    For a matching entry under ``document_calculations``, call
+    ``collections_prepare_calculation`` instead. Pass published calculation IDs only to that tool.
+    This tool takes verified evidence table and column names.
+
+    ``key`` identifies records. ``field`` is the value or foreign key.
+    ``join_key`` and ``join_field`` name the target table's key and output.
+    A sum requires an explicit ``unit``. Set ``unit_field`` when records have a unit column.
+    For evidence from several Collections, include the remaining IDs in ``additional_collection_ids``.
+    Revisions use the highest integer ``version_field``. To select named subjects after resolving
+    revisions, pass ``where_field`` and 1 to 32 exact ``where_values``. Each needs evidence.
+    Complete results cite source lines or workbook cells. Original prose requires a Reviewed Evidence Manifest.
+    In web conversations set ``private_card=true`` and ask the reader to open the result.
+    The card contains no calculated values.
+    """
     from cli.lib.document_query import (
         document_query_payload,
         private_document_query_card,

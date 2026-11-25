@@ -78,7 +78,10 @@ def private_approved_calculation_card(
     if detail.get("id") != collection_id or not approved or approved.get("revision") != selection.calculation_revision:
         return {
             "status": "unavailable",
-            "hint": "Refresh with collections_list and copy the Collection ID, calculation ID and revision from the same entry.",
+            "hint": (
+                "Start collections_list again for the requested operation. "
+                "Copy the Collection ID, calculation ID and revision from the same entry."
+            ),
         }
     requires_names = approved.get("selection") is not None
     if requires_names != (selection.where_values is not None):
@@ -145,9 +148,13 @@ _COLLECTION_LIST_NEXT_STEP = (
 
 
 def collection_listing_params(after: str | None, operation: str | None) -> dict[str, str]:
+    if after is None:
+        if operation is not None:
+            raise ValueError("A null cursor ends discovery. Omit the cursor to begin a new search for this operation.")
+        return {}
     if operation is not None:
-        return {"document_calculations_after": after or "", "document_calculations_operation": operation}
-    return {"document_calculations_after": after} if after is not None else {}
+        return {"document_calculations_after": after, "document_calculations_operation": operation}
+    return {"document_calculations_after": after}
 
 
 def _select_calculations(calculations: dict, operation: str | None) -> dict:
@@ -171,9 +178,16 @@ def compact_collection_listing(result: dict, *, compact_base: bool = True, opera
         if (calculations := _select_calculations(item.get("document_calculations") or {}, operation))
     ]
     if operation is not None:
+        if "document_calculations_next_after" not in result:
+            return {
+                "items": [],
+                "document_calculations_next_after": None,
+                "status": "unavailable",
+                "hint": "Approved calculation discovery is unavailable on this surface.",
+            }
         result = {
             "items": [{key: item[key] for key in ("id", "name", "document_calculations")} for item in calculation_rows],
-            "document_calculations_next_after": result.get("document_calculations_next_after"),
+            "document_calculations_next_after": result["document_calculations_next_after"],
         }
     elif calculation_rows:
         by_id = {item["id"]: item for item in calculation_rows}

@@ -69,7 +69,8 @@ For **remote tables**, you MUST either:
 For an exact answer from connected documents, start with `collections_list`
 and set `document_calculations_operation` to `sum` for a total, `list` for a
 complete list, or `join` for a relationship. Choose `sum` when asked how much
-values add up to, including when each subject is named. If none of the returned
+values add up to, including when each subject is named. Use the requested
+operation throughout discovery. If none of the returned
 calculations matches, pass `document_calculations_next_after` as
 `document_calculations_after` with the same operation until the cursor is null.
 When an entry matches, call `collections_prepare_calculation` in the same turn.
@@ -80,12 +81,17 @@ the question into `where_values` without shortening, translating or dropping
 prefixes. Pass only these arguments.
 `collections_prepare_calculation` makes a private card. Omit `private_card`.
 Wait for the tool to return `awaiting_reader` before saying the card is ready.
+When the selection is unavailable, rediscover the current entry with the same
+operation and retry with the current revision and full subject names.
 Ask the person to check the names when the card has a selection, then open it.
 Access and completeness are checked when it opens.
 If there is no matching Approved Calculation, use `collections_exhaustive_query`
 with the selected Collections and the named table and columns. Give the business
-key and, for a total, the unit. Keep the operation the person requested. Ask for
-clarification if the information required for that operation is missing.
+key and, for a total, the unit. Look up the published schema before constructing
+that query. Pass advertised calculation IDs only to `collections_prepare_calculation`.
+If the operation lacks verified inputs, tell the person what is
+missing from a complete result. If discovery says it is unavailable on the
+current surface, ask the person to use a private web conversation.
 Original prose requires approved records from a
 Reviewed Evidence Manifest.
 For named subjects, use `where_field` and one `where_values`
