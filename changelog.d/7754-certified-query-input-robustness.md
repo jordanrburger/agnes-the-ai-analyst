@@ -22,5 +22,5 @@
   instead of a generic upstream error; `POST /api/mcp/passthrough/tools/{tool_id}/call` still answers
   502, and an Artifact, with fetches or certified queries, still fails without a retry.
 - **A certified query with an input column that was never in the data fails its next daily check.**
-  Artifacts that show it are then no longer marked verified, until the column path is corrected and the
-  query certified again.
+  Artifacts that show it are then no longer marked verified, until the source sends the
+  column again and a check passes, or the column path is corrected and the query certified again.
