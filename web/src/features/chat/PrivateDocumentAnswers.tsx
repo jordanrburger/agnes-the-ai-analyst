@@ -2,6 +2,7 @@ import { ButtonInline, Card, Collapsible } from '@keboola/design'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import type { components } from '../../api/schema'
+import { AppLink } from '../../patterns/AppLink'
 import { bareName, SERVERS } from './artifactResult'
 import { errorStatus, type ChatApi } from './api'
 import type { ToolPart } from './model'
@@ -160,9 +161,9 @@ function PrivateAnswer({
                           {citation.file_id} · line {citation.line} · revision {citation.revision}
                         </span>
                         {citation.source_url && (
-                          <a href={citation.source_url} target="_blank" rel="noopener noreferrer">
+                          <AppLink href={citation.source_url} external>
                             Open source document
-                          </a>
+                          </AppLink>
                         )}
                         <blockquote>{citation.quote}</blockquote>
                       </li>
