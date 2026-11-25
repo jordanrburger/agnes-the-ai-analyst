@@ -108,9 +108,10 @@ form for the native Microsoft provider). Then the login page shows no Google but
 answers `404`. Once a BigQuery connection or table is `passthrough`, the
 check is that a person not connected yet signs in through the single
 sign-on in a fresh browser session, passes Google's consent screen and
-shows as connected on `/settings/connections`. The break-glass password
-account must be on a domain the single sign-on does not force, since forced
-domains cannot use the password door. A broken client does not break
+shows as connected on `/settings/connections`. Where `password` is offered,
+the break-glass password account must be on a domain the single sign-on does
+not force, since forced domains cannot use the password door; an SSO-only
+list has no password door at all. A broken client does not break
 sign-in here: once the deployed secret is disabled or deleted, **Connect** or **Reconnect** on
 `/settings/connections` shows the token-exchange error and leaves the
 previous status as it was, and existing connections still show
