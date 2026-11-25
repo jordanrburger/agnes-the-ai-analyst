@@ -176,6 +176,14 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
         "This tool needs approval and will be refused on an API run unless it is approved in advance.",
         "The agent's owner can approve it for the agent.",
     ),
+    "interactive_approval_required": (
+        "This tool needs your approval in chat each time it runs.",
+        "Use this tool in an Agnes chat.",
+    ),
+    "personal_sign_in_required": (
+        "Sending a Slack message requires a Slack connection that signs in with your own account.",
+        "Use a personal Slack connection that lets you sign in yourself.",
+    ),
     "approval_ambiguous": (
         "More than one tool answers to this name, so it cannot be approved in advance.",
         "An admin can rename one of the tools.",
@@ -574,9 +582,19 @@ def _row_status(
 ) -> tuple[Status, str | None, bool]:
     if not member:
         return "unavailable", _unavailable_code(row, source, authority, skipped, access_verdict), False
-    refusal = access_verdict(row, authority) or forward_verdict(row, source, authority, agent_id)
+    from app.chat.slack_post_approval import is_slack_post
+
+    refusal = access_verdict(row, authority)
     if refusal is not None:
         return "limited", refusal.code, False
+    slack_post = source is not None and is_slack_post(source, row)
+    if slack_post and surface == "api":
+        return "limited", "interactive_approval_required", False
+    refusal = forward_verdict(row, source, authority, agent_id)
+    if refusal is not None:
+        return "limited", refusal.code, False
+    if slack_post:
+        return "available", None, True
     if not membership.asks_approval(row, source):
         return "available", None, False
     if surface != "api":
@@ -680,6 +698,7 @@ POLICY_CODES = frozenset(
         "mutating_not_allowed",
         "mutating_not_allowed_for_you",
         "approval_required",
+        "interactive_approval_required",
         "approval_ambiguous",
     }
 )

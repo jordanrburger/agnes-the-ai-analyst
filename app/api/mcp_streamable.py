@@ -1080,6 +1080,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_has_shared_notes_fn=_caller_has_shared_notes,
             caller_is_person_fn=_caller_is_person,
             admin_reads_only_fn=_admin_reads_only,
+            chat_session_fn=_current_chat_session_id,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")

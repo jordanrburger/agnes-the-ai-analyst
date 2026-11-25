@@ -40,6 +40,7 @@ from app.api.mcp_policy import (
     tool_error_text,
     upstream_failure_text,
 )
+from app.chat import slack_post_approval
 from connectors.mcp.client import (
     PerUserCredentialUnavailable,
     ReaderCredentialRequired,
@@ -177,6 +178,7 @@ def _authorize_call(
     caller_agent_id: Optional[str],
     row: Optional[Dict[str, Any]],
     headers: Any,
+    chat_session_id: Optional[str] = None,
 ) -> _AuthorizedCall:
     if tool_id is None:
         return _AuthorizedCall(
@@ -218,6 +220,7 @@ def _authorize_call(
     caller = _active_caller(caller)
     if caller_agent_id is None:
         caller_agent_id = credential_agent_id(caller)
+    raw_arguments = arguments
     shaped = {"arguments": arguments}
 
     def validate_request() -> None:
@@ -248,7 +251,8 @@ def _authorize_call(
         forward_user_id = enforce_personal_sign_in(fresh, live_source, authority)
     except (OwnerLoginNotLent, GrantDenied, MutatingNotAllowed) as exc:
         raise PassthroughRefusal(str(exc)) from exc
-    forwarded_agent_id = forward_agent_id(authority, caller_agent_id)
+    slack_post = slack_post_approval.is_slack_post(live_source, fresh)
+    forwarded_agent_id = None if slack_post else forward_agent_id(authority, caller_agent_id)
     try:
         enforce_per_user_credential(live_source, forward_user_id, agent_id=forwarded_agent_id)
     except PerUserCredentialMissing as exc:
@@ -260,6 +264,12 @@ def _authorize_call(
     except PerUserCredentialUnavailable as exc:
         note_denial(authority, fresh, "PerUserCredentialUnavailable")
         raise PassthroughRefusal(credential_read_refusal(live_source)) from exc
+    if slack_post:
+        try:
+            arguments = slack_post_approval.post_arguments(fresh, raw_arguments)
+        except slack_post_approval.InvalidPostArguments as exc:
+            note_denial(authority, fresh, "slack_post_invalid_arguments")
+            raise PassthroughRefusal(str(exc)) from exc
     try:
         enforce_agent_tool_arguments(fresh, authority, arguments)
     except GrantDenied as exc:
@@ -268,6 +278,16 @@ def _authorize_call(
         guard = prepare_guard(authority, fresh, live_source, arguments, action_recheck(authority))
     except DispatchRefused as exc:
         raise PassthroughRefusal(exc.message) from exc
+    if slack_post and not slack_post_approval.take(
+        live_source,
+        fresh,
+        arguments,
+        session_id=chat_session_id,
+        user_id=forward_user_id,
+        actor_user_id=authority.rate_limit_user_id,
+    ):
+        note_denial(authority, fresh, "slack_post_approval_required")
+        raise PassthroughRefusal(slack_post_approval.REFUSAL)
     pii = fresh.get("pii_fields")
     return _AuthorizedCall(
         source=live_source,
@@ -277,7 +297,7 @@ def _authorize_call(
         forward_user_id=forward_user_id,
         caller_is_admin=authority.is_admin,
         pii_fields=pii if isinstance(pii, list) else None,
-        reader_credential_only=authority.action_mode,
+        reader_credential_only=authority.action_mode or slack_post,
         dispatch_guard=guard,
     )
 
@@ -310,6 +330,7 @@ async def _forward_with_gates(
     caller_agent_id: Optional[str] = None,
     row: Optional[Dict[str, Any]] = None,
     headers: Any = None,
+    chat_session_id: Optional[str] = None,
 ) -> CallToolResult:
     call = await asyncio.to_thread(
         _authorize_call,
@@ -321,6 +342,7 @@ async def _forward_with_gates(
         caller_agent_id=caller_agent_id,
         row=row,
         headers=headers,
+        chat_session_id=chat_session_id,
     )
     images_policy = image_policy()
     try:
@@ -465,12 +487,16 @@ def passthrough_catalog(is_taken: Optional[Callable[[str], bool]] = None) -> Pas
     )
 
 
-def passthrough_mcp_tool(row: Dict[str, Any], source_name: Optional[str] = None) -> MCPTool:
+def passthrough_mcp_tool(
+    row: Dict[str, Any], source_name: Optional[str] = None, *, source: Optional[Dict[str, Any]] = None
+) -> MCPTool:
+    from app.services.slack_mcp import description
+
     schema = row.get("input_schema") if isinstance(row.get("input_schema"), dict) else None
-    description = row.get("description") or f"Passthrough to {source_name or row['source_id']}.{row['original_name']}"
+    base = row.get("description") or f"Passthrough to {source_name or row['source_id']}.{row['original_name']}"
     return MCPTool(
         name=row["exposed_name"],
-        description=description,
+        description=description(source or {}, row, base) or base,
         input_schema=schema or dict(OPEN_ARGUMENTS_SCHEMA),
         annotations=passthrough_annotations(row.get("mutating")),
     )
@@ -853,6 +879,7 @@ def install_passthrough(
     caller_has_shared_notes_fn: Optional[Callable[[], bool]] = None,
     caller_is_person_fn: Callable[[], bool] | None = None,
     admin_reads_only_fn: Optional[Callable[[], bool]] = None,
+    chat_session_fn: Optional[Callable[[], Optional[str]]] = None,
 ) -> Callable[[], Any]:
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
@@ -874,7 +901,9 @@ def install_passthrough(
             catalog = passthrough_catalog(_is_foundation)
             rows = _visible_catalog_rows(catalog, caller, caller_agent_id)
             return [
-                passthrough_mcp_tool(row, (catalog.sources.get(row["source_id"]) or {}).get("name")) for row in rows
+                passthrough_mcp_tool(row, source.get("name"), source=source)
+                for row in rows
+                if (source := catalog.sources.get(row["source_id"])) is not None
             ]
         except Exception:
             logger.exception("passthrough tools/list failed; listing no passthrough tools")
@@ -942,6 +971,7 @@ def install_passthrough(
                 caller_agent_id=caller_agent_fn() if caller_agent_fn else None,
                 row=row,
                 headers=_request_headers(context),
+                chat_session_id=_chat_session_of(chat_session_fn),
             )
         except (ToolError, MCPError):
             raise

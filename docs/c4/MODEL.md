@@ -1303,6 +1303,7 @@ Registration, introspection and grants of upstream MCP servers, member access, p
 
 - Uses:
   - → `apiMcpConnector` Universal MCP connector — Introspects and calls upstream tools [in-process]
+  - → `coordination` Coordination backend — Consumes a one-time Slack posting permit for the approved chat call [in-process or Redis]
   - → `apiMcp` MCP server — Registers passthrough tools [in-process]
   - → `apiConfig` Runtime configuration, switches and secrets — Per-user source secrets and OAuth tokens [in-process]
   - → `appState` App state — mcp_sources, tool_registry, tool grants and source status [SQL]
@@ -2313,7 +2314,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `gwSlackBot` Slack bot — Streams a Teams-started turn back through TeamsSinkBridge, built from the reply origin on a forwarded message [in-process]
   - → `apiBroker` Secret broker — Checks the token budget; mints kai-agent engine session tokens [in-process]
   - → `appState` App state — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs, unseen agent-post cursors and one chat_card_facts row per card a person could answer [SQL]
-  - → `coordination` Coordination backend — Per-user session status pub/sub; push presence for the person's open chat [in-process or Redis]
+  - → `coordination` Coordination backend — Per-user session status pub/sub, push presence for the person's open chat, and grants of one-time Slack posting permits [in-process or Redis]
   - → `apiNotify` Notifications and operator mirrors — Queues a push notification when an answer completes or an approval or question is left unanswered, and a retract when that card closes; lists an open card in its sender's Needs you and closes it with the card [in-process]
   - → `anthropic` Anthropic API — Auto-title, called directly and not through the broker [HTTPS]
   - → `llmGateway` LLM gateway — Auto-title when chat runs on a gateway [HTTPS]
@@ -3697,6 +3698,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract. A default i
   - ← `apiCollectionsIngest` Collections ingestion — Per-collection ingest lease [in-process or Redis]
   - ← `apiStandingInstructions` Standing instructions — Capture context of the executing turn [in-process or Redis]
   - ← `apiBroker` Secret broker — Per-turn usage counters and the monthly budget cache [in-process or Redis]
+  - ← `apiMcpSources` MCP sources — Consumes a one-time Slack posting permit for the approved chat call [in-process or Redis]
   - ← `apiArtifacts` Artifacts API — One-time reader embed and editor preview codes and per-user rate windows [in-process or Redis]
   - ← `apiRender` Render service — Stores single-use render grants [in-process or Redis]
   - ← `apiArtifactsReader` Artifacts reader host — Reader-session end markers, view-as epochs and the spending of embed, preview and live-cursor ticket codes [in-process or Redis]
@@ -3714,7 +3716,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract. A default i
   - ← `apiSharepointAccess` SharePoint read scope — Clears every replica's readable-ACL-Set cache on sp-readability-invalidate [in-process or Redis]
   - ← `gwChatApi` Chat API — Join tickets; replay and inbound streams [in-process or Redis]
   - ← `gwAgentSessions` Agent sessions API — Per-session turn lease [in-process or Redis]
-  - ← `gwChatManager` ChatManager — Per-user session status pub/sub; push presence for the person's open chat [in-process or Redis]
+  - ← `gwChatManager` ChatManager — Per-user session status pub/sub, push presence for the person's open chat, and grants of one-time Slack posting permits [in-process or Redis]
   - ← `gwRouting` Routing lease — Acquires, renews, reads and releases the chat:{id} lease [in-process or Redis]
   - ← `gwReplay` Replay and inbound streams — chat-out:{id} and chat-in:{id} streams [in-process or Redis]
   - ← `gwNotifications` Notifications WebSocket — Subscribes to notify:{user} [in-process or Redis]

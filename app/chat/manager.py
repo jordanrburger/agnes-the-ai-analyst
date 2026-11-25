@@ -47,6 +47,7 @@ from app.chat import (
     runner,
     runtime_handoff,
     share_request,
+    slack_post_approval,
     turn_record,
 )
 from app.chat.action_mode import (
@@ -1303,6 +1304,7 @@ class LiveSession:
     #: Cleared on respawn: the request_id belongs to the dead runner.
     pending_approvals: dict = field(default_factory=dict)
     prompt_free_approvals: set = field(default_factory=set)
+    slack_post_approvals: dict[str, str] = field(default_factory=dict)
     critical_approvals: set = field(default_factory=set)
     critical_consents: set = field(default_factory=set)
     sharing_approvals: set = field(default_factory=set)
@@ -8988,6 +8990,8 @@ class ChatManager:
                 # replays carries it too.
                 frame["allow_session"] = False
             if frame.get("type") == "approval_request":
+                if not await self._admit_slack_post_approval(live, frame):
+                    continue
                 await self._mark_critical(live, frame)
             if frame.get("type") == "approval_request" and await self._allow_without_prompt(live, frame):
                 continue
@@ -9097,6 +9101,7 @@ class ChatManager:
                 live.turn_buffer[:] = [f for f in live.turn_buffer if f.get("type") != "token"]
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
+                live.slack_post_approvals.pop(str(frame.get("request_id") or ""), None)
                 live.critical_consents.discard(frame.get("request_id"))
                 live.sharing_approvals.discard(frame.get("request_id"))
                 if frame.get("request_id") in live.critical_approvals:
@@ -11289,7 +11294,9 @@ class ChatManager:
                 return await self._resume_parked_approval(
                     live, request_id, decision, by_person=by_person, change=change, sender_email=sender_email
                 )
-            ok = await self._deliver_person_decision(live, request_id, decision, by_person=by_person, change=change)
+            ok = await self._deliver_person_decision(
+                live, request_id, decision, by_person=by_person, change=change, sender_email=sender_email
+            )
             return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner. Forward over the inbound control stream ONLY if
         # another gateway positively owns the session (mirror the kill/cancel
@@ -11665,6 +11672,7 @@ class ChatManager:
         retired = [request_id for request_id, card in live.pending_approvals.items() if not card.get("durable")]
         for request_id in retired:
             live.pending_approvals.pop(request_id, None)
+            live.slack_post_approvals.pop(request_id, None)
         live.prompt_free_approvals.clear()
         live.approvals_shadowed = False
         for request_id in retired:
@@ -11728,6 +11736,11 @@ class ChatManager:
                 **{key: value for key, value in frame.items() if key not in ("seq", "id")},
                 "critical": request_id in live.critical_approvals,
                 "sharing": request_id in live.sharing_approvals,
+                **(
+                    {"slack_post_approval": live.slack_post_approvals[request_id]}
+                    if request_id in live.slack_post_approvals
+                    else {}
+                ),
             },
         )
         if live.handle is not None:
@@ -11759,6 +11772,9 @@ class ChatManager:
                 live.critical_approvals.add(request_id)
             if card.pop("sharing", False):
                 live.sharing_approvals.add(request_id)
+            approval_digest = card.pop("slack_post_approval", None)
+            if isinstance(approval_digest, str):
+                live.slack_post_approvals[request_id] = approval_digest
             card.pop("seq", None)
             card.pop("id", None)
             live.pending_approvals[request_id] = {**card, "durable": True, "parked": True}
@@ -11780,6 +11796,7 @@ class ChatManager:
                 },
             )
             live.pending_approvals.pop(request_id, None)
+            live.slack_post_approvals.pop(request_id, None)
             live.critical_approvals.discard(request_id)
             live.sharing_approvals.discard(request_id)
             frame = {"type": "approval_resolved", "request_id": request_id, "decision": runner.SUPERSEDED}
@@ -11890,7 +11907,12 @@ class ChatManager:
         ``agent_tool_approvals``) is "not approved" and falls through to the
         unattended deny; this runs inside the pump and never raises.
         """
-        if not live.agent_id or frame.get("plan") or is_action_mode_session(live):
+        if (
+            not live.agent_id
+            or frame.get("plan")
+            or is_action_mode_session(live)
+            or request_id in live.slack_post_approvals
+        ):
             return False
         if is_designer_session(live) and not await self._designer_still_allowed(live):
             return False
@@ -12275,6 +12297,28 @@ class ChatManager:
         await self._deliver_local_approval(live, request_id, "deny")
         return False
 
+    async def _admit_slack_post_approval(self, live: LiveSession, frame: dict) -> bool:
+        request_id = str(frame.get("request_id") or "")
+        if not request_id:
+            return True
+        try:
+            approval_digest = await asyncio.to_thread(slack_post_approval.frame_digest, frame)
+        except slack_post_approval.InvalidPostArguments as exc:
+            await self._deliver_local_approval(live, request_id, "deny", change=str(exc))
+            return False
+        except Exception:
+            logger.warning("Slack post approval lookup failed for session %s", live.chat_id, exc_info=True)
+            await self._deliver_local_approval(live, request_id, "deny", change=slack_post_approval.LOOKUP_REFUSAL)
+            return False
+        if approval_digest is None:
+            return True
+        if not approval_digest:
+            await self._deliver_local_approval(live, request_id, "deny", change=slack_post_approval.PREVIEW_REFUSAL)
+            return False
+        frame["allow_session"] = False
+        live.slack_post_approvals[request_id] = approval_digest
+        return True
+
     async def _mark_critical(self, live: LiveSession, frame: dict) -> None:
         request_id = str(frame.get("request_id") or "")
         if frame.get("tool") == "Bash":
@@ -12322,6 +12366,7 @@ class ChatManager:
             decision,
             by_person=entry.get("by_person") is True,
             change=str(entry.get("change") or ""),
+            sender_email=str(entry.get("sender") or "") or None,
         )
         return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
 
@@ -12370,15 +12415,29 @@ class ChatManager:
         resume = {"request_id": request_id, "decision": decision, **({"change": change} if change else {})}
         sender = sender_email or live.user_email
         reserved = False
+        slack_permit = None
         try:
             try:
                 reserved = await self._enforce_concurrency_cap_on_resume(sender, live.chat_id, live)
             except ConcurrencyCapHit:
                 return Delivery(DeliveryOutcome.FAILED, "concurrency_cap")
+            if decision == "allow" and request_id in live.slack_post_approvals:
+                if by_person and sender_email:
+                    slack_permit = await asyncio.to_thread(
+                        slack_post_approval.grant,
+                        live.chat_id,
+                        turn_id,
+                        sender_email,
+                        live.slack_post_approvals[request_id],
+                    )
+                if not slack_permit:
+                    return Delivery(DeliveryOutcome.FAILED, critical_actions.PERSON_REQUIRED)
             await self._deliver_local_user_message(
                 live, "", turn_id=turn_id, sender_email=sender, approval_resume=resume
             )
         except Exception:
+            if slack_permit:
+                await asyncio.to_thread(slack_post_approval.revoke, slack_permit)
             logger.warning("resuming parked approval %s in %s failed", request_id, live.chat_id, exc_info=True)
             return Delivery(DeliveryOutcome.FAILED)
         finally:
@@ -12387,8 +12446,32 @@ class ChatManager:
         return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
 
     async def _deliver_person_decision(
-        self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""
+        self,
+        live: LiveSession,
+        request_id: str,
+        decision: str,
+        *,
+        by_person: bool,
+        change: str = "",
+        sender_email: str | None = None,
     ) -> bool:
+        if request_id in live.slack_post_approvals and decision in ("allow", "allow_session"):
+            turn_id = _executing_turn_id(live)
+            if not by_person or not sender_email or not turn_id:
+                return False
+            permit = await asyncio.to_thread(
+                slack_post_approval.grant,
+                live.chat_id,
+                turn_id,
+                sender_email,
+                live.slack_post_approvals[request_id],
+            )
+            if not permit:
+                return False
+            delivered = await self._deliver_local_approval(live, request_id, "allow")
+            if not delivered:
+                await asyncio.to_thread(slack_post_approval.revoke, permit)
+            return delivered
         offered = (live.pending_approvals.get(request_id) or {}).get("allow_session") is not False
         if decision == "allow_session" and (approval_level.enabled() or not offered):
             decision = "allow"
@@ -12435,7 +12518,7 @@ class ChatManager:
         request_id = str(frame.get("request_id") or "")
         if is_action_mode_session(live) or live.approvals_shadowed:
             return False
-        if not request_id or live.handle is None or frame.get("plan"):
+        if not request_id or live.handle is None or frame.get("plan") or request_id in live.slack_post_approvals:
             return False
         engine = self._is_kai_session(live) is True
         if is_artifact_profile(live.profile):
