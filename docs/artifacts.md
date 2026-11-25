@@ -4173,7 +4173,7 @@ artifact response does. The app offers saving only on an explicit `true`, reads 
 before a save commits and on every check, and deletes all copies from that server on an
 explicit `false`. The app also keeps the Pages a person read by itself, under the same switch and checks, for 14 days after
 the last opening and at most 1 GB per server and person, unless they turn that off in the app. Off therefore takes effect on a phone the next time it connects: until
-then a copy opens for up to 7 days after its last check. The server cannot list or remove
+then a copy opens for up to 14 days after its last check. The server cannot list or remove
 copies on a phone.
 
 A saved copy also carries the comment threads of its Pages, read with `GET /api/artifacts/{id}/comments?all_pages=true`

@@ -716,7 +716,7 @@ The instance switch `artifact_offline_copies` (default off) arrives as `offline_
 open, check and capture reads it, the capture once more just before its commit. It is kept in memory per server, never on
 disk. Saving needs an explicit `true`. An explicit `false` in a `200` JSON answer for that artifact (`OfflineTerms`) cancels captures, raises
 the account's policy generation so nothing more commits, locks the copies on disk and deletes them. A missing field offers nothing and
-does not refresh the checked time, but deletes nothing. A phone without a connection learns nothing: its copies open until the 7-day lock.
+does not refresh the checked time, but deletes nothing. A phone without a connection learns nothing: its copies open until the 14-day lock.
 A pass checks at most 25 due copies of all servers, the one checked or tried longest ago first.
 
 **Automatic copies** (`kind: automatic`): `ArtifactScreen` reports a Page that is loaded, shown and current while the scene is
