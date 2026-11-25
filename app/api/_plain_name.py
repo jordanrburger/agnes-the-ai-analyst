@@ -6,9 +6,16 @@ from src.plain_text import is_plain_text, to_plain_text
 
 PLAIN_NAME_MAX_LENGTH = 200
 NOT_PLAIN_DETAIL = "name must be plain text: no line breaks, tabs, control or invisible formatting characters"
+RAW_LENGTH_FACTOR = 4
+
+
+def raw_too_long(raw: str, max_length: int) -> bool:
+    return len(raw) > max_length * RAW_LENGTH_FACTOR
 
 
 def plain_name(raw: str, max_length: int = PLAIN_NAME_MAX_LENGTH) -> str:
+    if raw_too_long(raw, max_length):
+        raise HTTPException(status_code=422, detail=f"name must be at most {max_length} characters")
     name = raw.strip()
     if len(name) > max_length:
         raise HTTPException(status_code=422, detail=f"name must be at most {max_length} characters")
@@ -28,5 +35,5 @@ def is_plain_name(raw: str, max_length: int = PLAIN_NAME_MAX_LENGTH) -> bool:
 
 
 def server_plain_name(text: str, max_length: int = PLAIN_NAME_MAX_LENGTH) -> str:
-    name = " ".join(to_plain_text(text).split())[:max_length].strip()
+    name = " ".join(to_plain_text(text[: max_length * RAW_LENGTH_FACTOR]).split())[:max_length].strip()
     return name if name.replace("\u200d", "").strip() else ""
