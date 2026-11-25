@@ -383,6 +383,38 @@ def test_a_connector_that_shares_people_is_told_each_group_responders_people(env
     assert _people(fake.links()["data"][0]["responder"]) == ["late@test.com", "member@test.com"]
 
 
+def test_a_connector_that_shares_people_is_told_the_reporters_email(env, monkeypatch):
+    from src.repositories import users_repo
+
+    _responders_on(env, monkeypatch, answer_first=True)
+    client, fake = env["client"], env["fake"]
+    in_agnes = _file_in_agnes(env, "Charts blank")
+    external = fake.file(ANA, "Login slow").report_id
+    for issue_id in (in_agnes, external):
+        assert run_triage(issue_id)["held"] is True
+
+    def served(shares_people: bool) -> list[tuple[str, str, str | None]]:
+        path = f"/api/admin/issue-connectors/{env['connector']['id']}"
+        assert client.patch(path, json={"shares_people": shares_people}, headers=env["admin"]).status_code == 200
+        events = fake._call("get", "/feed", params={"cursor": fake.cursor}).json()["events"]
+        links = fake.links()
+        listed = [("thread.requested", r) for r in links["thread_requests"]]
+        listed += [("answer.requested", r) for r in links["answer_requests"]]
+        listed += [(e["type"], e) for e in events if e["type"] in ("thread.requested", "answer.requested")]
+        return sorted((kind, r["report"]["id"], r["data"]["reporter"].get("email")) for kind, r in listed)
+
+    def expected(email: str | None) -> list[tuple[str, str, str | None]]:
+        return sorted(
+            [("thread.requested", in_agnes, email), ("answer.requested", in_agnes, email)] * 2
+            + [("answer.requested", external, None)] * 2
+        )
+
+    assert served(False) == expected(None)
+    assert served(True) == expected("analyst@test.com")
+    users_repo().update("analyst1", email="analyst.new@test.com")
+    assert served(True) == expected("analyst.new@test.com")
+
+
 def test_shared_people_keep_the_reporter_only_when_alone_and_stop_at_twenty(env, monkeypatch):
     from src.repositories import issue_connectors_repo, user_group_members_repo, user_groups_repo, users_repo
     from src.repositories.issue_triage_pg import insert_move

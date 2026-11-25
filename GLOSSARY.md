@@ -494,8 +494,8 @@ The owner's setting on a Composed artifact that refuses every new version whose 
 _Avoid_: freeze, final (a final artifact refuses every change)
 
 **Data approval**:
-What a named person still needs before they get an Artifact's live data when its Service account may not serve them; until then they are left out of the sharing that would add them. A group, Everyone or a public link the account may not serve is refused instead.
-_Avoid_: Data access, data permission
+An admin's decision that one named person may see the live data of one Artifact although its Service account may not serve them. It covers the tables and views the Artifact read when it was decided, counts only in that person's own browser, lasts as long as the share (or until its end date) and ends when the Artifact reads another table or its account, data mode or owner changes. A person who needs one and has none is left out of the sharing that would add them, or reads the document without the numbers. A group, Everyone or a public link the account may not serve is refused instead.
+_Avoid_: Data access, data permission, exception
 
 **Static dataset**:
 A named JSON table stored as a Part of a Composed artifact version and embedded in its page, which charts and the page script read with `Agnes.dataset(name)`. Every reader of the artifact can read it, like its text. Not live data: it changes only with a new version.
@@ -562,7 +562,7 @@ One load of an Artifact's document or Page by any reader, recorded with its time
 _Avoid_: Session, pageview, read (for this record)
 
 **Recently opened**:
-A person's own list of the Artifacts they opened in a browser, on the reader page or the Artifact page, newest first. Only that person sees it, through the web, `agnes artifact recent`, the API or their own personal artifact agent; an owner, a manager and an admin never do. Opens through the CLI or an agent do not count. It is kept for the server's limit (90 days by default) or the shorter time the person picks, and an Artifact the person can no longer open stays listed by the title they saw, without a link. Not a Visit and not an open in Access analytics.
+A person's own list of the Artifacts they opened in a browser, on the reader page or the Artifact page, or in the Agnes app for iPhone with a connection, newest first. Only that person sees it, through the web, `agnes artifact recent`, the API or their own personal artifact agent; an owner, a manager and an admin never do. Opens through the CLI or an agent do not count, and an older version of the iPhone app does not record its opens. It is kept for the server's limit (90 days by default) or the shorter time the person picks, and an Artifact the person can no longer open stays listed by the title they saw, without a link. Not a Visit and not an open in Access analytics.
 _Avoid_: History (unqualified), recents, recently viewed
 
 **Live cursors**:
@@ -621,6 +621,10 @@ _Avoid_: Macro, automation, webhook (a Report action opens a chat, it does not c
 A signed-in person's request to an Artifact's owner for access, sent from a link they cannot open. The person only asks to read it and never picks a role. The owner, or an Admin, shares it as Reader, Commenter or Editor (Reader only while quick sharing is not rolled out), or declines it.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
 
+**Package access request**:
+A reader's request, sent from a Data package page or its chat card, for access to tables of the package that are restricted for them, or for a package not shared with them. {{ brand }} only sends it to the destination the operator configured (a web address or a signed webhook) and shows its state to the reader: requested, opened, or declined with the operator's note. It never decides or grants access; the request clears once the reader can read the table.
+_Avoid_: Access request (that one is for an Artifact), permission request, approval
+
 **Guest**:
 A person outside the organization invited by email to one Artifact, as a Reader or a Commenter, until a set date. A Guest signs in on the Artifact's reader with a code or link sent to that email and is never an Agnes account, a member or a Group member; the invitation covers that one Artifact only. Removing a Guest ends their access at once and keeps their name on what they wrote.
 _Avoid_: External user, visitor (an anonymous public-link reader), external member, collaborator
@@ -672,6 +676,10 @@ _Avoid_: Certified number, trusted number, validated number
 **Verifiable number**:
 One query of an Artifact's current version that is bound to an Approved Metric or a certified query. The list counts these bound queries (two entries on one metric are two), not metrics, rendered numbers or returned cells. It says a number can be verified, not that it currently is: that is a *Verified number*, judged on every read.
 _Avoid_: Verified number (that is the judged state), certified number
+
+**Version lock**:
+An Editor's choice to keep one certified query entry of an Artifact on the version of the query that was certified at that moment, instead of following each new certification. Once a newer version exists its numbers stay visible but are not a *Verified number*; revoking the locked certification hides them. Unlocking follows the newest version again, with no way back to the earlier one.
+_Avoid_: artifact lock, Lock the look (that one is about a Composed artifact's design), pin, freeze
 
 **Report**:
 An Artifact whose current version contains at least one Verifiable number. It is a kind of Artifact: the list's Kind filter offers it next to Artifact, Space and App, and a report also counts as an Artifact. It does not mean its numbers are currently verified; a report starter qualifies once its bindings are published. Shown only while Metric governance is on.
@@ -889,6 +897,10 @@ _Avoid_: Vector search, AI search, smart search
 The moment one way into an Artifact stops granting access: its public link, the Everyone audience, one Group or one person it is shared with. After it the Artifact opens for nobody through that way alone, while any other way (another Group, a direct share, Everyone, the public link) and the owner are unaffected. The share stays listed as ended until its owner removes it or sets a new date. Shown as **Access ends**, and **Ended on** once past. Not the Artifact's Valid until date, which says how long its content stays valid, and not an expiry that removes the share.
 _Avoid_: Valid until, expiry, expiration, revoke date
 
+**Read aloud**:
+Hearing an Artifact version spoken by a voice that runs on the instance, from the speaker button on the Artifact page: the text a reader sees, in the Artifact's detected language or one the reader picks, in the reader's chosen **voice** and speed. It starts at the top, or at a selected sentence through **Read from here** in the selection menu, and moves back and forward a paragraph at a time. The audio is prepared in parts when a version is published, and each part plays as soon as it is ready. The text is never sent to an outside service.
+_Avoid_: Text to speech (in user-facing copy), narration, audio version, listen mode
+
 ## Apps
 
 **App**:
@@ -1011,6 +1023,10 @@ _Avoid_: Area, category, subject (as in a graph Entity)
 The Brain list of organizational Memory Items: what Agnes picked up and people reviewed. Each item says who it applies to: the company or one group. A person's own Memory Notes stay in Settings › Memory.
 _Avoid_: Memory (as the Brain list name), facts
 
+**Brain definitions used and accepted**:
+The share of analyzed conversations with a Brain definition that applied (a metric or glossary term the agent looked up, or an organizational Memory Item it found, was cited or was given) where the answer used one without a problem shown, the task succeeded and the user did not react negatively. Shown on Admin › Session analysis behind the `brain_use_metric` switch.
+_Avoid_: Fact use rate, memory hit rate, Brain accuracy
+
 **Ready Answer**:
 How Brain shows a certified query: a reviewed SQL answer an agent can reuse as is.
 _Avoid_: Saved query, snippet
@@ -1048,7 +1064,7 @@ Who a memory item is kept for and delivered to: everyone, one group, one person,
 _Avoid_: Audience (the field's old name), visibility, share
 
 **Audience Hint**:
-Who the signal pass judged a lesson to concern: `org-wide` (anyone in the organization), `team` (one team, group or project) or `personal` (only the person who taught it). It is advice for the reviewer, not a Memory Scope: on its own it never decides who an item reaches. While the `memory_team_hint_scope` switch is on, a new proposal hinted `team` is proposed for its author's one group (a group not everyone belongs to), or waits for a person to choose when the author is in several; only a person can widen it. Under automatic approval an admin chooses which hints may apply without a person; `personal` never does.
+Who the signal pass judged a lesson to concern: `org-wide` (anyone in the organization), `team` (one team, group or project) or `personal` (only the person who taught it). It is advice for the reviewer, not a Memory Scope: on its own it never decides who an item reaches. While the `memory_team_hint_scope` switch is on, a new proposal hinted `team` is proposed for its author's one group (a group not everyone belongs to), or, when the author is in several, to the one of them granted the proposal's memory domain, waiting for a person to choose when no single group fits; only a person can widen it. Under automatic approval an admin chooses which hints may apply without a person; `personal` never does.
 _Avoid_: Audience (alone), audience tier, scope
 
 **Improvement Proposal**:
@@ -1092,7 +1108,7 @@ The card the web chat shows under an answer the agent could not give: one senten
 _Avoid_: Can't-Answer Report (that is the filed report), refusal card
 
 **Data Request**:
-A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. A report may carry a **source hint**: where the person said the data lives (a system, a schema or table, a report or dashboard that already uses it) together with their own words saying so. An admin may mark an open request **in progress**, which its reporters see on their own reports, and resolves it as added, a duplicate of another request or declined; the people who reported it are told when it is added or declined.
+A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. Session analysis also adds a conversation the assistant could not answer for lack of data when no report was filed in it; such a report reads *Found by session analysis*, counts its person among the people without listing or telling them, and brings the request to the admins' Inbox only once a person reports it too or two conversations hold it. A report may carry a **source hint**: where the person said the data lives (a system, a schema or table, a report or dashboard that already uses it) together with their own words saying so. An admin may mark an open request **in progress**, which its reporters see on their own reports, and resolves it as added, a duplicate of another request or declined; the people who reported it are told when it is added or declined.
 _Avoid_: Source Gap (the data is there), data ticket
 
 **Open Knowledge Question**:
@@ -1218,6 +1234,10 @@ _Avoid_: Decision permission, curation (a different grant)
 ## Data Packages
 
 How a package of tables is described to the people who use it.
+
+**Data Package**:
+A named, described set of tables that is shared as one unit: a Group reaches tables through a Grant of a Data Package that holds them, never one table at a time. A table can be in several packages, and a package may also list the tools that fit its work.
+_Avoid_: Dataset (a semantic model's word for one modelled table), data product, table bundle
 
 **Quality Report**:
 One document an operator's own quality tool sends for a data package, in the `quality-report/v1` shape: a score or a grade, its parts, notices, what would raise it and each table's own score. Agnes stores the newest one and shows it on the package page and in `library_show`; it never computes, weights or interprets the score, and every label and sentence in it is the tool's. The page names it after the tool (its `source.name`, such as "Hygiene Score").
@@ -1701,7 +1721,7 @@ A curated plugin in a person's stack that the served marketplace does not delive
 _Avoid_: Orphan subscription, phantom install
 
 **Ops Tables**:
-The instance-wide operating numbers the Ops Export sends: spend and errors, session outcomes, tool and action counts, extraction runs, issue counts and people counts, as totals per day over recent weeks, plus lists of the most recent calls, sessions and failures with their opaque ids, and counts of analysed conversations and of the memory loop. They have no account id, e-mail, prompt, message, title, body or query-text column. On an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients. They are not queryable through chat, an agent, `agnes query` or a Data Package.
+The instance-wide operating numbers the Ops Export sends: spend and errors, session outcomes, tool and action counts, extraction runs, issue counts and people counts, as totals per day over recent weeks, plus lists of the most recent calls, sessions and failures with their opaque ids, and counts of analysed conversations and of the memory loop. The account id of a person appears only in the spend per person, the per-call list and the daily spend cap refusals; no table has an e-mail, prompt, message, title, body or query-text column. On an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients. They are not queryable through chat, an agent, `agnes query` or a Data Package.
 _Avoid_: Admin tables, metrics tables, health tables, fleet tables
 
 **Membership Mode**:
@@ -2057,7 +2077,7 @@ The admin report of how Chat cards were answered: counts per outcome and answeri
 _Avoid_: Card analytics, approval dashboard
 
 **Approval Level**:
-How much a person's agents may do without showing an approval card: *Always ask*, *Everything except critical* (what the person asks for in a live chat runs at once) or *Everything* (also what an agent does on its own and in scheduled, triggered or delegated runs). Each person sets their own, with an override per agent; on an agent shared with them, their own level counts, never the owner's. Deleting an agent, sharing with everyone and plans always ask, and spending over a wallet budget stays refused by the wallet. It is not the Action Policy, which limits which tools an agent may call at all. The compact agent panel labels the per-agent override *Asks before*.
+How much a person's agents may do without showing an approval card: *Always ask*, *Everything except critical* (what the person asks for in a live chat runs at once) or *Everything* (also what an agent does on its own and in scheduled, triggered or delegated runs). Each person sets their own, with an override per agent; on an agent shared with them, their own level counts, never the owner's. Deleting an agent, sharing with everyone and plans always ask, and spending over a wallet budget stays refused by the wallet. It is not the Action Policy, which limits which tools an agent may call at all. The compact agent panel labels the per-agent override *Asks before*. The instance admin sets the highest level people may choose (`features.approval_level_limit`, *Everything except critical* by default); a level above it counts as the limit.
 _Avoid_: YOLO mode, trust this chat, auto-approve setting
 
 **Chat Sandbox**:
@@ -2662,6 +2682,10 @@ _Avoid_: Desktop client, Mac client, Agnes Desktop (as the user-facing name), in
 The native Agnes app for an iPhone: chat with your agents. It signs in through the same browser approval as the `agnes` command-line tool and holds its own personal access token, which it can revoke itself.
 _Avoid_: iOS client, mobile client, Agnes Mobile (as the user-facing name)
 
+**Saved copy** (in the iPhone app):
+An Artifact on a person's iPhone to read without a connection: **saved by you** when they saved it, with all its Pages (a Space that opens on its list: that list, its artifacts being saved copies of their own), or **recently read** when the app kept it by itself because they opened it on the web (their Recently opened list) or on this phone: the whole Artifact, or on mobile data only the Page they read. A recently read one is kept 14 days after that last opening and, once removed by the person, comes back only after a later opening; one saved by you stays. It carries the comments of its Pages to read; a comment the person sends without a connection waits on the phone and is posted by the app once it is open and online. It belongs to one Server and one person, is checked with the Server, locks when it could not be checked for 14 days and is removed on sign-out; it is never a second place to edit or share the Artifact.
+_Avoid_: download, export, offline artifact, cached artifact
+
 **Light version** (of the macOS app):
 The macOS app download without its own copy of the `agnes` command-line tool, for a Mac where that tool is already installed; it uses the installed one. One download for Apple Silicon and Intel.
 _Avoid_: Slim app, thin client, light edition (`lite` stays only as the `--lite` flag and the API variant id)
@@ -2781,6 +2805,10 @@ _Avoid_: Escalate (in the web label), hand off, talk to a human
 **Automated answer**:
 The answer-first connector's one answer to a held report, stored as a staff comment named after the connector and marked automated, with a verdict: solved (the report waits on its reporter) or escalate (the report is routed).
 _Avoid_: Bot answer, auto-reply, deflection
+
+**Follow-up answer**:
+A later answer from the answer-first connector to a report it already answered with a body, stored like the automated answer and marked automated; it carries no verdict.
+_Avoid_: Second answer, re-answer, bot reply
 
 ## Issue Triage
 

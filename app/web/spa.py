@@ -62,9 +62,7 @@ from app.instance_config import (
     get_artifacts_apps_merged_enabled,
     get_compact_agent_panel_enabled,
     get_contribute_skill_enabled,
-    get_data_app_discuss_chat_enabled,
     get_agent_data_app_access_enabled,
-    get_data_app_trash_enabled,
     get_inline_agent_output_enabled,
     get_texting_style_enabled,
     get_instance_brand,
@@ -117,7 +115,7 @@ from app.web.router import _build_context
 from app.web.shell_templates import templates
 from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
-from src.request_memo import ensure_request_memo, request_memo_scope
+from src.request_memo import ensure_request_memo, read_memo_scope
 from src.service_accounts import is_service_account, service_accounts_v2_enabled
 
 log = logging.getLogger(__name__)
@@ -129,6 +127,9 @@ PAGE_SKELETON_PATH: Final = STATIC_DIR / "spa" / "page-skeleton.json"
 _ROUTE_PARAM: Final = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 SPA_ENTRY: Final = "src/main.tsx"
 SPA_PUBLIC_BASE: Final = "/static/spa/"
+ROUTE_CHUNKS: Final = {
+    "/artifacts/{artifact_id}": "src/routes/artifacts/$artifact_id/index.tsx?tsr-split=component",
+}
 # Deliberately an environment variable, not an ``instance.yaml`` key: this
 # points the shell's script tags at a Vite dev server on the developer's own
 # machine and is meaningless on a deployed instance. The live-config rule in
@@ -289,6 +290,12 @@ def _debug_enabled() -> bool:
     return _is_debug()
 
 
+def _artifact_data_approvals_enabled() -> bool:
+    from src.artifacts.audience import data_approvals_enabled
+
+    return bool(artifacts_nav_enabled() and data_approvals_enabled())
+
+
 def _open_counts_enabled() -> bool:
     from app.switches import switch_value
 
@@ -399,6 +406,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "service_accounts_v2": service_accounts_v2_enabled,
     "data_app_jobs": _data_app_jobs_enabled,
     "open_counts": _open_counts_enabled,
+    "artifact_data_approvals": _artifact_data_approvals_enabled,
     "issue_triage": _issue_triage_enabled,
     "debug": _debug_enabled,
     "people": _people_enabled,
@@ -432,6 +440,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "agent_workflows_authoring",
         "telemetry_health",
         "open_counts",
+        "artifact_data_approvals",
         "debug",
         "password_provider",
         "password_change",
@@ -1940,6 +1949,29 @@ def _entry_tags(manifest: Mapping[str, Any], key: str) -> Markup | None:
     return Markup("".join(tags))
 
 
+def _preload_tags(manifest: Mapping[str, Any], chunk: str) -> Markup:
+    css = _collect_css(manifest, chunk)
+    entry_css = _collect_css(manifest, SPA_ENTRY) or []
+    if css is None:
+        return Markup("")
+    files: list[str] = []
+    seen = {SPA_ENTRY}
+    waiting = [chunk]
+    while waiting:
+        current = waiting.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        file = manifest[current].get("file")
+        if type(file) is not str or not file:
+            return Markup("")
+        files.append(file)
+        waiting.extend(manifest[current].get("imports", []))
+    tags = [f'<link rel="preload" as="style" href="{SPA_PUBLIC_BASE}{escape(s)}">' for s in css if s not in entry_css]
+    tags += [f'<link rel="modulepreload" href="{SPA_PUBLIC_BASE}{escape(file)}">' for file in files]
+    return Markup("".join(tags))
+
+
 def dev_server_from_env() -> str | None:
     """The Vite dev server to load the SPA from, or ``None`` — dev mode only.
 
@@ -1955,7 +1987,9 @@ def dev_server_from_env() -> str | None:
     return os.environ.get(DEV_SERVER_ENV) or None
 
 
-def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -> Markup:
+def asset_tags(
+    manifest: dict[str, Any] | None, dev_server: str | None = None, route_chunk: str | None = None
+) -> Markup:
     """``<link>``/``<script>`` tags for the bundle — dev server, built manifest, or a visible warning."""
     if dev_server:
         base = _dev_server_base(dev_server)
@@ -1978,7 +2012,7 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
     if tags is None:
         log.warning("SPA bundle missing: no usable %s in %s", SPA_ENTRY, MANIFEST_PATH)
         return Markup(_MISSING_BUILD)
-    return tags
+    return tags + _preload_tags(manifest or {}, route_chunk) if route_chunk else tags
 
 
 def literal_siblings(app_routes: Iterable[Any], template: str, listed: Iterable[str] = ()) -> list[str]:
@@ -2238,12 +2272,11 @@ def build_bootstrap(
         "metric_governance": get_metric_governance_enabled(),
         "company_decisions": company_decisions_available(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
-        "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
-        "agent_data_app_access": get_agent_data_app_access_enabled() and use_pg(),
+        "agent_data_app_access": get_agent_data_app_access_enabled(),
         "data_app_viewer": get_agent_data_app_access_enabled(),
         "semantic_source_vault_token": get_semantic_source_vault_token_enabled(),
         "semantic_ossie_0_3": _ossie_0_3_available(),
-        "data_app_trash": get_data_app_trash_enabled() and use_pg(),
+        "data_app_trash": use_pg(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
@@ -2263,6 +2296,7 @@ def build_bootstrap(
         "quick_search": bool(switch_value("quick_search")),
         "person_initials_avatars": bool(switch_value("person_initials_avatars")),
         "artifact_embeds": bool(switch_value("artifact_embeds")),
+        "artifact_viewer": bool(switch_value("artifact_viewer")),
         "artifact_recently_opened": bool(switch_value("artifact_recently_opened")),
         "artifact_agnes_panel": bool(switch_value("artifact_agnes_panel")),
         "artifact_space_reader": uid is not None and reader_enabled(),
@@ -2449,6 +2483,13 @@ def _sheet_engine_version() -> str:
     return ENGINE_VERSION
 
 
+def _read_aloud_enabled() -> bool:
+    from app.switches import switch_value
+    from src.artifacts.read_aloud_engine import available
+
+    return bool(switch_value("artifact_read_aloud")) and available()
+
+
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
@@ -2461,6 +2502,7 @@ def _artifact_settings() -> dict[str, Any]:
         "web_editor": bool(switch_value("artifact_web_editor")),
         "editor_assistant": _editor_assistant_settings(),
         "sheets": bool(switch_value("artifact_sheets")),
+        "read_aloud": _read_aloud_enabled(),
         "sheet_engine_version": _sheet_engine_version(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": bool(switch_value("artifact_static_previews")),
@@ -2544,6 +2586,14 @@ def _artifacts_first_page(request: Request, user: dict | None, route: SpaRoute) 
     return {"path": f"/api/artifacts?{query}", "identity": identity}
 
 
+def _artifact_open(request: Request, user: dict | None, route: SpaRoute) -> dict[str, Any] | None:
+    from app.web import artifact_open
+
+    if not user or route.path != artifact_open.ROUTE:
+        return None
+    return artifact_open.prepare_artifact_open(request, user, _framed(request))
+
+
 def render_shell(
     request: Request,
     user: dict | None,
@@ -2561,7 +2611,9 @@ def render_shell(
         react_chrome = user is not None and route.chrome != "bare"
         chrome = "app" if react_chrome and route.chrome == "admin" else route.chrome
         nav = rail_model(ctx, admin_attention=True) if react_chrome else None
-        first_page = _artifacts_first_page(request, user, route) if not not_found and not error_page else None
+        renders_page = not not_found and not error_page
+        first_page = _artifacts_first_page(request, user, route) if renders_page else None
+        artifact_open = _artifact_open(request, user, route) if renders_page else None
         ctx.update(
             spa_react_chrome=react_chrome,
             spa_admin_styles=react_chrome,
@@ -2585,7 +2637,11 @@ def render_shell(
                 )
             ),
             spa_artifacts_first_page=bootstrap_json({**first_page, "csrf_token": token}) if first_page else None,
-            spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
+            spa_artifact_open=bootstrap_json({**artifact_open, "csrf_token": token}) if artifact_open else None,
+            spa_artifact_frame=artifact_open["frame"] if artifact_open else None,
+            spa_asset_tags=asset_tags(
+                None if serving_from_dev else read_manifest(), dev_server, ROUTE_CHUNKS.get(route.path)
+            ),
             spa_skeleton=Markup("") if serving_from_dev or not_found or error_page else page_skeleton(route.path),
             spa_tokens_css=Markup(brand_tokens_css()),
             spa_page_error=error_page["code"] if error_page else None,
@@ -2602,6 +2658,8 @@ def render_shell(
         set_web_csrf_cookie(response, request, token)
         if route.private:
             response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["Cache-Control"] = "no-store"
+        if artifact_open and artifact_open["frame"]:
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -2742,7 +2800,7 @@ async def serve_page(
 async def spa_catch_all(
     request: Request,
     user: dict | None = Depends(get_optional_user),
-    _memo: None = Depends(request_memo_scope),
+    _memo: None = Depends(read_memo_scope),
 ) -> Response:
     path = request.url.path
     if request.scope.get("agnes_artifacts_host"):

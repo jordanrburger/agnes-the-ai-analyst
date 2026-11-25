@@ -1455,7 +1455,7 @@ def _run_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"webhook-deliver: POST to webhook {webhook_id} failed")
 
 
-def _run_artifact_webhook_deliver(payload: dict) -> None:
+def _run_artifact_webhook_deliver(payload: dict) -> Deferred | None:
     """Artifacts wave 2 Task 5 — deliver one artifact change notification.
 
     Sibling of ``_run_webhook_deliver`` above, reusing the SAME hardened HTTP
@@ -1489,6 +1489,11 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
     if webhook is None or not webhook.get("active", True):
         logger.info("artifact-webhook-deliver: webhook %s no longer exists/active — skipping", webhook_id)
         return
+    if "certification" in ((payload.get("body") or {}).get("kinds") or []):
+        from app.worker.kinds_certified_query_notices import delivery_held
+
+        if held := delivery_held():
+            return held
     # An expiry reminder's delivery carries what it was queued for; if the
     # artifact's expiry settings changed since, it is dropped, never sent.
     expiry = payload.get("expiry")
@@ -2434,7 +2439,7 @@ def _run_corporate_memory_improve(payload: dict) -> dict:
     return run_corporate_memory_improve(payload)
 
 
-def _run_corporate_memory_checks(payload: dict) -> dict:
+def _run_corporate_memory_checks(payload: dict) -> dict | Deferred:
     from app.worker.kinds_memory_checks import run_corporate_memory_checks
 
     return run_corporate_memory_checks(payload)
@@ -2491,6 +2496,12 @@ def _run_session_taxonomy_name(payload: dict) -> dict:
 
 def _run_session_failure_issues(payload: dict) -> dict:
     from app.worker.kinds_session_failure_issues import run
+
+    return run()
+
+
+def _run_session_data_requests(payload: dict) -> dict:
+    from app.worker.kinds_session_data_requests import run
 
     return run()
 
@@ -2645,6 +2656,12 @@ def dispatch_job(job: dict) -> Any:
     return result
 
 
+def _run_artifact_read_aloud_render(payload: dict) -> dict:
+    from src.artifacts.read_aloud_render import run_render_job
+
+    return run_render_job(payload)
+
+
 def _run_artifact_mention_deliver(payload: dict) -> None:
     from app.worker.kinds_artifact_mentions import run_mention_delivery
 
@@ -2759,6 +2776,12 @@ def _run_certified_queries_check(payload: dict) -> dict:
     from app.worker.kinds_certified_query_checks import run_certified_queries_check
 
     return run_certified_queries_check(payload)
+
+
+def _run_certified_query_recertified(payload: dict) -> dict:
+    from app.worker.kinds_certified_query_notices import run_certified_query_recertified
+
+    return run_certified_query_recertified(payload)
 
 
 def _run_wallet_reconcile(payload: dict) -> dict:
@@ -3520,6 +3543,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifact-read-aloud-render",
+            handler=_run_artifact_read_aloud_render,
+            lane=HEAVY_LANE,
+            lease_seconds=1800,
+            retry_in_seconds=600,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifact-mention-deliver",
             handler=_run_artifact_mention_deliver,
             lane=LIGHT_LANE,
@@ -3601,6 +3633,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="certified-query-recertified",
+            handler=_run_certified_query_recertified,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
         )
     )
     register_kind(
@@ -4232,6 +4273,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="session-failure-issues",
             handler=_run_session_failure_issues,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-data-requests",
+            handler=_run_session_data_requests,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=3600,

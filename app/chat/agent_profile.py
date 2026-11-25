@@ -280,15 +280,15 @@ FACTS_ACCESS_RAILS = """
 
 ## Facts — entity and relationship questions
 
-Agnes also extracts typed facts (people, clients, organizations, and the
-relationships between them) into a queryable graph. For a question about
-**who, what, which entity, or how things relate** — "who owns X", "how do
-these two people connect", "which clients per industry" — reach for the
+Agnes also extracts typed facts (the entity types of this instance's ontology,
+and the relationships between them) into a queryable graph. For a question about
+**who, what, which entity, or how things relate** — "who owns X", "how are
+these two connected", "which <type> belong to which <other type>" — reach for the
 fact tools FIRST, before writing SQL or searching documents by keyword:
 `graph_search` -> `graph_neighbors` / `graph_edges` -> `graph_claims` (the same
 calls as `agnes graph search|neighbors|edges|claims` on the CLI). To list
-one relationship type across entities ("which organizations own which
-companies", "which industries are our clients in"), read the relationship
+one relationship type across entities ("which <type> relate to which <other
+type>"), read the relationship
 names from `graph_type_map` and call `graph_edges` ONCE with
 `include_claims=1` — not `graph_neighbors` once per entity.
 
@@ -314,8 +314,8 @@ one value per subject per period. Report its `conflicted` and `unparsed` counts 
 number is exact only over what the graph holds: extraction can miss facts and record one thing under
 several ids, so report it as a count over the part of the graph you can read, not as the true total.
 
-The graph is also the fastest way to find WHERE a client's documents live:
-`graph_search` on a person or organization names the folder its documents sit
+The graph is also the fastest way to find WHERE a named entity's documents live:
+`graph_search` on its name names the folder its documents sit
 in, which is the first step of the document-search section below — resolve
 the folder through the graph, then search inside it.
 

@@ -20,6 +20,7 @@ enum ListScope: String, CaseIterable, Identifiable, Sendable {
 struct SearchSection: Equatable, Sendable {
   let heading: String
   let pageTitle: String?
+  var pageID: String?
 }
 
 struct ArtifactSummary: Identifiable, Equatable, Sendable {
@@ -31,15 +32,31 @@ struct ArtifactSummary: Identifiable, Equatable, Sendable {
   let isSpace: Bool
   let snippet: String?
   let section: SearchSection?
+  var isFinal = false
+  var labels: [String] = []
+  var memberCount: Int?
+  var sentToMe = true
+
+  static let everyone = "everyone"
+  static let shownLabels = 2
+
+  var isSearchHit: Bool { snippet != nil || section != nil }
+
+  var route: ScreenRoute {
+    let route = ArtifactRoute(id: id, title: title, pageID: section?.pageID)
+    return isSpace && route.pageID == nil ? .space(route) : .artifact(route)
+  }
 
   static func decode(_ value: JSONValue) -> ArtifactSummary? {
     guard let id = value["id"]?.stringValue, !id.isEmpty else { return nil }
     let section = value["best_section"].flatMap { raw -> SearchSection? in
       let heading = raw["heading"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       let pageTitle = nonEmpty(raw["page_title"]?.stringValue)
-      guard !heading.isEmpty || pageTitle != nil else { return nil }
-      return SearchSection(heading: heading, pageTitle: pageTitle)
+      let pageID = nonEmpty(raw["page_id"]?.stringValue)
+      guard !heading.isEmpty || pageTitle != nil || pageID != nil else { return nil }
+      return SearchSection(heading: heading, pageTitle: pageTitle, pageID: pageID)
     }
+    let topics = strings(value["all_topics"]).isEmpty ? strings(value["head_topics"]) : strings(value["all_topics"])
     return ArtifactSummary(
       id: id,
       title: nonEmpty(value["title"]?.stringValue) ?? PhoneText.untitled,
@@ -49,7 +66,18 @@ struct ArtifactSummary: Identifiable, Equatable, Sendable {
       coverURL: nonEmpty(value["cover_url"]?.stringValue),
       isSpace: value["is_space"]?.boolValue ?? false,
       snippet: nonEmpty(value["search_snippet"]?.stringValue),
-      section: section)
+      section: section,
+      isFinal: value["status"]?.stringValue == "final",
+      labels: labels(mine: strings(value["my_tags"]), topics: topics),
+      memberCount: value["space_member_count"]?.intValue,
+      sentToMe: (value["shared_directly"] == nil && value["via_group_ids"] == nil)
+        || value["shared_directly"]?.boolValue == true
+        || strings(value["via_group_ids"]).contains { $0 != everyone })
+  }
+
+  static func labels(mine: [String], topics: [String]) -> [String] {
+    var seen: Set<String> = []
+    return (mine + topics).filter { seen.insert($0.lowercased()).inserted }.prefix(shownLabels).map { $0 }
   }
 }
 
@@ -57,11 +85,15 @@ struct ArtifactListPage: Equatable, Sendable {
   let rows: [ArtifactSummary]
   let total: Int
   let received: Int
+  var degraded = false
+  var partial = false
 
   static func decode(_ value: JSONValue) -> ArtifactListPage {
     let raw = value["data"]?.arrayValue ?? []
     let rows = raw.compactMap(ArtifactSummary.decode)
-    return ArtifactListPage(rows: rows, total: value["total"]?.intValue ?? rows.count, received: raw.count)
+    return ArtifactListPage(
+      rows: rows, total: value["total"]?.intValue ?? rows.count, received: raw.count,
+      degraded: value["search_mode"]?.stringValue == "degraded", partial: value["partial"]?.boolValue ?? false)
   }
 }
 
@@ -71,6 +103,7 @@ struct ArtifactInfo: Equatable, Sendable {
   let headVersion: Int?
   let readerURL: String?
   var passwordActive = false
+  var offlineCopies: Bool?
 
   static func decode(_ value: JSONValue) -> ArtifactInfo? {
     guard let id = value["id"]?.stringValue, !id.isEmpty else { return nil }
@@ -79,7 +112,8 @@ struct ArtifactInfo: Equatable, Sendable {
       title: nonEmpty(value["title"]?.stringValue) ?? PhoneText.untitled,
       headVersion: value["head_version"]?.intValue,
       readerURL: nonEmpty(value["url"]?.stringValue),
-      passwordActive: value["password_active"]?.boolValue ?? false)
+      passwordActive: value["password_active"]?.boolValue ?? false,
+      offlineCopies: value["offline_copies"]?.boolValue)
   }
 }
 
@@ -104,7 +138,7 @@ struct ArtifactPageInfo: Identifiable, Equatable, Sendable {
   }
 }
 
-struct SpaceIndexItem: Identifiable, Equatable, Sendable {
+struct SpaceIndexItem: Identifiable, Codable, Equatable, Sendable {
   let id: String
   let title: String
   let summary: String?
@@ -144,7 +178,7 @@ struct SpaceIndexItem: Identifiable, Equatable, Sendable {
   }
 }
 
-struct SpaceIndexGroup: Identifiable, Equatable, Sendable {
+struct SpaceIndexGroup: Identifiable, Codable, Equatable, Sendable {
   let label: String?
   var items: [SpaceIndexItem]
 
@@ -222,6 +256,10 @@ struct DataAppSummary: Identifiable, Equatable, Sendable {
       url: url,
       coverURL: nonEmpty(value["cover_url"]?.stringValue))
   }
+}
+
+private func strings(_ value: JSONValue?) -> [String] {
+  (value?.arrayValue ?? []).compactMap { nonEmpty($0.stringValue) }
 }
 
 private func nonEmpty(_ value: String?) -> String? {

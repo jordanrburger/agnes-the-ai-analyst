@@ -119,7 +119,7 @@ def data_outcome(
 
 
 def prospective_reader_outcomes(artifact: dict, user_ids: list[str]) -> dict[str, dict[str, Any]]:
-    from src.artifacts.audience import data_blockers, live_reach, people_not_covered
+    from src.artifacts.audience import data_blockers, live_reach, people_without_data
     from src.artifacts.service import service
     from src.repositories import artifacts_repo
 
@@ -129,7 +129,7 @@ def prospective_reader_outcomes(artifact: dict, user_ids: list[str]) -> dict[str
     asking = set(user_ids)
     reach = live_reach(artifact, service().share_group_ids(artifact_id), artifacts_repo().share_user_ids(artifact_id))
     blockers = data_blockers(artifact, reach)
-    uncovered = set(people_not_covered(artifact, user_ids))
+    uncovered = set(people_without_data(artifact, user_ids))
     out: dict[str, dict[str, Any]] = {}
     for uid in asking:
         others = [b for b in blockers if b["id"] != uid]

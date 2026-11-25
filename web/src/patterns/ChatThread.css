@@ -383,15 +383,22 @@
   white-space: nowrap;
 }
 
-button.chat-agent-chip {
+button.chat-agent-chip,
+a.chat-agent-chip {
   cursor: pointer;
 }
 
-button.chat-agent-chip:hover {
+a.chat-agent-chip {
+  text-decoration: none;
+}
+
+button.chat-agent-chip:hover,
+a.chat-agent-chip:hover {
   background: var(--ds-state-hover);
 }
 
-button.chat-agent-chip:focus-visible {
+button.chat-agent-chip:focus-visible,
+a.chat-agent-chip:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }

@@ -627,6 +627,55 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 3,
     },
+    "features.package_access_requests": {
+        "label": "Show restricted tables on packages",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "A table of a data package that an access policy gives the reader no rows of shows as locked with a "
+        "reason, and a query that touches such a table says it is restricted instead of answering no data. Off by default.",
+        "control": "toggle",
+    },
+    "access_requests.destination": {
+        "label": "Where access requests go",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "What the Request access button does on a data package. Off shows no button. Needs the restricted "
+        "tables switch above.",
+        "control": "radio",
+        "option_labels": {
+            "off": ["Off", "No Request access button"],
+            "url": ["Open a web address", "Opens your request form in a new tab"],
+            "webhook": ["Send to a webhook", "Delivers the request, signed, to your system"],
+        },
+    },
+    "access_requests.url_template": {
+        "label": "Request form address",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An https address. It can contain {package}, {package_id}, {table}, {user_email} and {reason}.",
+        "control": "text",
+    },
+    "access_requests.webhook_url": {
+        "label": "Webhook address",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An https address that receives each request. Set its signing secret with agnes admin "
+        "access-requests webhook-secret-set.",
+        "control": "text",
+    },
+    "access_requests.decided_by_text": {
+        "label": "Who decides access to a package",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "One sentence, up to 200 characters, shown under a locked table of a data package. Leave empty for "
+        "the generic line. Needs the restricted tables switch above.",
+        "control": "text",
+    },
     "support.intake_url": {
         "label": "Support tracker intake URL",
         "area": "integrations",
@@ -1186,6 +1235,35 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Cursor connections on one app process still waiting for their ticket. Above it, new ones are refused.",
     },
+    "artifacts.read_aloud.model_url": {
+        "label": "Read aloud model download address",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Where the voice model is downloaded from once; {revision} and {file} are filled in, and every file is "
+        "checked against its pinned checksum. Point it at an internal mirror on an instance without internet access.",
+    },
+    "artifacts.read_aloud.cpu_threads": {
+        "label": "Read aloud decoder threads",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Threads the voice engine's audio decoder uses while it makes audio in the background. The model itself uses up to 4 cores; everything runs at low priority.",
+    },
+    "artifacts.read_aloud.cache_max_mb": {
+        "label": "Read aloud audio storage (MB)",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Most disk space kept for made audio; the versions heard least recently are removed first.",
+    },
+    "artifacts.read_aloud.download_deadline_s": {
+        "label": "Read aloud model download time limit (s)",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Longest the one-off model download may take; past it the download is retried by the next job.",
+    },
     "artifacts.readable_link.burst": {
         "label": "Readable link lookups before the slowdown",
         "area": "integrations",
@@ -1422,7 +1500,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Ops export",
         "tier": "advanced",
         "unit": "hours",
-        "help": "Hours between runs, 1 to 168.",
+        "help": "Hours between runs, 1 to 168. At 24, 48 or another whole number of days a run starts shortly after midnight UTC.",
     },
     "ops_export.window_days": {
         "label": "Days re-sent each run",
@@ -2253,6 +2331,13 @@ FIELDS: dict[str, _Field] = {
         "help": "Most conversations a report's admin panel lists, newest first. 1 to 200.",
         "hidden": "tuning",
     },
+    "session_analysis.brain_use.enabled": {
+        "label": "Measure Brain definitions used and accepted",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Records which Brain definitions each analysed conversation got and whether the answer used them, in the same analysis call. Shown on Session analysis. Off by default.",
+    },
     "session_analysis.sensitivity.enabled": {
         "label": "Rate sessions for sensitive content",
         "area": "knowledge",
@@ -2950,6 +3035,15 @@ FIELDS: dict[str, _Field] = {
         "Off, document status is ignored.",
         "control": "toggle",
     },
+    "graph.facet_types": {
+        "label": "Library filter types",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Node types the Library filter menu lists by default, at most 12. "
+        "Empty means the first four types of the ontology that are not person types.",
+    },
     "graph.document_status_attributes": {
         "label": "Document status attributes",
         "area": "knowledge",
@@ -3559,6 +3653,15 @@ FIELDS: dict[str, _Field] = {
         "help": "The daily Topic check also lists named agents whose conversations keep failing across Topics, and whether each could get an Instruction Proposal. A finding changes nothing by itself. Needs Topic findings on. Off by default.",
         "control": "toggle",
     },
+    "features.package_quality_report": {
+        "label": "Quality reports on data packages",
+        "area": "data",
+        "group": "Stack & packages",
+        "tier": "advanced",
+        "help": "Package pages show the score your own quality tool sent, with the full report on click. "
+        "Packages without a report say Not scored yet. Off, reports are kept but not shown.",
+        "control": "toggle",
+    },
     "features.stack_auto_membership": {
         "label": "Add granted items automatically",
         "area": "data",
@@ -3814,14 +3917,6 @@ FIELDS: dict[str, _Field] = {
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
     },
-    "features.data_app_discuss_chat_enabled": {
-        "label": "Show Discuss in Agnes on data apps",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
-        "opening a chat seeded with that app. Off by default.",
-    },
     "features.semantic_source_vault_token_enabled": {
         "label": "Store semantic source git tokens in the vault",
         "area": "knowledge",
@@ -3882,15 +3977,6 @@ FIELDS: dict[str, _Field] = {
         "control": "number",
         "help": "Most resizes the agent makes to one app per day, 1 to 10. Applies without a restart.",
     },
-    "features.data_app_labels_enabled": {
-        "label": "My labels on apps",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Lets people keep private labels on apps, shown in the Artifacts list and shared with their "
-        "page labels. Needs a Postgres-backed instance. Off by default.",
-        "control": "toggle",
-    },
     "features.agent_data_app_access": {
         "label": "Agents read hosted apps",
         "area": "integrations",
@@ -3899,26 +3985,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets an app owner allow agents to read the app through its description, over REST, the CLI and "
         "MCP, under the app's data identity. Also opens apps inside Agnes with an Ask Agnes bar and lets "
         "people pin an app or a page of an app to the left menu. Needs a Postgres-backed instance. Off by default.",
-        "control": "toggle",
-    },
-    "features.data_app_trash_enabled": {
-        "label": "Move apps to trash",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Lets an owner or admin move an app to trash instead of deleting it, restore it, or delete it "
-        "permanently. A trashed app is stopped, keeps its code and keeps its slug reserved. Needs a "
-        "Postgres-backed instance. Off by default.",
-        "control": "toggle",
-    },
-    "features.data_app_owner_alerts_enabled": {
-        "label": "Owner alerts for apps",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Tells the owner of an app when a deploy succeeds or fails and when the app errors, on the "
-        "Agnes bell, their own Telegram chat, Slack channels and signed webhooks. Needs a Postgres-backed "
-        "instance. Off by default.",
         "control": "toggle",
     },
     "features.review_status_column": {
@@ -5518,6 +5584,22 @@ FIELDS: dict[str, _Field] = {
         "wallet budget is refused by the wallet. Off by default.",
         "control": "toggle",
     },
+    "features.approval_level_limit": {
+        "label": "Agents may act without asking, at most",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "The highest level a person may choose in their settings. A level someone chose above it counts as "
+        "this limit until you raise it again. Deleting an agent, sharing with everyone and plans always ask. Tools "
+        "an agent's owner pre-approved for it keep skipping the card at every limit. Used only while approval levels "
+        "are on.",
+        "control": "radio",
+        "option_labels": {
+            "ask": ["Always ask", "Every action waits, except tools an agent's owner pre-approved"],
+            "except_critical": ["Everything except critical", "Live chat requests run without a card"],
+            "everything": ["Everything", "Also scheduled, triggered and delegated runs"],
+        },
+    },
     "features.agent_surface_parity": {
         "label": "Manage agents from the CLI and Claude too",
         "area": "ai",
@@ -6651,8 +6733,17 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "Each person gets their own history of the artifacts they opened in the browser. Only they "
-        "can see it, shorten how long it is kept or clear it.",
+        "help": "Each person gets their own history of the artifacts they opened in the browser or in an iPhone "
+        "app version that counts them. Only they can see it, shorten how long it is kept or clear it.",
+        "control": "toggle",
+    },
+    "features.artifact_offline_copies": {
+        "label": "Saved copies in the iPhone app",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "People can save an artifact on their iPhone and read it without a connection for up to 14 days "
+        "after the last check. Turning this off deletes the copies on a phone the next time it connects.",
         "control": "toggle",
     },
     "features.artifact_live_cursors": {
@@ -6765,6 +6856,14 @@ FIELDS: dict[str, _Field] = {
         "help": "A search finds artifacts with any of its words, ranked by relevance. With an embedding model below it also ranks by meaning and shows the section that matched best. Off by default.",
         "control": "toggle",
     },
+    "features.bge_m3_default": {
+        "label": "BGE-M3 as the default search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Off: an instance that sets no built-in search model keeps BGE-small and embeds no stored text again. On: it moves to BGE-M3 and embeds its stored texts again in the background. Off by default.",
+        "control": "toggle",
+    },
     "search.embeddings.builtin_model": {
         "label": "Built-in search model",
         "area": "integrations",
@@ -6773,12 +6872,24 @@ FIELDS: dict[str, _Field] = {
         "help": "The model built into the image. It reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Changing it re-embeds the stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
-            "bge-m3": ["BGE-M3", "Many languages, 1024 numbers per text. The default."],
             "bge-small": [
                 "BGE-small",
-                "English only, 384 numbers per text. For instances that already hold large embedded collections.",
+                "English only, 384 numbers per text. Used while the switch bge_m3_default is off.",
+            ],
+            "bge-m3": [
+                "BGE-M3",
+                "Many languages, 1024 numbers per text. About 10 times slower on a CPU: set it on one instance and watch the CPU.",
             ],
         },
+    },
+    "search.embeddings.background_cpu_percent": {
+        "label": "Background embedding CPU share",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "How much of a CPU the built-in model may use to embed stored texts in the background. A smaller number leaves more room for the app and takes longer. Not used with a model address below.",
+        "unit": "percent",
+        "control": "number",
     },
     "search.embeddings.url": {
         "label": "Embedding model address",
@@ -7069,6 +7180,16 @@ FIELDS: dict[str, _Field] = {
         "published Sheets stay readable.",
         "control": "toggle",
     },
+    "features.artifact_read_aloud": {
+        "label": "Read aloud",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A speaker button on an artifact page reads it aloud in an open voice that runs on this instance, in the "
+        "document's language or one the reader picks. The text never leaves the instance; each voice is downloaded once. "
+        "Off: the button is hidden.",
+        "control": "toggle",
+    },
     "features.artifact_content_and_design_separation": {
         "label": "Edit operations for HTML artifacts",
         "area": "integrations",
@@ -7089,14 +7210,6 @@ FIELDS: dict[str, _Field] = {
         "that Editor sees; readers keep seeing the published version until the Editor publishes the working copy "
         "or discards it. Needs the artifact viewer and the edit operations switches. Off: working copies cannot "
         "be read, changed or published.",
-        "control": "toggle",
-    },
-    "features.data_app_query_cost": {
-        "label": "Track query cost per data app",
-        "area": "server",
-        "group": "Integrations",
-        "tier": "basic",
-        "help": "Shows each hosted app how many queries it ran, how long they ran and how much data they scanned, and labels its BigQuery jobs with the app.",
         "control": "toggle",
     },
     "artifacts.editor_assistant.model": {

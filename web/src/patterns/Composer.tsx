@@ -45,6 +45,7 @@ export interface ComposerProps {
   addLabel?: string
   tools?: ReactNode
   actions?: ReactNode
+  trailing?: ReactNode
   above?: ReactNode
   lead?: ReactNode
   onFiles?: (files: File[]) => void
@@ -148,6 +149,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     addLabel = 'Add to this message',
     tools,
     actions,
+    trailing,
     above,
     lead,
     onFiles,
@@ -316,6 +318,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <ArrowUp aria-hidden size={18} />
             </button>
           )}
+          {trailing}
         </form>
         {footer ? <div className="composer__footer">{footer}</div> : null}
       </AiBeam>

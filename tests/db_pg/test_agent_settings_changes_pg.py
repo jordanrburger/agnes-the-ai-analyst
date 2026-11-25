@@ -531,21 +531,28 @@ def test_a_proposed_own_is_stored_as_the_computer_it_ended_on(settings_world, mo
 SCHEDULE = {"name": "Morning", "schedule_local": "daily 09:00", "prompt": "Check invoices.", "enabled": True}
 
 
-def _at_level(world, level: str):
+def _at_level(world, level: str, limit: str = "everything"):
     from src.repositories import user_preferences_repo
 
     world.flags["approval_levels"] = True
+    world.flags["approval_level_limit"] = limit
     world.flags["settings_follow_approval_level"] = True
     user_preferences_repo().set_approval_level("owner1", level)
 
 
 @pytest.mark.parametrize(
-    ("level", "tone", "schedule"),
-    [("ask", "pending", "pending"), ("except_critical", "applied", "pending"), ("everything", "applied", "applied")],
+    ("level", "limit", "tone", "schedule"),
+    [
+        ("ask", "everything", "pending", "pending"),
+        ("except_critical", "everything", "applied", "pending"),
+        ("everything", "everything", "applied", "applied"),
+        ("everything", "except_critical", "applied", "pending"),
+        ("everything", "ask", "pending", "pending"),
+    ],
 )
-def test_a_change_in_the_owners_turn_follows_their_approval_level(settings_world, level, tone, schedule):
+def test_a_change_in_the_owners_turn_follows_their_approval_level(settings_world, level, limit, tone, schedule):
     world = settings_world
-    _at_level(world, level)
+    _at_level(world, level, limit)
     toned = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"tone": "formal"}}).json()
     routine = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}}).json()
     assert (toned["status"], routine["status"]) == (tone, schedule)
@@ -564,7 +571,12 @@ def test_some_changes_always_wait_for_the_owner_even_at_everything(settings_worl
         body = _chat(world, _live_turn(world), "post", PATH, json={"patch": patch}).json()
         assert body.get("status") == "pending", (patch, body)
         assert body["reason"], patch
+        if "my_approval_level" in patch:
+            raised = body
     assert _agent(world)["deleted_at"] is None
+    world.flags["approval_level_limit"] = "except_critical"
+    held = world.client.post(f"{PATH}/{raised['id']}/confirm", headers=_auth(world.owner))
+    assert held.status_code == 400 and held.json()["detail"]["code"] == "approval_level_above_instance_limit"
 
 
 def test_the_always_ask_list_covers_sharing_with_everyone_and_removing_every_limit():

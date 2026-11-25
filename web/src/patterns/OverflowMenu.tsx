@@ -1,6 +1,6 @@
 import { DropdownMenu, SearchInput } from '@keboola/design'
 import { IconButton } from './IconButton'
-import { EllipsisIcon } from '@keboola/design/icons'
+import { CheckIcon, EllipsisIcon } from '@keboola/design/icons'
 import {
   Fragment,
   useEffect,
@@ -22,6 +22,7 @@ export interface OverflowMenuItem {
   danger?: boolean
   disabled?: boolean
   disabledReason?: string
+  checked?: boolean
   external?: boolean
   separator?: boolean
   keepFocus?: boolean
@@ -189,13 +190,16 @@ function Item({
       </DropdownMenu.Item>
     )
   }
+  const choice = item.checked !== undefined
+  const icon = choice ? item.checked ? <CheckIcon aria-hidden /> : <span aria-hidden /> : item.icon
   return (
     <DropdownMenu.Item
       className={className}
       disabled={item.disabled}
+      {...(choice ? { role: 'menuitemradio', 'aria-checked': item.checked } : {})}
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
-      icon={item.icon}
+      icon={icon}
       onSelect={() => {
         if (item.keepFocus) onKeepFocus()
         item.onSelect?.()
@@ -225,7 +229,7 @@ function found(items: readonly OverflowMenuItem[], query: string): OverflowMenuI
   })
 }
 
-const MENU_ITEM = '[role="menuitem"]:not([data-disabled])'
+const MENU_ITEM = ':is([role="menuitem"], [role="menuitemradio"]):not([data-disabled])'
 
 function FindContent({
   items,

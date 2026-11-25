@@ -1271,6 +1271,72 @@ explicitly.
   even for a session it never uploaded, so `/agnes-private` erases what
   earlier searches recorded.
 
+## Brain definitions used and accepted
+
+**Brain definitions used and accepted** is the share of analysed
+conversations in which the agent got a definition from the Brain, its answer
+used it, and the user accepted the result. Example: a user asks for ARR in one
+country, the agent reads the ARR metric definition, queries with it, and the
+user is satisfied. It is behind the `brain_use_metric` rollout switch
+(`session_analysis.brain_use.enabled`, off).
+
+**Per conversation** (stored as `session_facets.brain_definitions`, migration
+`0645`; JSON `null` while the switch was off, an empty array when the switch
+was on and nothing was found):
+
+1. *Which definitions it got*, found with no model call
+   (`src/session_analysis/brain_use.py`, `src/corporate_memory/brain_links.py`):
+   - `metric`, `looked_up`: a successful `metric_get` (`metric_id`), a
+     `get_semantic_context` call with `semantic_type` `metric` (`ids`), or
+     `agnes catalog --metrics --show <id>` in a shell call;
+   - `glossary`, `looked_up`: a successful `glossary_get` (`term_id`) or
+     `agnes glossary show <id>`;
+   - `memory`, `retrieved`: an organisation memory item with a `retrieved` row
+     in `memory_item_usage` (found by a knowledge search, or cited in an
+     answer's `sources` block);
+   - `memory`, `delivered`: an organisation item given to the conversation
+     (`delivered`) whose title or entity words of four letters or more occur in
+     the user and assistant messages, at most four per conversation.
+   A tool call that errored or returned nothing does not count; search-style
+   calls (`glossary_search`, `metrics_list`) do not count. A
+   `get_semantic_context` id counts only when the tool's output contains it,
+   and a shell lookup only when the command is a single `agnes` command (no
+   `;`, `&&`, `|` or subshell) whose output contains the id. At most eight
+   definitions go to the model, delivered items last. A memory item is judged
+   against the title and statement of the revision the conversation got.
+2. *Whether each was used*, in the same facet call, no extra call. When the
+   list is not empty the call's system prompt gains a fixed section and the
+   user prompt, after the transcript, a fenced `BRAIN DEFINITIONS` block: each
+   definition's kind, id and up to 600 characters of what the tool returned
+   (or the item's statement), plus up to three queries the agent ran after its
+   first lookup (400 characters each). Contact details are redacted from both.
+   The model answers per definition `applies`, `used` and `problem` (`none`,
+   `user_corrected`, `wrong`, `incomplete`); a definition it did not answer is
+   stored with `answered: false` and does not count. A conversation with no
+   definition sends today's prompt byte for byte.
+   A re-extraction of the same conversation state that carries no judgment
+   (the switch off) keeps the stored one; a new state replaces it. The
+   telemetry store's prompt hash includes the definitions block, so a lookup
+   result that arrives later is analysed again.
+
+**The rate.** Of the analysed non-probe conversations (Correct Refusals left
+out) with at least one definition that `applies`, the share where one was
+`used` with `problem: none`, `task_succeeded` is true, and `user_sentiment` is
+not `negative` or `frustrated`. `no_reaction` counts as accepted: the user used
+the answer and did not complain. Admin › Session analysis shows it with the
+conversations with a definition, the conversations that showed a problem, and
+the rate per kind (`GET /api/admin/session-analysis/summary` → `brain_use`);
+the ops export sends the daily counts as `brain_use_daily` (view
+`ops_brain_use_daily`).
+
+**Limits.** Use is the analysis model's reading of the conversation, the
+fenced excerpts and the queries; treat the rate as an estimate. There is no
+backfill and no `PROMPT_VERSION` bump: a conversation is judged when it is
+analysed (first time, or again because it continued) while the switch is on,
+so the rate starts on the day the switch goes on. Cost: only conversations
+with a definition send more, about 800 to 2,000 input tokens and 100 output
+tokens; the calls stay under purpose `session_facets` in `llm_calls`.
+
 ## Triggering a run manually
 
 Beyond the scheduled rows above, a run can be started by hand — useful for a
@@ -1568,6 +1634,76 @@ instance filed one report per code with no false positives. A leftover
 `GET /api/admin/server-config`, refused with `422 retired_key` when a save
 sets it, and cleared by sending `null`. An instance without a support tracker
 keeps the reports in `/admin/issues`.
+
+## Data gaps become Data Requests
+
+Some conversations end with the assistant unable to answer because the data is
+not in Agnes, and the assistant files no Can't-Answer Report itself. Once a day,
+the `session-data-requests` job adds each such conversation to the instance's
+Data Requests (`app/worker/kinds_session_data_requests.py`), so the admins see
+every ask for the same missing data in one place. It makes no LLM calls and
+never files an issue report: a Data Request stays on the instance.
+
+**Which conversations count.** All of these, from the last 7 days:
+
+- `failure_type = capability_gap`, `task_succeeded` false and not a correct
+  refusal;
+- no failure signature at all, so access gaps, missing connections, platform
+  denials and the egress allowlist never count;
+- at least one Agnes data tool ran (`catalog`, `schema`, `describe`, `query`,
+  `semantic_model_search`, `get_semantic_context`, `metrics_list` or
+  `metric_get`, on a server named `agnes`, `agnes_server` or either with a
+  `-<name>` suffix, as the CLI registers named profiles and the hosted server),
+  and none of them failed;
+- a person started it (`started_by = person`), so scheduled and agent API runs
+  are left out;
+- it is not private or held for sensitivity review.
+
+A laptop session that reached Agnes only through the CLI in `Bash` (`agnes
+query …`) is not counted: facets keep tool names and error counts, not what a
+tool was asked.
+
+**What a request carries.** The facet's `task_label` is what is missing and its
+`task_summary` the question; nothing else, so no transcript text, tables or
+values. The report is stored with `surface = session_analysis`. It joins the
+open Data Request with the same normalised name, or opens one.
+
+**Who sees what.** The conversation's person is counted in the request's
+people, but is not listed on their own reports and is not told when it is
+resolved, because they never asked. On the request, the report reads *Found by
+session analysis*; only an admin with Transcript access sees the person's name
+and an *Open conversation* link. A request found only by session analysis is
+listed on the Data requests tab and reaches the admins' Inbox once a person
+files a report into it or it holds reports from 2 conversations.
+
+**Decided requests stay decided.** A conversation that ended before a Data
+Request with the same name was resolved (added, duplicate or declined) adds
+nothing (`decided_since`); one that ends after the decision can raise it again.
+
+**Private conversations take their reports along.** When a conversation is
+made private, held for sensitivity review or deleted, its session-analysis
+reports are deleted with its facets. A request that took its name from one of
+them is renamed to its next report's name. With no report left, an open request
+is deleted, and a resolved one (a duplicate included) keeps its decision under
+the name *Removed with a private conversation*, matched from then on only by a
+digest of its normalised name. Filing re-checks, under the conversation's lock,
+that the conversation is still visible (`private` otherwise).
+
+**Limits.** One report per conversation, ever: a conversation that already has
+a Can't-Answer Report (keyed on session kind and id) adds nothing, which also
+makes re-runs idempotent. At most 20 new reports per run, 50 per instance in
+any 24 hours and 3 per person per 7 days. Session-analysis reports never count
+against a person's own Can't-Answer Report limits.
+
+**Gating and audit.** It runs on Postgres while `session_analysis.enabled` is
+on; it has no switch of its own. The
+scheduler row is `daily 06:45`. A run holds an advisory lock, so an overlapping
+run skips with `already_running`. Its result counts each outcome (`opened`,
+`joined`, `already_reported`, `decided_since`) and each reason a conversation was left out
+(`private`, `not_started_by_person`, `no_person`, `platform_code`,
+`no_data_tool`, `data_tool_errored`, `no_label`, `over_run_cap`,
+`over_instance_cap`, `over_user_cap`). Each report writes
+`session_analysis.data_request.filed` with `client_kind = system`.
 
 ## Session sensitivity
 
@@ -2899,7 +3035,7 @@ Both gates are `_clustering_availability`, called with and without
 - **Only the built-in models' weights are in the image.** The image
   downloads `BAAI/bge-m3` and `BAAI/bge-small-en-v1.5` at build time into
   `HF_HOME`, so both load with no network. `search.embeddings.builtin_model`
-  picks one of them; a bare-metal install with an
+  picks one of them (`bge-small` unless set or the switch `bge_m3_default` is on); one assign run embeds for about 300 s; a bare-metal install with an
   empty cache, downloads weights from the Hugging Face Hub on first use. On
   an egress-restricted host that download fails, and `embed_texts` degrades
   exactly like a real encode failure would: the cached model latches to

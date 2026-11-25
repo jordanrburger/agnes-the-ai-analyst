@@ -1015,6 +1015,8 @@ def _directory_source_refusal(provider: str, key: str, message: str) -> HTTPExce
 
 
 def _validate_directory_sources(before: dict, prospective: dict) -> None:
+    from src.directory.sources.hr import ALLOWED_KEYS as SCIM_SOURCE_KINDS
+    from src.directory.sources.hr import validate_source_settings
     from src.directory.sync import (
         INTERVAL_MAX,
         INTERVAL_MIN,
@@ -1022,8 +1024,6 @@ def _validate_directory_sources(before: dict, prospective: dict) -> None:
         SOURCE_KINDS,
         base_url_error,
     )
-    from src.directory.sources.hr import ALLOWED_KEYS as SCIM_SOURCE_KINDS
-    from src.directory.sources.hr import validate_source_settings
 
     def block(config: dict) -> Any:
         directory = config.get("directory")
@@ -2349,6 +2349,30 @@ def _validate_certified_queries_section(sections: dict[str, dict[str, Any]]) -> 
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
+def _validate_access_requests_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("access_requests")
+    if not isinstance(section, dict):
+        return
+    text = section.get("decided_by_text")
+    if text is not None and (not isinstance(text, str) or len(text) > 200):
+        raise HTTPException(
+            status_code=422, detail="access_requests.decided_by_text must be text of at most 200 characters"
+        )
+    mode = section.get("destination")
+    if mode is not None and mode not in ("off", "url", "webhook"):
+        raise HTTPException(status_code=422, detail="access_requests.destination must be off, url or webhook")
+    from app.services.package_access_requests import template_problem
+
+    template = section.get("url_template")
+    if isinstance(template, str) and template.strip():
+        problem = template_problem(template.strip())
+        if problem:
+            raise HTTPException(status_code=422, detail=f"access_requests.url_template: {problem}")
+    webhook = section.get("webhook_url")
+    if isinstance(webhook, str) and webhook.strip() and not webhook.strip().startswith("https://"):
+        raise HTTPException(status_code=422, detail="access_requests.webhook_url must be an https address")
+
+
 def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> None:
     """Reject a cadence the resolver would not be able to read.
 
@@ -2922,6 +2946,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "engagement",
         "admin_overview",
         "live_cursors",
+        "read_aloud",
         "handover",
         "readable_link",
         "mcp_fetch_tools",
@@ -2960,6 +2985,10 @@ _ARTIFACTS_EDITABLE_ADMIN_OVERVIEW_KEYS: dict[str, tuple[int, int]] = {
     "retry_cap": (1, 5000),
     "cache_seconds": (0, 3600),
 }
+
+_ARTIFACTS_EDITABLE_READ_ALOUD_KEYS: frozenset[str] = frozenset(
+    {"model_url", "cpu_threads", "cache_max_mb", "download_deadline_s"}
+)
 
 _ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS: dict[str, tuple[int, int]] = {
     "max_sockets_per_user": (1, 50),
@@ -3247,6 +3276,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         _validate_artifacts_admin_overview(patch["admin_overview"])
     if "live_cursors" in patch:
         _validate_artifacts_live_cursors(patch["live_cursors"])
+    if "read_aloud" in patch:
+        _validate_artifacts_read_aloud(patch["read_aloud"])
     if "handover" in patch:
         _validate_artifacts_handover(patch["handover"])
     if "readable_link" in patch:
@@ -3375,6 +3406,44 @@ def _validate_artifacts_live_cursors(live_cursors: Any) -> None:
             raise HTTPException(
                 status_code=422, detail=f"artifacts.live_cursors.{key} must be an integer from {low} to {high}"
             )
+
+
+_ARTIFACTS_READ_ALOUD_INT_RANGES: dict[str, tuple[int, int]] = {
+    "cpu_threads": (1, 16),
+    "cache_max_mb": (100, 1_000_000),
+    "download_deadline_s": (60, 7200),
+}
+
+
+def _validate_artifacts_read_aloud(read_aloud: Any) -> None:
+    if not isinstance(read_aloud, dict):
+        raise HTTPException(status_code=422, detail="artifacts.read_aloud must be an object")
+    for key, value in read_aloud.items():
+        if key not in _ARTIFACTS_EDITABLE_READ_ALOUD_KEYS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.read_aloud.{key} cannot be changed here; only "
+                    f"{', '.join(sorted(_ARTIFACTS_EDITABLE_READ_ALOUD_KEYS))} are."
+                ),
+            )
+        if value is None:
+            continue
+        if key == "model_url" and (
+            not isinstance(value, str)
+            or not value.startswith(("https://", "http://"))
+            or "{file}" not in value
+            or len(value) > 500
+        ):
+            raise HTTPException(
+                status_code=422, detail="artifacts.read_aloud.model_url must be an http(s) URL that contains {file}"
+            )
+        if key in _ARTIFACTS_READ_ALOUD_INT_RANGES:
+            low, high = _ARTIFACTS_READ_ALOUD_INT_RANGES[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                raise HTTPException(
+                    status_code=422, detail=f"artifacts.read_aloud.{key} must be an integer from {low} to {high}"
+                )
 
 
 def _validate_artifacts_handover(handover: Any) -> None:
@@ -5322,6 +5391,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "backup",
     "telemetry",
     "certified_queries",
+    "access_requests",
     # `artifacts` is editable for `code_review.model` and `status_bars.*` —
     # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
     # switch stays locked.
@@ -5534,6 +5604,10 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("engagement", "max_new_visits_per_hour"),
         ("admin_overview", "retry_cap"),
         ("admin_overview", "cache_seconds"),
+        ("read_aloud", "model_url"),
+        ("read_aloud", "cpu_threads"),
+        ("read_aloud", "cache_max_mb"),
+        ("read_aloud", "download_deadline_s"),
         ("live_cursors", "max_sockets_per_user"),
         ("live_cursors", "max_sockets_per_room"),
         ("live_cursors", "max_sockets_per_process"),
@@ -5734,6 +5808,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "workflows": "live",
     "knowledge": "live",
     "certified_queries": "live",
+    "access_requests": "live",
     "telemetry": "live",
     "backup": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
@@ -7384,14 +7459,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "builtin_model": {
                     "kind": "select",
                     "options": ["bge-m3", "bge-small"],
-                    "default": "bge-m3",
+                    "default": "bge-small",
                     "hint": (
                         "The model built into the image, used when url and model are empty, by artifact search "
-                        "and Collections, and always by notes, corporate memory and session analysis. bge-m3 (default) reads many languages with 1024 "
-                        "numbers per text. bge-small is the older English model with 384 numbers, kept for "
-                        "instances that already hold large embedded collections. Changing it re-embeds the stored "
-                        "texts in the background; until a text is re-embedded it matches by words only. "
-                        "Read on every call."
+                        "and Collections, and always by notes, corporate memory and session analysis. Empty: "
+                        "bge-small, or bge-m3 when the switch bge_m3_default is on. bge-small is English only with "
+                        "384 numbers per text. bge-m3 reads many languages with 1024 numbers but runs about 10 "
+                        "times slower on a CPU: set it on one instance, watch the CPU while the stored texts are "
+                        "embedded again, then the next. Changing it re-embeds the stored texts in the background "
+                        "in small steps; until a text is re-embedded it matches by words only. Read on every call."
+                    ),
+                },
+                "background_cpu_percent": {
+                    "kind": "int",
+                    "default": 25,
+                    "hint": (
+                        "Share of a CPU, 1 to 100, that embedding stored texts in the background may use on the "
+                        "built-in model. The job rests after each run so that its CPU seconds average this share of one CPU; a "
+                        "smaller number leaves more room for the app and takes longer. Not used with an embedding "
+                        "endpoint. Read on every call."
                     ),
                 },
                 "url": {
@@ -7951,7 +8037,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "interval_hours": {
             "kind": "int",
             "default": 24,
-            "hint": "Hours between runs, 1 to 168. Read on every scheduler tick.",
+            "hint": "Hours between runs, 1 to 168. At 24, 48 or another whole number of days a run starts shortly after midnight UTC. "
+            "Read on every scheduler tick.",
         },
         "window_days": {
             "kind": "int",
@@ -8445,6 +8532,46 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The most one model's answer to an approver-agent check of a workflow action may cost, in US dollars. "
                 "An action whose text would cost more to check is denied without asking the approver. Default 0.05. "
                 "Read on every check."
+            ),
+        },
+    },
+    "access_requests": {
+        "destination": {
+            "kind": "string",
+            "default": "off",
+            "hint": (
+                "Where a reader's request for access to a restricted table goes: off (no Request access button; "
+                "the Not shared with you yet page keeps Copy request), url (opens the URL template below) or "
+                "webhook (delivers the request signed to the webhook URL below). Needs the "
+                "package_access_requests switch. Read on every request, no restart."
+            ),
+        },
+        "url_template": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "An https address opened in a new tab for destination url. It may use {package}, {package_id}, "
+                "{table}, {user_email} and {reason}, each URL-encoded; the host cannot contain one. Read on "
+                "every request, no restart."
+            ),
+        },
+        "webhook_url": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "An https address that receives the request for destination webhook: a JSON POST of "
+                "package_id, tables, user, reason and requested_at, signed in the x-agnes-signature header with "
+                "the secret set under /api/admin/access-requests/webhook-secret. Read on every request, no restart."
+            ),
+        },
+        "decided_by_text": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "One plain-text sentence (up to 200 characters) shown to a reader under a locked table of a data "
+                "package, saying who decides access to it. Empty means the generic line: Access is decided by "
+                "the people who manage this package. Needs the package_access_requests switch. Read on every "
+                "page load, no restart."
             ),
         },
     },
@@ -8979,6 +9106,36 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 60,
                     "hint": "Seconds one computed overview section is reused; 0 computes every request.",
+                },
+            },
+        },
+        "read_aloud": {
+            "kind": "object",
+            "hint": (
+                "Read aloud on artifact pages (switch features.artifact_read_aloud): the open ZONOS3-Mini voice "
+                "model runs on this instance and makes the audio in a background job. Read on every job, so a save "
+                "applies to the next one."
+            ),
+            "fields": {
+                "model_url": {
+                    "kind": "string",
+                    "default": "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/{revision}/gguf/{file}",
+                    "hint": "Where the voice model files are downloaded from once, checked against pinned checksums.",
+                },
+                "cpu_threads": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": "CPU cores the voice engine may use while it makes audio, at low priority.",
+                },
+                "cache_max_mb": {
+                    "kind": "int",
+                    "default": 5000,
+                    "hint": "Most disk space kept for made audio; the least recently heard versions go first.",
+                },
+                "download_deadline_s": {
+                    "kind": "int",
+                    "default": 1800,
+                    "hint": "Longest time the one-off model download may take before it is retried later.",
                 },
             },
         },
@@ -9735,6 +9892,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "default": "",
                     "hint": "The model for this check. Use the cheapest one this instance can call.",
+                },
+            },
+        },
+        "brain_use": {
+            "kind": "object",
+            "hint": (
+                "Brain definitions used and accepted: which Brain definitions each analysed conversation got and "
+                "whether its answer used them, judged in the same analysis call."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "brain_use", "enabled"), False),
+                    "hint": (
+                        "Off by default. Adds input tokens only to conversations that got a definition; no extra "
+                        "call and no backfill."
+                    ),
                 },
             },
         },
@@ -10884,6 +11058,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Facts from a draft document are marked provisional: reads show it, a final value wins over a "
                 "provisional one, and exact answers leave provisional values out and say how many. OFF: reads ignore "
                 "document status."
+            ),
+        },
+        "facet_types": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Node types the Library filter menu and `graph_facets` list by default, at most 12. Empty means "
+                "the first four types of the instance's ontology that are not person types. Read on every call."
             ),
         },
         "document_status_attributes": {
@@ -12377,15 +12560,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
-        "data_app_discuss_chat_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_discuss_chat_enabled", False),
-            "hint": (
-                'The "Discuss in Agnes" header menu item on a data app\'s detail '
-                "page and the matching data-app-discuss chat profile. OFF by "
-                "default: new agent behavior on an existing managed surface."
-            ),
-        },
         "semantic_source_vault_token_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_source_vault_token_enabled", False),
@@ -12393,33 +12567,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Lets an admin store the git token of a private-repository semantic source in the vault, on the "
                 "source's page or with `agnes admin semantic source set-secret`. OFF by default: only a server "
                 "environment variable named in token_env gives a source a credential."
-            ),
-        },
-        "data_app_labels_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_labels_enabled", False),
-            "hint": (
-                "My labels on apps: the private labels Artifacts have, on an app's row in the "
-                "Artifacts list, over REST, the CLI and MCP. Needs a Postgres-backed instance. "
-                "OFF by default: staged before every instance gets it."
-            ),
-        },
-        "data_app_trash_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_trash_enabled", False),
-            "hint": (
-                "Move to trash for apps: move an app to trash instead of deleting it, restore it, or delete "
-                "it permanently, over the web, REST, the CLI and MCP. Needs a Postgres-backed instance. "
-                "OFF by default: staged before every instance gets it."
-            ),
-        },
-        "data_app_owner_alerts_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_owner_alerts_enabled", False),
-            "hint": (
-                "Owner alerts for apps: the owner of an app is told about deploys and app errors on "
-                "the Agnes bell, their own Telegram chat, Slack channels and signed webhooks. Needs "
-                "a Postgres-backed instance. OFF by default: staged before every instance gets it."
             ),
         },
         "unsaved_changes_guard": {
@@ -12587,6 +12734,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Approval levels: each person chooses how much their agents may do without asking. "
                 "OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "approval_level_limit": {
+            "kind": "select",
+            "options": ["ask", "except_critical", "everything"],
+            "default": _switch_default_path(("features", "approval_level_limit"), "except_critical"),
+            "hint": (
+                "The highest approval level people may choose: ask, except_critical or everything. "
+                "except_critical by default. Takes effect on the next approval card."
             ),
         },
         "agent_surface_parity": {
@@ -13098,8 +13254,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "artifact_recently_opened", False),
             "hint": (
-                "Keep each person's own Recently opened history of the artifacts they open in a browser, "
-                "visible only to them. OFF by default. Takes effect on the next open."
+                "Keep each person's own Recently opened history of the artifacts they open in a browser "
+                "or in an iPhone app version that counts them, visible only to them. OFF by default. "
+                "Takes effect on the next open."
+            ),
+        },
+        "artifact_offline_copies": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_offline_copies", False),
+            "hint": (
+                "Let people save artifacts in the iPhone app and read them without a connection. OFF by default. "
+                "Turning it off deletes the copies on a phone at its next check with this server, so a phone "
+                "without a connection can open them for up to 14 days after its last check."
             ),
         },
         "artifact_live_cursors": {
@@ -13216,16 +13382,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Let agents read everything about one artifact in one call: outline, decisions, comments, "
                 "links, versions and live data queries, as the caller may see them. OFF by default. "
                 "Takes effect on the next request."
-            ),
-        },
-        "data_app_query_cost": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_query_cost", False),
-            "hint": (
-                "Stamp every query a hosted data app sends with the app's slug on its audit row and "
-                "as a data_app job label on BigQuery, and show a Query cost section on the app's "
-                "page, `agnes app query-cost` and the data_app_query_cost MCP tool. OFF by default. "
-                "Rows written while it is off carry no slug and never appear in the report."
             ),
         },
         "chat_data_overview": {
@@ -16161,6 +16317,7 @@ def update_server_config(
     _validate_graph_section(request.sections)
     _validate_search_section(request.sections)
     _validate_certified_queries_section(request.sections)
+    _validate_access_requests_section(request.sections)
 
     # session_analysis.interval: a duration the resolver can actually read.
     # The resolver falls back silently by design, so this is the only place a
@@ -19961,7 +20118,7 @@ def register_table_precheck(
         raise HTTPException(
             status_code=403,
             detail=(
-                f"BigQuery access denied for {fq}: {e}. Service account needs bigquery.metadata.get on the dataset."
+                f"BigQuery access denied for {fq}: {e}. If the error names bigquery.tables.get, grant the service account roles/bigquery.dataViewer on the dataset."
             ),
         ) from e
     except Exception as e:

@@ -258,3 +258,22 @@ class UserWorkdir(Base):
     marketplace_sha: Mapped[str | None] = mapped_column(String, nullable=True)
     initial_workspace_sha: Mapped[str | None] = mapped_column(String, nullable=True)
     agnes_version_at_init: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class ChatCapRefusal(Base):
+    __tablename__ = "chat_cap_refusals"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(String, nullable=False)
+    cap_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    spent_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    surface: Mapped[str | None] = mapped_column(String, nullable=True)
+    harness: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        Index("idx_chat_cap_refusals_created", "created_at"),
+        Index("idx_chat_cap_refusals_user", "user_id"),
+    )

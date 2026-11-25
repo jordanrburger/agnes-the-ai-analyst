@@ -21,7 +21,13 @@ _OUTCOMES = {
     "approval": {"allow": "approved", "allow_session": "approved", "deny": "denied"},
     "question": {"answered": "answered", "dismissed": "dismissed"},
 }
-_CLOSINGS = {"timeout": "timed_out", "cancelled": "cancelled", UNATTENDED: UNATTENDED, ENDED: ENDED}
+_CLOSINGS = {
+    "timeout": "timed_out",
+    "cancelled": "cancelled",
+    "superseded": "superseded",
+    UNATTENDED: UNATTENDED,
+    ENDED: ENDED,
+}
 
 
 def outcome_for(kind: str, decision: Any) -> str | None:
@@ -77,6 +83,29 @@ class ChatCardFacts:
             kind=kind,
             **_raise_fields(frame, raised_at),
         )
+
+    def card_parked(self, chat_id: str, frame: dict) -> None:
+        request_id = frame.get("request_id")
+        if not request_id:
+            return
+        self._submit("record_parked", session_id=chat_id, request_id=str(request_id), frame=frame)
+
+    def parked_cards(self, chat_id: str) -> list[dict]:
+        from src.repositories import chat_card_facts_repo, use_pg
+
+        if not use_pg():
+            return []
+        self.flush(timeout=5.0)
+        try:
+            return list(chat_card_facts_repo().parked_cards(chat_id))
+        except Exception:
+            logger.warning("parked approvals could not be read for %s", chat_id, exc_info=True)
+            return []
+
+    def flush(self, timeout: float) -> None:
+        from concurrent.futures import wait
+
+        wait(list(self._writes), timeout=timeout)
 
     def card_unattended(self, chat_id: str, request_id: str) -> None:
         self._open.pop((chat_id, request_id), None)

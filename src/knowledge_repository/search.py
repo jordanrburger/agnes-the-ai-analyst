@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -9,6 +8,7 @@ from src.knowledge_repository import paths as kr_paths
 from src.knowledge_repository import privacy, storage
 from src.knowledge_repository.indexer import link_key
 from src.knowledge_repository.reader import RepositoryReader
+from src.search.words import words
 
 ORIGIN = "knowledge_repository"
 ORIGIN_LABEL = "your repository"
@@ -35,7 +35,7 @@ def _index() -> Any:
 
 def _snippet(text: str, query: str) -> str:
     flat = " ".join(text.split())
-    terms = [t for t in re.findall(r"[a-z0-9]+", query.lower()) if len(t) > 1]
+    terms = [t for t in words(query) if len(t) > 1]
     lowered = flat.lower()
     hits = [lowered.find(t) for t in terms if lowered.find(t) >= 0]
     start = max(0, min(hits) - _SNIPPET_CHARS // 3) if hits else 0

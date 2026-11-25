@@ -9,6 +9,7 @@ import {
   parentScopeProposals,
   pemCheck,
   scopeBody,
+  spCredentials,
   type SpConnectClient,
 } from './sharepoint'
 import { ConnectionSaveError } from './snowflake'
@@ -18,6 +19,11 @@ const PEM_CERT = '-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----'
 const PEM_KEY = '-----BEGIN PRIVATE KEY-----\nBBB\n-----END PRIVATE KEY-----'
 
 describe('sharepoint', () => {
+  it('offers the server certificate only when the server has one', () => {
+    expect(spCredentials(false).some((c) => c.value === 'env')).toBe(false)
+    expect(spCredentials(true).some((c) => c.value === 'env')).toBe(true)
+  })
+
   it('checks that a pasted PEM holds both blocks and is not encrypted', () => {
     expect(pemCheck(`${PEM_CERT}\n${PEM_KEY}`)?.ok).toBe(true)
     expect(pemCheck(PEM_CERT)?.ok).toBe(false)

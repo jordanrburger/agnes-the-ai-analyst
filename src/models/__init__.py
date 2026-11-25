@@ -276,10 +276,12 @@ from src.models.misc import (
     TelegramLink,
 )
 from src.models.certified_queries import (
+    ArtifactCertifiedLock,
     ArtifactCertifiedQueryUsage,
     CertifiedQuery,
     CertifiedQueryCertification,
     CertifiedQueryCheck,
+    CertifiedQueryRecertificationNotice,
 )
 from src.models.metric_approvals import MetricApproval, MetricExecutionPolicy, MetricOwner, MetricReferenceLink
 from src.models.notifications import Notification, NotificationInboxSeen
@@ -342,6 +344,8 @@ from src.models.session_topics import (
 )
 from src.models.share_requests import ShareRequest
 from src.models.connection_access_requests import ConnectionAccessRequest
+from src.models.package_access_requests import PackageAccessRequest
+from src.models.embedding_serving import CorpusChunkVector, EmbeddingServing, KnowledgeRepositoryChunkVector
 from src.models.sharepoint_access import SpContentDependency
 from src.models.sharepoint_state import (
     SharepointConnectionState,
@@ -764,10 +768,12 @@ __all__ = [
     "SemanticFeedback",
     "SemanticFeedbackOccurrence",
     "SemanticFeedbackVote",
+    "ArtifactCertifiedLock",
     "ArtifactCertifiedQueryUsage",
     "CertifiedQuery",
     "CertifiedQueryCertification",
     "CertifiedQueryCheck",
+    "CertifiedQueryRecertificationNotice",
     "MetricApproval",
     "MetricExecutionPolicy",
     "MetricOwner",
@@ -798,6 +804,10 @@ __all__ = [
     "SetupToken",
     "ShareRequest",
     "ConnectionAccessRequest",
+    "PackageAccessRequest",
+    "CorpusChunkVector",
+    "EmbeddingServing",
+    "KnowledgeRepositoryChunkVector",
     "SharepointConnectionState",
     "SharepointCrawlItem",
     "SharepointFactsDoc",

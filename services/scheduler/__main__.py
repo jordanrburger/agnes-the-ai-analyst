@@ -1201,6 +1201,19 @@ def _session_failure_issues_schedule() -> "str | None":
     return "daily 06:30"
 
 
+def _session_data_requests_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_analysis_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_analysis_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: failed to read the session-analysis Data Requests config")
+        return None
+    return "daily 06:45"
+
+
 def _issue_triage_sweep_schedule() -> "str | None":
     try:
         from app.switches import switch_value
@@ -1450,6 +1463,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "session-failure-issues": {
         "kind": "session-failure-issues",
         "idempotency_key": "session-failure-issues",
+    },
+    "session-data-requests": {
+        "kind": "session-data-requests",
+        "idempotency_key": "session-data-requests",
     },
     "issue-triage-sweep": {
         "kind": "issue-triage-sweep",
@@ -2180,6 +2197,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["session-failure-issues"],
+            )
+        )
+
+    data_requests_sched = _session_data_requests_schedule()
+    if data_requests_sched is not None:
+        jobs.append(
+            (
+                "session-data-requests",
+                data_requests_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-data-requests"],
             )
         )
 

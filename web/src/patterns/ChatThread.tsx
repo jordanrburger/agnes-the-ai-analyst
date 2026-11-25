@@ -380,14 +380,23 @@ export function ChatAgentChip({
   agent,
   onOpen,
   openLabel,
+  href,
 }: {
   agent: ChatThreadAgent
   onOpen?: () => void
   openLabel?: string
+  href?: string
 }) {
   const face = (
     <AgentAvatar seed={agent.seed} size={18} kind={agent.isDefault ? 'default' : 'named'} />
   )
+  if (href)
+    return (
+      <AppLink href={href} className="chat-agent-chip" aria-label={openLabel} externalMark={false}>
+        {face}
+        {agent.label}
+      </AppLink>
+    )
   if (onOpen)
     return (
       <button type="button" className="chat-agent-chip" aria-label={openLabel} onClick={onOpen}>

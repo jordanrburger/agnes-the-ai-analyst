@@ -496,9 +496,8 @@ def reassign(
                 by="admin_bulk",
             )
             continue
-        add(
-            artifact_id, outcome, error, seen.get("unreadable"), (seen.get("pub") or {}).get("title"), warnings=warnings
-        )
+        unmoved = [w for w in warnings if w.get("code") != "workflow"] if warnings is not None else None
+        add(artifact_id, outcome, error, seen.get("unreadable"), (seen.get("pub") or {}).get("title"), warnings=unmoved)
         if outcome == "already_owned":
             counts["already_owned"] += 1
         elif outcome in ("owner_changed", "trashed"):

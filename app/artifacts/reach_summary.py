@@ -171,12 +171,17 @@ def compose_reach_summary(
                     else f"{_people_count(len(uncovered_people_names))} can open this artifact"
                 )
                 if data_approvals:
+                    advice = (
+                        "An admin can allow them the data in Share on the open artifact, or add them to a group "
+                        "the account may serve."
+                        if account_audience_names
+                        else "Ask an admin to widen the account's audience, or choose another account."
+                    )
                     checks.append(
                         {
                             "tone": "warn",
                             "text": f"{subject} but the account may not serve them — they do not see the numbers. "
-                            "This does not affect other readers. Ask an admin to add them to a group the account "
-                            "may serve.",
+                            f"This does not affect other readers. {advice}",
                         }
                     )
                 else:
@@ -300,6 +305,11 @@ def reach_summary_for(
                 # split as groups above (`shared_with` display vs.
                 # `svc.share_group_ids` for the check).
                 person_gap = uncovered_users(pub, audience, svc.share_user_ids(str(pub["id"])))
+                if person_gap and data_approvals_enabled():
+                    from src.artifacts.data_approvals import approved_people
+
+                    allowed = approved_people({**pub, "data_mode": data_mode, "data_identity_user_id": identity})
+                    person_gap = [uid for uid in person_gap if uid not in allowed]
                 person_names_by_id = {str(p["user_id"]): str(p["name"]) for p in people}
                 uncovered_people_names = sorted(person_names_by_id.get(uid, uid) for uid in person_gap)
         except Exception:

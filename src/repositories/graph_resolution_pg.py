@@ -41,11 +41,19 @@ WORD_ORDER_SWITCH = "graph_word_order_key"
 RESOLVER_ACTOR = "system:graph-resolver"
 MAX_AUTO_MERGES_PER_BATCH = 50
 _IDENTITY_TTL_S = 60.0
+_NODE_TYPE_SOURCE = "ontology_node_type:"
 _LOOKUP_KINDS_SKIPPED = frozenset({INITIAL_FORM, INITIAL_INDEX})
 
 _SOURCED = "EXISTS (SELECT 1 FROM node_match_key_sources s WHERE s.type = k.type AND s.natural_key = k.natural_key)"
 
 _identity_cache: dict[str, Any] = {"at": 0.0, "value": None}
+_vocabulary_cache: dict[str, Any] = {"at": 0.0, "value": None}
+
+
+@dataclass(frozen=True)
+class OntologyVocabulary:
+    node_types: tuple[str, ...] = ()
+    person_types: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -106,8 +114,33 @@ def identity_config() -> dict[str, TypeIdentity]:
     return value
 
 
+def vocabulary_from_models(models: Sequence[Mapping[str, Any]]) -> OntologyVocabulary:
+    names: list[str] = []
+    for entry in models:
+        model = entry.get("model") if isinstance(entry.get("model"), Mapping) else entry
+        for dataset in (model or {}).get("datasets") or []:
+            if not isinstance(dataset, Mapping) or not str(dataset.get("source") or "").startswith(_NODE_TYPE_SOURCE):
+                continue
+            name = str(dataset.get("name") or "")
+            if name and name not in names:
+                names.append(name)
+    person = frozenset(t for t, identity in identity_from_models(models).items() if identity.person_names)
+    return OntologyVocabulary(tuple(names), person)
+
+
+def ontology_vocabulary() -> OntologyVocabulary:
+    now = time.monotonic()
+    cached = _vocabulary_cache["value"]
+    if cached is not None and now - _vocabulary_cache["at"] < _IDENTITY_TTL_S:
+        return cached
+    value = vocabulary_from_models(_load_ontology_models())
+    _vocabulary_cache.update(at=now, value=value)
+    return value
+
+
 def clear_identity_cache() -> None:
     _identity_cache.update(at=0.0, value=None)
+    _vocabulary_cache.update(at=0.0, value=None)
 
 
 def add_sources(conn: Connection, type_: str, natural_key: str, file_ids: Iterable[str]) -> None:
@@ -165,6 +198,50 @@ def write_keys(
         if inserted:
             added.append(key)
     return added
+
+
+def rebuild_keys(conn: Connection, type_: str, natural_key: str, keys: Sequence[MatchKey]) -> list[MatchKey]:
+    conn.execute(
+        sa.text("DELETE FROM node_match_keys WHERE type = :type AND natural_key = :nk AND key_kind <> :merge"),
+        {"type": type_, "nk": natural_key, "merge": MERGE},
+    )
+    return write_keys(conn, type_, natural_key, keys)
+
+
+def stored_key_names(conn: Connection) -> set[tuple[str, str]]:
+    rows = conn.execute(
+        sa.text("SELECT DISTINCT type, natural_key FROM node_match_keys WHERE key_kind <> :merge"), {"merge": MERGE}
+    )
+    return {(type_, natural_key) for type_, natural_key in rows}
+
+
+def count_keys(conn: Connection, kind: str) -> int:
+    return conn.execute(
+        sa.text("SELECT count(*) FROM node_match_keys WHERE key_kind = :kind"), {"kind": kind}
+    ).scalar_one()
+
+
+def source_claim_attrs(conn: Connection, type_: str, natural_key: str) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        sa.text(
+            "SELECT c.attrs FROM claims c "
+            "JOIN node_aliases a ON a.fact_id = c.fact_id "
+            "JOIN node_match_key_sources s ON s.type = a.type AND s.natural_key = a.natural_key "
+            "AND s.corpus_file_id = c.corpus_file_id "
+            "WHERE a.type = :type AND a.natural_key = :nk AND c.attrs IS NOT NULL ORDER BY c.id"
+        ),
+        {"type": type_, "nk": natural_key},
+    )
+    out: list[dict[str, Any]] = []
+    for (attrs,) in rows:
+        if isinstance(attrs, str):
+            try:
+                attrs = json.loads(attrs)
+            except ValueError:
+                continue
+        if isinstance(attrs, dict):
+            out.append(attrs)
+    return out
 
 
 def _has_source(conn: Connection, type_: str, natural_key: str) -> bool:
