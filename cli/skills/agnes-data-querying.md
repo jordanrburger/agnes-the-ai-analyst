@@ -71,17 +71,20 @@ an Approved Calculation when one matches the question. In web chat, check the
 `document_calculations` on the Collections returned by `collections_list`.
 If none matches and `document_calculations_next_after` has a value, pass it as
 `document_calculations_after`. If you already know the Collection, you can
-read its published calculations with `collection_get`. Use
-`collections_prepare_calculation` with the Collection ID, entry key as
+read its published calculations with `collection_get`. When there is a match,
+call `collections_prepare_calculation` in this turn with the Collection ID, entry key as
 `calculation_id`, and entry `revision` as `calculation_revision`. When it describes
 a selection, put the complete subject strings from the question in `where_values`
 without shortening, translating or dropping prefixes. Pass only these arguments.
-`collections_prepare_calculation` always makes a private card. Omit `private_card`.
+`collections_prepare_calculation` makes a private card. Omit `private_card`.
+Wait for the tool to return `awaiting_reader` before saying the card is ready.
 Ask the person to check the names when the card has a selection, then open it.
 Access and completeness are checked when it opens.
 If there is no matching Approved Calculation, use `collections_exhaustive_query`
 with the selected Collections and the named table and columns. Give the business
-key and, for a total, the unit. Original prose requires approved records from a
+key and, for a total, the unit. Keep the operation the person requested. Ask for
+clarification if the information required for that operation is missing.
+Original prose requires approved records from a
 Reviewed Evidence Manifest.
 For named subjects, use `where_field` and one `where_values`
 entry per required subject. All requested values need current supporting records.
