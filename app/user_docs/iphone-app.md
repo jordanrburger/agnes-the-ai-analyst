@@ -313,7 +313,7 @@ What cannot be saved by you is not saved by itself either.
   for its age. The days after an opening count from the app's next check or save with the server, so an artifact you opened without a connection stays up to 14 days after the phone connects again. The date in the row is the phone's estimate.
   For each server and person at most 1 GB is kept: above that, the one you have not opened for the longest
   time goes first. One you are reading from the phone and one you saved are never removed this way.
-- It is checked with the server like any saved copy, so after 7 days without a check it is locked, says so in its row, and opens again after the next check.
+- It is checked with the server like any saved copy, so after 14 days without a check it is locked, says so in its row, and opens again after the next check.
 - A passcode on the phone is needed here too. **Offline** under **More** says when nothing can be saved now and why.
 - When a save stops because the connection dropped, you left the app or Low Power Mode started, the app tries again
   by itself while it runs.
@@ -389,7 +389,7 @@ have stays and says **Update available**. On mobile data, in Low Data Mode and i
 only says **Update available**, and you choose **Save again** yourself. An answer that is not from the
 server, such as the sign-in page of a Wi-Fi network, neither counts as a check nor removes anything. A
 Page that was removed is removed from the copy. A copy that could not be checked for
-7 days, or whose artifact has expired, is locked, and so are all copies of a server as soon as your
+14 days, or whose artifact has expired, is locked, and so are all copies of a server as soon as your
 sign-in to it has ended; after 30 days it is removed, and when the app starts again after your
 sign-in has ended, the copies of that server are removed at once. Moving
 the phone's clock back by more than an hour from the latest time the app noted (while it runs, and
@@ -398,7 +398,7 @@ keeps, not a technical guarantee against someone who controls the phone.
 
 When an admin turns saved copies off, the app stops saving, and locks and deletes every
 copy from that server at its next check. A phone without a connection cannot learn about
-it, so until it connects its copies still open for up to 7 days after their last check.
+it, so until it connects its copies still open for up to 14 days after their last check.
 Turning saved copies on again brings none of them back: save them again. A server that cannot be
 reached or answers with an error never counts as turned off.
 

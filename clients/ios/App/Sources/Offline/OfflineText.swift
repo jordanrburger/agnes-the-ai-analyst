@@ -193,7 +193,7 @@ enum OfflineText {
     switch access {
     case .open: saved
     case .unchecked, .overdue:
-      "The app could not check this saved copy for 7 days, so it is locked. Connect to the server to open it."
+      "The app could not check this saved copy for 14 days, so it is locked. Connect to the server to open it."
     case .suspended:
       "This artifact or who can read it has changed, so its saved copy is locked. Connect to the server to save it again."
     case .signIn: "Your sign-in to this server has expired, so its saved copies are locked. Connect and sign in again."
