@@ -267,7 +267,7 @@ class ConfluenceDocumentSource:
             yield SourceChange(key, deleted=True)
         for key in sorted(inventory):
             if inventory[key] != self._previous.get(key):
-                yield SourceChange(key)
+                yield SourceChange(key, fingerprint=inventory[key])
         self.verify_reader()
         self._inventory = inventory
 

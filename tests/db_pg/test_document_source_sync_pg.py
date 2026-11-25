@@ -478,6 +478,7 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
     assert first.cursor == "cursor"
     assert readers.visible_file_ids("source", "first") == set()
     readers.revoke("source", "first")
+    assert not readers.save_preparation_progress(first, "stale projection")
     assert not publish(first, [first_file])
     assert readers.visible_file_ids("source", "first") == set()
     assert readers.visible_file_ids("source", "second") == {second_file}
@@ -631,6 +632,7 @@ def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation
     class Sheets(DriveFixture):
         def __init__(self):
             super().__init__()
+            self.interrupt = False
             self.child = item("doc", "Invoices", native_sheet, parents=("source-root",))
             self.refused = item("clients", "Clients", native_sheet, parents=("source-root",))
 
@@ -640,6 +642,8 @@ def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation
                 return httpx.Response(200, json={"changes": [], "newStartPageToken": "last"})
             if path.endswith("/export"):
                 assert request.url.params["mimeType"].endswith("spreadsheetml.sheet")
+                if self.interrupt and path.endswith("/doc/export"):
+                    return httpx.Response(503)
                 body = invoices if path.endswith("/doc/export") else clients
                 return httpx.Response(self.export_status, content=body)
             if path.endswith("/files/clients"):
@@ -688,6 +692,21 @@ def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation
         version_field="revision",
     )
 
+    from src.db_pg import get_engine
+
+    endpoint.interrupt = True
+    with pytest.raises(sync.ManagedDocumentSyncError, match="could not be verified"):
+        sync.run_document_reader_refresh("workbooks", "u")
+    assert len(indexed) == 1 and access.visible_file_ids("workbooks", "u") == set()
+    assert run_exhaustive_for_collections(reader, [CORPUS_ID], amount, managed_only=True).status == "incomplete"
+    with get_engine().connect() as conn:
+        persisted = conn.execute(
+            sa.text("SELECT cursor FROM document_reader_access WHERE connection_id = 'workbooks' AND user_id = 'u'")
+        ).scalar_one()
+    checkpoint = sync._Checkpoint.model_validate_json(persisted)
+    assert checkpoint.cursor is None and not checkpoint.documents
+    assert [revision.file_id for revision in checkpoint.staged.values()] == indexed
+    endpoint.interrupt = False
     assert sync.run_document_reader_refresh("workbooks", "u") == {"status": "ready", "indexed": 2}
     assert sync.run_document_reader_refresh("workbooks", "u") == {"status": "ready", "indexed": 2}
     assert len(indexed) == 2
@@ -700,8 +719,6 @@ def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation
     joined = run_exhaustive_for_collections(reader, [CORPUS_ID], relation, managed_only=True)
     assert joined.status == "complete" and joined.items[0].values == ("00047", "Synthetic Client")
     assert [citation.sheet for citation in joined.items[0].citations] == ["Faktury 2026", "Client list"]
-
-    from src.db_pg import get_engine
 
     with get_engine().begin() as conn:
         conn.execute(sa.text("UPDATE document_reader_access SET evidence_verified_until = NULL WHERE user_id = 'u'"))

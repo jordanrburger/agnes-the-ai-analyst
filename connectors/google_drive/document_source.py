@@ -325,7 +325,7 @@ class GoogleDriveSource:
             yield SourceChange(deleted, deleted=True)
         for key in sorted(manifest):
             if key in changed or manifest[key] != self._known.get(key):
-                yield SourceChange(key)
+                yield SourceChange(key, fingerprint=manifest[key])
         self.verify_reader()
         self.next_cursor = checkpoint
         self.next_manifest = manifest

@@ -153,8 +153,11 @@ Drive and Confluence retain the provider checkpoint and the indexed revision
 of each prepared document after a successful publication. On the next run,
 the worker still checks the delegated reader, inventory and the provider
 revision before reusing an unchanged document. Changed files are prepared and
-indexed before the new checkpoint is committed. Domino performs a new delegated
-read for each run. A scope change revokes the stored checkpoint and requires
+indexed before the new checkpoint is committed. When preparation is interrupted,
+the next run can reuse already indexed revisions after checking each against a
+new delegated inventory and access to its content. An interrupted run neither
+advances the provider cursor nor makes any part of the new inventory visible.
+Domino performs a new delegated read for each run. A scope change revokes the stored checkpoint and requires
 new reader authorization. A schedule edit keeps the credential. Switching
 from standard preparation to Docling reprocesses the documents. A saved
 `docling-cuda` setting uses the same preparation recipe and ongoing CPU

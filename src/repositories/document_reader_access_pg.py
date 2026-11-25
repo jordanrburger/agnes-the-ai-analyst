@@ -226,6 +226,37 @@ class DocumentReaderAccessPgRepository:
                 {"connection": refresh.connection_id, "user": refresh.user_id, "refresh_id": refresh.refresh_id},
             )
 
+    def save_preparation_progress(self, refresh: DocumentReaderRefresh, checkpoint: str) -> bool:
+        with self._engine.begin() as conn:
+            return (
+                conn.execute(
+                    sa.text(
+                        """
+                    UPDATE document_reader_access dra SET cursor = :checkpoint
+                    FROM source_connections sc, file_corpora fc
+                    WHERE dra.connection_id = :connection AND dra.user_id = :user
+                      AND dra.collection_id = :collection AND dra.refresh_id = :refresh
+                      AND dra.subject = :subject AND dra.verified_until IS NULL
+                      AND sc.id = dra.connection_id AND sc.config = dra.connection_config
+                      AND fc.id = dra.collection_id AND fc.deleted_at IS NULL
+                      AND (dra.credential_name IS NULL OR EXISTS (
+                          SELECT 1 FROM system_secrets ss
+                          WHERE ss.name = dra.credential_name AND ss.updated_at = dra.credential_updated_at
+                      ))
+                    """
+                    ),
+                    {
+                        "connection": refresh.connection_id,
+                        "user": refresh.user_id,
+                        "collection": refresh.collection_id,
+                        "refresh": refresh.refresh_id,
+                        "subject": refresh.subject,
+                        "checkpoint": checkpoint,
+                    },
+                ).rowcount
+                == 1
+            )
+
     def note_refresh_attempt(self, connection_id: str, user_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(

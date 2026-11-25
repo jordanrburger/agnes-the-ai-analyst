@@ -5,3 +5,4 @@
 
 ### Changed
 - SharePoint can use a document preparation profile for an individual scope where the optional Docling runtime is installed.
+- Interrupted Google Drive and Confluence imports can reuse verified preparations on the next refresh.

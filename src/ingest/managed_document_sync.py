@@ -60,6 +60,10 @@ class _Checkpoint(BaseModel):
 
     cursor: str | None = None
     documents: dict[str, _PreparedRevision] = Field(default_factory=dict, max_length=MAX_DOCUMENTS)
+    staged: dict[str, _PreparedRevision] = Field(default_factory=dict, max_length=MAX_DOCUMENTS)
+
+    def reusable(self) -> dict[str, _PreparedRevision]:
+        return self.documents | self.staged
 
 
 @dataclass
@@ -67,6 +71,7 @@ class _SnapshotProgress:
     previous: _Checkpoint
     cursor: str | None = None
     inventory: Mapping[str, str] = field(default_factory=dict)
+    fingerprint: str | None = None
 
 
 class _ReaderSecret(BaseModel):
@@ -119,19 +124,33 @@ async def _google_token(client_id: str, credential: dict[str, str]) -> str:
 
 
 def _provider_documents(source: _SnapshotSource, progress: _SnapshotProgress) -> Iterator[IncomingDocument]:
-    changed: set[str] = set()
+    seen: set[str] = set()
+    downloaded: dict[str, str | None] = {}
+    reusable = progress.previous.reusable()
     for change in source.changes(progress.previous.cursor):
-        if not change.deleted:
-            document = source.download(change.stable_id)
-            if document.stable_id != change.stable_id or change.stable_id in changed:
-                raise ManagedDocumentSyncError("Provider document identity changed or was repeated")
-            changed.add(change.stable_id)
-            yield document
+        if change.stable_id in seen:
+            raise ManagedDocumentSyncError("Provider document identity was repeated")
+        seen.add(change.stable_id)
+        if change.deleted:
+            continue
+        staged = progress.previous.staged.get(change.stable_id)
+        if staged is not None and staged.fingerprint == change.fingerprint:
+            continue
+        document = source.download(change.stable_id)
+        if document.stable_id != change.stable_id:
+            raise ManagedDocumentSyncError("Provider document identity changed")
+        downloaded[change.stable_id] = change.fingerprint
+        progress.fingerprint = change.fingerprint
+        yield document
+        progress.fingerprint = None
     cursor, inventory = source.completed_checkpoint()
-    if len(inventory) > MAX_DOCUMENTS or not changed <= inventory.keys():
+    if len(inventory) > MAX_DOCUMENTS or any(
+        key not in inventory or (fingerprint is not None and fingerprint != inventory[key])
+        for key, fingerprint in downloaded.items()
+    ):
         raise ManagedDocumentSyncError("The source inventory is oversized or inconsistent")
-    for stable_id in inventory.keys() - changed:
-        known = progress.previous.documents.get(stable_id)
+    for stable_id in inventory.keys() - downloaded.keys():
+        known = reusable.get(stable_id)
         if known is None or known.fingerprint != inventory[stable_id]:
             raise ManagedDocumentSyncError("The source did not report a changed document")
         source.validate_cached(stable_id)
@@ -148,7 +167,7 @@ def _documents(
 
     prepare = _prepare(config.preparation_profile)
     profile = f"{preparation_recipe(config.preparation_profile)}:workbook-evidence-v1"
-    known = {stable_id: revision.fingerprint for stable_id, revision in progress.previous.documents.items()}
+    known = {stable_id: revision.fingerprint for stable_id, revision in progress.previous.reusable().items()}
     if isinstance(config, DriveConfig):
         from connectors.google_drive.document_source import GoogleDriveSource
 
@@ -237,15 +256,16 @@ def _previous_checkpoint(encoded: str | None, collection_id: str) -> _Checkpoint
     except ValidationError:
         return _Checkpoint()
     files = corpus_files_repo()
-    for stable_id, revision in list(checkpoint.documents.items()):
-        row = files.get(revision.file_id)
-        if (
-            row is None
-            or row["corpus_id"] != collection_id
-            or row["sha256"] != revision.sha256
-            or row["processing_status"] != "indexed"
-        ):
-            del checkpoint.documents[stable_id]
+    for revisions in (checkpoint.documents, checkpoint.staged):
+        for stable_id, revision in list(revisions.items()):
+            row = files.get(revision.file_id)
+            if (
+                row is None
+                or row["corpus_id"] != collection_id
+                or row["sha256"] != revision.sha256
+                or row["processing_status"] != "indexed"
+            ):
+                del revisions[stable_id]
     return checkpoint
 
 
@@ -299,8 +319,8 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
             progress = _SnapshotProgress(_previous_checkpoint(refresh.cursor, refresh.collection_id))
             iterator = _documents(connection_id, model, secret, progress)
             for raw in iterator:
-                if len(prepared) == MAX_DOCUMENTS or time.monotonic() >= deadline:
-                    raise ManagedDocumentSyncError("Reader snapshot exceeded its pilot size or duration limit")
+                if len(prepared) == MAX_DOCUMENTS:
+                    raise ManagedDocumentSyncError("Reader snapshot exceeded its pilot size limit")
                 document = _project(connection_id, user_id, raw)
                 result = sink.ingest(refresh.collection_id, document)
                 current = files.get(result.file_id)
@@ -321,7 +341,19 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
                     evidence.model_dump_json() if evidence is not None else None,
                 )
                 prepared[raw.stable_id] = (result.file_id, current["sha256"])
+                if progress.fingerprint is not None:
+                    staged = progress.previous.staged
+                    if raw.stable_id not in staged and len(staged) == MAX_DOCUMENTS:
+                        del staged[next(iter(staged))]
+                    staged[raw.stable_id] = _PreparedRevision(
+                        fingerprint=progress.fingerprint, file_id=result.file_id, sha256=current["sha256"]
+                    )
+                    if not repo.save_preparation_progress(refresh, progress.previous.model_dump_json()):
+                        raise ManagedDocumentSyncError("The document preparation was superseded")
+                if time.monotonic() >= deadline:
+                    raise ManagedDocumentSyncError("Reader snapshot exceeded its pilot duration limit")
             checkpoint = _Checkpoint(cursor=progress.cursor)
+            reusable = progress.previous.reusable()
             for stable_id, fingerprint in progress.inventory.items():
                 if stable_id in prepared:
                     file_id, sha256 = prepared[stable_id]
@@ -329,7 +361,7 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
                         fingerprint=fingerprint, file_id=file_id, sha256=sha256
                     )
                 else:
-                    cached = progress.previous.documents[stable_id]
+                    cached = reusable[stable_id]
                     prepared[stable_id] = (cached.file_id, cached.sha256)
                     checkpoint.documents[stable_id] = cached
             revisions = dict(prepared.values())
@@ -339,7 +371,7 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
             if not repo.publish(
                 refresh,
                 revisions,
-                checkpoint.model_dump_json(),
+                checkpoint.model_dump_json(exclude_defaults=True),
                 verified_at=refresh.started_at,
                 lifetime=ACCESS_LIFETIME,
             ):

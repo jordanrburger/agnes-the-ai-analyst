@@ -49,6 +49,7 @@ class SourceChange:
     stable_id: str
     deleted: bool = False
     cursor: str | None = None
+    fingerprint: str | None = None
 
 
 class DocumentSource(Protocol):
