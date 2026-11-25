@@ -25,7 +25,11 @@ logger = logging.getLogger(__name__)
 
 def _require_writes_on(user: Any = Depends(get_current_user)) -> None:
     from app.auth.admin_gate import chat_admin_writes_on
+    from src.repositories import use_pg
+    from src.repository_errors import RequiresPostgresBackend
 
+    if not use_pg():
+        raise RequiresPostgresBackend("chat_admin_changes")
     if not chat_admin_writes_on():
         raise HTTPException(
             status_code=404,
