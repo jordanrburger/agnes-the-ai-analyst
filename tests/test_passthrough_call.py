@@ -237,7 +237,13 @@ def test_a_probe_drops_the_retry_after_of_a_429_once_a_later_post_succeeds():
 
 @pytest.mark.parametrize(
     ("header", "retry_after"),
-    [("7", 7.0), ("Wed, 21 Oct 2015 07:28:00 GMT", 0.0), ("soon", None), ("Mon, 1 Jan 99999999999999 00:00:00 GMT", None), (None, None)],
+    [
+        ("7", 7.0),
+        ("Wed, 21 Oct 2015 07:28:00 GMT", 0.0),
+        ("soon", None),
+        ("Mon, 1 Jan 99999999999999 00:00:00 GMT", None),
+        (None, None),
+    ],
 )
 def test_an_upstream_429_is_throttled_with_its_retry_after_and_still_a_502_on_rest(
     seeded_app, monkeypatch, header, retry_after

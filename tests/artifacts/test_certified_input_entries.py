@@ -154,8 +154,7 @@ def test_a_failed_input_drops_the_earlier_rows(live, pub, upstream, cache):
     assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
 
 
-def test_a_refresh_does_not_wait_for_a_throttled_input(live, pub, upstream, limits):
-    limits.update(query_timeout_s=30)
+def test_a_refresh_does_not_wait_for_a_throttled_input(live, pub, upstream):
     upstream.answer = PassthroughOutcome(
         THROTTLED, "upstream_rate_limited", "slow down", retry_after=1.0, source_id="src-gh"
     )
