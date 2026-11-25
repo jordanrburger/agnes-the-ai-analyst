@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { onFrame } from './frameClock'
 import { useMotionEnv } from './motionEnv'
 
 const VERTEX = `
@@ -99,7 +100,6 @@ interface Look {
   follow: number
 }
 
-const FRAME_MS = 66
 const PIXEL_BUDGET = 120_000
 
 function startIridescence(canvas: HTMLCanvasElement, look: Look, still: boolean) {
@@ -141,12 +141,10 @@ function startIridescence(canvas: HTMLCanvasElement, look: Look, still: boolean)
   }
   setColours()
 
-  let frame = 0
-  let timer = 0
+  let stopClock: (() => void) | null = null
   let visible = true
   const mouse = { x: 0.4, y: 0.6 }
   const target = { x: 0.4, y: 0.6 }
-  let last = 0
   const started = performance.now()
 
   const resize = () => {
@@ -163,7 +161,6 @@ function startIridescence(canvas: HTMLCanvasElement, look: Look, still: boolean)
   }
 
   const draw = (now: number) => {
-    frame = 0
     resize()
     mouse.x += (target.x - mouse.x) * 0.09
     mouse.y += (target.y - mouse.y) * 0.09
@@ -172,31 +169,16 @@ function startIridescence(canvas: HTMLCanvasElement, look: Look, still: boolean)
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
-    last = now
-    if (!still) schedule()
-  }
-
-  const tick = (now: number) => {
-    frame = 0
-    draw(now)
   }
 
   const cancel = () => {
-    clearTimeout(timer)
-    timer = 0
-    if (frame) cancelAnimationFrame(frame)
-    frame = 0
+    stopClock?.()
+    stopClock = null
   }
 
   const schedule = () => {
-    if (frame || timer || !visible || document.visibilityState === 'hidden') return
-    timer = window.setTimeout(
-      () => {
-        timer = 0
-        frame = requestAnimationFrame(tick)
-      },
-      Math.max(0, FRAME_MS - (performance.now() - last)),
-    )
+    if (still || stopClock || !visible || document.visibilityState === 'hidden') return
+    stopClock = onFrame(draw, 2)
   }
 
   const onPointer = (e: PointerEvent) => {
@@ -224,6 +206,7 @@ function startIridescence(canvas: HTMLCanvasElement, look: Look, still: boolean)
   if (!still) window.addEventListener('pointermove', onPointer, { passive: true })
   document.addEventListener('visibilitychange', onVisibility)
   draw(performance.now())
+  schedule()
 
   return () => {
     cancel()
