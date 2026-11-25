@@ -232,7 +232,7 @@ def showcase_link_for(style: str, viewer: Any) -> str | None:
         html = _service().read_html_text(artifact["id"])
     except Exception:
         return None
-    if f'data-style="{style}"' not in html:
+    if 'data-style="' + style + '"' not in html:
         return None
     url = _service().reader_urls(artifact).get("url") or f"/artifacts/{artifact['id']}"
     return f"{url}#style={style}"
