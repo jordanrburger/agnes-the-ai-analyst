@@ -77,8 +77,11 @@ SYSTEM_PROMPT = (
     "(owned_by, depends_on), directional and specific; never `related_to`.\n"
     "- Each description says what the type is and the signal in a document that proves one exists "
     '("Signal - a named ..."). If you cannot name such a sentence, drop the type.\n'
-    f"- At most {MAX_SYNONYMS} synonyms per type: other names the documents really use for the same thing, "
-    "in every language they appear in. Do not invent names.\n"
+    f"- At most {MAX_SYNONYMS} synonyms per type: other names the documents really use for the very same kind of "
+    "thing, in every language they appear in (service = application = služba). A synonym may replace the type "
+    "name in any sentence. Never list a role (an incident commander is a person, not a synonym of person), a "
+    "narrower kind (a database is a kind of component) or a named instance (a cluster called X). Do not invent "
+    "names. Fewer good synonyms beat many doubtful ones; none is fine.\n"
     f"- At most {MAX_ATTRIBUTES} attributes per type, only ones people would filter or group by. Mark an "
     "identifier that is unique to one entity (a code, a ticket number) with identity true; never mark a "
     "reference to another entity.\n"
