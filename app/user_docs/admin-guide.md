@@ -105,7 +105,10 @@ three kinds of table:
   a copy on a schedule, and analysts can copy it to their laptops with
   `agnes pull`.
 - **Live** (query mode `remote`): every query goes straight to the source
-  and nothing is copied. This suits very large tables. A live Keboola table
+  and nothing is copied. This suits very large tables. On Tables a live
+  table reads "Live" in the Sync column, with no sync time, row count or
+  size, because nothing is stored. If its last sync failed or was skipped,
+  that status shows in place of "Live". A live Keboola table
   is read in full before each query runs, so one with more than the **Largest
   Live Keboola table that can be queried** setting (800,000 rows by default,
   `data_source.keboola.remote_max_rows`, 0 turns it off) is refused with a

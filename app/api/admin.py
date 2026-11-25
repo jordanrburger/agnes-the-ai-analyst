@@ -18739,8 +18739,9 @@ def _read_registry():
         t["last_sync_wait_until"] = wait_until.isoformat() if hasattr(wait_until, "isoformat") else wait_until
         t["last_sync"] = ls.isoformat() if hasattr(ls, "isoformat") else ls
         t["last_sync_display"] = str(ls)[:16] if ls else None  # "YYYY-MM-DD HH:MM"
-        t["rows"] = state.get("rows") if state else None
-        t["file_size_bytes"] = state.get("file_size_bytes") if state else None
+        is_remote = (t.get("query_mode") or "local") == "remote"
+        t["rows"] = None if is_remote or not state else state.get("rows")
+        t["file_size_bytes"] = None if is_remote or not state else state.get("file_size_bytes")
 
         t["display_name"] = display_name_for_registry_row(t)
         t["refresh_mode"] = refresh_mode_for_row(t)
