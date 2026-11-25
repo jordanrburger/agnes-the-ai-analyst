@@ -30,6 +30,7 @@ export interface AgentConversationHost {
   onConnectionAvailable: (agentId: string, available: boolean) => void
   onConnectionsChanged: (agentId: string | null) => void
   onSchedulesChanged: (agentId: string) => void
+  onMarkHandled: (schedule: ScheduleRow) => void
   onAgentCreated: () => void
   onAgentDeleted: (agentId: string) => void
   onUnsavedChange: (unsaved: boolean) => void
