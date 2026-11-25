@@ -6,6 +6,29 @@ enum OfflineKind: String, Codable, Sendable {
   case automatic
 }
 
+enum OfflineReach: Equatable, Sendable {
+  case whole
+  case readPage
+}
+
+enum OfflineArrival: Equatable, Sendable {
+  case read(Date)
+  case listed(Date, phone: Date)
+
+  var phone: Date {
+    switch self {
+    case .read(let date): date
+    case .listed(_, let date): date
+    }
+  }
+}
+
+struct OfflineEntryTerms: Sendable {
+  var arrival: OfflineArrival?
+  var limits: OfflineShelfLimits
+  var now: Date
+}
+
 enum OfflineGap: String, Codable, CaseIterable, Sendable {
   case resource
   case media
@@ -51,6 +74,9 @@ struct OfflineManifest: Codable, Equatable, Sendable {
   var homeID: String?
   var aliases: [String: String] = [:]
   var index: OfflineSpaceIndex?
+  var hasEveryPage: Bool?
+
+  var isWhole: Bool { kind == .manual || hasEveryPage == true }
 
   var artifactID: String { facts.artifactID }
 
@@ -115,6 +141,8 @@ enum OfflineStoreError: Error, Equatable {
   case closed
   case changed
   case superseded
+  case overBudget
+  case removed
   case missingBlob
   case invalid
   case unavailable
@@ -158,6 +186,17 @@ struct OfflineDates: Codable, Equatable, Sendable {
     since[artifactID] = nil
   }
 
+  mutating func open(_ artifactID: String, listedAt server: Date, phone: Date) {
+    guard let known = opened[artifactID] else {
+      opened[artifactID] = phone
+      since[artifactID] = server
+      return
+    }
+    guard let counted = since[artifactID] else { return }
+    since[artifactID] = max(counted, server)
+    opened[artifactID] = max(known, phone)
+  }
+
   mutating func anchor(to serverTime: Date) {
     for id in opened.keys where since[id] == nil { since[id] = serverTime }
   }
@@ -165,6 +204,33 @@ struct OfflineDates: Codable, Equatable, Sendable {
   func isExpired(_ artifactID: String, serverTime: Date?, keep: TimeInterval) -> Bool {
     guard let serverTime, let date = since[artifactID] else { return false }
     return serverTime.timeIntervalSince(date) >= keep
+  }
+}
+
+struct OfflineRemovals: Codable, Equatable, Sendable {
+  static let unknown = Date.distantFuture
+  static let keep: TimeInterval = 30 * 24 * 60 * 60
+
+  var floor: Date?
+  var items: [String: Date] = [:]
+
+  var isEmpty: Bool { floor == nil && items.isEmpty }
+
+  var isAnchored: Bool { floor != Self.unknown && !items.values.contains(Self.unknown) }
+
+  func blocks(_ artifactID: String, openedAt: Date) -> Bool {
+    [floor, items[artifactID]].contains { $0.map { openedAt <= $0 } ?? false }
+  }
+
+  mutating func merge(_ other: OfflineRemovals) {
+    if let date = other.floor { floor = floor.map { max($0, date) } ?? date }
+    items.merge(other.items) { max($0, $1) }
+  }
+
+  mutating func anchor(to serverTime: Date) {
+    if floor == Self.unknown { floor = serverTime }
+    items = items.mapValues { $0 == Self.unknown ? serverTime : $0 }
+      .filter { serverTime.timeIntervalSince($0.value) < Self.keep }
   }
 }
 
@@ -189,6 +255,7 @@ final class OfflineStore: @unchecked Sendable {
   private var evicted: Set<String> = []
   private var dates: [String: OfflineDates] = [:]
   private var damaged: Set<String> = []
+  private var removals: [String: OfflineRemovals] = [:]
 
   init(root: URL? = nil, readData: @escaping @Sendable (URL) -> Data? = { try? Data(contentsOf: $0) }) {
     self.readData = readData
@@ -213,6 +280,7 @@ final class OfflineStore: @unchecked Sendable {
       for owner in scopes[origin] ?? [] where owner != kept {
         closings[CommentDraftStore.path(origin, owner), default: 0] += 1
         dates[CommentDraftStore.path(origin, owner)] = nil
+        removals[CommentDraftStore.path(origin, owner)] = nil
       }
     }
     io.async { [self] in
@@ -246,12 +314,18 @@ final class OfflineStore: @unchecked Sendable {
   private static let trash = "trash"
   private static let cleared = "cleared"
 
-  fileprivate func markCleared(_ path: String) {
-    try? Data().write(to: folder(path, Self.cleared), options: [.atomic, .completeFileProtection])
+  fileprivate func markCleared(_ path: String, floor: Date?) {
+    let data = floor.flatMap { try? JSONEncoder().encode(OfflineRemovals(floor: $0)) } ?? Data()
+    try? data.write(to: folder(path, Self.cleared), options: [.atomic, .completeFileProtection])
   }
 
   private func finishClearing(_ path: String) {
-    if files.fileExists(atPath: folder(path, Self.cleared).path) { removeAll(path) }
+    let marker = folder(path, Self.cleared)
+    guard files.fileExists(atPath: marker.path) else { return }
+    if let data = readData(marker), let floor = try? JSONDecoder().decode(OfflineRemovals.self, from: data) {
+      noteRemoved(floor, path)
+    }
+    removeAll(path)
   }
 
   private func isInUse(_ path: String) -> Bool {
@@ -353,7 +427,10 @@ final class OfflineStore: @unchecked Sendable {
     return nil
   }
 
-  fileprivate func commit(_ manifest: OfflineManifest, capture: String, replacing base: String?, keepsComments: Bool, fence: OfflineFence, _ path: String) throws {
+  fileprivate func commit(
+    _ manifest: OfflineManifest, capture: String, replacing base: String?, keepsComments: Bool, fence: OfflineFence,
+    terms: OfflineEntryTerms?, _ path: String
+  ) throws {
     guard Self.isCopyID(manifest.copyID) else { throw OfflineStoreError.invalid }
     let shelf = loadAll(path)
     guard shelf.complete else { throw OfflineStoreError.unavailable }
@@ -361,6 +438,73 @@ final class OfflineStore: @unchecked Sendable {
     try fence.check()
     if let base, !existing.contains(where: { $0.copyID == base }) { throw OfflineStoreError.changed }
     if manifest.kind == .automatic, existing.contains(where: { $0.kind == .manual }) { throw OfflineStoreError.changed }
+    guard readRemovals(path), readDates(path) else { throw OfflineStoreError.unavailable }
+    if case .listed(let server, _) = terms?.arrival,
+      removals(path)?.blocks(manifest.artifactID, openedAt: server) != false
+    { throw OfflineStoreError.removed }
+    let victims = try manifest.kind == .automatic ? terms.map { try claim(manifest, shelf.manifests, $0, path) } ?? [] : []
+    do {
+      try place(manifest, capture: capture, replacing: base, keepsComments: keepsComments, path)
+    } catch {
+      state.withLock { evicted.subtract(victims.map(\.copyID)) }
+      throw error
+    }
+    for old in existing where old.copyID != manifest.copyID { try? files.removeItem(at: copy(old.copyID, path)) }
+    try? files.removeItem(at: folder(path, "tmp").appendingPathComponent(capture, isDirectory: true))
+    if !victims.isEmpty { remove(Set(victims.map(\.artifactID)), kind: .automatic, path) }
+    settle(manifest, terms, path)
+    collect(path)
+  }
+
+  private func settle(_ manifest: OfflineManifest, _ terms: OfflineEntryTerms?, _ path: String) {
+    let id = manifest.artifactID
+    if let arrival = terms?.arrival, manifest.kind == .automatic {
+      change(path) { dates in
+        switch arrival {
+        case .read(let date): if dates.opened[id] == nil { dates.open(id, at: date) }
+        case .listed(let server, let phone): dates.open(id, listedAt: server, phone: phone)
+        }
+      }
+      saveDates(path)
+    }
+    guard terms?.arrival != nil || manifest.kind == .manual, removals(path)?.items[id] != nil else { return }
+    state.withLock { removals[path]?.items[id] = nil }
+    saveRemovals(path)
+  }
+
+  private func claim(
+    _ manifest: OfflineManifest, _ shelf: [OfflineManifest], _ terms: OfflineEntryTerms, _ path: String
+  ) throws -> [OfflineManifest] {
+    let others = newest(shelf).filter { $0.artifactID != manifest.artifactID }
+    let replaced = newest(shelf).first { $0.artifactID == manifest.artifactID }
+    var comments = commentBytes(others, path)
+    if let replaced { comments[manifest.copyID] = commentBytes([replaced], path)[replaced.copyID] }
+    return try state.withLock {
+      let dates = self.dates[path] ?? OfflineDates()
+      let date = [dates.opened[manifest.artifactID], terms.arrival?.phone].compactMap { $0 }.max() ?? terms.now
+      func opened(_ manifest: OfflineManifest) -> Date { dates.opened[manifest.artifactID] ?? terms.now }
+      var kept = others + [manifest]
+      var victims: [OfflineManifest] = []
+      let older = others.filter { $0.kind == .automatic && opened($0) < date }.sorted { opened($0) < opened($1) }
+      for candidate in older where OfflineUsage(kept, comments: comments).automatic > terms.limits.bytes {
+        guard holds[path]?[candidate.artifactID] == nil else { continue }
+        kept.removeAll { $0.copyID == candidate.copyID }
+        victims.append(candidate)
+      }
+      guard OfflineUsage(kept, comments: comments).automatic <= terms.limits.bytes else {
+        throw OfflineStoreError.overBudget
+      }
+      for victim in victims {
+        evicted.insert(victim.copyID)
+        policies["\(path)/\(victim.artifactID)", default: 0] += 1
+      }
+      return victims
+    }
+  }
+
+  private func place(
+    _ manifest: OfflineManifest, capture: String, replacing base: String?, keepsComments: Bool, _ path: String
+  ) throws {
     let staged = folder(path, "tmp").appendingPathComponent(capture, isDirectory: true)
     let blobs = folder(path, "blobs")
     try makeFolder(blobs)
@@ -377,9 +521,6 @@ final class OfflineStore: @unchecked Sendable {
       try save(try JSONEncoder().encode(kept), to: commentsFile(manifest.copyID, path))
     }
     try saveManifest(manifest, path)
-    for old in existing where old.copyID != manifest.copyID { try? files.removeItem(at: copy(old.copyID, path)) }
-    try? files.removeItem(at: staged)
-    collect(path)
   }
 
   fileprivate func saveManifest(_ manifest: OfflineManifest, _ path: String) throws {
@@ -465,7 +606,7 @@ final class OfflineStore: @unchecked Sendable {
     } else if files.fileExists(atPath: clock.path) {
       shelf.complete = false
     }
-    if !readDates(path) { shelf.complete = false }
+    if !readDates(path) || !readRemovals(path) { shelf.complete = false }
     return shelf
   }
 
@@ -568,6 +709,45 @@ final class OfflineStore: @unchecked Sendable {
       dates[path] = read ?? OfflineDates()
       if data != nil, read == nil { damaged.insert(path) }
     }
+    return true
+  }
+
+  fileprivate func removals(_ path: String) -> OfflineRemovals? { state.withLock { removals[path] } }
+
+  fileprivate func noteRemovedNow(_ removed: OfflineRemovals, _ path: String) {
+    state.withLock { removals[path]?.merge(removed) }
+  }
+
+  fileprivate func noteRemoved(_ removed: OfflineRemovals, _ path: String) {
+    guard readRemovals(path) else { return }
+    noteRemovedNow(removed, path)
+    saveRemovals(path)
+  }
+
+  fileprivate func anchorRemovals(to serverTime: Date, _ path: String) {
+    state.withLock { removals[path]?.anchor(to: serverTime) }
+  }
+
+  fileprivate func saveRemovals(_ path: String) {
+    guard readRemovals(path), let current = removals(path) else { return }
+    let file = folder(path, "removed.json")
+    if current.isEmpty {
+      try? files.removeItem(at: file)
+      return
+    }
+    guard let data = try? JSONEncoder().encode(current), (try? makeFolder(folder(path, nil))) != nil else { return }
+    try? save(data, to: file)
+  }
+
+  private func readRemovals(_ path: String) -> Bool {
+    if removals(path) != nil { return true }
+    let file = folder(path, "removed.json")
+    let data = readData(file)
+    guard data != nil || !files.fileExists(atPath: file.path) else { return false }
+    let read = data.map {
+      (try? JSONDecoder().decode(OfflineRemovals.self, from: $0)) ?? OfflineRemovals(floor: OfflineRemovals.unknown)
+    }
+    state.withLock { if removals[path] == nil { removals[path] = read ?? OfflineRemovals() } }
     return true
   }
 
@@ -700,12 +880,12 @@ struct OfflineScope: Sendable {
 
   func commit(
     _ manifest: OfflineManifest, capture: String, replacing base: String?, policy: Int, keepsComments: Bool = false,
-    fence: OfflineFence
+    fence: OfflineFence, terms: OfflineEntryTerms? = nil
   ) throws {
     try store.write(self) {
       guard store.policy(manifest.artifactID, path) == policy else { throw OfflineStoreError.superseded }
       try store.commit(
-        manifest, capture: capture, replacing: base, keepsComments: keepsComments, fence: fence, path)
+        manifest, capture: capture, replacing: base, keepsComments: keepsComments, fence: fence, terms: terms, path)
     }
   }
 
@@ -752,6 +932,20 @@ struct OfflineScope: Sendable {
     try store.write(self) { store.removeComments(artifactID, path) }
   }
 
+  var removals: OfflineRemovals? { store.removals(path) }
+
+  func noteRemoved(_ removed: OfflineRemovals) {
+    guard isOpen else { return }
+    store.noteRemovedNow(removed, path)
+    store.later(self) { store.noteRemoved(removed, path) }
+  }
+
+  func anchorRemovals(to serverTime: Date) {
+    guard isOpen, removals?.isAnchored == false else { return }
+    store.anchorRemovals(to: serverTime, path)
+    store.later(self) { store.saveRemovals(path) }
+  }
+
   func remove(artifactID: String) { store.later(self) { store.remove([artifactID], kind: nil, path) } }
 
   func removeAutomatic(_ artifacts: Set<String>) {
@@ -780,7 +974,7 @@ struct OfflineScope: Sendable {
 
   func removeAll() { try? store.write(self) { store.removeAll(path) } }
 
-  func markCleared() { if isOpen { store.markCleared(path) } }
+  func markCleared(floor: Date? = nil) { if isOpen { store.markCleared(path, floor: floor) } }
 
   func removeAllLater() { store.later(self) { store.removeAll(path) } }
 

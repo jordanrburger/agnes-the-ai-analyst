@@ -5067,7 +5067,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Saved copies in the iPhone app: a signed-in person may save an artifact with its Pages on their "
             "iPhone and read it without a connection for up to 14 days after the last check with the server, and the "
-            "app keeps the Pages they read by itself for 14 days after the last opening, at most 1 GB "
+            "app keeps what they opened on the web (their Recently opened list, where `artifact_recently_opened` is on) "
+            "or on that phone by itself for 14 days after the last opening, at most 1 GB "
             "per server and person, unless they turn that off in the app. A copy carries the comments of its Pages, "
             "read only, and the app posts a comment the person sent without a connection once it is open and online. "
             "`GET /api/artifacts/{id}` tells the app with `offline_copies`. Off: the app offers no saving, and a "

@@ -17,6 +17,14 @@ struct OfflineDevice: Sendable {
   var now: @Sendable () -> Date
   var hasPasscode: @Sendable () -> Bool
   var freeBytes: @Sendable () -> Int64?
+  var uptime: @Sendable () -> TimeInterval = OfflineDevice.uptime
+
+  private static let started = ContinuousClock.now
+
+  static let uptime: @Sendable () -> TimeInterval = {
+    let passed = started.duration(to: .now).components
+    return TimeInterval(passed.seconds) + TimeInterval(passed.attoseconds) / 1e18
+  }
 }
 
 typealias OfflineReplay = @MainActor (OfflineContent) async -> OfflineReplayOutcome
@@ -28,13 +36,30 @@ enum OfflineReplayOutcome: Equatable, Sendable {
   case unsafe
 }
 
+struct OfflineServerMoment: Equatable, Sendable {
+  let time: Date
+  let uptime: TimeInterval
+}
+
 final class OfflineServerClock: @unchecked Sendable {
   private let lock = NSLock()
-  private var latest: Date?
+  private let uptime: @Sendable () -> TimeInterval
+  private var latest: OfflineServerMoment?
 
-  var time: Date? { lock.withLock { latest } }
+  init(uptime: @escaping @Sendable () -> TimeInterval = OfflineDevice.uptime) { self.uptime = uptime }
 
-  func note(_ time: Date?) { if let time { lock.withLock { latest = time } } }
+  var moment: OfflineServerMoment? { lock.withLock { latest } }
+
+  var time: Date? { moment?.time }
+
+  var estimate: Date? { moment.map { $0.time.addingTimeInterval(max(0, uptime() - $0.uptime)) } }
+
+  func note(_ time: Date?) { note(time.map { OfflineServerMoment(time: $0, uptime: uptime()) }) }
+
+  func note(_ moment: OfflineServerMoment?) {
+    guard let moment else { return }
+    lock.withLock { if moment.uptime >= latest?.uptime ?? moment.uptime { latest = moment } }
+  }
 }
 
 final class OfflineFence: @unchecked Sendable {
@@ -58,6 +83,7 @@ struct OfflineCapture {
   let artifactID: String
   let origin: String
   let kind: OfflineKind
+  var reach = OfflineReach.whole
   let base: OfflineManifest?
   let reuse: Bool
   let scope: OfflineScope
@@ -72,6 +98,7 @@ struct OfflineCapture {
   var asksForSpaces = false
   var fence = OfflineFence()
   var clock = OfflineServerClock()
+  var terms: OfflineEntryTerms?
   let policy: Int
   let id = UUID().uuidString
 
@@ -96,6 +123,10 @@ struct OfflineCapture {
       throw OfflineFailure.closed
     } catch OfflineStoreError.superseded {
       throw OfflineRefusal.superseded
+    } catch OfflineStoreError.removed {
+      throw OfflineRefusal.superseded
+    } catch OfflineStoreError.overBudget {
+      throw OfflineRefusal.budget
     } catch OfflineStoreError.unavailable {
       throw OfflineRefusal.storage
     } catch is OfflineStoreError {
@@ -126,18 +157,20 @@ struct OfflineCapture {
       let readerOrigin = ReaderOrigin.home(policy.facts.readerURL, shareID: policy.facts.shareID)
     else { throw OfflineRefusal.noVersion }
     guard policy.pages.count <= OfflineLimits.pages else { throw OfflineRefusal.tooLarge }
-    var gaps: [OfflineGap: Int] = [:]
-    let unsavable = policy.pages.filter { !$0.savable }.count
-    if unsavable > 0, kind == .manual { gaps[.page] = unsavable }
     var wanted = head.map { [(page: String?.none, title: policy.facts.title, version: $0)] } ?? []
     wanted += policy.pages.filter(\.savable).map { (page: Optional($0.id), title: $0.title, version: $0.version) }
-    if kind == .automatic {
+    var whole = true
+    if reach == .readPage {
       let held = Set(base?.documents.map(\.pageID) ?? []).union(read.map { [$0.pageID] } ?? [])
+      whole = base?.isWhole == true && wanted.allSatisfy { held.contains($0.page) }
       wanted = wanted.filter { held.contains($0.page) }
       guard !wanted.isEmpty, read.map({ read in wanted.contains { $0.page == read.pageID } }) ?? true else {
         throw OfflineRefusal.changed
       }
     }
+    var gaps: [OfflineGap: Int] = [:]
+    let unsavable = policy.pages.filter { !$0.savable }.count
+    if unsavable > 0, whole { gaps[.page] = unsavable }
     var shelf = OfflineResources(
       owner: OfflineOwner(artifactID: artifactID, share: policy.facts.shareID), origin: readerOrigin, scope: scope,
       capture: id, fetcher: fetcher, now: device.now(), library: scope.library(readerOrigin.absoluteString),
@@ -167,7 +200,7 @@ struct OfflineCapture {
       OfflineManifest(
         copyID: copyID, kind: kind, facts: facts, readerOrigin: readerOrigin.absoluteString, savedAt: checkedAt,
         checkedAt: checkedAt, documents: documents, gaps: gaps, homeID: policy.homeID, aliases: aliases,
-        index: index)
+        index: index, hasEveryPage: kind == .automatic && whole ? true : nil)
     }
     let draft = manifest(documents, checkedAt: device.now(), facts: policy.facts)
     var diagnosed: [OfflineDocument] = []
@@ -195,15 +228,16 @@ struct OfflineCapture {
     }
     try scope.commit(
       final, capture: id, replacing: base?.copyID, policy: self.policy,
-      keepsComments: sharing && base?.suspended == false, fence: fence)
+      keepsComments: sharing && base?.suspended == false, fence: fence, terms: terms)
     return final
   }
 
   private func keeps(_ known: OfflineDocument, version: Int) -> Bool {
     guard let base else { return false }
-    if let read { return known.pageID != read.pageID && !base.suspended && known.version <= version }
+    if let read, reach == .readPage { return known.pageID != read.pageID && !base.suspended && known.version <= version }
     guard reuse, known.version == version else { return false }
-    return base.kind == kind || known.gaps.isEmpty
+    if kind == .automatic, known.gaps[.unchecked] != nil { return false }
+    return known.gaps.isEmpty || (base.kind == kind && (base.isWhole || reach == .readPage))
   }
 
   private func aliases(_ documents: [OfflineDocument], policy: Policy) async throws -> [String: String] {

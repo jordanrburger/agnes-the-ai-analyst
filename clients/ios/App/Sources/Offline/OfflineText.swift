@@ -42,7 +42,7 @@ enum OfflineText {
   }
 
   static let savesAutomaticallyHint =
-    "The Page you read for 5 seconds is kept on this phone for 14 days after you last opened the artifact, so you can read it without a connection."
+    "What you opened on the web or on this phone is kept on this phone for 14 days after you last opened it, so you can read it without a connection."
   static let storage = "On this phone"
   static let removeRecent = "Remove recently read"
   static let removeAll = "Remove all"

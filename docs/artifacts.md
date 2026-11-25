@@ -4171,10 +4171,12 @@ save an artifact with its Pages and show it without a connection
 `GET /api/artifacts/{id}` carries `offline_copies`, read per request; no list or other
 artifact response does. The app offers saving only on an explicit `true`, reads it again
 before a save commits and on every check, and deletes all copies from that server on an
-explicit `false`. The app also keeps the Pages a person read by itself, under the same switch and checks, for 14 days after
-the last opening and at most 1 GB per server and person, unless they turn that off in the app. Off therefore takes effect on a phone the next time it connects: until
+explicit `false`. The app also keeps by itself, under the same switch and checks, what the person opened on the web or on that phone in the last
+14 days, at most 1 GB per server and person, unless they turn that off in the app. Web openings come from
+`GET /api/me/recent-artifacts`, read with the app's own sign-in while the app is open on an unmetered network (at most the 100
+newest entries); every artifact is then captured, and its access checked, like any save. Where that list is off or refused, only what is read in the app is kept; the app never records an opening on the server. Off therefore takes effect on a phone the next time it connects: until
 then a copy opens for up to 14 days after its last check. The server cannot list or remove
-copies on a phone.
+copies on a phone. A copy the person removed comes back by itself only after a later opening.
 
 A saved copy also carries the comment threads of its Pages, read with `GET /api/artifacts/{id}/comments?all_pages=true`
 under the same permissions as everywhere; a `403` or `404` removes them from the phone. A comment written without a

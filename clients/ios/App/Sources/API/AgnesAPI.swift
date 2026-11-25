@@ -403,6 +403,15 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     return terms
   }
 
+  func offlineRecent() async throws -> OfflineRecentList {
+    let answer = try await offlineRead(
+      "/api/me/recent-artifacts", query: [URLQueryItem(name: "limit", value: String(OfflineRecentList.limit))],
+      limit: OfflineRecentList.bytes, expensive: false)
+    var list = try OfflineRecentList.decode(answer.value)
+    list.serverTime = answer.time
+    return list
+  }
+
   func offlinePages(id: String) async throws -> OfflinePageList {
     let value = try await offlineRead(
       "/api/artifacts/\(Self.segment(id))/pages", empty: { code, _ in code == "artifact_knowledge_spaces_disabled" }

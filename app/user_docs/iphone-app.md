@@ -298,22 +298,32 @@ this phone** by itself, with your search, and back once there is a connection; i
 choose another list meanwhile, it stays on it. While you read an older version, saving is not offered: only the
 current version can be saved.
 
-The app also saves what you read by itself. When a Page loaded from the server and stayed open
-for 5 seconds, it is kept on the phone under **Recently read**, below **Saved by you**. Only the Page you read is kept, not
-the whole artifact: other Pages are added when you read them, and until then they open only with a connection. An artifact you opened a moment ago,
-or read for less than 5 seconds, may not be saved yet, and the app does not say when it could not save one.
+The app also keeps what you opened in the last 14 days by itself, under **Recently read**, below **Saved by you**:
+every artifact you opened on the web or on this phone, with all its Pages. What you opened on the web comes from your own
+[Recently opened](/documentation/artifact-recently-opened) list, so it needs a server that keeps that list; without it only
+what you read in the app is kept. An opening on another phone is not known, and an opening in the app does not go to the list.
+In the app an artifact counts as read when a Page loaded from the server and stayed open for 5 seconds. The app reads the list
+when you open it or come back to it, when you get back on Wi-Fi, and every 15 minutes while it is open,
+and saves the artifacts one after another, the newest opening first. Only the 100 newest entries of the list are read.
+An artifact may not be saved yet, and the app does not say when it could not save one.
 The version saved is the current one, so it can be newer than the one you read if a new version came out in between.
 What cannot be saved by you is not saved by itself either.
 
-- On Wi-Fi the size limits are the ones named below. On mobile data only while the saved copy is
-  at most 5 MB, and then the interactive parts are not checked, so some can be missing. In Low
-  Data Mode, in Low Power Mode and while the app is in the background nothing is saved by itself, and a save that is running stops.
-- A recently read artifact is kept for 14 days after you last opened it, with or without a connection;
+- It happens only while the app is open, on Wi-Fi, outside Low Data Mode and Low Power Mode, and stops
+  when that ends. iOS encrypts the files while the phone is locked, so nothing is saved in the background.
+  On mobile data only the Page you read in the app is kept, and only while the saved copy is
+  at most 5 MB; the interactive parts are then not checked, so some can be missing. The rest of that artifact comes the next
+  time you read it on Wi-Fi.
+- A recently read artifact is kept for 14 days after you last opened it, on the web or on this phone;
   every opening starts the 14 days again, and its row says until when, for example **kept until 9 Dec**. It is removed at the next connection after 14 days without opening:
   the days are counted by the server's clock, so a wrong clock on the phone removes nothing early, and without a connection nothing is removed
-  for its age. The days after an opening count from the app's next check or save with the server, so an artifact you opened without a connection stays up to 14 days after the phone connects again. The date in the row is the phone's estimate.
-  For each server and person at most 1 GB is kept: above that, the one you have not opened for the longest
-  time goes first. One you are reading from the phone and one you saved are never removed this way.
+  for its age. The days after an opening on the phone count from the app's next check or save with the server, so an artifact you opened without a connection stays up to 14 days after the phone connects again. The date in the row is the phone's estimate.
+  An entry that is no longer in your Recently opened list removes nothing from the phone.
+- For each server and person at most 1 GB is kept: a newly opened one takes the place of the ones you have not opened for the longest
+  time. What you opened later is never removed to make room for something you opened earlier; that one is then not saved. One you are reading from the phone and one you saved are never removed this way.
+- What you remove from the phone, one by one or with **Remove recently read** or **Remove all**, does not come back by itself
+  until you open the artifact again. Without a connection since the app started, the app takes the moment it next connects as the moment
+  you removed it. Signing out forgets this.
 - It is checked with the server like any saved copy, so after 14 days without a check it is locked, says so in its row, and opens again after the next check.
 - A passcode on the phone is needed here too. **Offline** under **More** says when nothing can be saved now and why.
 - When a save stops because the connection dropped, you left the app or Low Power Mode started, the app tries again
@@ -323,7 +333,7 @@ What cannot be saved by you is not saved by itself either.
 
 **More** → **Offline** shows once saving is offered in this session or something is saved. **Save what I read** turns automatic saving off for this server
 and this account; the app asks whether to remove what is under **Recently read** too, and removes nothing
-else. The choice is remembered on this phone, also after you sign out. While it is off, recently read artifacts that stay are still checked, but newer versions are not downloaded. The same place shows how much space both
+else. The choice is remembered on this phone, also after you sign out. It covers what you opened on the web too. While it is off, recently read artifacts that stay are still checked, but newer versions are not downloaded. The same place shows how much space both
 groups use, and has **Remove recently read** and **Remove all**.
 
 With a connection the app always opens the current version. When the server
@@ -382,17 +392,17 @@ not saved with it. A Space whose home is a written page is saved like any artifa
 Saved artifacts of a Space are ordinary saved copies: removing the list removes only the list.
 Its artifacts stay until you remove them one by one, with a swipe, or with **Remove all** under **More** → **Offline**. A title you cannot open is kept in the list as a title only.
 Without a connection the Space opens its saved list; the artifacts that are not saved say so. The list is refreshed with the checks.
-A Space is never saved with its artifacts by itself; a written page you read in it is kept like any Page you read.
+A Space is never saved with its artifacts by itself; a Space whose home is a written page is kept like any artifact you opened.
 
 Artifacts protected with a password, artifacts with live data and sheets cannot be saved. Saving also needs a passcode on the phone
 and 500 MB of free space. An artifact with a page over 16 MB, or with something in it
 that looks like a sign-in token, is not saved, nor one over 200 MB in total; of its images
 up to 50 MB together are. A saved page that does not finish within 15 seconds shows what it has.
 
-When you open the app or the connection returns, it checks the saved copies with the
-server, at most 25 at a time, the one checked longest ago first, each at most once an hour. A copy of an artifact you can no longer read, that went to
+When you open the app, when the connection or Wi-Fi returns, and every hour while the app stays open, it checks the saved copies with the
+server, at most 25 at a time (the next ones 5 minutes later), the one checked longest ago first, each at most once an hour. A copy of an artifact you can no longer read, that went to
 the trash, got a password or live data, is removed; when its sharing changed or it went
-back to an older version, the copy is locked until it is saved again, which the app does by itself on Wi-Fi; a newer version replaces
+back to an older version, the copy is locked, and the app saves it again by itself on Wi-Fi while it is open, when you may still read it; a newer version replaces
 the old one once it is complete. When less of the current version can be saved than of the copy you have, the copy stays and says **Update available**. On mobile data, in Low Data Mode and in Low Power Mode the copy
 only says **Update available**, and you choose **Save for offline** yourself, or it updates on Wi-Fi. An answer that is not from the
 server, such as the sign-in page of a Wi-Fi network, neither counts as a check nor removes anything. A
@@ -407,7 +417,7 @@ keeps, not a technical guarantee against someone who controls the phone.
 When an admin turns saved copies off, the app stops saving, and locks and deletes every
 copy from that server at its next check. A phone without a connection cannot learn about
 it, so until it connects its copies still open for up to 14 days after their last check.
-Turning saved copies on again brings none of them back: save them again. A server that cannot be
+Turning saved copies on again brings none of those you saved back: save them again. What you opened in the last 14 days may be kept again. A server that cannot be
 reached or answers with an error never counts as turned off.
 
 Saved copies are encrypted by the phone while it is locked, are not part of its

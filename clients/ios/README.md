@@ -678,7 +678,7 @@ real web view, no handler or name in the page world and a link winning over a ma
 
 A saved copy is a manifest and content-addressed files under `Application
 Support/offline-artifacts/<origin digest>/<owner digest>/` (`blobs/`, `copies/<id>/manifest.json`,
-`tmp/`, `clock.json`, `dates.json`, `cleared`; the digests are those of `CommentDraftStore`), Data Protection *complete*, excluded
+`tmp/`, `clock.json`, `dates.json`, `removed.json`, `cleared`; the digests are those of `CommentDraftStore`), Data Protection *complete*, excluded
 from backups. Every write goes through `OfflineScope` on one serial queue, off the main actor, and is refused once the account was
 closed; whether it is closed is a separate lock that is never held while writing.
 `AppModel.removeLocally` and a replaced sign-in purge first: the closing generation is raised, the folder
@@ -710,11 +710,11 @@ assistive technology, always asks, and not again while asking or within 2 second
 the saved copy by itself once a check clears it. The handler serves one document and its own resources by exact path, two
 blob reads at a time, shared, at most 300 requests outstanding. Leaving the screen (`OfflineOwnerView`) closes the reader and ends the attempt; switching saved Pages does not. An ended sign-in (`expires_at`) locks its copies at once. A displayed copy closes at its deadline, on a clock change and on sign-out.
 
-**Checks** run on foreground and on reconnect, one after another, a copy at most hourly, and on every open of a saved
+**Checks** run on foreground, on reconnect, when an unmetered path or normal power returns and hourly while the app stays in the foreground (5 minutes later when more than 25 were due), one after another, a copy at most hourly, and on every open of a saved
 artifact. Opening checks only when the last check is over 5 minutes old. Only a readable answer counts; an unreadable one rests the copy for an hour. A `403` or `404` is a denial only from the instance origin with
 `detail.error` or `detail.code`. A denial, trash, password, live data, a sheet or an expiry remove the
 copy; a changed share or a lower version, or a definitive refusal of the running open, locks it (`suspended`) first; Pages are compared one by one. A capture that comes out partial never replaces a complete copy unless that copy is locked or no longer current: the old one stays, marked outdated, and an automatic retry waits an hour.
-Newer content is captured on an unmetered
+Newer content, and a locked copy whose check confirmed access, is captured in the foreground on an unmetered
 network outside Low Data and Low Power Mode, else the copy is marked outdated.
 The instance switch `artifact_offline_copies` (default off) arrives as `offline_copies` in `GET /api/artifacts/{id}`, so every
 open, check and capture reads it, the capture once more just before its commit. It is kept in memory per server, never on
@@ -729,22 +729,34 @@ in the same queue, one at a time; a manual save cancels it and puts it back behi
 setting (`UserDefaults`, per server and person, default on), a passcode, the foreground, no constrained path, no Low Power Mode, and a base that is not manual (checked when asked,
 when run, and in the store's commit). `OfflineBudget` counts the bytes of the whole save while they arrive: 5 MB on an expensive path, where the
 replay is skipped and the Page is `unchecked`, 200 MB otherwise; its requests never use a constrained path, and an unmetered save never an expensive one.
-The version saved is the current one, also when a newer one was published after the reading. The manifest grows by the Page read and keeps the others untouched while sharing is the same and their version is not above the
+The version saved is the current one, also when a newer one was published after the reading. On an unmetered path the artifact read is captured whole (`OfflineReach.whole`, `hasEveryPage` in the manifest); when it is too large or one of its documents cannot be read, only the Page is tried, and whole again after an hour.
+A whole copy is compared with all Pages at a check, so a new Page is downloaded. On an expensive path (`readPage`) the manifest grows by the Page read and keeps the others untouched while sharing is the same and their version is not above the
 server's. A Page with no gaps is replaced only by one with no gaps. A failure sets no activity. A lost connection rests that read 1 minute, then 5, and after three in a row
 the whole account 5 minutes; another refusal rests that read an hour, except a 5 MB refusal once the path is unmetered, which is tried again at once. A read that was
 stopped, or came during another Page's save, waits in memory (20 at most) and is checked and tried again, also by a timer at the end of its rest while the app is in the foreground; turning the setting off, removing it or signing out drops it.
 Kept means a manual save that reuses the complete Pages it has; the automatic copy stays until that commit. A job carries a fence the store checks inside
 the commit, so a cancelled one replaces nothing.
-After each commit and around each pass the store removes in its queue the copies whose last opening is 14 days old, then the least recently opened above
-1 GB of files no manual copy uses, per server and person. Age is measured only with the server's time: the `Date` of the last check or save of this session that carried one.
+The size limit (1 GB of files no manual copy uses, with comments, per server and person) is decided inside the commit: copies opened earlier than this one make room, the least recently opened first,
+never one opened later or held; when that is not enough nothing is written and the old copy stays. A save is not started when the copies opened later leave no room, and its download stops at that room.
+After each commit and around each pass the store also removes in its queue the copies whose last opening is 14 days old, and above the limit (comments that grew) the least recently opened.
+Age is measured only with the server's time: the `Date` of the last check or save of this session that carried one.
 Without one nothing is removed for age. `dates.json` holds two values per copy: `opened`, the phone's clock at the last opening, for the order of the list and the size limit, and `since`,
-the server time from which the 14 days count. An opening clears `since`, the next server time sets it, and nothing else changes either. A copy without `since` is never removed for age, so one opened without a connection stays up to 14 days after the phone connects again.
+the server time from which the 14 days count. An opening on the phone clears `since` and the next server time sets it; an opening from the list raises both (`opened` by the offset between the phone's clock and the answer's `Date`), never lowers them, and leaves a `since` that is not set yet alone. A copy without `since` is never removed for age, so one opened without a connection stays up to 14 days after the phone connects again.
 A row without a usable date says **kept**. It also holds the last attempted check of each copy. Automatic copies do not use the 30-day rule. A `dates.json` that cannot be read removes nothing and is read
 again; a damaged one restarts the 14 days and removes nothing at that pass. **Remove all** and turning the switch off first write `cleared`, which empties the
 account at the next read whatever happens to the app. The setting is a preference in `UserDefaults` and stays after sign-out.
 An artifact that is held (an open `OfflineContent`, a running save) is never evicted; taking it and marking the copy evicted share one lock, so a
 reader gets either the whole copy or none. Eviction and removal raise the policy generation before any file goes, and a finished save is
 adopted only from a shelf read after the last raise.
+
+**What was opened on the web** (`readRecent`): `GET /api/me/recent-artifacts?limit=100` (never on an expensive or constrained path), read when the app may save by itself on an unmetered path:
+after the account is loaded, on foreground, when the path or power allows it again, and every 15 minutes by the one foreground timer (`armSchedule`), which also starts the hourly checks. A `403`, `404` or
+unreadable answer means there is no list; it is asked again after an hour, other failures after 5 minutes. Without the answer's `Date` the list is not used. Rows that are not `accessible`, are trashed, have live data or are sheets, and openings older than 14 days
+are skipped; the access itself is decided by the capture. When `offered` is not known yet it is learned from `GET /api/artifacts/{id}` of one listed artifact (at most 5 tries). One listed artifact
+at a time is captured whole through the same queue, the newest opening first, when it has no copy or an automatic one that is not whole; a save asked for by the person goes first. Its result is taken only for the account opening it was asked for.
+An artifact missing from the list removes nothing. `removed.json` holds what the person removed: the server time per artifact, and one for **Remove recently read** and **Remove all** (written into `cleared` first). The time is
+the last server time plus the time since on a clock the person cannot set; without one in this session everything opened before the next server time is blocked. It is read when a listed artifact is queued and again inside the commit, cleared for an artifact by a commit of
+a later opening, a reading in the app or a manual save, survives the switch being turned off, and goes with the account. A damaged file blocks everything opened before the next server time.
 
 **Comments** (their bytes count in the copy's size and the 1 GB limit) of a copy are `copies/<id>/comments.json`, so they go wherever the copy goes; reading them never writes the manifest. One
 `GET …/comments?all_pages=true` per artifact (`AgnesAPI.offlineComments`, the strict reader of the checks) is split by the manifest's
