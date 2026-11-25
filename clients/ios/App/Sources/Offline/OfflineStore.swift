@@ -394,7 +394,9 @@ final class OfflineStore: @unchecked Sendable {
   private func commentBytes(_ manifests: [OfflineManifest], _ path: String) -> [String: Int] {
     manifests.reduce(into: [:]) { found, manifest in
       let attributes = try? files.attributesOfItem(atPath: commentsFile(manifest.copyID, path).path)
-      if let size = attributes?[.size] as? Int, size > 0 { found[manifest.copyID] = size }
+      guard let size = attributes?[.size] as? Int, size > 0 else { return }
+      if size <= OfflineCommentLimits.notice, comments(manifest.copyID, path)?.isEmpty != false { return }
+      found[manifest.copyID] = size
     }
   }
 
@@ -732,7 +734,7 @@ struct OfflineScope: Sendable {
       }
       try store.saveComments(data, copyID: current.copyID, path)
       store.pruneComments(current, path)
-      return data.count
+      return comments.isEmpty ? 0 : data.count
     }
   }
 

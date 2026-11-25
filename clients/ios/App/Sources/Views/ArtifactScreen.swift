@@ -465,21 +465,45 @@ struct ArtifactScreen: View {
 
   private func openWaiting(_ comment: WaitingComment) {
     guard let model = comments else { return }
-    if model.isHere(comment), savedContent != nil || !showsHistory {
-      panel.setPath([model.open(comment)], from: panel.container)
-      return
-    }
     let page = comment.place.pageID
-    guard page == nil || shownPages.contains(where: { $0.id == page }) else {
-      panel.setPath([], from: panel.container)
-      passageNotice = CommentText.targetGone
-      return
+    let step = WaitingStep.of(
+      here: model.isHere(comment) && (savedContent != nil || !showsHistory), pageID: page,
+      saved: savedContent?.manifest, live: !model.savesForLater)
+    switch step {
+    case .here: panel.setPath([model.open(comment)], from: panel.container)
+    case .savedPage: showWaiting(comment, live: false)
+    case .online: panel.say(OfflineText.pageNotSaved)
+    case .livePage: Task { await findLivePage(of: comment, model: model) }
     }
+  }
+
+  private func findLivePage(of comment: WaitingComment, model: ArtifactCommentsModel) async {
+    let page = comment.place.pageID
+    if let page, savedContent != nil || !pages.contains(where: { $0.id == page }) {
+      do {
+        let listed = try await api.artifactPages(id: route.id)
+        guard comments === model else { return }
+        guard listed.contains(where: { $0.id == page }) else { return panel.say(CommentText.targetGone) }
+      } catch APIError.unauthorized {
+        return app.expire(rejecting: api)
+      } catch {
+        return panel.say(OfflineText.pageNotSaved)
+      }
+    }
+    showWaiting(comment, live: true)
+  }
+
+  private func showWaiting(_ comment: WaitingComment, live: Bool) {
     waitingComment = comment
     stopPendingTaps()
     pinnedVersion = nil
     fragment = nil
-    pageID = page
+    if live, savedContent != nil {
+      pageID = comment.place.pageID
+      updateSaved()
+    } else {
+      pageID = comment.place.pageID
+    }
   }
 
   private func openWaitingComment(_ model: ArtifactCommentsModel) {

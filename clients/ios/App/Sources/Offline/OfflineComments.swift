@@ -1,7 +1,21 @@
 import AgnesCore
 import Foundation
 
+enum WaitingStep: Equatable {
+  case here
+  case savedPage
+  case livePage
+  case online
+
+  static func of(here: Bool, pageID: String?, saved: OfflineManifest?, live: Bool) -> WaitingStep {
+    if here { return .here }
+    if let saved, saved.document(pageID: pageID) != nil { return .savedPage }
+    return live ? .livePage : .online
+  }
+}
+
 enum OfflineCommentLimits {
+  static let notice = 64 * 1024
   static let answer = 8 * 1024 * 1024
   static let threads = 500
   static let page = 2 * 1024 * 1024
@@ -24,6 +38,8 @@ struct OfflineComments: Codable, Equatable, Sendable {
   let mayComment: Bool
   var pages: [OfflineCommentSet]
   var tooLarge: Bool?
+
+  var isEmpty: Bool { pages.allSatisfy { $0.threads.isEmpty } }
 
   func page(_ pageID: String?) -> OfflineCommentPage? {
     guard let found = pages.first(where: { $0.pageID == pageID }) else {

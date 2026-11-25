@@ -41,6 +41,7 @@ enum CommentMerge: Equatable {
   case busy
   case tooManyMentions
   case mentionsConflict
+  case otherVersion
 }
 
 @MainActor
@@ -320,6 +321,7 @@ final class CommentComposer {
   func receive(quote: String, from other: CommentComposer? = nil) -> CommentMerge {
     restore()
     guard phase == .editing else { return .busy }
+    if hasText, let other, other.target.version != target.version { return .otherVersion }
     let added = other?.text ?? ""
     let lines = quote.split(whereSeparator: \.isNewline).map { "> " + $0.trimmingCharacters(in: .whitespaces) }
     let block = ([lines.joined(separator: "\n"), added].filter { !$0.isEmpty }).joined(separator: "\n\n")
@@ -336,6 +338,7 @@ final class CommentComposer {
     else { return .mentionsConflict }
     cancelSuggestions()
     if !hasText, let other { target.version = other.target.version }
+    if other?.keptForLater == true { keptForLater = true }
     text = merged
     chosen = joined
     removed = silent

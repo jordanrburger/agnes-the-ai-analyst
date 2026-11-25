@@ -60,6 +60,12 @@ final class CommentsPanel {
     sheetChanged()
   }
 
+  func say(_ notice: String) {
+    guard isOpen else { return }
+    self.notice = notice
+    go(to: [])
+  }
+
   func close() {
     guard isOpen else { return }
     model?.flushDrafts()

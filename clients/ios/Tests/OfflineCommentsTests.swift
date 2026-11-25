@@ -127,7 +127,7 @@ final class OfflineCommentsTests: XCTestCase {
       ], mayModerate: true))
     let library = await begun()
     await save(library)
-    let before = library.copy("art_1", origin: origin)
+    let before = library.copy("art_1", origin: origin)?.manifest
     for shelf in [library, await begun()] {
       let home = await stored(shelf)
       XCTAssertEqual(ids(home), ["c1", "c2"])
@@ -143,7 +143,7 @@ final class OfflineCommentsTests: XCTestCase {
     await library.waitForComments()
     let refreshed = await stored(library)
     XCTAssertEqual(ids(refreshed), ["c9"])
-    XCTAssertEqual(library.copy("art_1", origin: origin), before)
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.manifest, before)
     backend.setPages([])
     await check(library)
     let gone = await stored(library, page: "pg_1")
@@ -705,7 +705,65 @@ final class OfflineCommentsTests: XCTestCase {
     XCTAssertEqual(online.composer(threadID: nil).target.version, 3)
     XCTAssertTrue(fake.posted.isEmpty)
     online.readWaiting()
-    XCTAssertEqual(online.waiting, [])
+    XCTAssertEqual(online.waiting.map(\.anchor), [nil])
+    XCTAssertEqual(online.waiting.first?.text, "> Costs fall\n\nSince when?")
+  }
+
+  func testAPassageCommentIsNeverJoinedWithADocumentCommentOfAnotherVersion() async throws {
+    let anchor = PassageAnchor(exact: "Costs fall")
+    let offline = model(await begun())
+    await offline.reload()
+    let passage = offline.composer(threadID: nil, anchor: anchor)
+    passage.edit("Since when?")
+    passage.saveForLater()
+    let online = live(FakeComments(Make.listing([])), version: 4)
+    await online.reload()
+    online.composer(threadID: nil).edit("On version four")
+    _ = online.open(try XCTUnwrap(online.waiting.first))
+    let composer = online.composer(threadID: nil, anchor: anchor)
+    composer.passageGone = true
+    XCTAssertEqual(online.moveToDocument(composer), .otherVersion)
+    XCTAssertEqual(composer.text, "Since when?")
+    XCTAssertEqual(composer.target.version, 3)
+    let document = online.composer(threadID: nil)
+    XCTAssertEqual(document.text, "On version four")
+    XCTAssertEqual(document.target.version, 4)
+    let relaunched = live(FakeComments(Make.listing([])), version: 4)
+    await relaunched.reload()
+    XCTAssertEqual(relaunched.waiting.map(\.text), ["Since when?"])
+  }
+
+  func testAWaitingCommentOfAnotherPageAlwaysHasAWay() async throws {
+    let library = await begun()
+    await save(library)
+    let saved = library.copy("art_1", origin: origin)?.manifest
+    XCTAssertEqual(WaitingStep.of(here: true, pageID: nil, saved: saved, live: false), .here)
+    XCTAssertEqual(WaitingStep.of(here: false, pageID: nil, saved: saved, live: true), .savedPage)
+    XCTAssertEqual(WaitingStep.of(here: false, pageID: "pg_9", saved: saved, live: true), .livePage)
+    XCTAssertEqual(WaitingStep.of(here: false, pageID: "pg_9", saved: saved, live: false), .online)
+    XCTAssertEqual(WaitingStep.of(here: false, pageID: "pg_9", saved: nil, live: true), .livePage)
+    let panel = CommentsPanel()
+    panel.open([.compose])
+    panel.say(OfflineText.pageNotSaved)
+    XCTAssertEqual(panel.path, [])
+    XCTAssertEqual(panel.notice, OfflineText.pageNotSaved)
+  }
+
+  func testAnArtifactWithoutCommentsTakesNoSpaceAndEvictsNothing() async throws {
+    limits = OfflineShelfLimits(bytes: 60)
+    let library = await begun()
+    for id in ["art_1", "art_2"] {
+      library.saveRead(OfflineRead(artifactID: id, pageID: nil, version: 3), origin: origin)
+      await library.waitForCaptures()
+      await library.waitForComments()
+      clock.advance(1)
+    }
+    XCTAssertEqual(library.copies(origin: origin).count, 2)
+    let page = await stored(library)
+    XCTAssertEqual(ids(page), [])
+    for shelf in [library, await begun()] {
+      for copy in shelf.copies(origin: origin) { XCTAssertEqual(copy.size, copy.manifest.size) }
+    }
   }
 
   func testSigningOutRemovesWaitingCommentsAndAnotherServerNeverSeesThem() async throws {

@@ -191,6 +191,7 @@ struct PassageComposeView: View {
               case .merged: onDocument()
               case .busy: panel.refusal = CommentText.documentBusy
               case .tooManyMentions: panel.refusal = CommentText.tooManyToJoin
+              case .otherVersion: panel.refusal = CommentText.otherVersion
               case .mentionsConflict: panel.refusal = CommentText.mentionsConflict
               }
             }
