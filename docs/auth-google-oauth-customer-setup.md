@@ -94,19 +94,25 @@ a Workspace or Cloud Identity user of the organization that owns the
 client's project. Then the client is for BigQuery only: its redirect URI is
 just the `/api/source-credentials/callback` one, its scopes are `openid`,
 `email` and `cloud-platform.read-only`, and `auth.allowed_domain` does not
-gate it. On the operator side, steps 2 and 3 and the sign-in checks under
-*Verify* do not apply: `auth.providers` (and `AGNES_AUTH_PROVIDERS`, if
-set) leaves `google` out while keeping the instance's own sign-in provider,
-for example `[sso, password]`, so the login page shows no Google button and
-`/auth/google/login` answers `404`. The check is that a person not
-connected yet signs in through the single sign-on in a fresh browser
-session, passes Google's consent screen and shows as connected on
-`/settings/connections`. The break-glass password account must then be on
-a domain the single sign-on does not force, since forced domains cannot use
-the password door. A rotated or deleted client does not break sign-in
-here: people land unconnected, and **Connect** on `/settings/connections`
-shows the token-exchange error until the new secret is stored and the app
-restarted. Details:
+gate it. On the operator side, step 3 and the sign-in checks under *Verify*
+do not apply, and step 2 changes nothing for passthrough (keep an existing
+`auth.allowed_domain` where the native `microsoft` provider relies on it).
+The effective provider list leaves `google` out while keeping the
+instance's own sign-in provider: `auth.providers: [sso, password]`, or
+`AGNES_AUTH_PROVIDERS=sso,password` where that override is set, since it
+wins. Then the login page shows no Google button and `/auth/google/login`
+answers `404`. Once a BigQuery connection or table is `passthrough`, the
+check is that a person not connected yet signs in through the single
+sign-on in a fresh browser session, passes Google's consent screen and
+shows as connected on `/settings/connections`. The break-glass password
+account must be on a domain the single sign-on does not force, since forced
+domains cannot use the password door. A broken client does not break
+sign-in here: with a rotated secret people land unconnected and
+**Connect** on `/settings/connections` shows the token-exchange error until
+the new secret is stored and the app restarted; with a deleted client
+Google shows its own error page on the connect step, and only a restored
+client or a replacement client id, secret and redirect URI fixes it.
+Details:
 [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
 
 ## Operator side
@@ -158,8 +164,9 @@ Then walk all three refusals, because they fail in different places:
 ## Ongoing ownership
 
 - **The client is theirs.** They can rotate the secret, change the audience,
-  or delete it; the first symptom is `/login?error=oauth_failed` for every
-  user, with the real reason only in the app log. Google client secrets do not
+  or delete it; on a client that serves Google sign-in the first symptom is
+  `/login?error=oauth_failed` for every user, with the real reason only in
+  the app log (a client used only for BigQuery is described above). Google client secrets do not
   expire on their own (unlike Entra's), so there is no rotation date to
   calendar — but a rotation on their side is an outage until the new value is
   stored and the app restarted. Say so in the handover, and keep the

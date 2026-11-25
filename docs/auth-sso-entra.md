@@ -210,7 +210,8 @@ BigQuery checks permissions against Google identities, not Entra ones:
   example `[sso, password]`; `microsoft` instead of `sso` for the native
   provider) and the login page offers Entra and **Use email and password**,
   with no Google button. If `AGNES_AUTH_PROVIDERS` is set, it wins over
-  `instance.yaml` and needs the same change.
+  `instance.yaml` and needs the same change, comma-separated
+  (`AGNES_AUTH_PROVIDERS=sso,password`).
 - **A Google identity for every person who queries a passthrough table**,
   with a verified email
   equal to their Agnes email. The connect step refuses any other account with

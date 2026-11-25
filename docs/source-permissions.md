@@ -154,14 +154,15 @@ Prerequisites:
    Cloud session control, so reauthentication does not end the refresh
    tokens. An instance whose people sign in through Entra or another single
    sign-on can keep Google off the login page by leaving `google` out of
-   `auth.providers`; the connect step does not depend on it. Details:
+   `auth.providers` (and `AGNES_AUTH_PROVIDERS`, which wins when set); the
+   connect step does not depend on it. Details:
    [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
 3. **Every person who will query a passthrough table has a Google identity
    with the same email address as their Agnes account.** The connect step accepts only a Google
    account whose verified email matches the Agnes account's email (an ASCII
    part before the `@` is compared without case, any other exactly), and
-   refuses any other with `identity_mismatch`. **Connect** on
-   [My connections](/settings/connections) shows that refusal; the connect
+   refuses any other with `identity_mismatch`. **Connect** on the
+   instance's `/settings/connections` shows that refusal; the connect
    offered right after sign-in records it in the audit log and continues to
    the page the person was going to, still unconnected. This holds however
    the person signs in to Agnes: signing in through Entra or Microsoft 365
