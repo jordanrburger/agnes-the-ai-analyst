@@ -14975,6 +14975,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issue-connector/v1/followups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_connector_followup_api_issue_connector_v1_followups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issue-connector/v1/links": {
         parameters: {
             query?: never;
@@ -34780,6 +34796,16 @@ export interface components {
             cursor: string;
             events: components["schemas"]["ConnectorEvent"][];
             more: boolean;
+        };
+        ConnectorFollowupAdded: {
+            comment_id: string;
+            replayed: boolean;
+        };
+        ConnectorFollowupCreate: {
+            body: string;
+            message_id: string;
+            report_id?: string | null;
+            thread_ref?: string | null;
         };
         ConnectorLinkEntry: {
             answer?: {
@@ -106275,6 +106301,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectorFeedPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_connector_followup_api_issue_connector_v1_followups_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorFollowupCreate"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorFollowupAdded"];
                 };
             };
             401: {

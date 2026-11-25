@@ -10,7 +10,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from src.issue_answer_hold import OUTCOME_REPORTER_RESOLVED
-from src.repositories.issue_triage_pg import ANSWER_HELD_SQL, AUTOMATED_COMMENT_SQL
+from src.repositories.issue_triage_pg import ANSWER_HELD_SQL
 
 _SETTABLE = frozenset(
     {
@@ -744,7 +744,7 @@ def _visible_events(connector: str, join: str = "") -> str:
 _COMMENT_SELECT = (
     "SELECT c.id, c.issue_id, c.body, c.author_kind, c.author_id, c.author_email, c.author_display_name, "
     "(SELECT NULLIF(a.name, '') FROM users a WHERE a.id = c.author_id) AS author_name, "
-    f"c.created_at, {AUTOMATED_COMMENT_SQL} AS automated, "
+    "c.created_at, c.automated, "
     "(SELECT count(*) FROM issue_comment_uploads u WHERE u.comment_id = c.id "
     "AND u.removed_at IS NULL) AS files, EXISTS (SELECT 1 FROM issue_connector_messages m "
     "WHERE m.connector_id = :c AND m.comment_id = c.id) AS delivered FROM issue_comments c"

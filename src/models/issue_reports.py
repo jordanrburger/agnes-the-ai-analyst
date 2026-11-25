@@ -335,6 +335,7 @@ class IssueComment(Base):
     #: of this comment is running and every other defers. A lease, so a
     #: delivery that dies without releasing it stops blocking once it lapses.
     delivery_claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    automated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
     __table_args__ = (
         Index("idx_issue_comments_issue_created", "issue_id", "created_at"),
