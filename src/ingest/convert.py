@@ -1761,10 +1761,12 @@ def _convert_pdf(
         ) from exc
 
     text_chars = _text_char_count(structured)
-    if page_ocr is not None and document.image_pages:
+    if page_ocr is not None:
         from src.ingest.scan_ocr import ScanOcrUnavailable
 
         pages = tuple(sorted(document.image_pages))
+        if not pages:
+            return structured, ENGINE_PYPDFIUM2
         try:
             transcribed = page_ocr(path, pages, source_path)
         except ScanOcrUnavailable as exc:

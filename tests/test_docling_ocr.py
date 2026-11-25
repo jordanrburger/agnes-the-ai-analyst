@@ -60,3 +60,20 @@ def test_docling_rejects_a_cpu_only_binary_in_cuda_mode(runtime):
     read = DoclingOcr(binary, models, device="cuda", network_isolated=True)
     with pytest.raises(ScanOcrUnavailable, match="no CUDA execution provider"):
         read(Path("/does/not/need/to/exist.pdf"), (0,))
+
+
+def test_offline_preparation_keeps_a_blank_pdf_off_the_vision_provider(tmp_path, monkeypatch):
+    from src.ingest import scan_ocr
+    from src.ingest.document_preparation import preparation_with_docling
+
+    pdfium = pytest.importorskip("pypdfium2")
+    path = tmp_path / "blank.pdf"
+    with pdfium.PdfDocument.new() as pdf:
+        pdf.new_page(612, 792).close()
+        pdf.save(path)
+
+    def unexpected_provider_call():
+        pytest.fail("Offline preparation fell through to the vision provider")
+
+    monkeypatch.setattr(scan_ocr, "scan_ocr_enabled", unexpected_provider_call)
+    assert not preparation_with_docling("cpu")(path, "application/pdf").markdown.strip()
