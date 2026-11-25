@@ -1030,35 +1030,42 @@ def test_a_revoked_elevation_falls_back_to_the_sign_in_and_a_new_login_revokes_i
     monkeypatch.setenv("AGNES_SERVER", "https://example.test")
     save_token("signed-in", email="a@example.com")
     save_elevation("elevated", (datetime.now(UTC) + timedelta(minutes=30)).isoformat(), "t1")
-    sent_with = []
+    revoked = {"elevated"}
+    seen = []
 
-    def fake_send(method, send, wait):
-        import httpx
+    def server(request):
+        bearer = request.headers.get("Authorization", "").removeprefix("Bearer ")
+        seen.append((request.method, request.url.path, bearer))
+        if request.url.path == "/auth/token":
+            return httpx.Response(401, json={"detail": "Invalid email or password"})
+        if request.url.path == "/api/sheet" and bearer == "elevated":
+            save_token("someone-else", email="b@example.com")
+            return httpx.Response(401, json={"detail": "revoked"})
+        return httpx.Response(401 if bearer in revoked else 200, json={})
 
-        sent_with.append(get_token())
-        request = httpx.Request(
-            "GET", "https://example.test/api/me", headers={"Authorization": f"Bearer {get_token()}"}
-        )
-        return httpx.Response(401 if get_token() == "elevated" else 200, json={}, request=request)
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        client.httpx, "Client", lambda *a, **kw: real_client(*a, **{**kw, "transport": httpx.MockTransport(server)})
+    )
 
-    with (
-        patch("cli.client.maintenance.send_with_maintenance_wait", side_effect=fake_send),
-        patch("cli.client._elevation_rejected", return_value=False),
-    ):
-        assert client.api_get("/api/me").status_code == 401
+    revoked.clear()
+    assert client.api_post("/auth/token", json={}).status_code == 401
     assert elevation_token() == "elevated"
 
-    sent_with.clear()
-    with (
-        patch("cli.client.maintenance.send_with_maintenance_wait", side_effect=fake_send),
-        patch("cli.client._elevation_rejected", return_value=True),
-    ):
-        resp = client.api_get("/api/me")
-
-    assert resp.status_code == 200
-    assert sent_with == ["elevated", "signed-in"]
+    revoked.add("elevated")
+    seen.clear()
+    assert client.api_get("/api/me").status_code == 200
+    assert [bearer for _, _, bearer in seen] == ["elevated", "elevated", "signed-in"]
     assert elevation_token() is None
 
+    save_elevation("elevated", (datetime.now(UTC) + timedelta(minutes=30)).isoformat(), "t1")
+    seen.clear()
+    with patch("cli.client.revoke_token", return_value=True):
+        assert client.api_post("/api/sheet", json={}).status_code == 401
+    assert [(path, bearer) for _, path, bearer in seen if path == "/api/sheet"] == [("/api/sheet", "elevated")]
+    assert get_token() == "someone-else"
+
+    save_token("signed-in", email="a@example.com")
     save_elevation("elevated-2", (datetime.now(UTC) + timedelta(minutes=30)).isoformat(), "t2")
     with patch("cli.client.revoke_token", return_value=True) as revoke:
         save_token("new-sign-in", email="a@example.com")

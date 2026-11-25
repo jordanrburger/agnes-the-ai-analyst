@@ -20,7 +20,14 @@ from typing import Any
 import httpx
 
 from cli import maintenance
-from cli.config import _config_dir, drop_revoked_elevation, get_server_url, get_token, is_active_elevation
+from cli.config import (
+    _config_dir,
+    drop_revoked_elevation,
+    get_server_url,
+    get_token,
+    is_active_elevation,
+    signed_in_token,
+)
 from cli.server_moved import is_redirect, moved_server_message
 from cli.update_check import _installed_version, _version_lt
 
@@ -588,14 +595,25 @@ def _sent_bearer(resp: httpx.Response) -> str | None:
 
 def _elevation_rejected(bearer: str) -> bool:
     try:
-        probe = httpx.get(
-            f"{get_server_url().rstrip('/')}/api/me",
-            headers={"Authorization": f"Bearer {bearer}", "User-Agent": _USER_AGENT},
-            timeout=5.0,
-        )
+        with httpx.Client(timeout=5.0) as probe_client:
+            probe = probe_client.get(
+                f"{get_server_url().rstrip('/')}/api/me",
+                headers={"Authorization": f"Bearer {bearer}", "User-Agent": _USER_AGENT},
+            )
     except Exception:
         return False
     return probe.status_code == 401
+
+
+def _refresh_shared_client_auth() -> None:
+    with _SHARED_CLIENT_LOCK:
+        if _SHARED_CLIENT is None:
+            return
+        token = get_token()
+        if token:
+            _SHARED_CLIENT.headers["Authorization"] = f"Bearer {token}"
+        else:
+            _SHARED_CLIENT.headers.pop("Authorization", None)
 
 
 def forget_revoked_elevation(resp: httpx.Response) -> None:
@@ -605,16 +623,18 @@ def forget_revoked_elevation(resp: httpx.Response) -> None:
     if not bearer or not is_active_elevation(bearer) or not _elevation_rejected(bearer):
         return
     if drop_revoked_elevation(bearer):
+        _refresh_shared_client_auth()
         print("agnes: the elevation was revoked on the server; using your sign-in.", file=sys.stderr)
 
 
 def send_dropping_revoked_elevation(send: Callable[[], httpx.Response]) -> httpx.Response:
-    before = get_token()
+    sent = get_token()
+    sign_in = signed_in_token() if is_active_elevation(sent) else None
     resp = send()
-    if resp.status_code != 401:
+    if resp.status_code != 401 or sign_in is None:
         return resp
     forget_revoked_elevation(resp)
-    return send() if get_token() != before else resp
+    return send() if get_token() == sign_in else resp
 
 
 def _request(
