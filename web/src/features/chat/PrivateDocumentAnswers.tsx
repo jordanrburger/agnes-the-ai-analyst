@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { components } from '../../api/schema'
 import { AppLink } from '../../patterns/AppLink'
 import { ChatCardActions } from '../../patterns/ChatCards'
+import { FactList } from '../../patterns/FactList'
 import { bareName, SERVERS } from './artifactResult'
 import { errorStatus, type ChatApi } from './api'
 import type { ToolPart } from './model'
@@ -322,15 +323,13 @@ function PrivateAnswer({
           {result.items.map((item, i) => (
             <div key={i}>
               {item.record_key_parts?.length ? (
-                <dl className="tw:flex tw:flex-wrap tw:gap-x-2">
-                  <dt className="tw:sr-only">Record identifier</dt>
-                  <dd>{item.record_key_parts.join(' · ')}</dd>
-                  <dt className="tw:sr-only">Result</dt>
-                  <dd>
-                    <span aria-hidden="true">→ </span>
-                    {item.values.slice(1).join(' · ')}
-                  </dd>
-                </dl>
+                <FactList
+                  layout="grid"
+                  facts={[
+                    { label: 'Record identifier', value: item.record_key_parts.join(' · ') },
+                    { label: 'Result', value: item.values.slice(1).join(' · ') },
+                  ]}
+                />
               ) : (
                 <span>{item.values.join(' · ')}</span>
               )}
