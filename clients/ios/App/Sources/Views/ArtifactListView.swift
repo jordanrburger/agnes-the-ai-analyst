@@ -55,6 +55,7 @@ struct ArtifactListView: View {
     }
     .environment(\.pushArtifact) { route in browse.setPath(browse.path + [.artifact(route)]) }
     .environment(\.spaceBeside, browse.spaceBeside)
+    .environment(\.spaceListBeside, listsSpaceBeside)
     .environment(\.spaceIndexes, indexes)
     .tint(Paper.action)
     .sheet(isPresented: $filtering) {
@@ -107,6 +108,9 @@ struct ArtifactListView: View {
       if !reading, let api = app.api { Task { await home.loadRecent(api: api, onUnauthorized: expire(api)) } }
     }
     .onChange(of: view) { _, _ in readWaiting() }
+    .onChange(of: home.recentAnswer) { _, answer in
+      if let answer { app.openings.reconcile(session.origin, with: answer) }
+    }
     .onChange(of: app.commentDrafts.turn) { _, _ in readWaiting() }
     .onChange(of: query) { _, query in
       if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { searchesAll = false }
@@ -139,7 +143,7 @@ struct ArtifactListView: View {
       placeholder: continued.first.map { entry in
         AnyView(
           ContinuePreview(entry: entry, loader: loader, copy: app.offline.copy(entry.id, origin: session.origin)) {
-            browse.open(route(entry))
+            openContinued(entry)
           })
       })
   }
@@ -185,6 +189,12 @@ struct ArtifactListView: View {
     .navigationBarTitleDisplayMode(.inline)
   }
 
+  private var listsSpaceBeside: Bool {
+    guard let id = browse.spaceBeside else { return false }
+    guard offline else { return indexes.model(id).phase == .loaded }
+    return app.offline.copy(id, origin: session.origin)?.openIndex != nil
+  }
+
   private var firstRow: String? {
     if searching { return nil }
     return continued.first.map { "continue:" + $0.id } ?? model.rows.first?.id
@@ -214,15 +224,18 @@ struct ArtifactListView: View {
   private var views: [ArtifactView] { ArtifactView.allCases.filter { $0 != .phone || listsSaved } }
 
   private var opened: [RecentEntry] {
+    let asked = offline ? nil : home.recentAsked
     let copies = app.offline.copies(origin: session.origin).compactMap { copy -> RecentEntry? in
-      guard let date = app.offline.openedAt(copy.manifest.artifactID, origin: session.origin) else { return nil }
+      guard let date = app.offline.openedAt(copy.manifest.artifactID, origin: session.origin),
+        asked.map({ date > $0 }) ?? true
+      else { return nil }
       return RecentEntry(
         id: copy.manifest.artifactID, title: copy.manifest.facts.title, openedAt: date,
         isSpace: copy.manifest.index != nil)
     }
     let spaces = Set(home.spaces.map(\.id))
     return ContinueList.merge(
-      server: home.recent, local: app.openings.list(session.origin) + copies, closed: home.closed
+      server: home.recent, local: app.openings.list(session.origin, asOf: asked) + copies, closed: home.closed
     ).map { entry in
       guard spaces.contains(entry.id) else { return entry }
       var space = entry
@@ -512,7 +525,34 @@ struct ArtifactListView: View {
     offline ? app.offline.copy(entry.id, origin: session.origin)?.route ?? entry.route : entry.route
   }
 
+  private func openContinued(_ entry: RecentEntry) {
+    if !offline, let link = entry.publicLink {
+      UIApplication.shared.open(link)
+    } else {
+      browse.open(route(entry))
+    }
+  }
+
+  @ViewBuilder
   private func continueRow(_ entry: RecentEntry, key: String, brief: Bool = false) -> some View {
+    if !offline, let link = entry.publicLink {
+      Button {
+        UIApplication.shared.open(link)
+      } label: {
+        RecentRowView(entry: entry, loader: loader, brief: brief, copy: nil, activity: nil, space: nil)
+          .contentShape(Rectangle())
+          .keepsListPlace(key + ":" + entry.id)
+      }
+      .tint(Paper.text)
+      .listRowBackground(Paper.surface)
+      .accessibilityAddTraits(.isLink)
+      .accessibilityHint(PhoneText.appOpensInSafari)
+    } else {
+      continuedRow(entry, key: key, brief: brief)
+    }
+  }
+
+  private func continuedRow(_ entry: RecentEntry, key: String, brief: Bool) -> some View {
     let route = route(entry)
     return ListDetailRow(route: route, selected: browse.shows(entry.id)) {
       browse.open(route)

@@ -248,14 +248,14 @@ The **Artifacts** tab is one page you scroll:
 
 - **Continue** has the three artifacts you opened last, on the web or on this phone. **All** lists everything in your
   [Recently opened](/documentation/artifact-recently-opened) list by day, and says **Updated since you opened** when someone
-  changed an artifact since. On a server without that list it shows what you opened on this phone. Older versions of the app did not record what you opened.
+  changed an artifact since. What you remove or clear there also leaves this list at its next refresh. An artifact you can reach only through a public link opens in Safari. On a server without that list it shows what you opened on this phone. Older versions of the app did not record what you opened.
 - **Spaces** has four Spaces (six beside an open artifact on a wide screen), the ones you opened last first, with their number of artifacts. **All** lists every
   Space you can open and searches them by name. Hold a Space to save it for offline. The section is missing when this server has no Spaces.
 - **The list** below: tap its name to choose **All**, **Mine**, **Shared with me**, **Watching** or **On this phone**. The app remembers
   the choice for each server. **Shared with me** has what was sent to you or to one of your groups, not what everyone can see.
   The arrows sort it by **Last edited**, **Created** or **Title**.
 
-The funnel opens **Filters**: Space, Owner, Status, My label, Tag and Data, one value each. Nothing changes until you press
+The funnel opens **Filters**: Space, Owner, Status, My label, Tag and Data, one value each. Tag lists the most used tags; type another one exactly to choose it. Nothing changes until you press
 **Show results**; **Cancel** keeps the previous filters. Each active filter shows above the list, tap it to remove it.
 
 Pull the page down to refresh it. **Search artifacts** searches titles, owners and text in the list you chose, with the same

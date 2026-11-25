@@ -141,8 +141,7 @@ private struct FilterChoices: View {
     if let chosen, !all.contains(where: { $0.value.id == chosen.id }) {
       all.insert(FacetChoice(value: chosen, count: nil), at: 0)
     }
-    let term = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    return term.isEmpty ? all : all.filter { $0.value.title.localizedStandardContains(term) }
+    return FacetChoice.shown(all, term: name, of: kind)
   }
 
   var body: some View {

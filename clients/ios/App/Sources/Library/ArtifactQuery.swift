@@ -180,6 +180,20 @@ struct FacetChoice: Identifiable, Equatable, Sendable {
   var id: String { value.id }
 }
 
+extension FacetChoice {
+  static let exactLimit = 200
+
+  static func shown(_ all: [FacetChoice], term: String, of kind: ArtifactFilterKind) -> [FacetChoice] {
+    let term = term.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !term.isEmpty else { return all }
+    let found = all.filter { $0.value.title.localizedStandardContains(term) }
+    guard kind == .tag, term.count <= exactLimit,
+      !all.contains(where: { $0.value.title.compare(term, options: .caseInsensitive) == .orderedSame })
+    else { return found }
+    return found + [FacetChoice(value: FilterValue(id: term, title: term), count: nil)]
+  }
+}
+
 struct ArtifactFacets: Equatable, Sendable {
   let total: Int?
   private let choices: [ArtifactFilterKind: [FacetChoice]]
@@ -223,6 +237,15 @@ struct RecentEntry: Identifiable, Equatable, Sendable {
   var coverURL: String?
   var changed = false
   var isSpace = false
+  var publicLink: URL?
+
+  static func publicLink(_ row: JSONValue) -> URL? {
+    guard row["web_url"]?.stringValue?.isEmpty ?? true, let raw = row["reader_url"]?.stringValue,
+      let parts = URLComponents(string: raw), parts.scheme?.lowercased() == "https", parts.host?.isEmpty == false,
+      parts.user == nil, parts.password == nil
+    else { return nil }
+    return parts.url
+  }
 
   var route: ScreenRoute {
     let route = ArtifactRoute(id: id, title: title)
@@ -260,7 +283,8 @@ struct RecentPage: Equatable, Sendable {
       return RecentEntry(
         id: id, title: title.isEmpty ? PhoneText.untitled : title, openedAt: opened,
         ownerName: row["owner_name"]?.stringValue, isFinal: row["status"]?.stringValue == "final",
-        coverURL: row["cover_url"]?.stringValue, changed: row["changed_since_opened"]?.boolValue ?? false)
+        coverURL: row["cover_url"]?.stringValue, changed: row["changed_since_opened"]?.boolValue ?? false,
+        publicLink: RecentEntry.publicLink(row))
     }
     let cursor = value["next_cursor"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
     return RecentPage(entries: entries, closed: closed, cursor: cursor)
@@ -315,7 +339,7 @@ enum ContinueList {
       byID[entry.id] = RecentEntry(
         id: known.id, title: known.title, openedAt: entry.openedAt, ownerName: known.ownerName, isFinal: known.isFinal,
         coverURL: known.coverURL, changed: listed.contains(entry.id) ? false : known.changed,
-        isSpace: known.isSpace || entry.isSpace)
+        isSpace: known.isSpace || entry.isSpace, publicLink: known.publicLink)
     }
     return byID.values.sorted { ($0.openedAt, $1.id) > ($1.openedAt, $0.id) }
   }

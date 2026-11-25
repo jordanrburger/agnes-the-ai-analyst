@@ -132,7 +132,7 @@ struct SpaceIndexScreen: View {
     .scrollContentBackground(.hidden)
     .background(Paper.canvas)
     .refreshable { if stored == nil { await reload() } }
-    .task {
+    .task(id: stored == nil) {
       guard stored == nil else { return }
       if loader == nil { loader = CoverLoader(api: api) }
       guard model.phase != .loaded else { return }

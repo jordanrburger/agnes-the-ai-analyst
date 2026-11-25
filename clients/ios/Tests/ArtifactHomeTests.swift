@@ -71,6 +71,63 @@ final class ArtifactHomeTests: XCTestCase {
     XCTAssertFalse(ContinueList.merge(server: [entry("a", 1, changed: true)], local: [entry("a", 500)])[0].changed)
   }
 
+  @MainActor
+  func testAReportedOpeningMissingFromALaterAnswerIsForgottenAndAnUnreportedOneStays() {
+    func at(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
+    let openings = OpenedHere()
+    for id in ["kept", "cleared", "older", "offline", "sending", "late"] {
+      openings.note(id, title: id, isSpace: false, online: id != "offline", origin: "o", at: at(id == "older" ? 50 : 100))
+    }
+    for id in ["kept", "cleared", "older"] { openings.reported(id, origin: "o", at: at(101)) }
+    openings.reported("late", origin: "o", at: at(205))
+    func ids(_ asked: Date?) -> Set<String> { Set(openings.list("o", asOf: asked).map(\.id)) }
+    XCTAssertEqual(ids(nil).count, 6)
+    XCTAssertEqual(ids(at(200)), ["offline", "sending", "late"])
+    openings.reconcile("o", with: RecentAnswer(asked: at(200), listed: ["kept"], reaches: at(80)))
+    XCTAssertEqual(ids(nil), ["kept", "older", "offline", "sending", "late"])
+    openings.reconcile("o", with: RecentAnswer(asked: at(200), listed: ["kept"], reaches: nil))
+    XCTAssertEqual(ids(nil), ["kept", "offline", "sending", "late"])
+    openings.note("kept", title: "kept", isSpace: false, online: true, origin: "o", at: at(300))
+    XCTAssertTrue(ids(at(200)).contains("kept"))
+    XCTAssertFalse(ids(at(400)).contains("kept"))
+  }
+
+  func testAnEntryReachableOnlyThroughAPublicLinkKeepsItsReaderAddress() throws {
+    func page(_ extra: String) throws -> RecentEntry? {
+      try RecentPage.decode(
+        json(#"{"items":[{"artifact_id":"a","accessible":true,"last_opened_at":"2026-11-20T10:00:00Z"\#(extra)}]}"#)
+      ).entries.first
+    }
+    let link = "https://reader.example.com/p/s1"
+    XCTAssertEqual(try page(#","reader_url":"\#(link)""#)?.publicLink?.absoluteString, link)
+    XCTAssertNil(try page(#","reader_url":"\#(link)","web_url":"/artifacts/a""#)?.publicLink)
+    for bad in ["http://reader.example.com/p/s1", "https://u:p@reader.example.com/p/s1", "javascript:1"] {
+      XCTAssertNil(try page(#","reader_url":"\#(bad)""#)?.publicLink)
+    }
+    let listed = try XCTUnwrap(page(#","reader_url":"\#(link)""#))
+    let later = RecentEntry(id: "a", title: "a", openedAt: listed.openedAt.addingTimeInterval(600))
+    XCTAssertEqual(ContinueList.merge(server: [listed], local: [later]).first?.publicLink, listed.publicLink)
+  }
+
+  func testATagThatIsNotListedCanBeTypedExactly() {
+    let all = ["Pricing", "Prices"].map { FacetChoice(value: FilterValue(id: $0, title: $0), count: 1) }
+    func ids(_ term: String, _ kind: ArtifactFilterKind = .tag) -> [String] {
+      FacetChoice.shown(all, term: term, of: kind).map(\.id)
+    }
+    XCTAssertEqual(ids(""), ["Pricing", "Prices"])
+    XCTAssertEqual(ids(" renewal "), ["renewal"])
+    XCTAssertEqual(ids("pric"), ["Pricing", "Prices", "pric"])
+    XCTAssertEqual(ids("pricing"), ["Pricing"])
+    XCTAssertEqual(ids("renewal", .owner), [])
+  }
+
+  func testTheReaderHidesASavedListOnlyWhenTheSidebarShowsIt() {
+    XCTAssertTrue(SpaceBeside.shows("s", beside: "s", listed: true, needsList: true))
+    XCTAssertFalse(SpaceBeside.shows("s", beside: "s", listed: false, needsList: true))
+    XCTAssertTrue(SpaceBeside.shows("s", beside: "s", listed: false, needsList: false))
+    XCTAssertFalse(SpaceBeside.shows("s", beside: nil, listed: true, needsList: false))
+  }
+
   func testSpacesAreOrderedByLastOpenedThenEdited() {
     func row(_ id: String, _ updated: String) -> ArtifactSummary {
       ArtifactSummary(

@@ -128,6 +128,10 @@ private struct ForcedDivisionKey: EnvironmentKey {
   static let defaultValue: CGRect? = nil
 }
 
+private struct SpaceListBesideKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
 extension EnvironmentValues {
   var placeBook: PlaceBook? {
     get { self[PlaceBookKey.self] }
@@ -137,6 +141,11 @@ extension EnvironmentValues {
   var opensBeside: ((ScreenRoute) -> Void)? {
     get { self[OpensBesideKey.self] }
     set { self[OpensBesideKey.self] = newValue }
+  }
+
+  var spaceListBeside: Bool {
+    get { self[SpaceListBesideKey.self] }
+    set { self[SpaceListBesideKey.self] = newValue }
   }
 
   var spaceBeside: String? {

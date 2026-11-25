@@ -67,16 +67,56 @@ struct BrowsePath: Equatable {
   private static func lists(_ path: [ScreenRoute]) -> [ScreenRoute] { path.prefix { $0.isList }.map { $0 } }
 }
 
+enum SpaceBeside {
+  static func shows(_ spaceID: String, beside: String?, listed: Bool, needsList: Bool) -> Bool {
+    beside == spaceID && (listed || !needsList)
+  }
+}
+
+struct RecentAnswer: Equatable, Sendable {
+  let asked: Date
+  let listed: Set<String>
+  let reaches: Date?
+
+  func covers(_ date: Date) -> Bool { reaches.map { date >= $0 } ?? true }
+}
+
 @MainActor
 @Observable
 final class OpenedHere {
-  private var entries: [String: [String: RecentEntry]] = [:]
+  private struct Opened {
+    let entry: RecentEntry
+    var reportedAt: Date?
 
-  func note(_ id: String, title: String, isSpace: Bool, origin: String, at date: Date = Date()) {
-    entries[origin, default: [:]][id] = RecentEntry(id: id, title: title, openedAt: date, isSpace: isSpace)
+    func isSettled(by asked: Date) -> Bool {
+      guard let reportedAt else { return false }
+      return reportedAt < asked && entry.openedAt < asked
+    }
   }
 
-  func list(_ origin: String) -> [RecentEntry] { entries[origin].map { Array($0.values) } ?? [] }
+  private var entries: [String: [String: Opened]] = [:]
+
+  func note(_ id: String, title: String, isSpace: Bool, online: Bool, origin: String, at date: Date = Date()) {
+    let known = online ? entries[origin]?[id]?.reportedAt : nil
+    entries[origin, default: [:]][id] = Opened(
+      entry: RecentEntry(id: id, title: title, openedAt: date, isSpace: isSpace), reportedAt: known)
+  }
+
+  func reported(_ id: String, origin: String, at date: Date = Date()) {
+    entries[origin]?[id]?.reportedAt = date
+  }
+
+  func list(_ origin: String, asOf asked: Date? = nil) -> [RecentEntry] {
+    (entries[origin]?.values).map { opened in
+      opened.filter { one in asked.map { !one.isSettled(by: $0) } ?? true }.map(\.entry)
+    } ?? []
+  }
+
+  func reconcile(_ origin: String, with answer: RecentAnswer) {
+    entries[origin] = entries[origin]?.filter { id, opened in
+      answer.listed.contains(id) || !opened.isSettled(by: answer.asked) || !answer.covers(opened.entry.openedAt)
+    }
+  }
 
   func clear() { entries = [:] }
 }
@@ -232,6 +272,7 @@ final class ArtifactHomeModel {
   private(set) var recent: [RecentEntry] = []
   private(set) var closed: Set<String> = []
   private(set) var recentAt: Date?
+  private(set) var recentAsked: Date?
   private(set) var recentLoading = false
   private(set) var recentFailure: String?
   private(set) var recentCursor: String?
@@ -245,6 +286,14 @@ final class ArtifactHomeModel {
   @ObservationIgnored private var paging: Task<Void, Never>?
   private var recentGeneration = 0
   private var spacesGeneration = 0
+
+  var recentAnswer: RecentAnswer? {
+    recentAsked.map { asked in
+      RecentAnswer(
+        asked: asked, listed: closed.union(recent.map(\.id)),
+        reaches: recentCursor == nil ? nil : recent.map(\.openedAt).min())
+    }
+  }
 
   static func isOffline(_ network: OfflineNetwork, unreachable: Bool) -> Bool { !network.reachable || unreachable }
 
@@ -265,6 +314,7 @@ final class ArtifactHomeModel {
     paging = nil
     recentLoading = true
     recentLoadingMore = false
+    let asked = Date()
     defer { if current == recentGeneration { recentLoading = false } }
     do {
       let page = try await api.recentArtifacts(cursor: nil)
@@ -273,6 +323,7 @@ final class ArtifactHomeModel {
       closed = page.closed
       recentCursor = page.cursor
       recentAt = Date()
+      recentAsked = asked
       recentFailure = nil
       recentMoreFailure = nil
     } catch APIError.unauthorized {
@@ -286,6 +337,7 @@ final class ArtifactHomeModel {
         closed = []
         recentCursor = nil
         recentAt = nil
+        recentAsked = nil
         recentFailure = nil
       } else {
         recentFailure = apiError.userMessage
