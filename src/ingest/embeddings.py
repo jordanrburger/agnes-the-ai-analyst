@@ -32,8 +32,7 @@ DEFAULT_BUILTIN = "bge-m3"
 MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
 LEGACY_BUILTIN = "bge-small"
 CPU_PERCENT_DEFAULT = 25
-ALL_SOURCES = ("corpus_chunks", "knowledge_repository", "artifact_sections", "session_facets")
-TRANSITION_SOURCES = ("corpus_chunks",)
+TRANSITION_READY = False
 SERVING_TTL_S = 30.0
 MAX_SEQ_LENGTH = 1024
 INDEX_TIMEOUT_S = 30.0
@@ -69,7 +68,7 @@ def background_rest_seconds(busy_seconds: float) -> float:
 
 
 def transition_enabled() -> bool:
-    if set(TRANSITION_SOURCES) != set(ALL_SOURCES) or _endpoint_config() is not None:
+    if not TRANSITION_READY or _endpoint_config() is not None:
         return False
     from src.repositories import use_pg
 
@@ -81,14 +80,32 @@ def reset_serving_cache() -> None:
     _serving_cache = None
 
 
+def _source_repos() -> list:
+    from src.repositories import (
+        artifact_search_sections_repo,
+        corpus_chunks_repo,
+        knowledge_repository_index_repo,
+        session_facet_embeddings_repo,
+    )
+
+    return [
+        corpus_chunks_repo(),
+        knowledge_repository_index_repo(),
+        artifact_search_sections_repo(),
+        session_facet_embeddings_repo(),
+    ]
+
+
 def _stored_serving(target: str) -> str:
-    from src.repositories import corpus_chunks_repo, embedding_serving_repo
+    from src.repositories import embedding_serving_repo
 
     repo = embedding_serving_repo()
     model = repo.get()
     if model in BUILTIN_MODELS:
         return model
-    stored = corpus_chunks_repo().stored_models()
+    stored: set[str] = set()
+    for source in _source_repos():
+        stored |= source.stored_models()
     chosen = LEGACY_BUILTIN if LEGACY_BUILTIN in stored else (next(iter(sorted(stored)), None) or target)
     return repo.ensure(chosen)
 
@@ -120,9 +137,9 @@ def promote_if_complete() -> bool:
     target = target_model_key()
     if serving_model_key() == target:
         return False
-    from src.repositories import corpus_chunks_repo, embedding_serving_repo
+    from src.repositories import embedding_serving_repo
 
-    if corpus_chunks_repo().has_missing_embeddings(target):
+    if any(source.has_missing_embeddings(target) for source in _source_repos()):
         return False
     embedding_serving_repo().set(target)
     reset_serving_cache()

@@ -25,7 +25,8 @@ def world(pg_engine_at_head, monkeypatch):
 
     db_pg.dispose()
     db_pg.get_engine()
-    monkeypatch.setattr(emb, "TRANSITION_SOURCES", emb.ALL_SOURCES)
+    monkeypatch.setattr(emb, "TRANSITION_READY", True)
+    monkeypatch.setattr(emb, "_source_repos", lambda: [_repos()[0]])
     monkeypatch.setattr(emb, "target_model_key", lambda: "bge-m3")
     emb.reset_serving_cache()
     yield pg_engine_at_head
