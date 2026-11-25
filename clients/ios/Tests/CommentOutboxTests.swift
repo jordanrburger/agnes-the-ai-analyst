@@ -688,6 +688,31 @@ final class CommentOutboxTests: XCTestCase {
     XCTAssertEqual(fake.posted.count, 1)
   }
 
+  func testAReadPendingWhenTheServerReturnsIsTriedOnceMoreWhenItFails() async {
+    for fails in [true, false] {
+      let live = model(shown(), offline: false)
+      fake.readError = nil
+      fake.holdsReads = true
+      fake.heldRead = nil
+      let before = fake.reads
+      let reading = Task { await live.reload() }
+      while fake.heldRead == nil { await Task.yield() }
+      await live.serverReturned()
+      XCTAssertEqual(fake.reads, before + 1)
+      if fails { fake.readError = lost }
+      fake.holdsReads = false
+      fake.heldRead?.resume()
+      await reading.value
+      XCTAssertEqual(fake.reads, before + (fails ? 2 : 1))
+      XCTAssertEqual(live.isStale, fails)
+      fake.readError = nil
+      await live.serverReturned()
+      XCTAssertEqual(live.phase, .loaded)
+      XCTAssertFalse(live.isStale)
+      XCTAssertEqual(fake.reads, before + (fails ? 3 : 1))
+    }
+  }
+
   func testTheCommentsButtonSaysWhatWaits() {
     XCTAssertEqual(CommentText.buttonLabel(2, waiting: 1), "Comments, 2 open, 1 waiting to be posted")
     XCTAssertEqual(CommentText.buttonLabel(nil), "Comments")

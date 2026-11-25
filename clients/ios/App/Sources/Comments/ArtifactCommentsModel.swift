@@ -43,6 +43,8 @@ final class ArtifactCommentsModel: Identifiable {
   var askNote = ""
   @ObservationIgnored private var composers: [ComposerKey: CommentComposer] = [:]
   @ObservationIgnored private var generation = 0
+  @ObservationIgnored private var pending: Int?
+  @ObservationIgnored private var again: Int?
 
   init(
     target: CommentTarget, backend: any CommentsBackend, drafts: CommentDraftScope?,
@@ -235,6 +237,8 @@ final class ArtifactCommentsModel: Identifiable {
       phase = .loaded
       return
     }
+    pending = current
+    defer { if pending == current { pending = nil } }
     do {
       let fresh = try await backend.comments(artifactID: target.artifactID, pageID: target.pageID)
       guard current == generation else { return }
@@ -257,14 +261,22 @@ final class ArtifactCommentsModel: Identifiable {
         phase = .unavailable
       default:
         isStale = true
+        if again == current {
+          again = nil
+          return await reload()
+        }
         phase = .failed(failure.isServerAway ? failure.userMessage : "\(CommentText.loadFailed) \(failure.userMessage)")
       }
     }
   }
 
   func serverReturned() async {
-    guard !isSaved, isStale else { return }
-    await reload()
+    guard !isSaved else { return }
+    if let pending {
+      again = pending
+    } else if isStale {
+      await reload()
+    }
   }
 
   func refresh(threadID: String) async {
