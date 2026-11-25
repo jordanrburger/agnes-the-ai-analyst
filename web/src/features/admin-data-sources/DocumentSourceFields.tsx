@@ -23,7 +23,6 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { configOf } from './SourceActions'
-import { configScopeRows } from './spSettings'
 import {
   CONFLUENCE_DOWNLOAD_HOSTS,
   DOCUMENT_FIELDS,
@@ -607,10 +606,18 @@ export function DocumentScopeSummary({
   const sharePointConnection = connections.data?.find((row) => row.id === connectionId)
   const savedScopeId = typeof config.source_scope_id === 'string' ? config.source_scope_id : ''
   const folder = folders.find((item) => item.value === savedScopeId)
-  const savedScopes = configScopeRows(configOf(sharePointConnection)).filter(
-    (scope) => scope.key === savedScopeId,
-  )
-  const savedFolder = savedScopes.length === 1 ? savedScopes[0].path : savedScopeId
+  const parentScopes = configOf(sharePointConnection).scopes
+  const savedScopes = Array.isArray(parentScopes)
+    ? parentScopes.filter(
+        (scope: unknown): scope is { source_scope_id: string; display_path?: unknown } =>
+          !!scope &&
+          typeof scope === 'object' &&
+          'source_scope_id' in scope &&
+          scope.source_scope_id === savedScopeId,
+      )
+    : []
+  const savedPath = savedScopes.length === 1 ? savedScopes[0].display_path : undefined
+  const savedFolder = typeof savedPath === 'string' && savedPath ? savedPath : savedScopeId
   const folderChanged = scopes.isSuccess && !folder
   const loadingScope =
     sharePoint && (connections.isPending || (!!sharePointConnection && scopes.isPending))
