@@ -9,6 +9,7 @@ import { createApiClient } from './api/client'
 import { refreshAgentOnWrite } from './features/agents-list/agentQueries'
 import { watchIdentity } from './api/identityChange'
 import { watchNewVersion } from './api/newVersion'
+import { reloadWhenServerIsBack } from './api/reloadWhenBack'
 import { watchSessionExpiry } from './api/sessionExpiry'
 import { readBootstrap } from './bootstrap'
 import { navigateInApp, routeLinkClick, setAppNavigate } from './clientLinks'
@@ -28,7 +29,7 @@ window.addEventListener('vite:preloadError', (event) => {
     return
   }
   event.preventDefault()
-  window.location.reload()
+  void reloadWhenServerIsBack()
 })
 
 const bootstrap = readBootstrap()

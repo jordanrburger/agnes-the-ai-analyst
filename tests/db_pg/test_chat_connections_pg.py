@@ -233,6 +233,42 @@ def test_an_access_request_reaches_the_admins_and_approval_lets_the_person_conne
     assert not grants_access(OTHER_TEAM, users_repo().get_by_id("grantee1"))
 
 
+def test_an_admin_sees_in_the_browser_what_their_chat_can_use_and_lets_themselves_in(world, monkeypatch):
+    from app.services.mcp_member_access import set_member_access
+    from src.repositories import user_groups_repo, users_repo
+
+    monkeypatch.setenv("AGNES_CHAT_PROVIDER", "docker")
+    session = _live_turn(world, email=users_repo().get_by_id("admin1")["email"], user_id="admin1")
+    admin = _auth(world.admin)
+
+    def in_browser() -> dict:
+        response = world.client.get(
+            "/api/v1/chat-connections/card", params={"source_id": SIGNED_IN, "session": session.id}, headers=admin
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    shared_with_nobody = in_browser()
+    assert _card(world, session, source_id=SIGNED_IN)["kind"] == shared_with_nobody["kind"] == "request_access"
+    assert (shared_with_nobody["admin"], shared_with_nobody["href"]) == (True, f"/admin/mcp-sources/{SIGNED_IN}")
+    listed = world.client.get("/api/v1/chat-connections", params={"session": session.id}, headers=admin).json()
+    assert listed["can_register"] is True
+    assert {c["source_id"]: c["state"] for c in listed["connections"]}[SIGNED_IN] == "no_access"
+
+    crm_team = user_groups_repo().get_by_name(f"team-{SIGNED_IN}")["id"]
+    set_member_access(SIGNED_IN, group_ids=[crm_team], allow_writes=False, actor_id="admin1")
+    assert (in_browser()["admin"], in_browser()["href"]) == (True, None)
+    filed = world.client.post(
+        "/api/v1/connection-access-requests", json={"source_id": SIGNED_IN, "session_id": session.id}, headers=admin
+    )
+    assert filed.status_code == 201, filed.text
+    approved = world.client.patch(
+        f"/api/admin/connection-access-requests/{filed.json()['id']}", json={"decision": "approve"}, headers=admin
+    )
+    assert approved.status_code == 200, approved.text
+    assert in_browser()["kind"] == "connect"
+
+
 def test_the_owner_attaches_a_connection_from_a_terminal_but_no_connector_or_agent_run_can(world):
     from src.repositories import agents_repo
     from tests.helpers.auth import mint_mcp_oauth_token

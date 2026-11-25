@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import quote
+
+T = TypeVar("T")
 
 CONNECTED = "connected"
 SIGN_IN_NEEDED = "sign_in_needed"
@@ -66,6 +69,38 @@ def is_admin(user: dict[str, Any]) -> bool:
     return caller_authority(user).is_admin
 
 
+def person_is_admin(user: dict[str, Any]) -> bool:
+    from app.auth.admin_gate import person_is_admin as is_admin_person
+
+    return is_admin_person(str(user.get("id") or ""))
+
+
+def _chat_closes_admin_gate() -> bool:
+    from app.auth.run_identity import DOCKER_BROKER, KAI_ENGINE, run_shape
+    from src.agent_tool_preflight import current_engine
+
+    try:
+        transport = KAI_ENGINE if current_engine() == "kai" else DOCKER_BROKER
+    except Exception:
+        return True
+    return run_shape(None, None, transport).admin_gate_closed
+
+
+def as_the_chat(user: dict[str, Any], compute: Callable[[], T]) -> T:
+    from app.auth.admin_gate import closed_subject, run_with_gate_state
+    from src.request_memo import without_request_memo
+
+    user_id = str(user["id"])
+    if closed_subject() == user_id or not _chat_closes_admin_gate():
+        return compute()
+
+    def without_admin_rights() -> T:
+        with without_request_memo():
+            return compute()
+
+    return run_with_gate_state(user_id, without_admin_rights)
+
+
 def _registered_sources() -> list[dict[str, Any]]:
     from src.repositories import mcp_sources_repo
     from src.wallet.access_classify import without_purchased
@@ -125,7 +160,7 @@ def _states(user: dict[str, Any], sources: list[dict[str, Any]]) -> dict[str, tu
 
 def connection_offers(context: ChatContext) -> list[dict[str, Any]]:
     sources = _registered_sources()
-    states = _states(context.user, sources)
+    states = as_the_chat(context.user, lambda: _states(context.user, sources))
     pending = _pending_requests(str(context.user["id"]))
     attached = _attached_ids(context.agent)
     offers: list[dict[str, Any]] = []
@@ -191,7 +226,7 @@ def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> di
             **base,
             "kind": "not_registered",
             "name": service.strip() or "This service",
-            "admin": is_admin(context.user),
+            "admin": person_is_admin(context.user),
             "href": REGISTER_HREF,
         }
     common = {
@@ -215,7 +250,16 @@ def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> di
         return {**common, "kind": "attach" if context.owns_agent else "not_in_agent"}
     if offer["state"] == REQUESTED:
         return {**common, "kind": "requested"}
-    return {**common, "kind": "request_access"}
+    if not person_is_admin(context.user):
+        return {**common, "kind": "request_access"}
+    if approvable(offer["source_id"]):
+        return {**common, "kind": "request_access", "admin": True}
+    return {
+        **common,
+        "kind": "request_access",
+        "admin": True,
+        "href": f"{REGISTER_HREF}/{quote(offer['source_id'], safe='')}",
+    }
 
 
 def attach(context: ChatContext, source_id: str) -> bool:
@@ -258,7 +302,7 @@ def grants_access(source_id: str, user: dict[str, Any]) -> bool:
     from src.request_memo import clear
 
     clear()
-    reachable = reachable_source_ids(user)
+    reachable = as_the_chat(user, lambda: reachable_source_ids(user))
     return reachable is None or source_id in reachable
 
 

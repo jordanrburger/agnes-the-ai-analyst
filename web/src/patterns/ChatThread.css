@@ -534,6 +534,10 @@ a.chat-agent-chip:focus-visible {
   gap: 4px;
 }
 
+.chat-notice__key {
+  margin-inline-end: 6px;
+}
+
 .chat-notice__icon {
   flex: none;
   width: 16px;

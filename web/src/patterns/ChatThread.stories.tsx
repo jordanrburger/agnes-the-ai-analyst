@@ -218,6 +218,7 @@ export const InlineNotice: Story = {
         tone="info"
         action={{ label: 'Show headcount by team', keyshortcuts: '1', onClick: () => {} }}
         secondaryAction={{ label: 'Ask an admin', keyshortcuts: '2', onClick: () => {} }}
+        actionFirst
       >
         Payroll isn't connected, so salaries aren't something Agnes can look up.
       </ChatInlineNotice>

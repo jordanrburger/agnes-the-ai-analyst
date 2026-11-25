@@ -24,9 +24,26 @@ function successToastsOn(): boolean {
   }
 }
 
+const UNAVAILABLE_RETRIES = 12
+
+const FETCH_FAILED = /failed to fetch|networkerror|load failed/i
+
+export const serverUnavailable = (error: unknown): boolean =>
+  error instanceof ApiError
+    ? [502, 503, 504].includes(error.status) &&
+      (typeof error.body !== 'object' || error.body === null)
+    : error instanceof TypeError && FETCH_FAILED.test(error.message)
+
 export function createQueryClient(): QueryClient {
   return new QueryClient({
-    defaultOptions: { queries: { retry: 1, staleTime: 5_000 } },
+    defaultOptions: {
+      queries: {
+        retry: (failures, error) => failures < (serverUnavailable(error) ? UNAVAILABLE_RETRIES : 1),
+        retryDelay: (attempt, error) =>
+          Math.min(1_000 * 2 ** attempt, serverUnavailable(error) ? 10_000 : 30_000),
+        staleTime: 5_000,
+      },
+    },
     mutationCache: new MutationCache({
       onSuccess: (data, _variables, _context, mutation) => {
         const success = mutation.meta?.success

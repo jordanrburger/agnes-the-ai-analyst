@@ -1,4 +1,4 @@
-import { Button, Card } from '@keboola/design'
+import { Button, Card, Kbd } from '@keboola/design'
 import { useRef, type KeyboardEvent } from 'react'
 import { ChatInlineNotice, KeyHints, useLookNext, type KeyHint } from '../../patterns'
 import { cardArmed } from './quickFocus'
@@ -9,10 +9,8 @@ export const CANT_HELP_MAX_ACTIONS = 2
 
 const PAUSED_REASON = 'This conversation is read-only or paused.'
 
-const STEP_LABELS = ['first step', 'second step']
-
 const hints = (count: number): KeyHint[] =>
-  STEP_LABELS.slice(0, count).map((label, index) => ({ keys: [String(index + 1)], label }))
+  count === 0 ? [] : [{ keys: [count === 1 ? '1' : `1–${count}`], label: 'choose' }]
 
 export const CantHelpCard = ({
   reason,
@@ -67,7 +65,12 @@ export const CantHelpCard = ({
         className="tw:rounded-xl tw:p-0.5 tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-inset tw:focus-visible:ring-ring"
       >
         {next ? (
-          <ChatInlineNotice tone="info" action={noticeAction(0)} secondaryAction={noticeAction(1)}>
+          <ChatInlineNotice
+            tone="info"
+            action={noticeAction(0)}
+            secondaryAction={noticeAction(1)}
+            actionFirst
+          >
             {reason}
           </ChatInlineNotice>
         ) : (
@@ -85,7 +88,10 @@ export const CantHelpCard = ({
                     aria-keyshortcuts={String(index + 1)}
                     onClick={() => onPick(action)}
                   >
-                    {action}
+                    <span className="tw:inline-flex tw:items-center tw:gap-2">
+                      <Kbd aria-hidden>{index + 1}</Kbd>
+                      {action}
+                    </span>
                   </Button>
                 ))}
               </div>

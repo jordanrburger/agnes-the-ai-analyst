@@ -961,7 +961,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       id: restarting ? RESTARTING_NOTICE_ID : `notice-${frame.id ?? frame.seq ?? now}`,
       tone: chatErrorTone(raw, kind),
       text,
-      details: chatErrorDetail(raw, kind) || undefined,
+      details: restarting ? undefined : chatErrorDetail(raw, kind) || undefined,
       resumable,
       retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,

@@ -115,7 +115,9 @@ def list_chat_connections(
     """Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.
 
     `state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`
-    (registered, limited by an admin to other groups) or `requested` (an access request is waiting for an admin).
+    (registered, not shared with a group the person is in) or `requested` (an access request is waiting for an
+    admin). A chat acts without the person's admin rights, so the state is the same for an admin as for anyone
+    else, whoever asks.
     `attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat
     session's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`
     switch (`404 agent_chat_setup_disabled`). With `agent_surface_parity` on, `?agent=<agent id>` lists them for one
@@ -125,11 +127,10 @@ def list_chat_connections(
         context = _agent_context(agent, person_agent_credential(request, user))
     else:
         context = _caller_context(request, session, user)
-    is_admin = offers.is_admin(context.user)
     return {
         "connections": offers.connection_offers(context),
         "agent_name": offers.agent_display_name(context.agent),
-        "can_register": is_admin,
+        "can_register": offers.person_is_admin(context.user),
         "register_href": offers.REGISTER_HREF,
     }
 
@@ -146,9 +147,12 @@ def chat_connection_card(
 
     `kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not
     use it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),
-    `request_access` (ask an admin), `requested`, or `not_registered` (no such service;
-    `admin` says whether the person can add it at `href`). Called by the `connection_offer` tool and by the
-    card itself in the browser with `?session=`."""
+    `request_access` (ask an admin; with `admin` true the person is an admin who can approve their own request,
+    and `href` is then set when the connection's member access has to be turned on first), `requested`, or
+    `not_registered` (no such service; `admin` says whether the person can add it at `href`). The state is the
+    one the chat has: a chat acts without the person's admin rights, so an admin needs access through a group
+    like everyone else. Called by the `connection_offer` tool and by the card itself in the browser with
+    `?session=`."""
     _require_available()
     if not source_id.strip() and not service.strip():
         raise _err("source_or_service_required", 422)
@@ -230,7 +234,7 @@ def create_connection_access_request(
 ) -> dict[str, Any]:
     """Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox
     item to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).
-    `409 already_granted` when the person can already use it. With `agent_surface_parity` on, also with the
+    `409 already_granted` when the person can already use it in a chat (admin rights do not count there). With `agent_surface_parity` on, also with the
     person's CLI login token or personal token (`agnes agent connection request-access`)."""
     _require_available()
     person = _person(str(user["id"]), str(user.get("email") or ""))

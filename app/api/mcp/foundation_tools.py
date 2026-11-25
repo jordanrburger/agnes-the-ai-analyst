@@ -6285,11 +6285,13 @@ def register_foundation_tools(
         in this chat could use, with each one's `state` for them and whether this agent already uses it (`attached`).
 
         `state`: `connected` (works now), `sign_in_needed` (they may use it but have not signed in), `no_access`
-        (registered, but an admin limited it to other groups) or `requested` (their request waits for an admin).
+        (registered, but not shared with a group they are in; a chat works without the person's admin rights, so
+        this holds for an admin too) or `requested` (their request waits for an admin).
         A service missing from the list is not registered in Agnes; only an admin can add it (`can_register`).
-        Call it when a task needs a service and you are not sure it is connected. For every service the task
-        needs that is not both `connected` and `attached`, call `connection_offer` in the same turn, whatever its
-        state: the card signs the person in, lets this agent use it, or asks an admin for access with one click.
+        Call it when a task needs a service and you are not sure it is connected, or when the person asks whether
+        you can reach a service. For every service the task or the question names that is not both `connected` and
+        `attached`, call `connection_offer` in the same turn, whatever its state, without asking first: the card
+        signs the person in, lets this agent use it, or asks an admin for access with one click.
         Never tell the person to contact an admin or open a settings page themselves, and never show these state
         names. Free and read-only.
 
@@ -6313,10 +6315,12 @@ def register_foundation_tools(
         Pass `source_id` from `connections_list`, or the service's name as `service` (for example "Gmail") when it
         may not be registered. The card fits the case: "Connect X" signs them in and brings them back to this chat,
         and this agent then uses it at once; "Use X in this agent" when they are signed in already; "Ask an admin
-        for access to X" when an admin limited it to other groups (one click files the request, the admin approves
-        it in their Inbox); and for a service nobody registered, a note that only an admin can add it, with a link
-        for an admin. Call it instead of telling the person to go to a settings page. In your reply, say in one
-        short sentence what the card does; never repeat its link.
+        for access to X" when it is not shared with them (one click files the request, the admin approves it in
+        their Inbox; a person who is an admin gets "Give me access" instead, or a link to turn on the connection's
+        member access when it is shared with nobody); and for a service nobody registered, a note that only an
+        admin can add it, with a link for an admin. Call it instead of telling the person to go to a settings
+        page. In your reply, say in one short sentence what the card does, going by the `kind` and `admin` it
+        returned (never promise an approval the card does not ask for); never repeat its link.
 
         Mirrors ``GET /api/v1/chat-connections/card``.
         """
