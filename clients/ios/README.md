@@ -717,17 +717,17 @@ in the same queue, one at a time; a manual save cancels it and puts it back behi
 setting (`UserDefaults`, per server and person, default on), a passcode, the foreground, no constrained path, no Low Power Mode, and a base that is not manual (checked when asked,
 when run, and in the store's commit). `OfflineBudget` counts the bytes of the whole save while they arrive: 5 MB on an expensive path, where the
 replay is skipped and the Page is `unchecked`, 200 MB otherwise; its requests never use a constrained path, and an unmetered save never an expensive one.
-The manifest grows by the Page read and keeps the others untouched while sharing is the same and their version is not above the
+The version saved is the current one, also when a newer one was published after the reading. The manifest grows by the Page read and keeps the others untouched while sharing is the same and their version is not above the
 server's. A Page with no gaps is replaced only by one with no gaps. A failure sets no activity. A lost connection rests that read 1 minute, then 5, and after three in a row
 the whole account 5 minutes; another refusal rests that read an hour, except a 5 MB refusal once the path is unmetered, which is tried again at once. A read that was
 stopped, or came during another Page's save, waits in memory (20 at most) and is checked and tried again, also by a timer at the end of its rest while the app is in the foreground; turning the setting off, removing it or signing out drops it.
 Kept means a manual save that reuses the complete Pages it has; the automatic copy stays until that commit. A job carries a fence the store checks inside
 the commit, so a cancelled one replaces nothing.
 After each commit and around each pass the store removes in its queue the copies whose last opening is 14 days old, then the least recently opened above
-1 GB of files no manual copy uses, per server and person. Age is measured only with the server's time: the `Date` of the last check of this session that carried one.
-Without one nothing is removed for age. `dates.json` holds each opening by the phone's clock, marked unanchored; the next server time moves every
-unanchored opening to that time, and nothing else moves one. An unanchored copy is never removed for age, so a copy opened without a connection stays up to 14 days after the phone connects again.
-A row whose opening has no usable date says **kept**. The size limit orders by the stored dates. It also holds the last attempted check of each copy. Automatic copies do not use the 30-day rule. A `dates.json` that cannot be read removes nothing and is read
+1 GB of files no manual copy uses, per server and person. Age is measured only with the server's time: the `Date` of the last check or save of this session that carried one.
+Without one nothing is removed for age. `dates.json` holds two values per copy: `opened`, the phone's clock at the last opening, for the order of the list and the size limit, and `since`,
+the server time from which the 14 days count. An opening clears `since`, the next server time sets it, and nothing else changes either. A copy without `since` is never removed for age, so one opened without a connection stays up to 14 days after the phone connects again.
+A row without a usable date says **kept**. It also holds the last attempted check of each copy. Automatic copies do not use the 30-day rule. A `dates.json` that cannot be read removes nothing and is read
 again; a damaged one restarts the 14 days and removes nothing at that pass. **Remove all** and turning the switch off first write `cleared`, which empties the
 account at the next read whatever happens to the app. The setting is a preference in `UserDefaults` and stays after sign-out.
 An artifact that is held (an open `OfflineContent`, a running save) is never evicted; taking it and marking the copy evicted share one lock, so a

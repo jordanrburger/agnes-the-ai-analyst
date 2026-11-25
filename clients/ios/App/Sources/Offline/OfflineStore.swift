@@ -145,21 +145,22 @@ struct OfflineShelfLimits: Sendable {
 
 struct OfflineDates: Codable, Equatable, Sendable {
   var opened: [String: Date] = [:]
-  var unanchored: Set<String> = []
+  var since: [String: Date] = [:]
   var tried: [String: Date] = [:]
+
+  var isAnchored: Bool { opened.keys.allSatisfy { since[$0] != nil } }
 
   mutating func open(_ artifactID: String, at date: Date) {
     opened[artifactID] = date
-    unanchored.insert(artifactID)
+    since[artifactID] = nil
   }
 
   mutating func anchor(to serverTime: Date) {
-    for id in unanchored where opened[id] != nil { opened[id] = serverTime }
-    unanchored = []
+    for id in opened.keys where since[id] == nil { since[id] = serverTime }
   }
 
   func isExpired(_ artifactID: String, serverTime: Date?, keep: TimeInterval) -> Bool {
-    guard let serverTime, let date = opened[artifactID], !unanchored.contains(artifactID) else { return false }
+    guard let serverTime, let date = since[artifactID] else { return false }
     return serverTime.timeIntervalSince(date) >= keep
   }
 }
@@ -318,7 +319,7 @@ final class OfflineStore: @unchecked Sendable {
     }
     state.withLock {
       dates[path]?.opened = [:]
-      dates[path]?.unanchored = []
+      dates[path]?.since = [:]
       dates[path]?.tried = [:]
     }
     collect(path)
@@ -420,7 +421,7 @@ final class OfflineStore: @unchecked Sendable {
     state.withLock {
       for id in artifacts {
         dates[path]?.opened[id] = nil
-        dates[path]?.unanchored.remove(id)
+        dates[path]?.since[id] = nil
         dates[path]?.tried[id] = nil
       }
     }
@@ -484,7 +485,7 @@ final class OfflineStore: @unchecked Sendable {
     if shelf.complete {
       let known = Set(shelf.manifests.map(\.artifactID))
       current.opened = current.opened.filter { known.contains($0.key) }
-      current.unanchored.formIntersection(known)
+      current.since = current.since.filter { known.contains($0.key) }
       current.tried = current.tried.filter { known.contains($0.key) }
     }
     let file = folder(path, "dates.json")
