@@ -683,7 +683,7 @@ function flat(n) { return (n.textContent || '') + n.children.map(flat).join('');
 """
 
 
-def test_the_status_bar_says_live_data_disconnected_without_a_reader_menu():
+def test_the_status_bar_says_disconnected_and_names_missing_columns_without_a_reader_menu():
     """The reader menu is optional; the status bar is appended on every
     document route, so it is where a refused renewal is always visible."""
     node = shutil.which("node")

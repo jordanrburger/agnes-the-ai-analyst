@@ -2352,11 +2352,13 @@ transient: the last valid result is carried forward and marked stale.
 These notices are the reader host's own chrome, not the author's HTML: the
 always-on reader status bar (`status-bar.js`) shows them whatever the
 artifact's `reader_menu` setting, plus `Numbers may be incomplete.` for a
-result whose `completeness.complete` is false and that carries no error. Its **Connect** link is built by Agnes, not taken from the
+result whose `completeness.complete` is false and that carries no error, and
+`<query>: input column <input>.<column> is missing in every row, so this number
+is not verified.` for a certified query's input. Its **Connect** link is built by Agnes, not taken from the
 page: Agnes's own `/settings/connections?source=<source id>`, opened in a new
 tab. The reader menu, when it is on, also says `Some numbers are from an
 earlier refresh.` for a stale result. `Agnes.freshness()` exposes the same
-as `incomplete`, `stale` and `refusals`.
+as `incomplete`, `stale`, `refusals` and `missing_columns`.
 
 **Progress while a run fetches.** A run can take up to `query_timeout_s`, so
 the run that holds the reader's fetch lease records how far it has got in the
@@ -5376,7 +5378,7 @@ link**; the created thread and reply carry `url`. A link grants no access.
   from the framed document: `GET /api/artifacts/{id}/data-status?version=N`
   answers, for the person in their own browser session, what the reader host
   would answer their frame for version N (freshness, refusals with a
-  validated `source_id`, a held version with its reason, whether a refresh may
+  validated `source_id`, the missing input columns, a held version with its reason, whether a refresh may
   run, and the state of a refresh under way), built from the same primitives
   in the same order as `GET /p/{s}/data` (`reader_view`, the held check keyed on
   the shown version, no cached state while held). Query errors come back as a

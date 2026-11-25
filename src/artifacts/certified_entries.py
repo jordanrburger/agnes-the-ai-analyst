@@ -642,12 +642,6 @@ def missing_columns(evidence: Any) -> dict[str, list[str]] | None:
     return found or None
 
 
-def missing_columns_text(missing: dict[str, list[str]]) -> str:
-    names = [f"{name}.{column}" for name, columns in missing.items() for column in columns]
-    noun, verb = ("column", "is") if len(names) == 1 else ("columns", "are")
-    return f"input {noun} {', '.join(names)} {verb} missing in every row, so this number is not verified"
-
-
 def projection(
     query: Query | None,
     status: str,

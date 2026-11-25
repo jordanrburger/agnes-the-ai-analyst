@@ -34,6 +34,7 @@ from cli.lib import auth_header as auth_header_lib
 from cli.lib.properties_file import read_properties_file
 from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
+from src.artifacts.missing_columns import qualified
 from src.artifacts.reader_menu import READER_MENU_ITEMS
 from src.artifacts.share_markdown import with_share_markdown
 
@@ -3869,7 +3870,7 @@ def _verification_label(verification: dict | None) -> str:
 
 
 def _missing_columns_suffix(missing: dict[str, list[str]] | None) -> str:
-    names = [f"{name}.{column}" for name, columns in (missing or {}).items() for column in columns]
+    names = qualified(missing)
     return f", input columns missing in every row: {', '.join(names)}" if names else ""
 
 

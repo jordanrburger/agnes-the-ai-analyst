@@ -250,6 +250,13 @@ export function useReportActionPage({
                       ? undefined
                       : 'warn',
                 },
+                ...Object.entries(input.verification?.missing_columns ?? {}).map(
+                  ([name, columns]) => ({
+                    label: 'Missing in every row',
+                    value: columns.map((column) => `${name}.${column}`).join(', '),
+                    tone: 'warn' as const,
+                  }),
+                ),
               ]}
             />
           ))}

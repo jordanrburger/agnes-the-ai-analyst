@@ -30628,6 +30628,10 @@ export interface components {
             message: string;
             state: string;
         };
+        ArtifactDataMissingColumn: {
+            column: string;
+            query?: string | null;
+        };
         ArtifactDataPanel: {
             backing_accounts?: components["schemas"]["ArtifactBackingAccount"][];
             cadence_choices?: components["schemas"]["ArtifactCadenceChoice"][];
@@ -30734,6 +30738,7 @@ export interface components {
             last_attempt?: components["schemas"]["ArtifactDataAttempt"] | null;
             last_attempt_at?: string | null;
             last_error?: components["schemas"]["ArtifactDataError"] | null;
+            missing_columns: components["schemas"]["ArtifactDataMissingColumn"][];
             mode: "none" | "shared" | "viewer";
             next_allowed_at?: string | null;
             oldest_refreshed_at?: string | null;

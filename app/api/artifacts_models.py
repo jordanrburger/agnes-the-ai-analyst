@@ -896,6 +896,11 @@ class ArtifactDataRefusal(_Out):
     refreshed_at: str | None = None
 
 
+class ArtifactDataMissingColumn(_Out):
+    query: str | None = None
+    column: str = Field(description="`<input>.<column>` of a certified query's MCP input, absent from every row.")
+
+
 class ArtifactDataAttempt(_Out):
     at: str
     outcome: Literal["succeeded", "failed"]
@@ -945,6 +950,7 @@ class ArtifactDataStatus(_Out):
     stale: bool = False
     last_error: ArtifactDataError | None = None
     refusals: list[ArtifactDataRefusal] = []
+    missing_columns: list[ArtifactDataMissingColumn] = []
     last_attempt: ArtifactDataAttempt | None = None
     refresh: ArtifactDataRefreshState | None = None
 

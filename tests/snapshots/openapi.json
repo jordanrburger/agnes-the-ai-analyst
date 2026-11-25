@@ -16597,6 +16597,31 @@
         "title": "ArtifactDataHeld",
         "type": "object"
       },
+      "ArtifactDataMissingColumn": {
+        "properties": {
+          "column": {
+            "description": "`<input>.<column>` of a certified query's MCP input, absent from every row.",
+            "title": "Column",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          }
+        },
+        "required": [
+          "column"
+        ],
+        "title": "ArtifactDataMissingColumn",
+        "type": "object"
+      },
       "ArtifactDataPanel": {
         "properties": {
           "backing_accounts": {
@@ -17399,6 +17424,14 @@
                 "type": "null"
               }
             ]
+          },
+          "missing_columns": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactDataMissingColumn"
+            },
+            "title": "Missing Columns",
+            "type": "array"
           },
           "mode": {
             "enum": [

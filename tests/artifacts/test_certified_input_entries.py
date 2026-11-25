@@ -248,11 +248,15 @@ def test_a_result_cached_before_the_check_existed_is_not_shown(live, pub, monkey
     assert live.snapshot(pub, "big", viewer=VIEWER) is None
 
 
-@pytest.mark.parametrize("change", ["switch_off", "grant_revoked", "certification_changed"])
+@pytest.mark.parametrize("change", ["switch_off", "switch_off_mid_run", "grant_revoked", "certification_changed"])
 def test_withheld_rows_name_no_missing_columns(live, pub, joined, upstream, switch, change):
     upstream.answer = NO_ID
-    _refresh(live, pub)
-    if change == "switch_off":
+    if change == "switch_off_mid_run":
+        upstream.on_call = lambda: switch.update(on=False)
+    first = _refresh(live, pub)
+    if change == "switch_off_mid_run":
+        assert first["rows"] == [] and first["verification"]["missing_columns"] is None
+    elif change == "switch_off":
         switch["on"] = False
     elif change == "grant_revoked":
         upstream.check = PassthroughOutcome(FORBIDDEN, "grant_denied", "no grant", source_id="src-gh")
@@ -261,13 +265,6 @@ def test_withheld_rows_name_no_missing_columns(live, pub, joined, upstream, swit
     for shown in (live.snapshot(pub, "big", viewer=VIEWER), _refresh(live, pub)):
         assert shown["rows"] == [] and shown["verification"]["missing_columns"] is None
     assert "missing_columns" not in live.manifest_for(pub, viewer=VIEWER)["queries"][0]
-
-
-def test_the_switch_turned_off_during_a_run_with_a_missing_column_names_nothing(live, pub, upstream, switch):
-    upstream.answer = NO_ID
-    upstream.on_call = lambda: switch.update(on=False)
-    shown = _refresh(live, pub)
-    assert shown["rows"] == [] and shown["verification"]["missing_columns"] is None
 
 
 def test_the_numbers_page_names_missing_columns_as_text():
@@ -281,7 +278,7 @@ def test_the_numbers_page_names_missing_columns_as_text():
     }
     item = {"name": "big", "columns": [], "rows": [], "total_rows": 0, "verification": verification}
     page = pages.numbers_page("sharE1", "Report", [item])
-    assert "input column sales.&lt;b&gt;amount is missing in every row, so this number is not verified" in page
+    assert "Input column sales.&lt;b&gt;amount is missing in every row. Ask" in page
     assert "<b>amount" not in page
 
 

@@ -45,7 +45,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
-from src.artifacts import embeds
+from src.artifacts import embeds, missing_columns
 from src.artifacts.embeds import EmbedRef
 
 #: The design system, as one inline block. Colours are declared as custom
@@ -2061,9 +2061,7 @@ def _numbers_next_step(item: dict, request: dict | None) -> str:
     text, can_request = _NUMBERS_CAUSES.get(str(verification.get("reason") or ""), _NUMBERS_CAUSE_DEFAULT)
     missing = verification.get("missing_columns")
     if reason == "input_column_missing" and missing:
-        from src.artifacts.certified_entries import missing_columns_text
-
-        text = f"{missing_columns_text(missing)}. Ask the query's owner to check its inputs."
+        text = f"{missing_columns.sentence(missing)} Ask the query's owner to check its inputs."
     if verification.get("locked") and reason == "certification_revoked":
         text, can_request = (
             "The locked version was revoked, numbers are hidden. Ask the author to unlock it to follow the newest"
@@ -2111,8 +2109,7 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
         ]
         missing = verification.get("missing_columns")
         if missing:
-            names = ", ".join(f"{name}.{column}" for name, columns in missing.items() for column in columns)
-            origin.append(("Missing input columns", html.escape(names)))
+            origin.append(("Missing input columns", html.escape(", ".join(missing_columns.qualified(missing)))))
         if verification.get("locked"):
             behind = verification.get("behind")
             lock = "Locked to an earlier version" if behind else "Locked to this version"
