@@ -540,11 +540,12 @@ def _write_sections(
     from src.repositories.artifact_search_sections_pg import SectionRow
 
     sections = [*home, *pages]
-    vectors = (
-        embed(config, [s.text for s in sections], timeout_s=max(config.timeout_ms / 1000, INDEX_EMBED_TIMEOUT_S))
-        if sections
-        else []
-    )
+    known = _sections_repo().vectors_by_text(artifact_id, config.fingerprint) if sections else {}
+    missing = list(dict.fromkeys(s.text for s in sections if s.text not in known))
+    if missing:
+        fresh = embed(config, missing, timeout_s=max(config.timeout_ms / 1000, INDEX_EMBED_TIMEOUT_S))
+        known = {**known, **dict(zip(missing, fresh, strict=True))}
+    vectors = [known[s.text] for s in sections]
     rows = [
         SectionRow(
             page_id=s.page_id,
