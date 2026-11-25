@@ -26,7 +26,9 @@ final class ArtifactCommentsModel: Identifiable {
 
   private(set) var saved: OfflineCommentPage?
   private(set) var waiting: [WaitingComment] = []
+  private(set) var denied = false
   var disconnected = false
+  @ObservationIgnored private let marksShownVersion: Bool
   @ObservationIgnored private let readSaved: (@MainActor () async -> OfflineCommentPage?)?
   @ObservationIgnored private let backend: any CommentsBackend
   @ObservationIgnored private let drafts: CommentDraftScope?
@@ -40,8 +42,10 @@ final class ArtifactCommentsModel: Identifiable {
 
   init(
     target: CommentTarget, backend: any CommentsBackend, drafts: CommentDraftScope?,
-    readSaved: (@MainActor () async -> OfflineCommentPage?)? = nil, onUnauthorized: @escaping () -> Void
+    readSaved: (@MainActor () async -> OfflineCommentPage?)? = nil, marksShownVersion: Bool = false,
+    onUnauthorized: @escaping () -> Void
   ) {
+    self.marksShownVersion = marksShownVersion
     self.readSaved = readSaved
     self.target = target
     self.backend = backend
@@ -54,7 +58,7 @@ final class ArtifactCommentsModel: Identifiable {
   var savesForLater: Bool { isSaved || disconnected }
 
   var passageMarks: [PassageMark]? {
-    guard isSaved, var shown = listing else { return listing?.passageMarks }
+    guard marksShownVersion, var shown = listing else { return listing?.passageMarks }
     shown.threads.removeAll { $0.version != target.version }
     return shown.passageMarks
   }
@@ -181,13 +185,18 @@ final class ArtifactCommentsModel: Identifiable {
       let fresh = try await backend.comments(artifactID: target.artifactID, pageID: target.pageID)
       guard current == generation else { return }
       listing = fresh
+      denied = false
       phase = .loaded
     } catch {
       guard current == generation, !Task.isCancelled else { return }
       let failure = error as? APIError ?? .transport(error.localizedDescription)
       switch failure {
       case .unauthorized: onUnauthorized()
-      case .server(403, _, _), .server(404, _, _), .requiresPostgres:
+      case .server(403, let code, _), .server(404, let code, _):
+        listing = nil
+        phase = .unavailable
+        denied = code != nil
+      case .requiresPostgres:
         listing = nil
         phase = .unavailable
       default: phase = .failed("\(CommentText.loadFailed) \(failure.userMessage)")

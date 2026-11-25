@@ -410,6 +410,14 @@ final class OfflineStore: @unchecked Sendable {
     }
   }
 
+  fileprivate func removeWiderComments(_ artifactID: String, _ path: String) -> Bool {
+    let wider = loadAll(path).manifests.contains {
+      $0.artifactID == artifactID && comments($0.copyID, path)?.seesEveryone == true
+    }
+    if wider { removeComments(artifactID, path) }
+    return wider
+  }
+
   fileprivate func removeComments(_ artifactID: String, _ path: String) {
     for manifest in loadAll(path).manifests where manifest.artifactID == artifactID {
       try? files.removeItem(at: commentsFile(manifest.copyID, path))
@@ -698,10 +706,13 @@ struct OfflineScope: Sendable {
     }
   }
 
-  func saveComments(_ comments: OfflineComments, of manifest: OfflineManifest, policy: Int) throws {
+  func saveComments(
+    _ comments: OfflineComments, of manifest: OfflineManifest, policy: Int, fence: OfflineFence
+  ) throws {
     let data = try JSONEncoder().encode(comments)
     try store.write(self) {
       guard store.policy(manifest.artifactID, path) == policy else { throw OfflineStoreError.superseded }
+      try fence.check()
       let shelf = store.loadAll(path)
       guard let current = shelf.manifests.first(where: { $0.copyID == manifest.copyID }) else {
         throw shelf.complete ? OfflineStoreError.changed : OfflineStoreError.unavailable
@@ -714,6 +725,10 @@ struct OfflineScope: Sendable {
   func comments(_ copyID: String) -> OfflineComments? {
     guard isOpen, let found = store.comments(copyID, path), isOpen else { return nil }
     return found
+  }
+
+  func removeWiderComments(_ artifactID: String) throws -> Bool {
+    try store.write(self) { store.removeWiderComments(artifactID, path) }
   }
 
   func removeComments(_ artifactID: String) throws {

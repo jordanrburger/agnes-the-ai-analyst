@@ -14,6 +14,7 @@ final class OfflineCommentsTests: XCTestCase {
   private var backend = FakeOfflineBackend()
   private var fetcher = FakeFetcher()
   private var stores: [OfflineStore] = []
+  private let free = Free()
 
   override func setUp() async throws {
     root = FileManager.default.temporaryDirectory.appendingPathComponent("offline-\(UUID().uuidString)")
@@ -46,8 +47,9 @@ final class OfflineCommentsTests: XCTestCase {
     let clock = clock
     let backend = backend
     let fetcher = fetcher
+    let free = free
     return OfflineLibrary(
-      store: store, device: OfflineDevice(now: { clock.now }, hasPasscode: { true }, freeBytes: { 1 << 40 }),
+      store: store, device: OfflineDevice(now: { clock.now }, hasPasscode: { true }, freeBytes: { free.bytes }),
       backend: { _ in backend }, fetcher: { fetcher }, replay: { _ in .complete }, lowPower: { false })
   }
 
@@ -97,7 +99,8 @@ final class OfflineCommentsTests: XCTestCase {
     let origin = origin
     return ArtifactCommentsModel(
       target: target(page: page), backend: OfflineCommentsBackend(), drafts: scope ?? drafts.scope(for: session()),
-      readSaved: { await library.comments("art_1", pageID: page, origin: origin) }, onUnauthorized: {})
+      readSaved: { await library.comments("art_1", pageID: page, origin: origin) }, marksShownVersion: true,
+      onUnauthorized: {})
   }
 
   private func live(_ comments: FakeComments, version: Int = 3) -> ArtifactCommentsModel {
@@ -174,7 +177,7 @@ final class OfflineCommentsTests: XCTestCase {
     XCTAssertEqual(ids(kept), ["c1"])
     XCTAssertEqual(kept?.version, 3)
     let shown = ArtifactCommentsModel(
-      target: target(4), backend: OfflineCommentsBackend(), drafts: nil, readSaved: { kept }, onUnauthorized: {})
+      target: target(4), backend: OfflineCommentsBackend(), drafts: nil, readSaved: { kept }, marksShownVersion: true, onUnauthorized: {})
     await shown.reload()
     XCTAssertEqual(shown.passageMarks, [])
   }
@@ -222,6 +225,104 @@ final class OfflineCommentsTests: XCTestCase {
       library.end(origin: origin)
       for store in stores { store.flush() }
     }
+  }
+
+  private final class Free: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Int64 = 1 << 40
+    var bytes: Int64 {
+      get { lock.withLock { value } }
+      set { lock.withLock { value = newValue } }
+    }
+  }
+
+  func testALiveDenialClearsTheSavedCommentsAtOnceAlsoInLowDataModeAndFencesARunningRead() async throws {
+    backend.setComments(Make.listing([Make.thread("secret")]))
+    let library = await begun()
+    await save(library)
+    let shown = model(library)
+    await shown.reload()
+    XCTAssertEqual(shown.listing?.threads.map(\.id), ["secret"])
+    let gate = Gate()
+    backend.onComments { await gate.wait() }
+    library.refreshComments("art_1", origin: origin)
+    try await until { gate.arrived }
+    library.apply(OfflineNetwork(constrained: true))
+    let fake = FakeComments(Make.listing([]))
+    for (error, denies) in [
+      (APIError.server(status: 403, code: nil, message: nil), false),
+      (APIError.server(status: 403, code: "artifact_not_found", message: nil), true),
+    ] {
+      fake.readError = error
+      let live = live(fake)
+      await live.reload()
+      XCTAssertEqual(live.phase, .unavailable)
+      XCTAssertEqual(live.denied, denies)
+    }
+    await library.dropComments("art_1", origin: origin, ask: library.ask(origin))
+    gate.open()
+    await library.waitForComments()
+    await shown.reload()
+    XCTAssertEqual(shown.listing?.threads, [])
+    XCTAssertNil(shown.saved)
+    XCTAssertFalse(files(containing: "secret"))
+    let relaunched = await begun()
+    let after = await stored(relaunched)
+    XCTAssertNil(after)
+    library.apply(OfflineNetwork())
+    backend.onComments(nil)
+    backend.setComments(Make.listing([Make.thread("allowed")]))
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    let again = await stored(library)
+    XCTAssertEqual(ids(again), ["allowed"])
+  }
+
+  func testADenialHeardForAnEndedAccountDropsNothing() async throws {
+    backend.setComments(Make.listing([Make.thread("c1")]))
+    let library = await begun()
+    let old = library.ask(origin)
+    _ = await begun(library)
+    await save(library)
+    await library.dropComments("art_1", origin: origin, ask: old)
+    let kept = await stored(library)
+    XCTAssertEqual(ids(kept), ["c1"])
+  }
+
+  func testANarrowerScopeIsEnforcedEvenWithoutFreeSpace() async throws {
+    backend.setComments(Make.listing([Make.thread("theirs"), Make.thread("mine", mine: true)]))
+    let library = await begun()
+    await save(library)
+    free.bytes = 1
+    backend.setComments(
+      CommentListing(threads: [Make.thread("mine", mine: true)], seesEveryone: false, mayComment: true, mayModerate: false))
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    let narrowed = await stored(library)
+    XCTAssertNil(narrowed)
+    XCTAssertFalse(files(containing: "theirs"))
+    free.bytes = 1 << 40
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    let own = await stored(library)
+    XCTAssertEqual(ids(own), ["mine"])
+  }
+
+  func testLiveCommentsOverASavedDocumentMarkOnlyItsVersion() async throws {
+    let fake = FakeComments(
+      Make.listing([
+        Make.thread("new", version: 4, quote: "Costs fall"), Make.thread("same", version: 3, quote: "Costs fall"),
+      ]))
+    func model(_ bound: Bool) -> ArtifactCommentsModel {
+      ArtifactCommentsModel(
+        target: target(3), backend: fake, drafts: nil, marksShownVersion: bound, onUnauthorized: {})
+    }
+    let overSaved = model(true)
+    await overSaved.reload()
+    XCTAssertEqual(overSaved.passageMarks?.map(\.id), ["same"])
+    let online = model(false)
+    await online.reload()
+    XCTAssertEqual(online.passageMarks?.count, 2)
   }
 
   private final class Gate: @unchecked Sendable {

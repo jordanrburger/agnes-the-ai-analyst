@@ -105,6 +105,7 @@ final class OfflineLibrary {
     let clock = OfflineServerClock()
     var strikes: [OfflineRead: Int] = [:]
     var commentsReadAt: [String: Date] = [:]
+    var commentsDenied: Set<String> = []
     var misses = 0
 
     var ask: OfflineAsk { OfflineAsk(origin: account.origin, opening: opening, turnedOff: turnedOff) }
@@ -151,6 +152,7 @@ final class OfflineLibrary {
   @ObservationIgnored private var tail: Task<Void, Never>?
   @ObservationIgnored private var commentsTail: Task<Void, Never>?
   @ObservationIgnored private var commentsQueued: Set<String> = []
+  @ObservationIgnored private var commentsFences: [String: OfflineFence] = [:]
   @ObservationIgnored private var captures: [String: [String: Running]] = [:]
   @ObservationIgnored private var foreground = true
   @ObservationIgnored private let defaults: UserDefaults
@@ -1171,6 +1173,10 @@ final class OfflineLibrary {
     let policy = scope.policy(artifactID)
     let backend = backend(shelf.api)
     let now = device.now()
+    let fence = OfflineFence()
+    let key = "\(shelf.opening)/\(artifactID)"
+    commentsFences[key] = fence
+    defer { if commentsFences[key] === fence { commentsFences[key] = nil } }
     let outcome: Result<CommentListing, Error>
     do {
       outcome = .success(try await Task.detached { try await backend.offlineComments(id: artifactID) }.value)
@@ -1180,35 +1186,49 @@ final class OfflineLibrary {
     guard current(opening) else { return }
     switch outcome {
     case .success(let listing):
-      guard (device.freeBytes() ?? 0) >= OfflineLimits.freeSpace else { return }
-      let written = await Task.detached { () -> Bool in
-        guard let comments = try? OfflineComments.of(listing, manifest: manifest, at: now) else { return false }
-        return (try? scope.saveComments(comments, of: manifest, policy: policy)) != nil
+      let hasSpace = (device.freeBytes() ?? 0) >= OfflineLimits.freeSpace
+      let (narrowed, written) = await Task.detached { () -> (Bool, Bool) in
+        let narrowed = listing.seesEveryone ? false : (try? scope.removeWiderComments(artifactID)) ?? false
+        guard hasSpace, let comments = try? OfflineComments.of(listing, manifest: manifest, at: now) else { return (narrowed, false) }
+        return (narrowed, (try? scope.saveComments(comments, of: manifest, policy: policy, fence: fence)) != nil)
       }.value
-      guard written, current(opening) else { return }
+      guard current(opening) else { return }
+      if narrowed { commentsRevision += 1 }
+      guard written, commentsFences[key] === fence else { return }
+      shelves[origin]?.commentsDenied.remove(artifactID)
       shelves[origin]?.commentsReadAt[artifactID] = now
       commentsRevision += 1
     case .failure(let error):
       let failure = OfflineFailure.of(error)
       switch failure {
       case .denied:
-        await Task.detached { try? scope.removeComments(artifactID) }.value
-        commentsRevision += 1
+        await dropComments(artifactID, origin: origin, ask: shelf.ask)
       case .unauthorized, .rateLimited: handle(failure, artifactID: artifactID, shelf: shelf)
       default: break
       }
     }
   }
 
+  func dropComments(_ artifactID: String, origin: String, ask: OfflineAsk?) async {
+    guard let shelf = shelves[origin], let ask, ask.opening == shelf.opening else { return }
+    let scope = shelf.scope
+    shelves[origin]?.commentsDenied.insert(artifactID)
+    commentsFences.removeValue(forKey: "\(shelf.opening)/\(artifactID)")?.close()
+    commentsRevision += 1
+    await Task.detached { try? scope.removeComments(artifactID) }.value
+  }
+
   func comments(_ artifactID: String, pageID: String?, origin: String) async -> OfflineCommentPage? {
     tick(origin)
     guard let shelf = shelves[origin], let copy = copy(artifactID, origin: origin), copy.access == .open,
-      copy.manifest.document(pageID: pageID) != nil
+      copy.manifest.document(pageID: pageID) != nil, !shelf.commentsDenied.contains(artifactID)
     else { return nil }
     let scope = shelf.scope
     let copyID = copy.manifest.copyID
     let found = await Task.detached { scope.comments(copyID)?.page(pageID) }.value
-    guard current(shelf), self.copy(artifactID, origin: origin)?.access == .open else { return nil }
+    guard current(shelf), self.copy(artifactID, origin: origin)?.access == .open,
+      shelves[origin]?.commentsDenied.contains(artifactID) == false
+    else { return nil }
     return found
   }
 

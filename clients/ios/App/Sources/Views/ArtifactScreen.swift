@@ -168,6 +168,11 @@ struct ArtifactScreen: View {
     .onChange(of: comments?.isSaved == false ? comments?.listing : nil, initial: true) { _, listing in
       if listing != nil, let offlineOrigin { app.offline.refreshComments(route.id, origin: offlineOrigin) }
     }
+    .onChange(of: comments?.denied == true) { _, denied in
+      guard denied, let offlineOrigin else { return }
+      let ask = app.offline.ask(offlineOrigin)
+      Task { await app.offline.dropComments(route.id, origin: offlineOrigin, ask: ask) }
+    }
     .onChange(of: commentsDisconnected, initial: true) { _, off in comments?.disconnected = off }
     .onChange(of: comments?.mayComment == true ? offline.reader.map(ObjectIdentifier.init) : nil, initial: true) { _, may in
       offline.reader?.onCommentSelection = may == nil ? nil : commentOnSelection
@@ -378,7 +383,8 @@ struct ArtifactScreen: View {
       }
     }
     while app.sceneActive, app.offline.network.reachable, comments?.isSaved == true, !Task.isCancelled {
-      let live = commentsModel(target, backend: api)
+      let ask = app.offline.ask(offlineOrigin)
+      let live = commentsModel(target, backend: api, marksShownVersion: true)
       await live.reload()
       guard !Task.isCancelled, savedContent === content, comments?.isSaved == true else { return }
       if live.phase == .loaded {
@@ -387,6 +393,7 @@ struct ArtifactScreen: View {
         return
       }
       if live.phase == .unavailable {
+        if live.denied { await app.offline.dropComments(route.id, origin: offlineOrigin, ask: ask) }
         await app.offline.verify(route.id, origin: offlineOrigin)
         app.offline.refreshComments(route.id, origin: offlineOrigin)
         return
@@ -687,16 +694,16 @@ struct ArtifactScreen: View {
     _ target: CommentTarget, backend: any CommentsBackend,
     readSaved: (@MainActor () async -> OfflineCommentPage?)? = nil
   ) {
-    comments = commentsModel(target, backend: backend, readSaved: readSaved)
+    comments = commentsModel(target, backend: backend, readSaved: readSaved, marksShownVersion: readSaved != nil)
   }
 
   private func commentsModel(
     _ target: CommentTarget, backend: any CommentsBackend,
-    readSaved: (@MainActor () async -> OfflineCommentPage?)? = nil
+    readSaved: (@MainActor () async -> OfflineCommentPage?)? = nil, marksShownVersion: Bool = false
   ) -> ArtifactCommentsModel {
     let model = ArtifactCommentsModel(
       target: target, backend: backend, drafts: app.commentDrafts(for: api), readSaved: readSaved,
-      onUnauthorized: { [app, api] in app.expire(rejecting: api) })
+      marksShownVersion: marksShownVersion, onUnauthorized: { [app, api] in app.expire(rejecting: api) })
     model.disconnected = commentsDisconnected
     model.onPosted = { [weak model, weak panel, passages] anchor in
       guard let model, panel?.model === model else { return }
