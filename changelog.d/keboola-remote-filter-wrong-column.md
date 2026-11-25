@@ -8,5 +8,6 @@
   is that a filtered query reads the selected columns of the whole table
   before filtering, which is slow on a large table; for one, copy it once with
   `agnes snapshot create <name> --from-query "SELECT * FROM <table>"` and
-  query the snapshot. The view is rewritten the next time the source's
+  query the snapshot (a table larger than the 2 GiB default snapshot cap
+  cannot be copied this way; register it as materialized instead). The view is rewritten the next time the source's
   extract runs.
