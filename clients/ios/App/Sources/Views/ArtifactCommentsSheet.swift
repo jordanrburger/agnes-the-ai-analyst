@@ -169,6 +169,7 @@ private struct CommentListView: View {
   let container: CommentsContainer
   @Binding var status: CommentStatus
   @State private var unsent: [PassageAnchor] = []
+  @State private var discarding: WaitingComment?
 
   private func title(of status: CommentStatus) -> String {
     let open = model.listing?.openCount ?? 0
@@ -177,6 +178,25 @@ private struct CommentListView: View {
 
   var body: some View {
     List {
+      if !model.waiting.isEmpty {
+        Section {
+          ForEach(model.waiting) { comment in
+            Button {
+              panel.request = .waiting(comment)
+            } label: {
+              WaitingCommentRow(comment: comment, here: model.isHere(comment))
+            }
+            .buttonStyle(.plain)
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) { discardButton(comment) }
+            .contextMenu { discardButton(comment) }
+          }
+        } header: {
+          Text(CommentText.waitingTitle)
+        } footer: {
+          Text(model.savesForLater ? CommentText.waitingOffline : CommentText.waitingHint)
+        }
+        .listRowBackground(Paper.surface)
+      }
       Section {
         if let notice = panel.notice {
           Text(notice).font(.footnote).foregroundStyle(Paper.warnInk)
@@ -187,6 +207,14 @@ private struct CommentListView: View {
           }
         }
         .pickerStyle(.segmented)
+        if model.isSaved, model.phase == .loaded {
+          VStack(alignment: .leading, spacing: 4) {
+            ForEach(OfflineText.comments(model.saved, shown: model.target.version), id: \.self) { Text($0) }
+          }
+          .font(.footnote)
+          .foregroundStyle(Paper.infoInk)
+          .accessibilityElement(children: .combine)
+        }
         if let listing = model.listing {
           if !listing.seesEveryone {
             Text(CommentText.ownOnly).font(.footnote).foregroundStyle(Paper.textSecondary)
@@ -237,8 +265,28 @@ private struct CommentListView: View {
     .navigationTitle(CommentText.title)
     .navigationBarTitleDisplayMode(.inline)
     .refreshable { await model.reload() }
-    .onAppear { unsent = model.unsentPassages() }
+    .onAppear {
+      unsent = model.unsentPassages()
+      model.readWaiting()
+    }
+    .confirmationDialog(
+      CommentText.discardTitle,
+      isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
+      titleVisibility: .visible, presenting: discarding
+    ) { comment in
+      Button(CommentText.discard, role: .destructive) { model.discard(comment) }
+      Button(PhoneText.cancel, role: .cancel) {}
+    }
     .task { await model.reload() }
+  }
+
+  private func discardButton(_ comment: WaitingComment) -> some View {
+    Button {
+      discarding = comment
+    } label: {
+      Label(CommentText.discard, systemImage: "trash")
+    }
+    .tint(Paper.dangerInk)
   }
 
   @ViewBuilder
@@ -251,6 +299,28 @@ private struct CommentListView: View {
       }
       .listRowBackground(Paper.surface)
     }
+  }
+}
+
+private struct WaitingCommentRow: View {
+  let comment: WaitingComment
+  let here: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      if let anchor = comment.anchor { CommentQuote(quote: anchor.exact, stale: false, lines: 2) }
+      Text(comment.text.prefix(400))
+        .font(.subheadline)
+        .foregroundStyle(Paper.text)
+        .lineLimit(3)
+      let kind = metaLine([
+        comment.place.threadID == nil ? nil : CommentText.reply, here ? nil : CommentText.otherPage,
+      ])
+      if !kind.isEmpty { Text(kind).font(.caption).foregroundStyle(Paper.textMuted) }
+    }
+    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .combine)
   }
 }
 
@@ -524,7 +594,7 @@ struct ClosedComposerView: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .task { composer.restore() }
+    .task(id: ObjectIdentifier(composer)) { composer.restore() }
   }
 }
 
@@ -557,9 +627,13 @@ struct CommentComposerView: View {
         controls.fixedSize(horizontal: tight, vertical: false)
       }
     }
-    .task {
+    .task(id: ObjectIdentifier(composer)) {
       composer.restore()
       if focusesOnOpen { focused = true }
+    }
+    .onChange(of: composer.savedCount) { _, _ in
+      focused = false
+      announce(CommentText.savedForLater)
     }
     .onDisappear { composer.flush() }
     .onChange(of: composer.postedCount) { _, _ in if composer.threadID != nil { announce(CommentText.posted) } }
@@ -635,6 +709,9 @@ struct CommentComposerView: View {
     if let text = phaseText {
       Text(text).font(.footnote).foregroundStyle(Paper.textSecondary)
     }
+    if composer.savesForLater, composer.savedCount > 0, composer.hasText, !composer.draftFailed {
+      Text(CommentText.savedForLater).font(.footnote).foregroundStyle(Paper.textSecondary)
+    }
   }
 
   private var phaseText: String? {
@@ -652,9 +729,17 @@ struct CommentComposerView: View {
         Button(CommentText.edit) { composer.editAgain() }
         Spacer()
         Button(PhoneText.tryAgain) { composer.tryAgain() }
+          .disabled(composer.savesForLater)
           .buttonStyle(.borderedProminent)
           .tint(Paper.actionFill)
           .foregroundStyle(Paper.actionInk)
+      } else if composer.savesForLater {
+        Spacer()
+        Button(CommentText.saveForLater) { composer.saveForLater() }
+          .buttonStyle(.borderedProminent)
+          .tint(Paper.actionFill)
+          .foregroundStyle(Paper.actionInk)
+          .disabled(!composer.canSave)
       } else {
         Button {
           composer.startMention()

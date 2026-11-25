@@ -154,7 +154,10 @@ _TTL = Field(
     description="Days until the token expires; left out, the service account token default applies.",
 )
 
-_SHARES_PEOPLE = "Add `people` (name and email) and `people_more` to every group responder served to this connector."
+_SHARES_PEOPLE = (
+    "Add `people` (name and email) and `people_more` to every group responder served to this connector, and the "
+    "reporter's `email` to its thread and answer requests."
+)
 
 
 class IssueConnectorResponse(BaseModel):
@@ -170,7 +173,9 @@ class IssueConnectorResponse(BaseModel):
     comment_cap_per_min: int
     answers_first: bool = Field(description="Whether this connector answers each report before it is routed.")
     answer_timeout_minutes: int = Field(description="How long a held report waits for its answer.")
-    shares_people: bool = Field(description="Whether this connector is told the people of each group responder.")
+    shares_people: bool = Field(
+        description="Whether this connector is told the people of each group responder and the reporter's email."
+    )
     filing_paused_at: datetime | None = None
     filing_paused_reason: str | None = None
     cursor_epoch: int
@@ -1283,6 +1288,11 @@ def _invalid_cursor() -> HTTPException:
     return connector_error(400, "invalid_cursor", "The cursor is not one this feed issued.")
 
 
+def _shares_people(connector_id: str) -> bool:
+    current = issue_connectors_repo().get(connector_id)
+    return bool(current and current["shares_people"])
+
+
 @connector_router.get("/feed", response_model=ConnectorFeedPage)
 async def read_connector_feed(
     request: Request,
@@ -1313,6 +1323,7 @@ async def read_connector_feed(
         raise _cursor_expired()
     base_url = await run_in_threadpool(_public_base_url, request)
     deadline = time.monotonic() + wait
+    shares_people = bool(connector["shares_people"])
     while True:
         try:
             events, position, more = await run_in_threadpool(
@@ -1321,13 +1332,14 @@ async def read_connector_feed(
                 after=position,
                 limit=limit,
                 base_url=base_url,
-                responders=Responders(people=connector["shares_people"]),
+                responders=Responders(people=shares_people),
             )
         except CursorExpired:
             raise _cursor_expired() from None
         if events or more or time.monotonic() >= deadline:
             break
         await asyncio.sleep(1)
+        shares_people = await run_in_threadpool(_shares_people, connector["id"])
     await run_in_threadpool(record_feed_read, connector["id"], position)
     return ConnectorFeedPage(
         events=[ConnectorEvent(**event) for event in events], cursor=encode_cursor(epoch, position), more=more
@@ -1444,7 +1456,9 @@ def list_connector_links(
     entries, next_after = links_page(
         connector["id"], after=after, limit=limit, base_url=base_url, responders=responders
     )
-    requests, requests_more = thread_requests(connector["id"], base_url=base_url) if after is None else ([], False)
+    requests, requests_more = (
+        thread_requests(connector["id"], base_url=base_url, responders=responders) if after is None else ([], False)
+    )
     answers, answers_more = (
         answer_requests(connector["id"], base_url=base_url, responders=responders) if after is None else ([], False)
     )

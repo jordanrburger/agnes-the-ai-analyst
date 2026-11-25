@@ -4905,6 +4905,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="bge_m3_default",
+        purpose="rollout",
+        issue=8212,
+        introduced="2026-11-24",
+        config_keys=("features", "bge_m3_default"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "bge-m3 (many languages, 1024 numbers per text) as the model built into the image for an instance that "
+            "does not set search.embeddings.builtin_model. Off: such an instance keeps bge-small, so an upgrade "
+            "embeds no stored text again. On: the instance moves to bge-m3 and embeds its stored texts again in the "
+            "background, paced by search.embeddings.background_cpu_percent. A value set in "
+            "search.embeddings.builtin_model always wins over this switch."
+        ),
+    ),
+    Switch(
         name="artifact_static_previews",
         purpose="rollout",
         issue=5411,
@@ -5030,6 +5050,29 @@ SWITCHES: tuple[Switch, ...] = (
             "Kept for `retention.artifact_recent_opens_days` (90 days by default), shorter if the person chooses. "
             "Off: nothing is recorded and the list answers `404 recent_artifacts_disabled`; clearing the history, "
             "removing one entry and the retention setting keep working. Postgres only. Live, read per request."
+        ),
+    ),
+    Switch(
+        name="artifact_offline_copies",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-24",
+        config_keys=("features", "artifact_offline_copies"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Saved copies in the iPhone app: a signed-in person may save an artifact with its Pages on their "
+            "iPhone and read it without a connection for up to 14 days after the last check with the server, and the "
+            "app keeps the Pages they read by itself for 14 days after the last opening, at most 1 GB "
+            "per server and person, unless they turn that off in the app. A copy carries the comments of its Pages, read only. "
+            "`GET /api/artifacts/{id}` tells the app with `offline_copies`. Off: the app offers no saving, and a "
+            "phone that has copies from this server deletes them at its next check, which needs a connection; "
+            "until then a phone without a connection can still open them within their 14 days. Turning it on "
+            "again brings no copy back. Live, read per request."
         ),
     ),
     Switch(

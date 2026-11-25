@@ -71,6 +71,7 @@ struct ArtifactInfo: Equatable, Sendable {
   let headVersion: Int?
   let readerURL: String?
   var passwordActive = false
+  var offlineCopies: Bool?
 
   static func decode(_ value: JSONValue) -> ArtifactInfo? {
     guard let id = value["id"]?.stringValue, !id.isEmpty else { return nil }
@@ -79,7 +80,8 @@ struct ArtifactInfo: Equatable, Sendable {
       title: nonEmpty(value["title"]?.stringValue) ?? PhoneText.untitled,
       headVersion: value["head_version"]?.intValue,
       readerURL: nonEmpty(value["url"]?.stringValue),
-      passwordActive: value["password_active"]?.boolValue ?? false)
+      passwordActive: value["password_active"]?.boolValue ?? false,
+      offlineCopies: value["offline_copies"]?.boolValue)
   }
 }
 
@@ -104,7 +106,7 @@ struct ArtifactPageInfo: Identifiable, Equatable, Sendable {
   }
 }
 
-struct SpaceIndexItem: Identifiable, Equatable, Sendable {
+struct SpaceIndexItem: Identifiable, Codable, Equatable, Sendable {
   let id: String
   let title: String
   let summary: String?
@@ -144,7 +146,7 @@ struct SpaceIndexItem: Identifiable, Equatable, Sendable {
   }
 }
 
-struct SpaceIndexGroup: Identifiable, Equatable, Sendable {
+struct SpaceIndexGroup: Identifiable, Codable, Equatable, Sendable {
   let label: String?
   var items: [SpaceIndexItem]
 

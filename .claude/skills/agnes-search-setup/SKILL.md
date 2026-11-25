@@ -12,8 +12,8 @@ wins; fix the skill.
 
 One instance embeds artifact search and collections with one model at a time. A
 configured endpoint (`search.embeddings.url` and `.model`) serves both; empty, the
-built-in model of the image does (`search.embeddings.builtin_model`: `bge-m3`
-default, `bge-small` legacy). Notes, corporate memory and session analysis always
+built-in model of the image does (`search.embeddings.builtin_model`: `bge-small`
+while the rollout switch `bge_m3_default` is off, `bge-m3` once it is on or set explicitly). Notes, corporate memory and session analysis always
 use the built-in model, so their text stays on the instance; say so when the
 person asks what leaves the instance.
 

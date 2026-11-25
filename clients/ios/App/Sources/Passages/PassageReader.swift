@@ -125,6 +125,13 @@ final class PassageReader {
     }
   }
 
+  func locate(_ anchor: PassageAnchor) async -> PassagePlace? {
+    let generation = generation
+    guard let (snapshot, _) = await read(), !snapshot.over else { return nil }
+    let place = await Task.detached { PassageText(snapshot.text).locate(anchor) }.value
+    return generation == self.generation ? place : nil
+  }
+
   func reveal(_ id: String) async -> Bool {
     let generation = generation
     guard let anchor = marks.first(where: { $0.id == id })?.anchor, let (snapshot, token) = await read(.reveal),

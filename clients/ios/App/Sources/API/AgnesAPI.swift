@@ -145,7 +145,18 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
-struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend {
+final class StayingGuard: NSObject, URLSessionTaskDelegate, Sendable {
+  static let shared = StayingGuard()
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest
+  ) async -> URLRequest? {
+    nil
+  }
+}
+
+struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend, OfflineBackend {
   static let clientHeader = "X-Agnes-Client"
   static let clientName = "iphone"
   static let pushCapabilities = ["structured_v1"]
@@ -301,13 +312,13 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     }
   }
 
-  func spaceHomeIsIndex(id: String) async throws -> Bool {
+  func spaceHomeIsIndex(id: String) async throws -> Bool { try await spaceHome(id: id)?.homeMode == "index" }
+
+  func spaceHome(id: String) async throws -> SpaceIndexPage? {
     do {
-      let value = try await send(
-        "GET", "/api/artifacts/\(Self.segment(id))/space-index", query: [URLQueryItem(name: "limit", value: "1")])
-      return value["home_mode"]?.stringValue == "index"
+      return try await spaceIndex(id: id, offset: 0, limit: 1)
     } catch let error as APIError where Self.noSpaceIndex(error) {
-      return false
+      return nil
     }
   }
 
@@ -354,6 +365,110 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   static func viewPurposeRefused(_ error: APIError) -> Bool {
     guard case .server(let status, let code, _) = error else { return false }
     return status == 422 || (status == 409 && code == "artifact_viewer_disabled")
+  }
+
+  func plainEmbedCode(artifactID: String, version: Int, pageID: String?) async throws -> String {
+    try await mintEmbedCode(artifactID: artifactID, version: version, pageID: pageID, purpose: .embed).code
+  }
+
+  func offlineFacts(id: String) async throws -> OfflineTerms {
+    let answer = try await offlineRead("/api/artifacts/\(Self.segment(id))")
+    var terms = try OfflineTerms.decode(answer.value, requested: id)
+    terms.serverTime = answer.time
+    return terms
+  }
+
+  func offlinePages(id: String) async throws -> OfflinePageList {
+    let value = try await offlineRead(
+      "/api/artifacts/\(Self.segment(id))/pages", empty: { code, _ in code == "artifact_knowledge_spaces_disabled" }
+    ).value
+    return value.isNull ? OfflinePageList(pages: []) : try OfflinePageList.decode(value)
+  }
+
+  func offlineComments(id: String, expensive: Bool) async throws -> CommentListing {
+    let query = [URLQueryItem(name: "origin", value: "comment"), URLQueryItem(name: "all_pages", value: "true")]
+    let value = try await offlineRead(
+      Self.commentsPath(id), query: query, limit: OfflineCommentLimits.answer, expensive: expensive
+    ).value
+    guard ["all", "own"].contains(value["scope"]?.stringValue), value["may_comment"]?.boolValue != nil,
+      let listing = CommentListing.decode(value)
+    else { throw OfflineFailure.unreadable }
+    return listing
+  }
+
+  func offlineSpace(id: String) async throws -> OfflineSpace? {
+    let query = [
+      URLQueryItem(name: "limit", value: String(OfflineSpaceSave.members)),
+      URLQueryItem(name: "include_locked", value: "true"),
+    ]
+    let value = try await offlineRead(
+      "/api/artifacts/\(Self.segment(id))/space-index", query: query,
+      empty: { Self.noSpaceIndex(.server(status: 404, code: $0, message: $1)) }
+    ).value
+    if value.isNull { return nil }
+    guard let mode = value["home_mode"]?.stringValue, let page = SpaceIndexPage.decode(value) else {
+      throw OfflineFailure.unreadable
+    }
+    return OfflineSpace(
+      homeIsIndex: mode == "index",
+      index: OfflineSpaceIndex(
+        title: page.title,
+        groups: page.groups.map { SpaceIndexGroup(label: $0.label, items: $0.items.map(\.stored)) }, more: page.nextOffset != nil))
+  }
+
+  private func offlineRead(
+    _ path: String, query: [URLQueryItem]? = nil, limit: Int? = nil, expensive: Bool = true, empty: (String, String?) -> Bool = { _, _ in false }
+  ) async throws -> (value: JSONValue, time: Date?) {
+    guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
+      throw OfflineFailure.unreadable
+    }
+    components.percentEncodedPath = path
+    components.queryItems = query
+    guard let url = components.url else { throw OfflineFailure.unreadable }
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+    request.setValue(AgnesAPI.clientName, forHTTPHeaderField: AgnesAPI.clientHeader)
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    let data: Data
+    let response: URLResponse
+    if let limit {
+      request.allowsExpensiveNetworkAccess = expensive
+      request.allowsConstrainedNetworkAccess = false
+      (data, response) = try await bounded(request, limit: limit)
+    } else {
+      (data, response) = try await session.data(for: request, delegate: StayingGuard.shared)
+    }
+    guard let http = response as? HTTPURLResponse else { throw OfflineFailure.unreadable }
+    let value = try? JSONDecoder().decode(JSONValue.self, from: data)
+    if http.statusCode == 404, let detail = value?["detail"], let code = detail["error"]?.stringValue,
+      empty(code, detail["message"]?.stringValue)
+    { return (.null, nil) }
+    guard http.statusCode == 200 else {
+      throw OfflineFailure.of(
+        status: http.statusCode, body: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
+        sameOrigin: http.url.map { RedirectGuard.sameOrigin($0, origin) } ?? false)
+    }
+    guard let value, !value.isNull else { throw OfflineFailure.unreadable }
+    let sameOrigin = http.url.map { RedirectGuard.sameOrigin($0, origin) } ?? false
+    return (value, sameOrigin ? OfflineTerms.time(http.value(forHTTPHeaderField: "Date")) : nil)
+  }
+
+  private func bounded(_ request: URLRequest, limit: Int) async throws -> (Data, URLResponse) {
+    let (bytes, response) = try await session.bytes(for: request, delegate: StayingGuard.shared)
+    guard response.expectedContentLength <= Int64(limit) else {
+      bytes.task.cancel()
+      throw OfflineFailure.refused(.tooLarge)
+    }
+    var data = Data()
+    data.reserveCapacity(max(0, Int(response.expectedContentLength)))
+    for try await byte in bytes {
+      guard data.count < limit else {
+        bytes.task.cancel()
+        throw OfflineFailure.refused(.tooLarge)
+      }
+      data.append(byte)
+    }
+    return (data, response)
   }
 
   private func mintEmbedCode(
