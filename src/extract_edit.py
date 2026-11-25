@@ -40,11 +40,22 @@ def _restore_wal(set_aside: Path, wal: Path, db_file: Path) -> None:
 
 
 def _recover_set_aside_wal(db_file: Path, wal: Path) -> None:
+    identity = _db_identity(db_file)
+    if identity is not None:
+        current = _set_aside_path(wal, identity)
+        if current.is_file() and not current.is_symlink() and not wal.exists():
+            os.replace(current, wal)
     prefix = f"{wal.name}."
-    for candidate in wal.parent.glob(f"{wal.name}.*{_SET_ASIDE_SUFFIX}"):
-        identity = candidate.name[len(prefix) : -len(_SET_ASIDE_SUFFIX)]
-        if _SET_ASIDE_IDENTITY.fullmatch(identity) and candidate.is_file() and not candidate.is_symlink():
-            _restore_wal(candidate, wal, db_file)
+    for name in os.listdir(wal.parent):
+        if not (name.startswith(prefix) and name.endswith(_SET_ASIDE_SUFFIX)):
+            continue
+        candidate = wal.parent / name
+        if (
+            _SET_ASIDE_IDENTITY.fullmatch(name[len(prefix) : -len(_SET_ASIDE_SUFFIX)])
+            and candidate.is_file()
+            and not candidate.is_symlink()
+        ):
+            _discard_set_aside_wal(candidate)
 
 
 def _discard_set_aside_wal(set_aside: Path) -> None:
@@ -82,7 +93,10 @@ def edit_extract(db_file: Path) -> Iterator[duckdb.DuckDBPyConnection]:
                 os.replace(wal, set_aside)
     except BaseException:
         if set_aside is not None and set_aside.exists():
-            _restore_wal(set_aside, wal, db_file)
+            try:
+                _restore_wal(set_aside, wal, db_file)
+            except OSError as exc:
+                logger.warning("Could not restore the WAL %s, the next edit retries: %s", set_aside, exc)
         raise
     if set_aside is not None:
         _discard_set_aside_wal(set_aside)
