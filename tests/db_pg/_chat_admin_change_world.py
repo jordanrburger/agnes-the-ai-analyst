@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -38,6 +39,14 @@ def admin_change_world(state_backend, seeded_app_both, monkeypatch):
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: overrides[name] if name in overrides else real(name))
     reset_cache()
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
+    for uid in (ADMIN_ID, "analyst1"):
+        with contextlib.suppress(Exception):
+            user_group_members_repo().add_member(uid, everyone["id"], source="system_seed")
+    with contextlib.suppress(Exception):
+        resource_grants_repo().create(everyone["id"], "chat", "chat", assigned_by="test")
 
     session = chat_session_repo().create_session(user_email=ADMIN_EMAIL, surface=Surface.WEB)
     agent_id = uuid.uuid4().hex

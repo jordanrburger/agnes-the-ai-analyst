@@ -2645,7 +2645,11 @@ def _refuse_protected_for_chat(http_request: Request, sections: dict) -> None:
     from app.auth.dependencies import is_chat_admin_principal_credential
     from src.chat_admin_policy import patch_touches_protected
 
-    if is_chat_admin_principal_credential(http_request) and patch_touches_protected(sections):
+    if (
+        http_request is not None
+        and is_chat_admin_principal_credential(http_request)
+        and patch_touches_protected(sections)
+    ):
         raise HTTPException(status_code=403, detail=_CHAT_PROTECTED_REFUSAL)
 
 
@@ -16482,10 +16486,10 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
 @router.post("/server-config", response_model=ServerConfigUpdateResponse)
 def update_server_config(
     request: ServerConfigUpdateRequest,
-    http_request: Request,
     background: BackgroundTasks,
     user: dict = Depends(require_super_admin),
     conn: duckdb.DuckDBPyConnection | None = Depends(_get_db),
+    http_request: Request = None,
 ):
     """Patch instance.yaml from the /admin/server-config editor.
 

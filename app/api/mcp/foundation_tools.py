@@ -174,12 +174,13 @@ def _self_call_client() -> httpx.AsyncClient:
     headers = {"X-Agnes-Client": "mcp"}
     if name:
         headers[TOOL_HEADER] = name
-    return httpx.AsyncClient(
+    client = httpx.AsyncClient(
         verify=_self_call_tls(),
-        transport=_AdminChangeWaitTransport(httpx.AsyncHTTPTransport(verify=_self_call_tls())),
         headers=headers,
         event_hooks={"request": [_route_gateway_paths]},
     )
+    client._transport = _AdminChangeWaitTransport(client._transport)
+    return client
 
 
 def _with_unmatched_reasons(fn):

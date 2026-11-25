@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict
 
+from app.auth.access import require_chat_access
 from app.auth.dependencies import credential_chat_session_id, get_current_user, require_session_token
 from app.auth.public_url import public_base_url
 from app.auth.session_principal import PRINCIPAL_TYPES
@@ -183,6 +184,7 @@ def _sources(marks: list[dict]) -> list[OutsideContentSource]:
 @router.post(
     "/api/chat/admin-changes/{change_id}/decision",
     response_model=AdminChangeDecisionResponse,
+    dependencies=[Depends(require_chat_access)],
     responses={202: {"model": AdminChangeDecisionResponse}},
 )
 def decide_admin_change(
@@ -229,6 +231,7 @@ def _visible_row(request: Request, change_id: str, user: dict) -> dict:
 @router.get(
     "/api/chat/admin-changes/{change_id}",
     response_model=AdminChangeView,
+    dependencies=[Depends(require_chat_access)],
     responses={
         202: {"model": AdminChangeView},
         403: {"description": "The person declined the change."},
@@ -307,7 +310,11 @@ def _answer(change_id: str, row: dict, person: dict) -> Response:
     )
 
 
-@router.get("/api/chat/sessions/{chat_id}/admin-changes", response_model=AdminChangeList)
+@router.get(
+    "/api/chat/sessions/{chat_id}/admin-changes",
+    response_model=AdminChangeList,
+    dependencies=[Depends(require_chat_access)],
+)
 def list_session_admin_changes(
     chat_id: str, request: Request, user: dict = Depends(get_current_user)
 ) -> AdminChangeList:
@@ -335,7 +342,11 @@ def list_my_admin_changes(
     return AdminChangeList(changes=[AdminChangeView(**admin_changes.public_view(row, now)) for row in rows])
 
 
-@router.get("/api/chat/sessions/{chat_id}/outside-content", response_model=OutsideContentState)
+@router.get(
+    "/api/chat/sessions/{chat_id}/outside-content",
+    response_model=OutsideContentState,
+    dependencies=[Depends(require_chat_access)],
+)
 def get_outside_content(chat_id: str, request: Request, user: dict = Depends(get_current_user)) -> OutsideContentState:
     person = _person(user)
     _owned_session(request, chat_id, person)
@@ -343,7 +354,11 @@ def get_outside_content(chat_id: str, request: Request, user: dict = Depends(get
     return OutsideContentState(tainted=bool(sources), sources=sources)
 
 
-@router.post("/api/chat/sessions/{chat_id}/outside-content/clear", response_model=OutsideContentCleared)
+@router.post(
+    "/api/chat/sessions/{chat_id}/outside-content/clear",
+    response_model=OutsideContentCleared,
+    dependencies=[Depends(require_chat_access)],
+)
 def clear_outside_content(
     chat_id: str,
     body: OutsideContentClearRequest,

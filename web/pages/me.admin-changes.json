@@ -10,5 +10,7 @@
     "guard": "chat_admin_writes",
     "admin": false
   },
-  "gate": {}
+  "gate": {
+    "skip": "Redirects away unless the chat_admin_writes switch is on; the gate server runs the default config."
+  }
 }
