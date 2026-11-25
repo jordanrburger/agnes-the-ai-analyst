@@ -16,7 +16,7 @@ from src.parquet_publish import atomic_publish
 logger = logging.getLogger(__name__)
 
 _SET_ASIDE_SUFFIX = ".prev"
-_SET_ASIDE_IDENTITY = re.compile(r"\d+-\d+-\d+")
+_SET_ASIDE_IDENTITY = re.compile(r"[0-9]+--?[0-9]+-[0-9]+", re.ASCII)
 
 
 def _db_identity(db_file: Path) -> str | None:
@@ -36,7 +36,7 @@ def _restore_wal(set_aside: Path, wal: Path, db_file: Path) -> None:
     if identity is not None and set_aside == _set_aside_path(wal, identity) and not wal.exists():
         os.replace(set_aside, wal)
     else:
-        set_aside.unlink(missing_ok=True)
+        _discard_set_aside_wal(set_aside)
 
 
 def _recover_set_aside_wal(db_file: Path, wal: Path) -> None:
@@ -51,7 +51,7 @@ def _discard_set_aside_wal(set_aside: Path) -> None:
     try:
         set_aside.unlink(missing_ok=True)
     except OSError as exc:
-        logger.warning("Could not remove the superseded WAL %s, the next edit removes it: %s", set_aside, exc)
+        logger.warning("Could not remove the superseded WAL %s, the next edit retries: %s", set_aside, exc)
 
 
 @contextmanager
