@@ -14,6 +14,7 @@ import {
   leftOutOf,
   leftOutText,
   outcomeLine,
+  allowedText,
   partialToast,
   personOutcomes,
   savePreview,
@@ -26,7 +27,6 @@ import {
 import { useShareCheck } from '../share-dialog/useShareCheck'
 import type { AllowTarget, DataApprovalWrite } from '../data-approvals/AllowData'
 import type { RevokeTarget } from '../data-approvals/RevokeApproval'
-import { pluralize } from '../../patterns/pluralize'
 import { extendsEnd, hasEnded } from './accessEnds'
 import {
   SharingConflict,
@@ -37,6 +37,7 @@ import {
   saveSharing,
   draftWithoutSkipped,
   sharingCheckBody,
+  linkUnsaved,
   sharingDirty,
   sharingDraft,
   sharingSummary,
@@ -136,10 +137,9 @@ export function useArtifactSharing({
           return Boolean(person) && !hasEnded(person?.endsAt)
         })
       : null
-  const linkUnsaved =
-    linkPending || Boolean(draft?.audience === 'public' && draft.passwordMode !== 'keep')
+  const linkWaits = Boolean(draft && saved && linkUnsaved(draft, saved))
   const startAllowing = () => {
-    if (!waiting || linkUnsaved || busy) return
+    if (!waiting || linkWaits || busy) return
     setAllowing({
       people: waiting.ids.map((userId) => ({
         id: userId,
@@ -297,9 +297,9 @@ export function useArtifactSharing({
       setLeftOut(left)
       setFeedback(
         left.length > 0
-          ? partialToast(
+          ? `${approval ? `${allowedText(approval.approve_data.length)} ` : ''}${partialToast(
               left,
-              sharingDirty(
+              Boolean(approval) || sharingDirty(
                 draftWithoutSkipped(
                   sharingDraft(baseline ?? actual),
                   draft,
@@ -307,9 +307,9 @@ export function useArtifactSharing({
                 ),
                 sharingDraft(baseline ?? actual),
               ),
-            )
+            )}`
           : approval
-            ? `${pluralize(approval.approve_data.length, 'person', 'people')} can now see the numbers.`
+            ? allowedText(approval.approve_data.length)
             : 'Sharing saved.',
       )
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(id) })
@@ -460,7 +460,7 @@ export function useArtifactSharing({
     linkPending,
     refusal,
     waitingCount: waiting?.ids.length ?? 0,
-    linkUnsaved,
+    linkUnsaved: linkWaits,
     allowing,
     startAllowing,
     stopAllowing: () => {

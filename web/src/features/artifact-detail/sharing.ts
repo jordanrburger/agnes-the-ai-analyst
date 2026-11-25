@@ -139,12 +139,13 @@ const everyoneEndChange = (draft: SharingDraft, saved: SharingDraft): EndChange 
   draft.audience === 'everyone' || hasEveryoneGrant(draft)
     ? endChange(saved.everyoneEndsAt, draft.everyoneEndsAt)
     : undefined
-export const sharingDirty = (draft: SharingDraft, saved: SharingDraft): boolean =>
+export const linkUnsaved = (draft: SharingDraft, saved: SharingDraft): boolean =>
   draft.audience !== saved.audience ||
-  grantsKey(draft) !== grantsKey(saved) ||
   publicEndChange(draft, saved) !== undefined ||
   everyoneEndChange(draft, saved) !== undefined ||
   (draft.audience === 'public' && draft.passwordMode !== 'keep')
+export const sharingDirty = (draft: SharingDraft, saved: SharingDraft): boolean =>
+  grantsKey(draft) !== grantsKey(saved) || linkUnsaved(draft, saved)
 export function endSummary(instant: string | null | undefined): string {
   if (!instant) return ''
   return Date.parse(instant) <= Date.now() ? endedText(instant) : `Access ends ${endText(instant)}`

@@ -60,6 +60,7 @@ import {
   leftOutOf,
   leftOutText,
   outcomeLine,
+  allowedText,
   partialToast,
   personOutcomes,
   savePreview,
@@ -605,10 +606,15 @@ export function ShareDialog({
           'error',
         )
       } else if (left.length > 0) {
-        toast(partialToast(left, !unchanged || hadExtras), 'warning')
+        toast(
+          approval
+            ? `${allowedText(approval.approve_data.length)} ${partialToast(left, true)}`
+            : partialToast(left, !unchanged || hadExtras),
+          'warning',
+        )
       } else if (approval) {
         toast(
-          `${pluralize(approval.approve_data.length, 'person', 'people')} can now see the numbers.`,
+          allowedText(approval.approve_data.length),
           'success',
         )
         setSavedAll(true)

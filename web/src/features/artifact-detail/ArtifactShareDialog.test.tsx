@@ -111,7 +111,7 @@ it('lets an admin allow one waiting person without other changes, then revoke it
   expect(await screen.findByText(/reads from 1 table: sales/)).toBeVisible()
   await userEvent.click(screen.getByRole('checkbox', { name: 'Bo' }))
   await userEvent.click(screen.getByRole('button', { name: 'Allow data' }))
-  expect(await screen.findByText('1 person can now see the numbers.')).toBeVisible()
+  expect(await screen.findByText('Data allowed for 1 person.')).toBeVisible()
   expect(writes[0]?.body).toMatchObject({
     approve_data: [{ user_id: 'u2', ends_at: null }],
     expected_tables: 'fp1',

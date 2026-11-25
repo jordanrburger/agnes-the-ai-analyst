@@ -206,6 +206,9 @@ export function leftOutOf(
     }))
 }
 
+export const allowedText = (count: number): string =>
+  `Data allowed for ${pluralize(count, 'person', 'people')}.`
+
 export function partialToast(left: readonly LeftOut[], saved: boolean): string {
   const added = left.filter((p) => p.role === null).length
   const kept = left.length - added
