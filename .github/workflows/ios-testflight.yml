@@ -226,7 +226,10 @@ jobs:
             -authenticationKeyIssuerID "$IOS_ASC_ISSUER_ID"
 
       - name: Check the signed app carries its entitlements
+        env:
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
         run: |
+          set +x
           set -euo pipefail
           unzip -q "$RUNNER_TEMP/export/AgnesPhone.ipa" -d "$RUNNER_TEMP/ipa"
           app="$RUNNER_TEMP/ipa/Payload/AgnesPhone.app"
@@ -235,6 +238,7 @@ jobs:
           codesign -d --entitlements - --xml "$appex" > "$RUNNER_TEMP/appex-entitlements.plist"
           codesign --verify --strict --deep "$app"
           python3 - "$RUNNER_TEMP/app-entitlements.plist" "$RUNNER_TEMP/appex-entitlements.plist" <<'PY'
+          import os
           import plistlib
           import sys
 
@@ -253,6 +257,14 @@ jobs:
                   problems.append(f"the {name} is signed for development")
           if app.get("aps-environment") != "production":
               problems.append("the app is not signed with aps-environment production")
+          identifier = os.environ["IOS_TEAM_ID"] + ".com.keboola.agnes.ios"
+          if app.get("application-identifier") != identifier:
+              problems.append("the app's application-identifier is not the team id and com.keboola.agnes.ios")
+          domains = ["applinks:artifacts.agnes.keboola.dev", "applinks:artifacts.agnes.keboola.systems"]
+          if sorted(app.get("com.apple.developer.associated-domains") or []) != domains:
+              problems.append("the app is not signed with exactly the associated domains " + ", ".join(domains))
+          if "com.apple.developer.associated-domains" in appex:
+              problems.append("the extension is signed with associated domains")
           if problems:
               sys.exit("Not uploading: " + "; ".join(problems))
           PY

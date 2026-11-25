@@ -452,6 +452,7 @@ _REST_STATUS = {
     "source_unavailable": 409,
     "source_url_refused": 409,
     "upstream_failed": 502,
+    "upstream_rate_limited": 502,
     "upstream_auth_rejected": 502,
     "response_too_large": 502,
 }

@@ -321,8 +321,8 @@ ID or an email), attach an access policy to the table.
   - `off` (default): no **Request access** button; the Not shared with you yet
     page keeps Copy request for your admin.
   - `url`: the button opens `access_requests.url_template` in a new tab. It must
-    be an https address; `{package}`, `{package_id}`, `{table}`, `{user_email}`
-    and `{reason}` are filled in, URL-encoded, and the host cannot contain one.
+    be an https address; `{package}` (the package's name), `{package_slug}`,
+    `{package_id}`, `{table}`, `{user_email}` and `{reason}` are filled in, URL-encoded, and the host cannot contain one.
     The reader's table shows **Request opened**.
   - `webhook`: {{ brand }} POSTs JSON `{package_id, tables, user, reason,
     requested_at}` to `access_requests.webhook_url` (https only, under the same

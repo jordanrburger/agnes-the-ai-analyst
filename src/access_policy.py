@@ -1312,7 +1312,9 @@ def row_scope_payload(
         if urls:
             payload["note"] += f"; they can ask for access on the package page: {', '.join(dict.fromkeys(urls))}"
         payload["note"] += (
-            ". In a chat, call package_access_offer in the same turn with the package slug and these table ids"
+            ". In a web chat the `query` tool shows a Request access card by itself: say in one sentence that it "
+            "is shown, do not call package_access_offer and do not repeat its link. If you ran this through "
+            "`agnes query` in Bash, call package_access_offer in a web chat; elsewhere give the package page link"
         )
     return payload
 

@@ -1,12 +1,22 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from src.artifacts.queries import CONCAT, RELATIVE_DATE, Fetch, _build_fetch, _fetch_caps, _fetch_error
+from src.artifacts.queries import (
+    CONCAT,
+    RELATIVE_DATE,
+    Fetch,
+    _build_fetch,
+    _fetch_caps,
+    _fetch_error,
+    decimal_type,
+)
 from src.query_inputs import InputRelation
 from src.semantic.certified_query import NAME_RE, CertifiedQueryError, ParamSpec
 
@@ -17,6 +27,7 @@ INPUT_NEEDS_CONNECTION = "input_needs_connection"
 INPUT_UNAVAILABLE = "input_unavailable"
 INPUT_TRUNCATED = "input_truncated"
 INPUT_TYPE_MISMATCH = "input_type_mismatch"
+INPUT_COLUMN_MISSING = "input_column_missing"
 INPUT_FAILED = "input_failed"
 RUN_CERTIFY = "certify"
 RUN_CHECK = "check"
@@ -235,8 +246,68 @@ def _admit(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
 @dataclass(frozen=True)
 class FetchedInputs:
     relations: dict[str, InputRelation]
-    detail: dict[str, dict[str, int]]
+    detail: dict[str, dict[str, Any]]
     fetched_at: datetime
+    fingerprints: dict[str, dict[str, Any]]
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def _canonical_cell(value: Any, column_type: str) -> Any:
+    if value is None:
+        return None
+    if column_type in ("DATE", "TIMESTAMP"):
+        return value.isoformat()
+    if decimal_type(column_type) is not None:
+        return format(value if value else abs(value), "f")
+    if isinstance(value, float) and value == 0:
+        return 0.0
+    return value
+
+
+def rows_sha256(relation: InputRelation) -> str:
+    types = [column_type for _, column_type in relation.columns]
+    rows = sorted(
+        _canonical([_canonical_cell(value, column_type) for value, column_type in zip(row, types)])
+        for row in relation.rows
+    )
+    return hashlib.sha256(("[" + ",".join(rows) + "]").encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _fingerprint(relation: InputRelation, fetched_at: datetime) -> dict[str, Any]:
+    return {
+        "row_count": len(relation.rows),
+        "rows_sha256": rows_sha256(relation),
+        "fetched_at": fetched_at.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
+    }
+
+
+def check_detail(fetched: FetchedInputs, certified: Any) -> dict[str, dict[str, Any]]:
+    baseline = certified if isinstance(certified, dict) else {}
+    detail: dict[str, dict[str, Any]] = {}
+    for name, read in fetched.detail.items():
+        mark = fetched.fingerprints[name]
+        before = baseline.get(name)
+        changed = None
+        if isinstance(before, dict):
+            changed = before.get("row_count") != mark["row_count"] or before.get("rows_sha256") != mark["rows_sha256"]
+        detail[name] = {
+            **read,
+            "rows_sha256": mark["rows_sha256"],
+            "fetched_at": mark["fetched_at"],
+            "changed": changed,
+        }
+    return detail
+
+
+def inputs_changed(check: dict[str, Any] | None) -> list[str]:
+    detail = (check or {}).get("detail")
+    inputs = detail.get("inputs") if isinstance(detail, dict) else None
+    if not isinstance(inputs, dict):
+        return []
+    return sorted(name for name, entry in inputs.items() if isinstance(entry, dict) and entry.get("changed") is True)
 
 
 def via(query_id: str) -> str:
@@ -285,6 +356,8 @@ def _run_admission(declared: dict[str, Fetch], specs: list[ParamSpec], owner: An
     from src.artifacts.mcp_fetch import AdmissionRefused
 
     def admit(fetch: dict[str, Any]) -> None:
+        if not enabled():
+            raise AdmissionRefused(UNAVAILABLE, "feature_disabled", "MCP inputs of certified queries are turned off")
         spec = declared.get(str(fetch.get("name")))
         if spec is None:
             raise AdmissionRefused(FORBIDDEN, "fetch_not_declared", "this call is not an input of the query")
@@ -319,6 +392,24 @@ def _failure(result: Any) -> CertifiedQueryError | None:
     return CertifiedQueryError(code, message, **extra)
 
 
+def _missing_columns(spec: Fetch, result: Any) -> list[str]:
+    if not result.row_count:
+        return []
+    return [str(column["name"]) for column in spec.columns if column["name"] not in result.present_columns]
+
+
+def _column_missing(spec: Fetch, missing: list[str]) -> CertifiedQueryError:
+    listed = ", ".join(missing)
+    noun = "column" if len(missing) == 1 else "columns"
+    return CertifiedQueryError(
+        INPUT_COLUMN_MISSING,
+        f"input {spec.name}: {noun} {listed} missing in every row of the answer; check the column path",
+        input=spec.name,
+        column=missing[0],
+        columns=missing,
+    )
+
+
 def fetch(
     query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any], owner: Any, run_kind: str
 ) -> FetchedInputs:
@@ -343,16 +434,23 @@ def fetch(
                 admit=_run_admission({spec.name: spec for spec in declared}, specs, owner),
                 limits=limits,
                 context_factory=reader_context,
+                honour_retry_after=run_kind != RUN_ARTIFACT,
             )
         )
     fetched_at = datetime.now(UTC)
     relations: dict[str, InputRelation] = {}
-    detail: dict[str, dict[str, int]] = {}
+    detail: dict[str, dict[str, Any]] = {}
     for spec in declared:
         result = run.fetches[spec.name]
         failure = _failure(result)
         if failure is not None:
             raise failure
+        missing = _missing_columns(spec, result)
+        if missing and run_kind in (RUN_CERTIFY, RUN_CHECK):
+            raise _column_missing(spec, missing)
         relations[spec.name] = InputRelation(columns=result.columns, rows=result.rows)
         detail[spec.name] = {"rows": result.row_count, "pages": result.pages}
-    return FetchedInputs(relations, detail, fetched_at)
+        if missing:
+            detail[spec.name]["missing_columns"] = missing
+    fingerprints = {name: _fingerprint(relation, fetched_at) for name, relation in relations.items()}
+    return FetchedInputs(relations, detail, fetched_at, fingerprints)
