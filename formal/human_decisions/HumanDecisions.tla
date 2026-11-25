@@ -16,7 +16,7 @@
 (* decider are the same state.                                             *)
 (*                                                                         *)
 (* Requests: 1 is the original. 2 exists only after a re-ask of an expired *)
-(* 1 ("Try again") or after a revision that                               *)
+(* 1 ("Try again") or after a revision that                                *)
 (* cancels 1 and raises 2 with a different payload (an agent re-raising a  *)
 (* changed card; a workflow invocation re-requested after cancel). The     *)
 (* payload is fixed per request id, so "the payload the person saw" is     *)

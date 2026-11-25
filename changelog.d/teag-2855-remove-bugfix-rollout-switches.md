@@ -13,7 +13,8 @@
     items are checked as that group, and Health & impact shows consistent numbers over interactive conversations
     only.
   - Chat and agents: knowledge search returns only results that match; large MCP tool results are shortened;
-    Store review reads large bundles in full; a channel answer drops the agent's lead-in line; settings changes from
+    Store review reads up to 256 KB of a bundle instead of 50 KB, and a bundle it could not read in full waits
+    for an admin; a channel answer drops the agent's lead-in line; settings changes from
     chat follow the approval level; a timed-out approval card stays with Try again; a chat schedule uses the
     browser's time zone for a person without one.
 

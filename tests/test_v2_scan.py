@@ -462,7 +462,9 @@ class TestMaxResultBytesTruncation:
         monkeypatch.setattr(
             query_mod,
             "run_remote_select_to_arrow",
-            lambda conn, user, sql, *, bq, quota, policy_info=None, consume=None: consume(result) if consume else result,
+            lambda conn, user, sql, *, bq, quota, policy_info=None, consume=None: (
+                consume(result) if consume else result
+            ),
         )
         monkeypatch.setattr(v2_scan, "_max_result_bytes", lambda: cap)
         conn = db_at_tmp.get_system_db()
@@ -830,7 +832,7 @@ class TestScanAccessPolicyBqBranch:
         )
         repo.set_access_policy(table_id, sql=f"SELECT * FROM {table_id}", note="test", updated_by="admin")
 
-    def test_switch_on_runs_the_built_select_through_the_remote_select_path(self, db_at_tmp, monkeypatch):
+    def test_runs_the_built_select_through_the_remote_select_path(self, db_at_tmp, monkeypatch):
         monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
         from app.api import v2_scan
 
@@ -866,7 +868,8 @@ class TestScanAccessPolicyBqBranch:
         finally:
             conn.close()
         assert (
-            captured["sql"] == "SELECT unit FROM bq_scan_policied_on WHERE unit = 'TeamA' ORDER BY unit DESC LIMIT 10"
+            captured["sql"]
+            == 'SELECT "unit" FROM bq_scan_policied_on WHERE unit = \'TeamA\' ORDER BY "unit" DESC LIMIT 10'
         )
         assert captured["consumed_inside"] is True
         assert job_info["policied_table_ids"] == ["bq_scan_policied_on"]
