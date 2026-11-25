@@ -44,9 +44,8 @@ import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
 import type { PackageAccessClient } from '../package-access/api'
 import { PackageAccessOfferCard } from '../package-access/PackageAccessOfferCard'
 import {
-  offeredPackageSlugs,
+  allQueryAccessOffers,
   packageAccessCardOf,
-  queryAccessOffersOf,
 } from '../package-access/packageAccessCardResult'
 import { QueryAccessOfferCard } from '../package-access/QueryAccessOfferCard'
 import { NotConnectedCards } from '../chat-connections/NotConnectedCards'
@@ -577,22 +576,9 @@ export const AssistantMessage = ({
                   : []
               })}
             {packageAccess &&
-              (() => {
-                const shown = offeredPackageSlugs(steps)
-                return steps.flatMap((part) =>
-                  queryAccessOffersOf(part).flatMap((offer) => {
-                    if (shown.has(offer.slug)) return []
-                    shown.add(offer.slug)
-                    return [
-                      <QueryAccessOfferCard
-                        key={`${part.tool_use_id}:${offer.slug}`}
-                        offer={offer}
-                        client={packageAccess}
-                      />,
-                    ]
-                  }),
-                )
-              })()}
+              allQueryAccessOffers(steps).map(({ key, offer }) => (
+                <QueryAccessOfferCard key={key} offer={offer} client={packageAccess} />
+              ))}
             {workflowRunCards &&
               steps.flatMap((part) => {
                 const card = runCardOf(part)

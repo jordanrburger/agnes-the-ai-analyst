@@ -50,6 +50,7 @@ export const packageAccessCardOf = (part: ToolPart): PackageAccessCard | null =>
 
 export interface QueryAccessOffer {
   slug: string
+  name: string
   tables: string[]
 }
 
@@ -66,7 +67,7 @@ const restrictedEntries = (part: ToolPart): Record<string, unknown>[] => {
 export const restrictedResultOf = (part: ToolPart): boolean => restrictedEntries(part).length > 0
 
 export const queryAccessOffersOf = (part: ToolPart): QueryAccessOffer[] => {
-  const bySlug = new Map<string, string[]>()
+  const bySlug = new Map<string, { name: string; tables: string[] }>()
   for (const entry of restrictedEntries(part)) {
     const table = text(entry.table)
     const packages = Array.isArray(entry.request_access_packages)
@@ -75,10 +76,27 @@ export const queryAccessOffersOf = (part: ToolPart): QueryAccessOffer[] => {
     const first = packages.find(isRecord)
     const slug = first ? text(first.slug) : null
     if (!table || !slug) continue
-    bySlug.set(slug, [...(bySlug.get(slug) ?? []), table])
+    const known = bySlug.get(slug)
+    bySlug.set(slug, {
+      name: known?.name ?? text(first?.name) ?? slug,
+      tables: [...(known?.tables ?? []), table],
+    })
   }
-  return [...bySlug].map(([slug, tables]) => ({ slug, tables }))
+  return [...bySlug].map(([slug, { name, tables }]) => ({ slug, name, tables }))
 }
 
 export const offeredPackageSlugs = (parts: readonly ToolPart[]): Set<string> =>
   new Set(parts.flatMap((part) => packageAccessCardOf(part)?.package.slug ?? []))
+
+export const allQueryAccessOffers = (
+  parts: readonly ToolPart[],
+): { key: string; offer: QueryAccessOffer }[] => {
+  const shown = offeredPackageSlugs(parts)
+  return parts.flatMap((part) =>
+    queryAccessOffersOf(part).flatMap((offer) => {
+      if (shown.has(offer.slug)) return []
+      shown.add(offer.slug)
+      return [{ key: `${part.tool_use_id}:${offer.slug}`, offer }]
+    }),
+  )
+}

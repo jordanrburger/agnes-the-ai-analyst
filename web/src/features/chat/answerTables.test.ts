@@ -181,7 +181,9 @@ describe('spreadsheet exports', () => {
     const zero = lookup({ columns: ['n'], rows: [[0]], row_scope })
     expect(answerTableOf(zero)).toBeNull()
     expect(answerTableOf(lookup({ columns: ['n'], rows: [[7]], row_scope }))).not.toBeNull()
-    expect(queryAccessOffersOf(zero)).toEqual([{ slug: 'finance', tables: ['orders'] }])
+    expect(queryAccessOffersOf(zero)).toEqual([
+      { slug: 'finance', name: 'Finance', tables: ['orders'] },
+    ])
     expect(queryAccessOffersOf(lookup({ columns: ['n'], rows: [[0]] }))).toEqual([])
   })
 })
