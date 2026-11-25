@@ -131,6 +131,32 @@ async function settle(
   return undefined
 }
 
+const approvalQueues = new Map<string, Promise<unknown>>()
+
+function inApprovalOrder<T>(agentId: string, step: () => Promise<T>): Promise<T> {
+  const next = (approvalQueues.get(agentId) ?? Promise.resolve()).then(step, step)
+  approvalQueues.set(
+    agentId,
+    next.catch(() => undefined),
+  )
+  return next
+}
+
+async function changeApproval(
+  client: AgentFixApi,
+  agentId: string,
+  key: string,
+  granted: boolean,
+): Promise<void> {
+  const { approvals } = await client.approvals(agentId)
+  const has = approvals.includes(key)
+  if (granted === has) return
+  await client.setApprovals(
+    agentId,
+    granted ? [...approvals, key] : approvals.filter((k) => k !== key),
+  )
+}
+
 export async function applyFix(fix: AgentFix, deps: FixDeps): Promise<FixOutcome> {
   const { client } = deps
   if (fix.kind === 'retry' && fix.slug && fix.scheduleId) {
@@ -140,15 +166,21 @@ export async function applyFix(fix: AgentFix, deps: FixDeps): Promise<FixOutcome
   }
   if (fix.kind === 'allow_tool' && fix.agentId && fix.tool) {
     const agentId = fix.agentId
-    const current = await client.approvals(agentId)
-    const hit = matchTool(current.available, fix.tool)
-    if (!hit) return { resolved: false, follow: fix.href }
-    const before = current.approvals
-    if (!before.includes(hit.key)) await client.setApprovals(agentId, [...before, hit.key])
+    const tool = fix.tool
+    const granted = await inApprovalOrder(agentId, async () => {
+      const current = await client.approvals(agentId)
+      const match = matchTool(current.available, tool)
+      if (!match) return null
+      const had = current.approvals.includes(match.key)
+      if (!had) await client.setApprovals(agentId, [...current.approvals, match.key])
+      return { hit: match, had }
+    })
+    if (!granted) return { resolved: false, follow: fix.href }
+    const { hit } = granted
     const reopen = await settle(client, fix)
-    const restore = before.includes(hit.key)
+    const restore = granted.had
       ? undefined
-      : () => client.setApprovals(agentId, before)
+      : () => inApprovalOrder(agentId, () => changeApproval(client, agentId, hit.key, false))
     return {
       resolved: true,
       message: `Allowed ${hit.label} for ${who(fix)}`,

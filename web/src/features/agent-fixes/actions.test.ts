@@ -3,24 +3,34 @@ import { applyFix, matchTool, type AgentFixApi } from './actions'
 import { signInOutcome } from './signIn'
 
 function fakeClient(over: Partial<Record<keyof AgentFixApi, unknown>> = {}) {
+  let granted = ['agnes:list_tables']
+  const available = [
+    {
+      key: 'tool:t_42',
+      label: 'post_message',
+      source: 'Slack',
+      mutating: true,
+      kind: 'passthrough',
+    },
+    {
+      key: 'tool:t_43',
+      label: 'create_ticket',
+      source: 'Jira',
+      mutating: true,
+      kind: 'passthrough',
+    },
+  ]
   return {
     runNow: vi.fn().mockResolvedValue({}),
     acknowledge: vi.fn().mockResolvedValue({ acknowledged: 1, count: 0 }),
     acknowledgeRun: vi.fn().mockResolvedValue({}),
     unacknowledgeRun: vi.fn().mockResolvedValue({}),
-    approvals: vi.fn().mockResolvedValue({
-      approvals: ['agnes:list_tables'],
-      available: [
-        {
-          key: 'tool:t_42',
-          label: 'post_message',
-          source: 'Slack',
-          mutating: true,
-          kind: 'passthrough',
-        },
-      ],
+    approvals: vi.fn(async () => ({ approvals: [...granted], available })),
+    setApprovals: vi.fn(async (_agentId: string, next: string[]) => {
+      await Promise.resolve()
+      granted = [...next]
+      return { approvals: granted, available }
     }),
-    setApprovals: vi.fn().mockResolvedValue({ approvals: [], available: [] }),
     ...over,
   } as unknown as AgentFixApi
 }
@@ -83,6 +93,18 @@ describe('applyFix', () => {
     expect(out.resolved).toBe(true)
     await out.undo?.()
     expect(client.setApprovals).toHaveBeenLastCalledWith('ag_1', ['agnes:list_tables'])
+  })
+
+  it('keeps both grants when two tools are allowed at once', async () => {
+    const client = fakeClient()
+    const allow = (tool: string) =>
+      applyFix({ kind: 'allow_tool', label: 'Allow tool', agentId: 'ag_1', tool }, { client })
+    await Promise.all([allow('slack__post_message'), allow('jira__create_ticket')])
+    expect(client.setApprovals).toHaveBeenLastCalledWith('ag_1', [
+      'agnes:list_tables',
+      'tool:t_42',
+      'tool:t_43',
+    ])
   })
 
   it('puts the run back in Needs you when the allow is undone', async () => {
