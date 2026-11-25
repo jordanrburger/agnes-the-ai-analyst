@@ -187,7 +187,12 @@ def run_render_job(payload: dict) -> dict:
         pointer = read_aloud.read_default(artifact_id, number) or {}
         chosen = read_aloud.voice(pointer.get("voice"))
     manifest = read_aloud.read_manifest(artifact_id, number, chosen.id) if chosen else None
-    if not manifest or manifest.get("revision") != MODEL_REVISION or "marks" not in manifest:
+    if (
+        not manifest
+        or manifest.get("revision") != MODEL_REVISION
+        or "marks" not in manifest
+        or not read_aloud.text_current(manifest)
+    ):
         texts, marks, language, truncated, source = _texts(artifact_id, number, chosen.language if chosen else None)
         if chosen is None:
             chosen = read_aloud.default_voice(language) or read_aloud.default_voice("en")
@@ -197,6 +202,9 @@ def run_render_job(payload: dict) -> dict:
             manifest = read_aloud.read_manifest(artifact_id, number, chosen.id)
         if manifest and manifest.get("revision") == MODEL_REVISION and manifest.get("texts") == texts:
             manifest["marks"] = marks
+            manifest["text_revision"] = read_aloud.TEXT_REVISION
+            manifest["truncated"] = truncated
+            manifest["source"] = source
             _snap_made(artifact_id, number, chosen.id, manifest)
             read_aloud.write_manifest(artifact_id, number, chosen.id, manifest)
         else:
@@ -209,6 +217,7 @@ def run_render_job(payload: dict) -> dict:
                 "truncated": truncated,
                 "source": source,
                 "revision": MODEL_REVISION,
+                "text_revision": read_aloud.TEXT_REVISION,
                 "status": "preparing",
                 "updated_at": time.time(),
             }

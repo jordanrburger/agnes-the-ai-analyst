@@ -89,7 +89,7 @@ def _run(artifact_id: str, number: int) -> dict[str, Any]:
     raise VisibleTextUnavailable("render_runner_busy")
 
 
-def _items(result: Any) -> list[dict[str, Any]]:
+def _items(result: Any) -> tuple[list[dict[str, Any]], bool]:
     if not isinstance(result, dict) or not result.get("ok"):
         code = str(result.get("error") or "browser_failed") if isinstance(result, dict) else "browser_failed"
         raise VisibleTextUnavailable(code[:64])
@@ -105,8 +105,8 @@ def _items(result: Any) -> list[dict[str, Any]]:
     blocks = item.get("blocks")
     if not isinstance(blocks, list):
         raise VisibleTextUnavailable("no_blocks")
-    return [entry for entry in blocks if isinstance(entry, dict)]
+    return [entry for entry in blocks if isinstance(entry, dict)], item.get("blocks_truncated") is True
 
 
-def visible_blocks(artifact_id: str, number: int) -> list[dict[str, Any]]:
+def visible_blocks(artifact_id: str, number: int) -> tuple[list[dict[str, Any]], bool]:
     return _items(_run(str(artifact_id), int(number)))

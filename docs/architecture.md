@@ -2203,7 +2203,11 @@ only for that live version until the grant's deadline. When the sidecar is
 absent, refuses, times out, or the page shows no text, the job reads the
 version's HTML with the Python reader in `src/artifacts/read_aloud.py`
 (`hidden`, `aria-hidden`, inline styles and simple `<style>` selectors); the
-manifest records which (`source`: `rendered` or `static`).
+manifest records which (`source`: `rendered` or `static`). A closed `<details>` contributes its
+summary only, and a page with more than 20,000 blocks is cut there and marked `truncated`.
+The manifest also records `text_revision`; a manifest from an older extraction
+(`read_aloud.TEXT_REVISION`) is read again the next time its reading is asked for, and its
+audio parts are kept when the text comes out the same.
 
 **Retrieval.** Results are visible to the caller that asked only (same person
 and same principal), checked on every read; an artifact render also re-checks

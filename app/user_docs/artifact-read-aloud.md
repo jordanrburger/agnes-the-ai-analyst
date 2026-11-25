@@ -52,8 +52,9 @@ and Agnes says so when it stops there.
 
 To see the page as a reader does, Agnes opens it once in the isolated browser
 it also uses for render checks. On an Agnes without that browser (it needs the
-apps runner), Agnes reads the page's HTML instead: text hidden by the page's
-scripts or by more complex styles may then be read as well.
+apps runner), or when the browser stays busy or cannot open the page, Agnes
+reads the page's HTML instead: text hidden by the page's scripts or by more
+complex styles may then be read as well.
 
 The voice runs on your Agnes, so the document's text is not sent to any
 outside service. An administrator can turn the feature off with the switch

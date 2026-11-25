@@ -32,7 +32,9 @@ def visible_text(artifact_id: str, number: int, html: str) -> tuple[list[str], b
     from app.render.visible_text import VisibleTextUnavailable, visible_blocks
 
     try:
-        blocks, truncated = limit_blocks(_blocks(visible_blocks(artifact_id, number)))
+        items, cut = visible_blocks(artifact_id, number)
+        blocks, truncated = limit_blocks(_blocks(items))
+        truncated = truncated or cut
     except VisibleTextUnavailable as exc:
         logger.info("read-aloud: %s/v%s read from its HTML (render service: %s)", artifact_id, number, exc.code)
     except Exception:

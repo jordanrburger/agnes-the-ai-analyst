@@ -34,13 +34,16 @@ _EXTRACT_BLOCKS = r"""
     if (s.display === "none" || s.visibility === "hidden" || s.visibility === "collapse") return true;
     return s.display !== "contents" && typeof el.checkVisibility === "function" && !el.checkVisibility();
   };
+  const shown = (n) => n.tagName === "DETAILS" && !n.open
+    ? Array.from(n.children).filter((c) => c.tagName === "SUMMARY").slice(0, 1)
+    : n.childNodes;
   const cellText = (el) => {
     const parts = [];
     const walk = (n) => {
       if (n.nodeType === 3) { parts.push(n.nodeValue); return; }
       if (n.nodeType !== 1 || SKIP.has(n.tagName) || hidden(n)) return;
       if (n.tagName === "IMG" && n.alt) { parts.push(" " + n.alt + " "); return; }
-      for (const c of n.childNodes) walk(c);
+      for (const c of shown(n)) walk(c);
       if (BLOCK.has(n.tagName)) parts.push(" ");
     };
     walk(el);
@@ -70,7 +73,7 @@ _EXTRACT_BLOCKS = r"""
     if (n.tagName === "IMG") { if (n.alt) current.push(" " + n.alt + " "); return; }
     const block = BLOCK.has(n.tagName);
     if (block) flush();
-    for (const c of n.childNodes) walk(c);
+    for (const c of shown(n)) walk(c);
     if (block) flush();
   };
   if (document.body) walk(document.body);
@@ -198,10 +201,13 @@ def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
         except Exception:  # noqa: BLE001
             pass
         blocks = None
+        blocks_truncated = False
         if ready and spec.get("extract") == "blocks":
             try:
                 found = page.evaluate(_EXTRACT_BLOCKS)
-                blocks = found[:MAX_BLOCK_ITEMS] if isinstance(found, list) else None
+                if isinstance(found, list):
+                    blocks = found[:MAX_BLOCK_ITEMS]
+                    blocks_truncated = len(found) > MAX_BLOCK_ITEMS
             except Exception as exc:  # noqa: BLE001
                 _push(page_errors, _clip(f"text extraction failed: {type(exc).__name__}"))
         png = b""
@@ -233,6 +239,7 @@ def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
         }
         if blocks is not None:
             item["blocks"] = blocks
+            item["blocks_truncated"] = blocks_truncated
         return item
     finally:
         context.close()
