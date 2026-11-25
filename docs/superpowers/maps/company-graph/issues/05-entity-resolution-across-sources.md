@@ -198,14 +198,16 @@ Graph Coordinator, which cleared the plan on 24 Nov. It changes no ruling above.
   - The check applies only when both names carry a legal form and the forms differ.
   - A name that differs only by group, holding or holdings counts as a differing form. Today "Acme Yarns Group" links to an
     "Acme Yarns s.r.o." row.
-  - A bare "Acme Yarns" still links, and so does "Acme Yarns Inc" against a row named plain "Acme Yarns". One-word names
-    still follow the shipped rule, which links them only when the word has a capital inside it.
+  - A bare "Acme Yarns" still links, and so does "Acme Yarns Inc" against a row named plain "Acme Yarns". A one-word name
+    follows the shipped rule: it links when the word has a capital inside it, such as "HubSpot", or when a capitalised legal
+    form follows it, so "Acme Ltd" and "Acme Group" link today.
 - **Merge proposals for extracted organisations** get one of three marks:
   - "conflict": a row value disagrees with the node's;
   - "unchecked": the row has no values to compare;
   - "legal form differs".
 
-  "conflict" and "legal form differs" lose the one-click apply. "unchecked" keeps it, as every proposal has it today.
+  A proposal whose row agrees on every value it holds and on the legal form gets no mark and stays one-click. "conflict" and
+  "legal form differs" lose the one-click apply. "unchecked" keeps it, as every proposal has it today.
 - **One optional setting** names extra columns of the list: `graph.organisation_list_columns`, with `aliases`, `country`, `domain`
   and `registration_id`. Unset behaves exactly as today. Aliases become extra names of their row, so a reused former name matches
   two rows and goes to review.
