@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Sequence
+from itertools import zip_longest
 from typing import Any
 
 MAX_ENTITY_TYPES = 16
@@ -20,7 +22,6 @@ PROPOSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "name": {"type": "string"},
-        "purpose": {"type": "string"},
         "entity_types": {
             "type": "array",
             "items": {
@@ -96,55 +97,54 @@ UNTRUSTED_NOTICE = (
 )
 
 
-def _top_folder(path: str | None) -> str:
-    parts = [p for p in (path or "").replace("\\", "/").split("/") if p]
-    return parts[0] if len(parts) > 1 else ""
+_UNSAFE = re.compile(r"://|UNTRUSTED_SOURCE_DATA|<<<|>>>", re.IGNORECASE)
 
 
-def _extension(row: dict[str, Any]) -> str:
-    name = str(row.get("filename") or "")
-    return name.rsplit(".", 1)[-1].lower() if "." in name else ""
-
-
-def pick_sample(rows: Sequence[dict[str, Any]], size: int) -> list[dict[str, Any]]:
-    size = max(1, min(int(size), SAMPLE_MAX))
-    strata: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    for row in sorted(rows, key=lambda r: hashlib.sha256(str(r.get("id")).encode()).hexdigest()):
-        strata[(_top_folder(row.get("path")), _extension(row))].append(row)
-    queues = [strata[key] for key in sorted(strata)]
-    chosen: list[dict[str, Any]] = []
-    while queues and len(chosen) < size:
-        for queue in list(queues):
-            if len(chosen) >= size:
-                break
-            chosen.append(queue.pop(0))
-            if not queue:
-                queues.remove(queue)
-    return chosen
+def _clean(text: Any, limit: int = 400) -> str:
+    flat = "".join(ch for ch in str(text or "") if unicodedata.category(ch) not in ("Cc", "Cf") or ch.isspace())
+    cleaned = " ".join(flat.split())[:limit]
+    return "" if _UNSAFE.search(cleaned) else cleaned
 
 
 def _slug(value: Any) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(value or "").lower()).strip("_")[:48]
 
 
-def _clean(text: Any, limit: int = 400) -> str:
-    return " ".join(str(text or "").split())[:limit]
+def safe_filename(name: Any) -> str:
+    return re.sub(r"[^\w. -]", "_", _clean(name, 120)) or "document"
+
+
+def pick_sample(rows: Sequence[dict[str, Any]], size: int) -> list[dict[str, Any]]:
+    strata: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in sorted(rows, key=lambda r: hashlib.sha256(str(r.get("id")).encode()).hexdigest()):
+        parts = [p for p in str(row.get("path") or "").replace("\\", "/").split("/") if p]
+        filename = str(row.get("filename") or "")
+        strata[
+            (parts[0] if len(parts) > 1 else "", filename.rsplit(".", 1)[-1].lower() if "." in filename else "")
+        ].append(row)
+    rounds = zip_longest(*(strata[key] for key in sorted(strata)))
+    return [row for round_ in rounds for row in round_ if row is not None][:size]
 
 
 def proposal_to_ontology(result: dict[str, Any], *, fallback_name: str) -> dict[str, Any]:
     node_types: dict[str, Any] = {}
+    taken: dict[str, str] = {}
     for entity in result.get("entity_types") or []:
         if len(node_types) >= MAX_ENTITY_TYPES:
             break
         name = _slug(entity.get("name"))
-        if not name or name in node_types:
+        if not name or name in node_types or name in taken:
             continue
         spec: dict[str, Any] = {"description": _clean(entity.get("description"))}
-        synonyms = [
-            s for s in dict.fromkeys(_clean(s, 60) for s in entity.get("synonyms") or []) if s and _slug(s) != name
-        ]
+        synonyms: list[str] = []
+        for synonym in entity.get("synonyms") or []:
+            text = _clean(synonym, 60)
+            key = _slug(text)
+            if text and key and key != name and key not in taken and key not in node_types and text not in synonyms:
+                synonyms.append(text)
+        synonyms = synonyms[:MAX_SYNONYMS]
         if synonyms:
-            spec["synonyms"] = synonyms[:MAX_SYNONYMS]
+            spec["synonyms"] = synonyms
         attrs: dict[str, Any] = {}
         for attribute in (entity.get("attributes") or [])[:MAX_ATTRIBUTES]:
             attr_name = _slug(attribute.get("name"))
@@ -157,6 +157,7 @@ def proposal_to_ontology(result: dict[str, Any], *, fallback_name: str) -> dict[
         if attrs:
             spec["attrs"] = attrs
         node_types[name] = spec
+        taken.update({_slug(s): name for s in synonyms})
     edge_types: dict[str, Any] = {}
     for relationship in result.get("relationship_types") or []:
         if len(edge_types) >= MAX_RELATIONSHIP_TYPES:
@@ -165,9 +166,4 @@ def proposal_to_ontology(result: dict[str, Any], *, fallback_name: str) -> dict[
         src, dst = _slug(relationship.get("from")), _slug(relationship.get("to"))
         if name and name not in edge_types and name != "related_to" and src in node_types and dst in node_types:
             edge_types[name] = {"src": src, "dst": dst, "description": _clean(relationship.get("description"))}
-    return {
-        "name": _slug(result.get("name")) or fallback_name,
-        "purpose": _clean(result.get("purpose"), 300),
-        "node_types": node_types,
-        "edge_types": edge_types,
-    }
+    return {"name": _slug(result.get("name")) or fallback_name, "node_types": node_types, "edge_types": edge_types}

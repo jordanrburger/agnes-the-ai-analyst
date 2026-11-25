@@ -257,7 +257,7 @@ def test_http_propose_fills_an_empty_draft_from_a_sample_and_refuses_a_full_one(
     seen = {}
 
     class _FakeExtractor:
-        def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None):
+        def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, **_):
             seen.update(prompt=prompt, schema_name=schema_name)
             return {
                 "name": "Company Wiki",
@@ -286,10 +286,12 @@ def test_http_propose_fills_an_empty_draft_from_a_sample_and_refuses_a_full_one(
     )
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body["draft"]["node_types"]) == {"service", "team"}
-    assert body["draft"]["node_types"]["service"]["synonyms"] == ["application"]
-    assert set(body["draft"]["edge_types"]) == {"owned_by"}
-    assert {s["filename"] for s in body["sampled"]} == {"doc0.md", "doc1.md"}
+    assert set(body["node_types"]) == {"service", "team"}
+    assert body["node_types"]["service"]["synonyms"] == ["application"]
+    assert set(body["edge_types"]) == {"owned_by"}
+    assert {s["name"] for s in body["document_sample"]} == {"doc0.md", "doc1.md"}
+    assert {s["collection_id"] for s in body["document_sample"]} == {corpus_id}
+    assert body["leftover_report"].startswith("Drafted by the model from 2 sampled documents")
     assert "billing application" in seen["prompt"] and seen["schema_name"] == "ontology_proposal"
 
     again = client.post(

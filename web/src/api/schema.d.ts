@@ -44428,13 +44428,6 @@ export interface components {
         OntologyImportRequest: {
             text: string;
         };
-        OntologyProposeOut: {
-            draft: components["schemas"]["OntologyDraftOut"];
-            report: string;
-            sampled: {
-                [key: string]: string;
-            }[];
-        };
         OntologyProposeRequest: {
             collection_id: string;
             replace: boolean;
@@ -70621,7 +70614,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OntologyProposeOut"];
+                    "application/json": components["schemas"]["OntologyDraftOut"];
                 };
             };
             401: {

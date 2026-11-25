@@ -110867,34 +110867,6 @@
         "title": "OntologyImportRequest",
         "type": "object"
       },
-      "OntologyProposeOut": {
-        "properties": {
-          "draft": {
-            "$ref": "#/components/schemas/OntologyDraftOut"
-          },
-          "report": {
-            "title": "Report",
-            "type": "string"
-          },
-          "sampled": {
-            "items": {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "type": "object"
-            },
-            "title": "Sampled",
-            "type": "array"
-          }
-        },
-        "required": [
-          "draft",
-          "report",
-          "sampled"
-        ],
-        "title": "OntologyProposeOut",
-        "type": "object"
-      },
       "OntologyProposeRequest": {
         "properties": {
           "collection_id": {
@@ -208743,7 +208715,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OntologyProposeOut"
+                  "$ref": "#/components/schemas/OntologyDraftOut"
                 }
               }
             },
