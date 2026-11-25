@@ -110,7 +110,12 @@ def test_pages_of_one_source_become_one_document_ambiguous_ids_fail_loudly_and_s
     assert [c.stable_id for c in keyed.changes(None) if not c.deleted] == ["docs:u1"]
 
     source = LangChainSource(
-        Loader(Page("text", {"source": "https://user:secret@files.example.com/reports/q3.pdf?sig=abc123#page=2"})),
+        Loader(
+            Page(
+                "line1\r\nline2\rline3",
+                {"source": "https://user:secret@files.example.com/reports/q3.pdf?sig=abc123#page=2"},
+            )
+        ),
         CORPUS_ID,
         "docs",
     )
@@ -120,6 +125,7 @@ def test_pages_of_one_source_become_one_document_ambiguous_ids_fail_loudly_and_s
     assert "secret" not in stored and "abc123" not in stored and "#" not in stored
     assert document.stable_id == "docs:https://files.example.com/reports/q3.pdf"
     assert document.path == "docs/files.example.com/reports/q3.pdf"
+    assert document.markdown == "line1\r\nline2\rline3"
 
     for raw, expected in (
         ("s3://AKIA:topsecret@bucket/key.pdf?X-Amz-Signature=abc#frag", "docs:s3://bucket/key.pdf"),

@@ -76,7 +76,7 @@ class LangChainSource:
             if document.stable_id in self._pending:
                 raise DuplicateDocumentId(document.stable_id)
             spooled = Path(self._spool.name) / str(index)
-            spooled.write_text(document.markdown, encoding="utf-8", errors="surrogatepass")
+            spooled.write_bytes(document.markdown.encode("utf-8", "surrogatepass"))
             self._pending[document.stable_id] = (replace(document, markdown=""), spooled)
         seen = set(self._pending)
         gone = sorted(stored - seen) if seen else []
@@ -96,7 +96,7 @@ class LangChainSource:
 
     def download(self, stable_id: str) -> IncomingDocument:
         document, spooled = self._pending.pop(stable_id)
-        return replace(document, markdown=spooled.read_text(encoding="utf-8", errors="surrogatepass"))
+        return replace(document, markdown=spooled.read_bytes().decode("utf-8", "surrogatepass"))
 
     def _documents(self) -> Iterator[IncomingDocument]:
         for source, group in groupby(self._loader.lazy_load(), key=self._source_of):
