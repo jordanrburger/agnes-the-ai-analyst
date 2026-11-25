@@ -160,13 +160,13 @@ final class CommentOutboxTests: XCTestCase {
       fake.postError = error
       queue("Please fix")
       await run()
-      XCTAssertEqual(state(), .unconfirmed)
+      XCTAssertEqual(state(), .unconfirmed(nil))
       fake.postError = nil
       let posted = fake.posted.count
       await run(after: 3600)
       await run(after: 3600)
       XCTAssertEqual(fake.posted.count, posted)
-      XCTAssertEqual(state(), .unconfirmed)
+      XCTAssertEqual(state(), .unconfirmed(nil))
       fake.listing.threads.append(Make.thread("late\(posted)", body: "Please fix", mine: true))
       await run(after: 3600)
       XCTAssertEqual(fake.posted.count, posted)
@@ -189,10 +189,10 @@ final class CommentOutboxTests: XCTestCase {
     fake.postError = nil
     accounts = [account()]
     relaunch()
-    XCTAssertEqual(state(), .unconfirmed)
+    XCTAssertEqual(state(), .unconfirmed(nil))
     await run()
     XCTAssertEqual(fake.posted.count, 1)
-    XCTAssertEqual(state(), .unconfirmed)
+    XCTAssertEqual(state(), .unconfirmed(nil))
   }
 
   func testAnEditWithdrawsTheConsentAtOnceAndKeepsThePlaceInTheOrder() async {
@@ -385,7 +385,7 @@ final class CommentOutboxTests: XCTestCase {
     fake.postError = nil
     await run(after: 7200)
     XCTAssertEqual(fake.posted.count, 1)
-    XCTAssertEqual(state(), .unconfirmed)
+    XCTAssertEqual(state(), .unconfirmed(nil))
     let live = composer(offline: false)
     live.restore()
     await live.work?.value
@@ -393,6 +393,96 @@ final class CommentOutboxTests: XCTestCase {
     live.send()
     await live.work?.value
     XCTAssertEqual(fake.posted.map(\.body), ["Text", "Text, changed"])
+    XCTAssertEqual(scope.waiting, [])
+  }
+
+  func testAnOlderComposerNeverOverwritesADraftAnotherOneSavedOrSent() async {
+    let stale = composer()
+    stale.edit("Older text")
+    queue("Newer text")
+    stale.flush()
+    XCTAssertEqual(scope.load(key())?.text, "Newer text")
+    XCTAssertEqual(state(), .queued(nil))
+    stale.edit("Older text, more")
+    XCTAssertEqual(stale.text, "Newer text")
+
+    let late = composer(offline: false)
+    late.restore()
+    late.edit("Pending")
+    late.flush()
+    let sender = composer(offline: false)
+    sender.restore()
+    late.edit("Pending, changed")
+    sender.send()
+    await sender.work?.value
+    late.flush()
+    XCTAssertNil(scope.load(key()))
+    XCTAssertEqual(fake.posted.map(\.body), ["Pending"])
+  }
+
+  func testAnOlderComposerNeverBringsBackADiscardedDraft() {
+    let first = composer()
+    first.edit("Text")
+    first.flush()
+    let second = composer()
+    second.restore()
+    second.edit("Text, pending")
+    first.discard()
+    second.flush()
+    XCTAssertNil(scope.load(key()))
+    XCTAssertEqual(scope.waiting, [])
+  }
+
+  func testARefusedLookUpStopsKeepsTheAttemptAndSaysWhy() async {
+    let refusals: [(Int, String, String)] = [
+      (403, "forbidden", CommentText.closed), (404, "artifact_not_found", CommentText.targetGone),
+      (409, "invalid_state", "in the bin (409)"),
+    ]
+    for (index, refusal) in refusals.enumerated() {
+      let artifact = "r\(index)"
+      fake.postError = lost
+      queue("Text", artifact)
+      await run()
+      fake.postError = nil
+      fake.readError = APIError.server(status: refusal.0, code: refusal.1, message: "in the bin")
+      await run(after: 3600)
+      XCTAssertEqual(state(artifact), .unconfirmed(refusal.2))
+      XCTAssertNotNil(scope.load(key(artifact))?.attempt)
+      let reads = fake.reads
+      fake.readError = nil
+      await run(after: 7200)
+      XCTAssertEqual(fake.reads, reads)
+      XCTAssertEqual(fake.posted.count, index + 1)
+    }
+  }
+
+  func testATooManyRequestsAnswerToTheLookUpOnlyWaits() async {
+    fake.postError = lost
+    queue("Text")
+    await run()
+    fake.readError = APIError.rateLimited(retryAfterSeconds: 300)
+    await run(after: 60)
+    XCTAssertEqual(state(), .unconfirmed(nil))
+    fake.readError = nil
+    fake.listing.threads.append(Make.thread("late", body: "Text", mine: true))
+    await run(after: 600)
+    XCTAssertEqual(scope.waiting, [])
+    XCTAssertEqual(fake.posted.count, 1)
+  }
+
+  func testACommentWithOtherMentionsIsNotTakenForTheLostOne() async {
+    fake.postError = lost
+    queue("Text")
+    await run()
+    var other = Make.thread("other", body: "Text", mine: true)
+    other.mentions = ["bob"]
+    fake.listing.threads.append(other)
+    await run(after: 3600)
+    XCTAssertEqual(state(), .unconfirmed(nil))
+    var same = Make.thread("same", body: "Text", mine: true)
+    same.mentions = []
+    fake.listing.threads.append(same)
+    await run(after: 3600)
     XCTAssertEqual(scope.waiting, [])
   }
 }

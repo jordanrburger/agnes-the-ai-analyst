@@ -55,21 +55,27 @@ struct CommentDelivery {
 
   func find(_ attempt: CommentAttempt) async throws -> Bool {
     let author = threadID == nil ? nil : try await backend.accountID()
-    let found = try await matches(attempt.body, version: attempt.version, author: author)
+    let found = try await matches(attempt.body, version: attempt.version, author: author, mentions: attempt.mentions)
     return found.contains { !attempt.known.contains($0) }
   }
 
-  func matches(_ body: String, version: Int, author: String?) async throws -> [String] {
+  func matches(
+    _ body: String, version: Int, author: String?, mentions: [String]? = nil
+  ) async throws -> [String] {
+    func agrees(_ carried: [String]?) -> Bool {
+      guard let carried, let mentions else { return true }
+      return Set(carried) == Set(mentions)
+    }
     if let threadID {
       let thread = try await backend.comment(artifactID: target.artifactID, threadID: threadID)
       return thread.replies
-        .filter { Self.identical($0.body, body) && (author == nil || $0.authorID == author) }
+        .filter { Self.identical($0.body, body) && (author == nil || $0.authorID == author) && agrees($0.mentions) }
         .map(\.id)
     }
     var about = target
     about.version = version
     let listing = try await backend.comments(artifactID: about.artifactID, pageID: about.pageID)
-    return listing.threads.filter { about.matches($0) && Self.identical($0.body, body) }.map(\.id)
+    return listing.threads.filter { about.matches($0) && Self.identical($0.body, body) && agrees($0.mentions) }.map(\.id)
   }
 
   static func identical(_ left: String, _ right: String) -> Bool {
@@ -266,11 +272,19 @@ final class CommentOutbox {
         } catch APIError.unauthorized {
           if isCurrent(account) { onUnauthorized(account) }
           return .stop
+        } catch APIError.rateLimited(let seconds) {
+          let pause = CommentBackoff.pause(queued.queueing.tries, first: Self.firstPause)
+          let wait = min(max(pause, TimeInterval(seconds ?? 0)), CommentBackoff.longest)
+          var waiting = draft.queueing ?? queued.queueing
+          waiting.state = .unconfirmed
+          settle(draft, waiting.again(at: now().addingTimeInterval(wait)))
+          return .next
         } catch {
-          switch CommentOutcome.of(error) {
-          case .refused: answered = true
-          default: continue
-          }
+          guard case .refused(let reason) = CommentOutcome.of(error) else { continue }
+          let prefix = CommentText.notPostedPrefix
+          let plain = reason.hasPrefix(prefix) ? String(reason.dropFirst(prefix.count)) : reason
+          settle(draft, queued.queueing.moved(to: .refused, reason: plain.trimmingCharacters(in: .whitespaces)))
+          return .next
         }
       }
       guard answered else {

@@ -45,8 +45,13 @@ struct WaitingComment: Identifiable, Hashable, Sendable {
     case notSent
     case queued(String?)
     case sending
-    case unconfirmed
+    case unconfirmed(String?)
     case refused(String)
+  }
+
+  var mayHaveBeenSent: Bool {
+    if case .unconfirmed = state { return true }
+    return false
   }
 
   static func comesFirst(_ left: WaitingComment, _ right: WaitingComment) -> Bool {
@@ -73,11 +78,11 @@ struct WaitingComment: Identifiable, Hashable, Sendable {
     self.text = text
     title = draft.title
     queuedAt = draft.queueing?.queuedAt
-    if draft.attempt != nil { state = .unconfirmed }
+    if draft.attempt != nil { state = .unconfirmed(draft.queueing?.reason) }
     guard draft.attempt == nil, let queueing = draft.queueing else { return }
     switch queueing.state {
     case .queued: state = .queued(queueing.reason)
-    case .unconfirmed: state = .unconfirmed
+    case .unconfirmed: state = .unconfirmed(queueing.reason)
     case .refused: state = .refused(queueing.reason ?? CommentText.cannotPost)
     case .held: state = .notSent
     }
@@ -209,8 +214,10 @@ final class CommentDraftStore {
 
   fileprivate func revision(_ id: String) -> Int { revisions[id, default: 0] }
 
+  fileprivate func draftChanged(_ id: String) { revisions[id, default: 0] += 1 }
+
   fileprivate func claimChanged(_ id: String) {
-    revisions[id, default: 0] += 1
+    draftChanged(id)
     turn += 1
   }
 
@@ -237,7 +244,9 @@ struct CommentDraftScope {
 
   func save(_ draft: CommentDraft, for key: CommentDraftKey) -> Bool {
     guard isOpen, let data = try? JSONEncoder().encode(draft) else { return false }
-    return store.write(data, to: store.file(path, key))
+    guard store.write(data, to: store.file(path, key)) else { return false }
+    store.draftChanged(id(key))
+    return true
   }
 
   func passages(artifactID: String, pageID: String?) -> [PassageAnchor] {
@@ -290,6 +299,7 @@ struct CommentDraftScope {
     guard isOpen, FileManager.default.fileExists(atPath: file.path) else { return true }
     do {
       try FileManager.default.removeItem(at: file)
+      store.draftChanged(id(key))
       return true
     } catch {
       return false

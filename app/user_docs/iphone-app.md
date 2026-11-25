@@ -365,7 +365,8 @@ and keeps its place in the order. While the app is posting it you cannot change 
 artifact's comments, with their number in its row in **On this phone**, and all of them under **More**. A row says what happened:
 
 - **May not have been sent**: the connection was lost before the server answered. The app only looks whether it
-  arrived and never posts it a second time by itself; open it to check and to post it.
+  arrived and never posts it a second time by itself; open it to check and to post it. When
+  it may no longer read the comments there, the row says why and the app stops looking.
 - A reason, for example that commenting is no longer open to you, the artifact is in the trash, the version or the passage is
   gone, or the server no longer offers saved copies: the text is kept and the app stops trying. Open it to change it and press **Post**, or copy its text under **More**. When the passage is
   no longer in the text, you choose whether to comment on the whole document with the quote, keep it or discard it.

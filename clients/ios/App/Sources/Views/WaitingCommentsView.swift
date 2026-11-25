@@ -44,7 +44,7 @@ struct WaitingCommentsView: View {
     .onAppear(perform: read)
     .onChange(of: app.commentDrafts.turn) { _, _ in read() }
     .confirmationDialog(
-      discarding?.state == .unconfirmed ? CommentText.sentDiscardTitle : CommentText.discardTitle,
+      discarding?.mayHaveBeenSent == true ? CommentText.sentDiscardTitle : CommentText.discardTitle,
       isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
       titleVisibility: .visible, presenting: discarding
     ) { comment in

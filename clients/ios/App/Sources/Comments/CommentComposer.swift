@@ -206,8 +206,14 @@ final class CommentComposer {
     if saving != nil { persist() }
   }
 
+  private var mayChange: Bool {
+    guard isBehind || isTaken, work == nil else { return true }
+    sync()
+    return false
+  }
+
   func useShownVersion() {
-    guard phase == .editing else { return }
+    guard phase == .editing, mayChange else { return }
     target.version = shown.version
     message = nil
     hold()
@@ -279,7 +285,7 @@ final class CommentComposer {
   }
 
   func editAgain() {
-    guard case .unconfirmed = phase else { return }
+    guard case .unconfirmed = phase, mayChange else { return }
     phase = .editing
     guard queueing != nil else { return }
     hold()
@@ -346,7 +352,7 @@ final class CommentComposer {
   }
 
   func addMention(_ person: CommentPerson) {
-    guard phase == .editing, MentionToken.query(text) != nil else { return }
+    guard phase == .editing, mayChange, MentionToken.query(text) != nil else { return }
     if mentions.count >= CommentLimits.mentions, !mentions.contains(where: { $0.id == person.id }) {
       message = CommentText.tooManyMentions
       return
@@ -363,7 +369,7 @@ final class CommentComposer {
   }
 
   func removeMention(_ person: CommentPerson) {
-    guard phase == .editing else { return }
+    guard phase == .editing, mayChange else { return }
     removed.insert(person.id)
     readMentions()
     hold()
@@ -392,6 +398,7 @@ final class CommentComposer {
   var mayMoveToDocument: Bool { passageRefused || (passageGone && phase == .editing && attempt == nil) }
 
   func receive(quote: String, from other: CommentComposer? = nil) -> CommentMerge {
+    sync()
     restore()
     guard phase == .editing else { return .busy }
     if hasText, let other, other.target.version != target.version { return .otherVersion }
@@ -519,6 +526,7 @@ final class CommentComposer {
     keptForLater = false
     queueing = nil
     drafts?.remove(key)
+    seen = drafts?.revision(key)
     draftFailed = false
     phase = .editing
     postedCount += 1
@@ -548,6 +556,7 @@ final class CommentComposer {
     draftFailed =
       text.isEmpty && attempt == nil ? !drafts.remove(key) : !drafts.save(current, for: key)
     drafts.block(draftFailed, key)
+    seen = drafts.revision(key)
     return !draftFailed
   }
 

@@ -81,6 +81,7 @@ enum CommentText {
   static let waitingHint = "A comment that says Not sent is posted only after you open it and press Post."
   static let waitingOffline = "A comment that says Not sent is sent only after you open it and press Send."
   static let waitingSoon = "Being sent soon"
+  static let mayHaveBeenSentShort = "May not have been sent."
   static let mayHaveBeenSent = "May not have been sent. Open it to check and to post it."
   static let notSent = "Not sent"
   static let notQueuedHint = "Not sent. Press Send to send it when you are online."
@@ -123,7 +124,7 @@ enum CommentText {
     case .notSent: notSent
     case .queued(let reason): reason ?? (offline ? sendsWhenOnline : waitingSoon)
     case .sending: sending
-    case .unconfirmed: mayHaveBeenSent
+    case .unconfirmed(let reason): reason.map { "\(mayHaveBeenSentShort) \($0)" } ?? mayHaveBeenSent
     case .refused(let reason): reason
     }
   }

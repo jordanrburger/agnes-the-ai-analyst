@@ -277,7 +277,7 @@ private struct CommentListView: View {
       model.readWaiting()
     }
     .confirmationDialog(
-      discarding?.state == .unconfirmed ? CommentText.sentDiscardTitle : CommentText.discardTitle,
+      discarding?.mayHaveBeenSent == true ? CommentText.sentDiscardTitle : CommentText.discardTitle,
       isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
       titleVisibility: .visible, presenting: discarding
     ) { comment in
