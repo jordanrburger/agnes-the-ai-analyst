@@ -23,7 +23,10 @@ _KIND_TEXT = {
     "bq_response_too_large": f"This query's result is too large for BigQuery to return. {_AUTHOR}",
     "bq_bad_request": f"BigQuery rejected this query. {_AUTHOR}",
     "remote_estimate_failed": f"BigQuery rejected this query while estimating its cost. {_AUTHOR}",
-    "bq_upstream_error": "BigQuery could not run this query right now. Try again later.",
+    "bq_upstream_error": (
+        "BigQuery could not run this query: a table it reads may be missing, or BigQuery may be briefly "
+        "unavailable. Try again later; if it keeps failing, ask the artifact's author."
+    ),
 }
 
 _REASON_TEXT = {
@@ -52,9 +55,7 @@ def _bigquery_text(kind: str, detail: Mapping[str, Any]) -> str | None:
         where = f" in project {billing}" if billing else ""
         return f"Agnes's BigQuery service account may not run queries{where}: it needs {SERVICE_USAGE_ROLE} there. {_ADMIN}"
     if kind == "bq_forbidden":
-        data = _str(detail, "data_project")
-        where = f" in project {data}" if data else ""
-        return f"BigQuery refused Agnes access to the data this query reads{where}. {_ADMIN}"
+        return f"BigQuery refused Agnes's service account permission to run this query. {_ADMIN}"
     return _KIND_TEXT.get(kind)
 
 
@@ -89,6 +90,9 @@ def _dict_text(detail: Mapping[str, Any]) -> str:
         return _REASON_TEXT[reason]
     if reason in REASONS:
         return _refusal_text(reason, _str(detail, "hint"))
+    hint = _str(detail, "hint")
+    if hint:
+        return one_line(hint)
     message = _str(detail, "message")
     if message:
         return _untrusted_line(message)
@@ -101,9 +105,16 @@ def _refusal_text(reason: str, hint: str | None) -> str:
     return one_line(hint or _DEFAULT_HINT[reason])
 
 
-def raw_text(exc: BaseException) -> str:
+def _own_text(exc: BaseException) -> str:
     detail = getattr(exc, "detail", None)
+    if detail is None and isinstance(exc, SourceAccessRefusal):
+        detail = exc.to_detail()
     return str(detail if detail is not None else exc)
+
+
+def raw_text(exc: BaseException) -> str:
+    cause = exc.__cause__
+    return f"{_own_text(exc)} (cause: {cause})" if cause is not None else _own_text(exc)
 
 
 def reader_text(exc: BaseException) -> str:
@@ -114,4 +125,4 @@ def reader_text(exc: BaseException) -> str:
     detail = getattr(exc, "detail", None)
     if isinstance(detail, Mapping):
         return _dict_text(detail)
-    return _untrusted_line(raw_text(exc))
+    return _untrusted_line(_own_text(exc))
