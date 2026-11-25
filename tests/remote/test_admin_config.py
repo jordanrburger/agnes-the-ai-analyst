@@ -123,8 +123,6 @@ EXCLUDED_FROM_SWEEP = {
     "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
     "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
-    "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
-    "access_policy_remote_surfaces": "its surfaces need a policied live BigQuery or Databricks table, and the shared instance has none",
     "voice_say_voice_follow_agent": "changes the voice of the opening lines of real phone calls",
     "voice_transcription_language_hint": "changes the Gemini Live setup of every voice call, and an unverified field could break them",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
@@ -217,7 +215,6 @@ SWEEP: dict[str, SweptFlag] = {
         surface_needs_on=("agent_profiles", *AUTONOMOUS_AGENT_SWITCHES),
     ),
     "agent_handoff_chains": SweptFlag(("features", "agent_handoff_chains")),
-    "store_review_gates": SweptFlag(("features", "store_review_gates")),
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "mutation_success_toast": SweptFlag(("features", "mutation_success_toast")),
     "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
@@ -294,15 +291,9 @@ SWEEP: dict[str, SweptFlag] = {
     "extraction_facts_spend_cap": SweptFlag(("extraction", "facts", "spend_cap_enabled")),
     "extraction_facts_coverage_manifest": SweptFlag(("extraction", "facts", "coverage_manifest_enabled")),
     "extraction_facts_coverage_second_pass": SweptFlag(("extraction", "facts", "coverage_second_pass_enabled")),
-    "extraction_facts_table_parts": SweptFlag(("extraction", "facts", "table_parts_enabled")),
-    "extraction_facts_ledger_rows": SweptFlag(("extraction", "facts", "ledger_rows_enabled")),
-    "extraction_facts_empty_reply_guard": SweptFlag(("extraction", "facts", "empty_reply_guard_enabled")),
-    "extraction_facts_canonical_id_prefix": SweptFlag(("extraction", "facts", "canonical_id_prefix_enabled")),
     "extraction_facts_table_relationships": SweptFlag(("extraction", "facts", "table_relationships_enabled")),
     "extraction_facts_table_row_edges": SweptFlag(("extraction", "facts", "table_row_edges_enabled")),
-    "extraction_facts_table_reask": SweptFlag(
-        ("extraction", "facts", "table_reask_enabled"), inert_while_off=("extraction_facts_table_parts",)
-    ),
+    "extraction_facts_table_reask": SweptFlag(("extraction", "facts", "table_reask_enabled")),
     "extraction_facts_attribute_detail": SweptFlag(("extraction", "facts", "attribute_detail_enabled")),
     "mcp_query_param_token": SweptFlag(
         ("mcp", "allow_query_param_token"),
@@ -318,7 +309,6 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("admin", "/api/admin/dashboard/resources", (404,), (200,)),),
     ),
     "grok_bot_skills": SweptFlag(("features", "grok_bot_skills")),
-    "telemetry_honours_content_export": SweptFlag(("features", "telemetry_honours_content_export")),
     "telemetry_opt_in": SweptFlag(("features", "telemetry_opt_in")),
     "chat_tool_search": SweptFlag(("features", "chat_tool_search")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
@@ -447,7 +437,6 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "channel_shared_context_enabled"), inert_while_off=("chat_channels", "agent_conversations")
     ),
     "chat_clear_command": SweptFlag(("features", "chat_clear_command_enabled")),
-    "channel_answer_scratch_filter": SweptFlag(("features", "channel_answer_scratch_filter_enabled")),
     "desktop_app_download": SweptFlag(
         ("features", "desktop_app_download"),
         (
@@ -525,7 +514,6 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
-    "memory_check_recovery": SweptFlag(("features", "memory_check_recovery"), inert_while_off=("corporate_memory_v2",)),
     "memory_check_backfill": SweptFlag(("features", "memory_check_backfill"), inert_while_off=("corporate_memory_v2",)),
     "memory_check_measured_estimate": SweptFlag(
         ("features", "memory_check_measured_estimate"), inert_while_off=("corporate_memory_v2",)
@@ -535,10 +523,7 @@ SWEEP: dict[str, SweptFlag] = {
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
     "chat_passthrough_read_only_autoallow": SweptFlag(("features", "chat_passthrough_read_only_autoallow")),
-    "chat_schedule_browser_timezone": SweptFlag(("features", "chat_schedule_browser_timezone")),
-    "settings_follow_approval_level": SweptFlag(("features", "settings_follow_approval_level")),
     "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
-    "approval_ask_again": SweptFlag(("features", "approval_ask_again")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),
@@ -553,43 +538,22 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("admin", "/api/admin/issue-triage/rubric", (404,), (200, 501)),),
     ),
     "review_status_column": SweptFlag(("features", "review_status_column")),
-    "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
     "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
-    "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
     "mcp_passthrough_images": SweptFlag(("features", "mcp_passthrough_images")),
     "mcp_skill_read": SweptFlag(("features", "mcp_skill_read")),
     "memory_check_early_stop": SweptFlag(
         ("corporate_memory_v2", "check_early_stop"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_promotion": SweptFlag(("memory", "promotion_enabled"), inert_while_off=("corporate_memory_v2",)),
-    "memory_check_fair_scoring": SweptFlag(
-        ("corporate_memory_v2", "check_fair_scoring"), inert_while_off=("corporate_memory_v2",)
-    ),
-    "memory_keep_unchanged_capture": SweptFlag(
-        ("corporate_memory_v2", "keep_unchanged_capture"), inert_while_off=("corporate_memory_v2",)
-    ),
     "memory_defined_term_guard": SweptFlag(
         ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
     ),
     "brain_fast_path": SweptFlag(
         ("features", "brain_fast_path"), inert_while_off=("session_analysis", "corporate_memory_v2")
     ),
-    "memory_keep_quoted_evidence": SweptFlag(
-        ("features", "memory_keep_quoted_evidence"), inert_while_off=("corporate_memory_v2",)
-    ),
-    "memory_reconcile_earlier_captures": SweptFlag(
-        ("features", "memory_reconcile_earlier_captures"), inert_while_off=("corporate_memory_v2",)
-    ),
     "memory_team_hint_scope": SweptFlag(
         ("features", "memory_team_hint_scope"), inert_while_off=("corporate_memory_v2",)
-    ),
-    "memory_group_checks": SweptFlag(("features", "memory_group_checks"), inert_while_off=("corporate_memory_v2",)),
-    "memory_impact_honest_numbers": SweptFlag(
-        ("corporate_memory_v2", "impact_honest_numbers"), inert_while_off=("corporate_memory_v2",)
-    ),
-    "memory_impact_interactive_only": SweptFlag(
-        ("corporate_memory_v2", "impact_interactive_only"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_use_judge": SweptFlag(("corporate_memory_v2", "use_judge"), inert_while_off=("corporate_memory_v2",)),
     "memory_use_report": SweptFlag(("corporate_memory_v2", "use_report"), inert_while_off=("corporate_memory_v2",)),
@@ -636,11 +600,9 @@ SWEEP: dict[str, SweptFlag] = {
     "data_request_source_hints": SweptFlag(("features", "data_request_source_hints")),
     "table_retirement": SweptFlag(("features", "table_retirement")),
     "quick_choices": SweptFlag(("features", "quick_choices")),
-    "short_answers": SweptFlag(("features", "short_answers")),
     "answer_card": SweptFlag(("features", "answer_card")),
     "chat_views": SweptFlag(("features", "chat_views")),
     "inline_agent_output": SweptFlag(("features", "inline_agent_output")),
-    "texting_style": SweptFlag(("features", "texting_style")),
     "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),
     "compact_agent_panel": SweptFlag(("features", "compact_agent_panel")),
@@ -732,7 +694,6 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_exact_answers_document_mode": SweptFlag(("graph", "exact_answers_document_mode")),
     "graph_document_status": SweptFlag(("graph", "document_status")),
     "graph_typed_values": SweptFlag(("graph", "typed_values")),
-    "graph_type_first_edges": SweptFlag(("graph", "type_first_edges")),
     "graph_source_anchors_document_mode": SweptFlag(("graph", "source_anchors_document_mode")),
     "graph_record_skills_memory": SweptFlag(("graph", "record_skills_memory")),
     "graph_record_organisations": SweptFlag(("graph", "record_organisations")),

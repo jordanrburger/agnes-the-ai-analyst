@@ -507,9 +507,8 @@ settles the proposal evidence the older signals contributed, inside the
 capture's own transaction (`reconcile_superseded` in
 `src/corporate_memory/withdrawal.py`, called from
 `replace_for_conversation`). It looks only at `signal` evidence of the
-re-read conversation at the same conversation end; promotion evidence and
-evidence from an earlier, shorter state of the conversation are left alone
-(unless `memory_reconcile_earlier_captures` is on, below).
+re-read conversation, at the same conversation end or an earlier one (below);
+promotion evidence is left alone.
 For each older signal being replaced:
 
 - a new signal matches it by the rule above (kind and normalized subject), or
@@ -530,8 +529,7 @@ back to the last supported revision, or a recheck. Nothing retires an item by
 itself, a rejected proposal stays rejected, and a source gap stays on the
 Source gaps tab. Each proposal touched writes one `memory.evidence_superseded`
 audit row with how many rows were withdrawn and re-pointed, and the proposal's
-evidence history shows the withdrawal. With the `memory_keep_quoted_evidence`
-switch on, a row that would be withdrawn is kept live instead when the
+evidence history shows the withdrawal. A row that would be withdrawn is kept live instead when the
 conversation still contains its `evidence_quote` word for word, compared after
 collapsing whitespace, ignoring case and redacting contact details as capture
 does. It reads every message of the conversation rather than the excerpt the
@@ -572,8 +570,7 @@ conversation can be captured, then captured again after the person kept
 working in it, with a later conversation end. The later capture replaces the
 earlier one's signals, so without more, the earlier capture's proposal evidence
 stays live with no stored signal behind it (Loop health lists it as unbacked).
-With the `memory_reconcile_earlier_captures` switch on (off by default), the
-later capture reconciles that evidence by the rules above, for chat and
+The later capture reconciles that evidence by the rules above, for chat and
 analyst sessions alike: the earlier capture's signals count as the ones being
 replaced, and `signal` evidence of the conversation at any end up to the new
 one is considered. One rule differs. A row from an earlier end is re-pointed
@@ -582,7 +579,7 @@ first, then of any kind), never by subject alone, because a later turn may
 correct a lesson under the same subject. The correction reaches the agent as
 a new statement instead of being folded silently into the old evidence. A
 re-pointed row moves to the new end. A row whose quote is still in the
-conversation is kept while `memory_keep_quoted_evidence` is on, and any other
+conversation is kept, and any other
 row is withdrawn, with the same audit rows. Withdrawn evidence is never
 restored by a later capture. Unlike the duplicate rule above for a re-read of
 the same end, a row from an earlier end whose new wording a withdrawn row of
@@ -592,8 +589,7 @@ was withdrawn, so a capture cannot tell a row a person withdrew from one a
 capture did. The known gap: that lesson, like one a capture missed with its
 quote gone and a later capture finds again word for word, stays without
 evidence from that conversation, and the agent, which skips statements already
-recorded as evidence, does not propose it again. With
-`memory_keep_quoted_evidence` on, a lesson whose quote is still in the
+recorded as evidence, does not propose it again. A lesson whose quote is still in the
 conversation is kept rather than withdrawn, so it does not reach this case.
 
 A kept row can still meet a later signal from the same conversation that the
@@ -610,9 +606,7 @@ still holds the kept row's fact.
 A capture at the same version and conversation end (the conversation read
 again, for example after a facet prompt bump that leaves the signals prompt
 version alone) replaces the stored signals without this reconcile, so proposal
-evidence can keep wording no stored signal holds. With
-`memory_keep_unchanged_capture` (`corporate_memory_v2.keep_unchanged_capture`)
-on, such a capture of a chat conversation keeps the stored signals instead
+evidence can keep wording no stored signal holds. Such a capture of a chat conversation keeps the stored signals instead
 (an analyst session can gain turns without its end moving, so it is captured
 again as before): nothing is replaced, so the
 evidence and the consumed state stay as they are, and personal notes are still
@@ -1198,12 +1192,8 @@ regression check, so a correction that drops or breaks a different claim on
 the same item is still caught. Checks of other items always run as regression
 checks.
 
-Only proposals addressed to everyone are checked. The runner cannot hold a
-group's data access, so a proposal addressed to a group ends `unverified`
-with `audience_not_checkable`, without drafting a check or spending anything,
-and waits for a person. With the `memory_group_checks` switch on, a proposal
-or applied item addressed to a group is checked whichever group switches are
-on: the check session reads what that group's members receive (items for
+A proposal or applied item addressed to a group is checked as that group's
+members see it: the check session reads what that group's members receive (items for
 everyone plus that group's, never another group's or anyone's personal
 notes). A group that was deleted or has no active members is never checked as
 everyone: the evaluation ends `audience_group_unavailable`, the proposal gets
@@ -1212,7 +1202,7 @@ the same reason, never a failing verdict and never a proposal; the Knowledge
 item list returns `check_blocked: group_unavailable` for it. Each tick re-queues
 such a proposal once its group has an active member again, within the daily
 check budget and the usual three proposals per tick. An item applied without
-checks has no checks to re-run, so this switch does not draft checks for it. A proposal in any memory domain is checked, including
+checks has no checks to re-run, so nothing drafts checks for it. A proposal in any memory domain is checked, including
 a domain shared only with a staff group: a check session sees the memory
 domains the runner reaches (granted to the `Everyone` group or with the
 everyone scope) plus the proposal's own domains, the same in both arms. That is
@@ -1231,9 +1221,8 @@ An `audience_not_checkable` verdict is looked at again on every tick. When
 the proposal addressed to everyone can now be checked, for example because it
 was judged before checks reached every memory domain, the tick re-queues it,
 at most three per tick and only while it has fewer than two evaluations. A
-proposal addressed to a group stays `unverified` for a person, and its check
-label says it is shared with a group, until `memory_group_checks` is turned on
-and the next tick re-queues it.
+proposal addressed to a group that is not checkable stays `unverified` for a
+person until the next tick re-queues it.
 
 ### Settings
 
@@ -1287,8 +1276,8 @@ Four keys under `corporate_memory_v2`, read on every call:
   proposal page shows **Stopped early** with which arms finished. Nothing extra
   runs to settle a proposal. Attempts already running finish and are counted.
   Off: every attempt of every check runs.
-- `check_fair_scoring` (default `false`, the `memory_check_fair_scoring` switch) — three changes that keep a
-  check's verdict meaningful. Off: checks are drafted, scored and shown as before.
+- Fair scoring — three changes that keep a
+  check's verdict meaningful.
   - **Checks that may give their answer away are flagged.** The drafting prompt adds a rule: never word a
     question so that it contains the claim `must_state` states. A stored check whose question holds at least
     80% of the content words of its `must_state` (case-folded, filler words dropped, a trailing plural `s`
@@ -1309,10 +1298,9 @@ Four keys under `corporate_memory_v2`, read on every call:
     `recheck_pending`, then `unreliable`). When no re-check has closed 3 days after the evaluation finished
     (the daily budget, a deduplicated request), the hold passes to a person (`recheck_missing`, "the
     neighbouring check's re-check has not run"). A neighbour whose item is no longer active holds nothing.
-    With `memory_check_recovery` on, Loop health's `review_work.stuck_on_neighbour_recheck` counts the
+    Loop health's `review_work.stuck_on_neighbour_recheck` counts the
     verified proposals in `recheck_pending` that the approval policy would otherwise apply automatically
-    (one that needs a person anyway stays in `waiting_on_person`), aged from when their checks finished; it is null while this
-    switch is off. A reliable check counts only when
+    (one that needs a person anyway stays in `waiting_on_person`), aged from when their checks finished. A reliable check counts only when
     its worst possible rate without the change minus its best possible rate with it, counting the attempts
     that never ran as passes on the candidate arm and failures on the baseline arm, is at least
     `check_margin`. With complete runs that is a plain drop of at least the margin: at 3 runs and a margin
@@ -1320,15 +1308,14 @@ Four keys under `corporate_memory_v2`, read on every call:
     `verification.worse_checks` lists the checks by the same rule, `verification.neighbour_margin` carries
     the bar, and `evaluation.worse_from` (`own` or `neighbour`) tells the queue which kind failed it. Every
     run an evaluation closes under these rules carries `fair_scored` in its `detail`; an evaluation without
-    it, scored before the switch was on, keeps its old list. Turning the switch off also lifts every hold.
+    it, scored before fair scoring existed, keeps its old list.
   - **A waiting proposal whose only evidence was withdrawn is held.** From the moment its last live support
     evidence is withdrawn, its **Why** reads *Its only evidence was withdrawn*, the API returns
     `evidence_withdrawn_at`, and automatic approval never applies it. Under `approval_policy: auto` the
     check tick rejects it once it has had no live evidence for 7 days, with no reviewer named
     (`policy_decision` `auto`), a system note and a `memory.proposal_decide` audit row with reason
     `evidence_withdrawn`. New evidence before then lifts the hold. Under `review` it waits for a person.
-  - Stored verdicts are not re-scored when the switch turns on; only evaluations that finish afterwards use
-    these rules.
+  - Stored verdicts are not re-scored; only evaluations that finish later use these rules.
 
 ### Cost
 
@@ -1993,18 +1980,16 @@ recorded usage in the window is shown as not attributable yet and left out
 of the comparison. Both routes are admin only; on the DuckDB app-state backend
 they answer the typed `501`.
 
-With the `memory_impact_interactive_only` switch on (`corporate_memory_v2.impact_interactive_only`,
-off by default), `compute_impact` and the taxonomy's node impact count only interactive conversations
+`compute_impact` and the taxonomy's node impact count only interactive conversations
 on both sides: those `started_by_sql` classifies as `person` with a `turn_count` above 0. Automated
 runs (schedule, webhook, delegation, event and task triggers, delegated chats), API runs and
 notification feeds with no turn are left out. `session_facets.agent_id` cannot serve as the marker,
-because ordinary web chat runs on the default agent and carries it too. Without this switch, a node
-can be flagged only because scheduled runs that get no items succeed at a different rate from chats
+because ordinary web chat runs on the default agent and carries it too. Counting them would flag a node
+only because scheduled runs that get no items succeed at a different rate from chats
 that get every item. The response carries `interactive_only: true`, and the page's comparison note
 says so.
 
-With the `memory_impact_honest_numbers` switch on (`corporate_memory_v2.impact_honest_numbers`,
-off by default), both responses carry `honest_numbers: true` and the page reads them:
+Both responses carry `honest_numbers: true` and the page reads them:
 
 - `items_reached` counts the distinct organisation items with any usage row (delivered,
   returned by a search, cited) in exactly the conversations `conversations_attributed` counts;
@@ -2126,8 +2111,6 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.stale_after_days` | — | `90` | M6 default; a two-week pilot never reaches it. |
 | `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
 | `corporate_memory_v2.settle_unproven` | `memory_settle_unproven` | `false` | Rollout: settles no-gain proposals under `auto` only. |
-| `corporate_memory_v2.check_fair_scoring` | `memory_check_fair_scoring` | `false` | Rollout: flags give-away checks, a reliable neighbour fails a proposal only by the margin, holds proposals whose evidence was withdrawn. |
-| `corporate_memory_v2.keep_unchanged_capture` | `memory_keep_unchanged_capture` | `false` | Rollout: a capture of a chat conversation at the same signals version and conversation end keeps the stored signals instead of replacing them; capture on request still replaces them. |
 | `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
 | `features.chat_user_memory` | `chat_user_memory` | `true` | **Suggest for everyone** on the chat line needs a personal notebook (spec row 19). |
 

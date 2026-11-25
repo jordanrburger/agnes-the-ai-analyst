@@ -269,7 +269,7 @@ def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> di
     from src.repositories import RequiresPostgresBackend, agents_repo
 
     me = human_id(user)
-    page_admin = admin_reach(user, rolling_out=True)
+    page_admin = admin_reach(user)
     decorated = svc._decorated(pub)
     owner_label = owner_label_for(pub)
     shared_with = artifact_shared_with(svc.repo, pub["id"])

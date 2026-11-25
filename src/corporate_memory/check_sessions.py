@@ -7,7 +7,6 @@ from collections.abc import Iterable, Mapping
 from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL, is_check_runner
 from src.corporate_memory.delivery import AUDIENCE_ALL, DeliveryAudience, delivery_enabled, memory_items_rows_for
 from src.corporate_memory.overlay import CheckDelivery, OverlayError, build_overlay
-from src.corporate_memory.knowledge_scope import group_checks_on
 from src.corporate_memory.scope import KIND_GROUP, MemoryReader, Scope
 
 logger = logging.getLogger(__name__)
@@ -65,8 +64,6 @@ def unavailable_groups(group_ids: Iterable[str]) -> frozenset[str]:
 
 
 def check_blocked_scopes(scopes: Iterable[str]) -> frozenset[str]:
-    if not group_checks_on():
-        return frozenset()
     by_scope = {scope: _group_id({"scope": scope}) for scope in set(scopes)}
     gone = unavailable_groups(g for g in by_scope.values() if g)
     return frozenset(scope for scope, group_id in by_scope.items() if group_id in gone)
@@ -84,13 +81,7 @@ def _check_reader(subject: Mapping) -> MemoryReader | None:
     group_id = _group_id(subject)
     if group_id is None:
         return None
-    if group_checks_on():
-        return _members_reader(group_id)
-    from src.repositories import user_groups_repo
-
-    if user_groups_repo().get(group_id) is None:
-        return None
-    return MemoryReader.member((group_id,))
+    return _members_reader(group_id)
 
 
 def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryAudience | None:
@@ -106,7 +97,7 @@ def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryA
 
 def not_checkable_reason(subject: Mapping) -> str:
     if _check_reader(subject) is None:
-        if group_checks_on() and _group_id(subject) is not None:
+        if _group_id(subject) is not None:
             return AUDIENCE_GROUP_UNAVAILABLE
         return AUDIENCE_NOT_CHECKABLE
     return DOMAINS_DELETED if subject.get("domain_ids") else NO_DOMAIN

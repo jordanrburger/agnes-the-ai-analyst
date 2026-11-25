@@ -284,7 +284,7 @@ def _is_super_admin_in_mode(user_id: str) -> bool:
 def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
     from app.auth.elevation import admin_reach
 
-    return isinstance(user, dict) and admin_reach(user, conn, rolling_out=True)
+    return isinstance(user, dict) and admin_reach(user, conn)
 
 
 def unrestricted_admin_reaches(user, owner_id: Optional[str], conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:

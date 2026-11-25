@@ -444,6 +444,17 @@ class ArtifactSearchSectionsPgRepository:
         ).scalar()
         return stamp_format(stamp) > INDEX_FORMAT
 
+    def vectors_by_text(self, artifact_id: str, fingerprint: str) -> dict[str, list[float]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT text, CAST(embedding AS text) FROM artifact_search_sections "
+                    "WHERE artifact_id = :id AND model_fingerprint = :fp AND embedding IS NOT NULL AND text <> ''"
+                ),
+                {"id": artifact_id, "fp": fingerprint},
+            ).all()
+        return {text: [float(v) for v in literal[1:-1].split(",")] for text, literal in rows if len(literal) > 2}
+
     def replace(
         self,
         artifact_id: str,

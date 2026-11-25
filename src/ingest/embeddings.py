@@ -22,12 +22,10 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
+from src.ingest.builtin_models import BUILTIN_MODELS
+
 logger = logging.getLogger(__name__)
 
-BUILTIN_MODELS = {
-    "bge-m3": ("BAAI/bge-m3", 1024),
-    "bge-small": ("BAAI/bge-small-en-v1.5", 384),
-}
 DEFAULT_BUILTIN = "bge-m3"
 MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
 LEGACY_BUILTIN = "bge-small"

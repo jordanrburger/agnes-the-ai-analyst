@@ -144,15 +144,6 @@ def _float_setting(key: str, default: float) -> float:
         return default
 
 
-def relevance_floor_enabled() -> bool:
-    try:
-        from app.switches import switch_value
-
-        return bool(switch_value("knowledge_search_relevance_floor"))
-    except Exception:
-        return False
-
-
 class SearchResults(list):
     """A ranked ``list[dict]`` search result, carrying whether the
     candidate scan was capped (``.capped``).
@@ -439,7 +430,7 @@ def rank_chunks(
     *,
     k: int = 10,
     q_vec: Any = _Q_VEC_UNSET,
-    relevance_floor: bool | None = None,
+    relevance_floor: bool = True,
     builtin_vectors: bool = False,
 ) -> tuple[list[tuple[float, dict[str, Any]]], str]:
     """Score+rank a candidate chunk set (the #756 hybrid pipeline).
@@ -488,7 +479,7 @@ def rank_chunks(
     # Keep only candidates with a real signal (raw, not normalized — the
     # degenerate all-zero-becomes-uniform case in `_minmax_normalize` must
     # never resurrect a chunk with no actual lexical or vector match).
-    if relevance_floor_enabled() if relevance_floor is None else relevance_floor:
+    if relevance_floor:
         content_terms = q_terms - _QUERY_STOP_TOKENS
         lex_content = _lexical_scores(content_terms, texts)
         min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)

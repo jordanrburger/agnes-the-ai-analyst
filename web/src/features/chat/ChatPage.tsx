@@ -226,7 +226,6 @@ export interface ChatPageProps {
   agentChatSetup?: boolean
   handoffChains?: boolean
   quickChoices?: boolean
-  approvalAskAgain?: boolean
   questionOffers?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string, pinned?: boolean) => void
@@ -348,7 +347,6 @@ export const ChatPage = ({
   agentChatSetup = false,
   handoffChains = false,
   quickChoices = false,
-  approvalAskAgain = false,
   questionOffers = false,
   onCreated,
   onOpen,
@@ -1495,7 +1493,6 @@ export const ChatPage = ({
     client,
     memory: userMemory?.on === true,
     quickChoices,
-    askAgain: approvalAskAgain,
     focusComposer: () => textareaRef.current?.focus(),
     onApproval: session.decide,
     onAdminChange: session.decideAdminChange,

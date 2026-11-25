@@ -3556,11 +3556,11 @@ def _allowed_tables_for_gates(user, conn):
     allowed = get_accessible_tables(user, conn)
     if allowed is not None or not isinstance(user, dict):
         return allowed
-    from app.auth.elevation import admin_bypass_paused
+    from app.auth.elevation import elevation_paused
     from src.rbac import _hidden_derived_ids
 
     user_id = user.get("id") or ""
-    if not user_id or not admin_bypass_paused(user_id):
+    if not user_id or not elevation_paused(user_id):
         return allowed
     rows = table_registry_repo().list_all()
     hidden = _hidden_derived_ids(user_id, rows)

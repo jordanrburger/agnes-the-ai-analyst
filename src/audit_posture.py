@@ -880,6 +880,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/data-apps/{slug}/tables/{table}": "data_app.table_declare",
     "POST /api/data-apps/{slug}/views/{view}/read": "data_app.agent_view_read",
     "POST /api/data-apps/{slug}/actions/{action}/call": "data_app.agent_action_call",
+    "POST /api/data-apps/{slug}/ui-commands": "data_app.agent_ui_command",
+    "POST /api/data-apps/{slug}/ui-commands/{command_id}/result": "exempt:noise",
     "PUT /api/data-apps/{slug}/agent-access": "data_app.agent_access_set",
     "POST /api/data-apps/{slug}/agent-access/sync": "data_app.agent_access_synced",
     "PUT /api/data-apps/{slug}/files/{path:path}": "data_app.file_put",
@@ -2410,6 +2412,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}/tables/{table}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/views": "exempt:ui_support",
     "GET /api/data-apps/{slug}/agent-access": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/ui-commands": "exempt:noise",
     "GET /api/data-apps/{slug}/files": "exempt:ui_support",
     "GET /api/data-apps/{slug}/deployments": "exempt:ui_support",
     "GET /api/data-apps/{slug}/alerts": "data_app.alerts_read",
@@ -3983,6 +3986,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_agent_info": "exempt:ui_support",
     "data_app_view_read": "data_app.agent_view_read",
     "data_app_action_call": "data_app.agent_action_call",
+    "data_app_ui_command": "data_app.agent_ui_command",
+    "data_app_action_read": "data_app.agent_action_call",
+    "data_app_ui_step": "data_app.agent_ui_command",
     "data_app_set_description": "data_app.set_description",
     # Catalogue an externally hosted app as a grantable linked row (#2345) —
     # the same REST route as `data_app_create`, different domain effect and so

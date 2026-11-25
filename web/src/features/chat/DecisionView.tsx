@@ -12,7 +12,6 @@ export interface DecisionHandlers {
   client: ChatApi
   memory: boolean
   quickChoices?: boolean
-  askAgain?: boolean
   focusComposer?: () => void
   onApproval: (requestId: string, decision: ApprovalChoice, change?: string) => void
   onAdminChange?: (requestId: string, decision: 'run' | 'decline', digest: string) => void

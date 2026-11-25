@@ -771,6 +771,7 @@ class TestAgentAccessRoutes:
             "views",
             "tabs",
             "actions",
+            "ui_targets",
             "allowed_agents",
         }
 

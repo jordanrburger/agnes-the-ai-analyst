@@ -552,7 +552,7 @@ def is_admin_bypass(principal) -> bool:
     """
     from app.auth.elevation import admin_reach
 
-    return isinstance(principal, dict) and admin_reach(principal, rolling_out=True)
+    return isinstance(principal, dict) and admin_reach(principal)
 
 
 def _resolve_identity(principal, *, table_id: str):

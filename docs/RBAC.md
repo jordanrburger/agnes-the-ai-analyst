@@ -648,11 +648,7 @@ reach there; `get_accessible_ids`, the plugin leg and decision rights pass
 the user id and consult membership alone, as before) and the pause. Memory delivery
 (`src/corporate_memory/delivery.py::audience_for`), `StackResolver.stack`
 and the memory overview ask it as is, so a paused admin receives, browses
-and counts only their groups' memory domains, as since #4720. The paths the
-`admin_pause_covers_reads` rollout switch
-(`features.admin_pause_covers_reads`, off by default) still gates ask it
-with `rolling_out=True`, where the pause applies only while the switch is
-on: the table access policy bypass (`src/access_policy.py::is_admin_bypass`,
+and counts only their groups' memory domains, as since #4720. So do the table access policy bypass (`src/access_policy.py::is_admin_bypass`,
 `app/auth/access.py::is_unrestricted_admin` and `app/api/query.py`'s
 `_caller_is_unrestricted_admin`), the SharePoint document read scope, table
 visibility (`src/rbac.py::can_access_table`, `get_accessible_tables`, which
@@ -728,8 +724,7 @@ In collection mode `GET /api/me/effective-access` still names a file shared
 with the caller on its own, outside any collection they can open. Complete grant management needs
 a full-surface credential: a browser session (the `/admin/access` page), a
 regular PAT or `agnes init --as-admin`. A full-surface admin whose collection
-reach is narrowed anyway (a paused admin while `admin_pause_covers_reads` is
-on, or an admin who is not a super admin while super-admin mode is on) gets
+reach is narrowed anyway (a paused admin, or an admin who is not a super admin while super-admin mode is on) gets
 the same partial lists.
 
 Sharing someone else's item follows too (`app/api/sharing.py::_admin_shares_for_others`,

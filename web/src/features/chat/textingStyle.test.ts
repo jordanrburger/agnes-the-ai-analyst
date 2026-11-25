@@ -14,6 +14,18 @@ it('treats only text written before the last steps as an update', () => {
   expect(updateKeys(segments.slice(4)).size).toBe(0)
 })
 
+it('keeps text written after an approval in place below it', () => {
+  const segments: Segment[] = [
+    { kind: 'text', key: 't0', text: "I'll take a look." },
+    { kind: 'steps', key: 's1', parts: [] },
+    { kind: 'decision', key: 'd2', requestId: 'r2' },
+    { kind: 'text', key: 't3', text: 'Approved, writing the file now.' },
+    { kind: 'steps', key: 's4', parts: [] },
+    { kind: 'text', key: 't5', text: 'Done.' },
+  ]
+  expect([...updateKeys(segments)]).toEqual(['t0'])
+})
+
 it('keeps a short one-line status and drops anything else', () => {
   expect(writtenStatus('Calculating MRR…')).toBe('Calculating MRR')
   expect(writtenStatus('a\nb')).toBe('')

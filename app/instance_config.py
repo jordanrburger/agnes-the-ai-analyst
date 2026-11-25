@@ -1406,12 +1406,6 @@ def get_simple_agents_list_enabled() -> bool:
     return bool(switch_value("simple_agents_list"))
 
 
-def get_texting_style_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("texting_style"))
-
-
 def get_inline_agent_output_enabled() -> bool:
     from app.switches import switch_value
 
@@ -4734,8 +4728,6 @@ def get_memory_config() -> dict | None:
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
         "settle_unproven": bool(switch_value("memory_settle_unproven")),
-        "check_fair_scoring": bool(switch_value("memory_check_fair_scoring")),
-        "keep_unchanged_capture": bool(switch_value("memory_keep_unchanged_capture")),
     }
 
 

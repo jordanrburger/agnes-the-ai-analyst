@@ -299,13 +299,9 @@ ID or an email), attach an access policy to the table.
   seeing a filtered slice, so they don't mistake it for the whole table.
 - **Admins are not filtered** when they use the browser. An admin's own CLI
   workspace token usually is filtered, like an analyst's.
-- **Previews and snapshots of live tables.** With
-  `features.access_policy_remote_surfaces` on in [Instance
-  settings](/admin/server-config), **Preview data** in the catalog and
+- **Previews and snapshots of live tables.** **Preview data** in the catalog and
   `agnes snapshot create` apply the policy on a live (`remote`) BigQuery or
   Databricks table, and a snapshot estimate prices the filtered statement.
-  With it off, those two surfaces refuse a policied live table for everyone
-  except admins; `agnes query` applies the policy either way.
 
 - **Readers see the restriction.** With `features.package_access_requests` on in
   [Instance settings](/admin/server-config), a data package page marks a table the

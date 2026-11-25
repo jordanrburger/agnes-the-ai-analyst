@@ -30,7 +30,6 @@ import { standingByMessage } from './standing'
 import { StandingLine } from './StandingLine'
 import { useProgressive } from './useProgressive'
 import { useStickToBottom } from './useStickToBottom'
-import { textingStyleOn } from './textingStyle'
 import { waitingOn } from './waitingOn'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import type { SettingsChangesClient } from '../settings-changes/api'
@@ -237,7 +236,6 @@ export const Transcript = ({
   const waiting = state.activity?.kind === 'tool_input' ? null : waitingLabel
   const newest = state.items.at(-1)
   const ownStatus =
-    textingStyleOn() &&
     newest?.kind === 'message' &&
     newest.message.role === 'assistant' &&
     newest.message.streaming === true
