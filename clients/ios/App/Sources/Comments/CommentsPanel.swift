@@ -9,6 +9,7 @@ enum CommentsContainer: Equatable {
 enum CommentsRequest: Equatable {
   case show(String)
   case link(URL)
+  case waiting(WaitingComment)
   case done
 }
 
@@ -47,6 +48,12 @@ final class CommentsPanel {
 
   var showsSheet: Bool { isOpen && container == .sheet }
   var showsColumn: Bool { isOpen && container == .column && sheet == .gone }
+  var sheetIsGone: Bool { sheet == .gone }
+
+  func waitForSheet(pause: Duration = .milliseconds(50), tries: Int = 60) async {
+    for _ in 0..<tries where !sheetIsGone && !showsSheet { try? await Task.sleep(for: pause) }
+  }
+
   var mayOpen: Bool { !isOpen || container == .column }
 
   func open(_ path: [CommentRoute] = [], notice: String? = nil) {
@@ -57,6 +64,12 @@ final class CommentsPanel {
     isOpen = true
     go(to: path)
     sheetChanged()
+  }
+
+  func say(_ notice: String) {
+    guard isOpen else { return }
+    self.notice = notice
+    go(to: [])
   }
 
   func close() {

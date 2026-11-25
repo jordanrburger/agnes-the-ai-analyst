@@ -418,6 +418,11 @@ class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
         default=None,
         description="Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
     )
+    offline_copies: bool | None = Field(
+        default=None,
+        description="Only in GET /api/artifacts/{id}: whether this instance lets the iPhone app save artifacts to "
+        "read without a connection.",
+    )
     ownership_transfer: OwnershipTransfer | None = Field(
         default=None,
         description="The pending ownership offer, present only for the owner who made it and the person it is "

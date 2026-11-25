@@ -153,10 +153,11 @@ Prerequisites:
    revoke the refresh tokens. Details:
    [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
 3. **Every person who will query has, in Google Cloud:** `roles/bigquery.jobUser`
-   on the billing project Agnes uses (`data_source.bigquery.billing_project`,
-   or `project` when unset) and read access to the data itself. Without the
-   job role, every query is refused `protected_in_source` naming the billing
-   project and the role. Results download through the BigQuery REST API,
+   and `roles/serviceusage.serviceUsageConsumer` on the billing project Agnes
+   uses (`data_source.bigquery.billing_project`, or `project` when unset), which
+   is also their quota project, and read access to the data itself. If either
+   role is missing, every query is refused `protected_in_source` naming the
+   billing project and the missing role. Results download through the BigQuery REST API,
    never the Storage Read API, which refuses a `cloud-platform.read-only`
    token; `roles/bigquery.readSessionUser` is therefore not needed.
 4. **No `materialized` table would become passthrough.** A materialized table

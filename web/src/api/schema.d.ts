@@ -30705,6 +30705,7 @@ export interface components {
             live_cursors?: boolean | null;
             meta_url?: string | null;
             next_version?: number | null;
+            offline_copies?: boolean | null;
             open_as?: string | null;
             origin?: string | null;
             original_created_at?: string | null;
@@ -31167,6 +31168,7 @@ export interface components {
             my_tags?: string[] | null;
             new_for_me?: boolean | null;
             next_version?: number | null;
+            offline_copies?: boolean | null;
             open_as?: string | null;
             open_comments?: number | null;
             opens_total?: number | null;

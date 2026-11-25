@@ -1667,6 +1667,8 @@ def embedding_endpoint(monkeypatch):
         ("embeddings", "url"): f"http://127.0.0.1:{server.server_port}/v1/embeddings",
         ("embeddings", "model"): "BAAI/bge-m3",
         ("embeddings", "dimensions"): 8,
+        ("embeddings", "timeout_ms"): 10_000,
+        ("deadline_ms",): 10_000,
     }
     monkeypatch.setattr(search_models, "_value", lambda *k: settings.get(k))
     monkeypatch.setattr(search_models, "_require_allowed", lambda url: None)

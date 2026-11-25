@@ -1813,7 +1813,7 @@ _EXEMPT: dict[str, str] = {
         "no agent can sign out every guest; the CLI reaches it through `agnes admin artifact-guests end-sessions`"
     ),
     "/api/artifacts/{artifact_id}/opened": (
-        "web-app open signal for the person's own Recently opened history; CLI and agent reads must not count as "
+        "open signal of the web app and the iPhone app for the person's own Recently opened history; CLI and agent reads must not count as "
         "opens, so there is no CLI or MCP analogue by design"
     ),
     "/api/artifact-ownership-transfers/{transfer_id}": (

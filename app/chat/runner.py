@@ -215,6 +215,8 @@ SUPERSEDED = "superseded"
 #: next message is served.
 _WEDGE_DRAIN_SECONDS = 5.0
 
+_CLI_MESSAGE_MAX_BYTES = 64 * 1024 * 1024
+
 # ── MCP tool approval routing ────────────────────────────────────────────
 #
 # The CLI namespaces every MCP tool as ``mcp__<server>__<tool>``. Whether a
@@ -4855,6 +4857,9 @@ async def _real_agent_loop(
     if "extra_args" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):
         options_kwargs["extra_args"] = {"name": "Agnes chat"}
 
+    if "max_buffer_size" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):
+        options_kwargs["max_buffer_size"] = _CLI_MESSAGE_MAX_BYTES
+
     # Per-agent turn cap (agent execution profile, AGNES_MAX_TURNS — set by
     # the manager only when the session's agent has a profile). Field-guarded
     # like the options above: an older SDK without `max_turns` runs uncapped
@@ -6086,7 +6091,14 @@ async def amain() -> None:
                 ),
             )
         except Exception as exc:
-            _emit({"type": "error", "kind": "runner_exception", "message": str(exc)})
+            _emit(
+                {
+                    "type": "error",
+                    "kind": "runner_exception",
+                    "message": str(exc),
+                    "exception_type": type(exc).__name__,
+                }
+            )
             raise
 
 

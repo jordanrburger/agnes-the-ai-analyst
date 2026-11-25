@@ -19,8 +19,8 @@ An agent can run these steps with the `agnes-search-setup` skill.
 
 | Variant | Text leaves the instance? | Set |
 |---|---|---|
-| Built-in `bge-m3` (default) | No | Nothing. On a CPU it embeds about 0.6 chunks per second (a 900 character chunk, measured on one machine), and each process that embeds holds about 2.3 GB of memory |
-| Built-in `bge-small` (legacy) | No | `search.embeddings.builtin_model: bge-small`. English only, 384 numbers per text, 15 times faster on a CPU. For an instance that already holds a large embedded collection and must not embed it again |
+| Built-in `bge-m3` | No | `search.embeddings.builtin_model: bge-m3`, or the rollout switch `bge_m3_default` on for every instance that sets no model. An instance that sets nothing keeps `bge-small` while the switch is off. On a CPU it embeds about 0.6 chunks per second (a 900 character chunk, measured on one machine), and each process that embeds holds about 2.3 GB of memory |
+| Built-in `bge-small` (what an instance without a setting uses while `bge_m3_default` is off) | No | Nothing, or `search.embeddings.builtin_model: bge-small` to keep it after the switch goes on. English only, 384 numbers per text, 15 times faster on a CPU. For an instance that already holds a large embedded collection and must not embed it again |
 | Our GPU, through the model gateway | Yes, to the gateway host | `search.embeddings.url`, `.model`, `.dimensions`, the reranker, the key and the allowlist entry |
 | The customer's own server (vLLM, text-embeddings-inference, another server with the OpenAI embeddings shape) | Only to that server | The same keys as above |
 | A vendor API | Yes, to the vendor | The same keys. Not verified yet; the vendor must answer the OpenAI embeddings shape |

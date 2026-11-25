@@ -7412,14 +7412,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "builtin_model": {
                     "kind": "select",
                     "options": ["bge-m3", "bge-small"],
-                    "default": "bge-m3",
+                    "default": "bge-small",
                     "hint": (
                         "The model built into the image, used when url and model are empty, by artifact search "
-                        "and Collections, and always by notes, corporate memory and session analysis. bge-m3 (default) reads many languages with 1024 "
-                        "numbers per text. bge-small is the older English model with 384 numbers, kept for "
-                        "instances that already hold large embedded collections. Changing it re-embeds the stored "
-                        "texts in the background; until a text is re-embedded it matches by words only. "
-                        "Read on every call."
+                        "and Collections, and always by notes, corporate memory and session analysis. Empty: "
+                        "bge-small, or bge-m3 when the switch bge_m3_default is on. bge-small is English only with "
+                        "384 numbers per text. bge-m3 reads many languages with 1024 numbers but runs about 10 "
+                        "times slower on a CPU: set it on one instance, watch the CPU while the stored texts are "
+                        "embedded again, then the next. Changing it re-embeds the stored texts in the background "
+                        "in small steps; until a text is re-embedded it matches by words only. Read on every call."
+                    ),
+                },
+                "background_cpu_percent": {
+                    "kind": "int",
+                    "default": 25,
+                    "hint": (
+                        "Share of a CPU, 1 to 100, that embedding stored texts in the background may use on the "
+                        "built-in model. The job rests after each run so that its CPU seconds average this share of one CPU; a "
+                        "smaller number leaves more room for the app and takes longer. Not used with an embedding "
+                        "endpoint. Read on every call."
                     ),
                 },
                 "url": {
@@ -13183,8 +13194,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "artifact_recently_opened", False),
             "hint": (
-                "Keep each person's own Recently opened history of the artifacts they open in a browser, "
-                "visible only to them. OFF by default. Takes effect on the next open."
+                "Keep each person's own Recently opened history of the artifacts they open in a browser "
+                "or in an iPhone app version that counts them, visible only to them. OFF by default. "
+                "Takes effect on the next open."
+            ),
+        },
+        "artifact_offline_copies": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_offline_copies", False),
+            "hint": (
+                "Let people save artifacts in the iPhone app and read them without a connection. OFF by default. "
+                "Turning it off deletes the copies on a phone at its next check with this server, so a phone "
+                "without a connection can open them for up to 14 days after its last check."
             ),
         },
         "artifact_live_cursors": {

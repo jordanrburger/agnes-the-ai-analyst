@@ -261,7 +261,14 @@ struct SignOutConfirmation: ViewModifier {
         }
       }
       Button(PhoneText.cancel, role: .cancel) {}
+    } message: {
+      if waiting > 0 { Text(CommentText.signOutRemoves(waiting)) }
     }
+  }
+
+  private var waiting: Int {
+    guard confirming, let session = app.session else { return 0 }
+    return app.commentDrafts.scope(for: session).waiting.count
   }
 }
 

@@ -390,6 +390,26 @@ _CRASH_LOG_KINDS = frozenset(
         "turn_paused",
     }
 )
+_RUNNER_EXCEPTION_TYPES = frozenset(
+    {
+        "CLIJSONDecodeError",
+        "CLIConnectionError",
+        "CLINotFoundError",
+        "ProcessError",
+        "MessageParseError",
+        "ResultError",
+        "ClaudeSDKError",
+        "ExceptionGroup",
+        "RuntimeError",
+        "TimeoutError",
+        "ConnectionError",
+        "OSError",
+        "ValueError",
+        "TypeError",
+        "KeyError",
+        "AttributeError",
+    }
+)
 _UNPERSISTED_TURN_ERRORS = frozenset(
     {
         "human_input_timeout",
@@ -8873,6 +8893,9 @@ class ChatManager:
                 continue
             if live.handle is not handle or live.runner_generation != generation:
                 return
+            exception_type = frame.pop("exception_type", None)
+            if frame.get("type") == "error" and frame.get("kind") == "runner_exception":
+                self._log_runner_exception_type(live, exception_type)
             if live.chat_id in self._login_scrub_computers and frame.get("type") in _LOGIN_SCRUBBED_FRAMES:
                 frame = await self._scrub_saved_logins(live.chat_id, frame)
             if frame.get("type") == "runner_ready":
@@ -10263,6 +10286,15 @@ class ChatManager:
                 logger.warning(
                     "session %s: the terminal frame for a lost runner could not be sent", live.chat_id, exc_info=True
                 )
+
+    def _log_runner_exception_type(self, live: LiveSession, exception_type: object) -> None:
+        logger.warning(
+            "session %s: runner reported an unhandled exception of type %s",
+            live.chat_id,
+            exception_type
+            if isinstance(exception_type, str) and exception_type in _RUNNER_EXCEPTION_TYPES
+            else "other",
+        )
 
     def _log_runner_crash_detail(self, live: LiveSession) -> None:
         kind = str(live.turn_error_kind or "")

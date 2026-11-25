@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0652_package_access_requests"
+    "0652_package_access_requests",
+    "0653_embedding_serving"
   ],
-  "stamp": "0653_fast_path_decisions"
+  "stamp": "0654_fast_path_decisions"
 }

@@ -176,6 +176,7 @@ __all__ = [
     "share_requests_repo",
     "connection_access_requests_repo",
     "package_access_requests_repo",
+    "embedding_serving_repo",
     "graph_ingest_runs_repo",
     "source_anchors_repo",
     "facts_prompt_repo",
@@ -893,6 +894,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "package_access_requests": {
         PG: ("src.repositories.package_access_requests_pg", "PackageAccessRequestsPgRepository"),
+    },
+    "embedding_serving": {
+        PG: ("src.repositories.embedding_serving_pg", "EmbeddingServingPgRepository"),
     },
     # Agent-sharing approval queue (Track C6) — PG-only, A3 ratchet: no
     # DuckDB backend.
@@ -2187,6 +2191,10 @@ def connection_access_requests_repo() -> Any:
 
 def package_access_requests_repo() -> Any:
     return _build("package_access_requests")
+
+
+def embedding_serving_repo() -> Any:
+    return _build("embedding_serving")
 
 
 def share_requests_repo() -> Any:
