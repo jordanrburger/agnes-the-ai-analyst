@@ -66,7 +66,10 @@ struct OfflineCapture {
   let device: OfflineDevice
   let replay: OfflineReplay
   var total = OfflineLimits.total
+  var budget: Int?
   var read: OfflineRead?
+  var nested = false
+  var asksForSpaces = false
   var fence = OfflineFence()
   var clock = OfflineServerClock()
   let policy: Int
@@ -113,16 +116,20 @@ struct OfflineCapture {
   private func attempt() async throws -> OfflineManifest? {
     let policy = try await Self.policy(artifactID, backend: backend, clock: clock)
     guard policy.offered else { throw OfflineRefusal.notOffered }
-    if let refusal = policy.facts.refusal(now: device.now()) { throw refusal }
-    guard let head = policy.facts.headVersion,
+    if let refusal = policy.facts.refusal(now: device.now()), refusal != .noVersion { throw refusal }
+    let space = try await backend.offlineSpace(id: artifactID)
+    let index = space?.homeIsIndex == true ? space?.index : nil
+    if index != nil, nested || kind == .automatic { throw OfflineRefusal.space }
+    if index != nil, asksForSpaces { throw OfflineIsSpace() }
+    let head = index == nil ? policy.facts.headVersion : nil
+    guard index != nil || head != nil,
       let readerOrigin = ReaderOrigin.home(policy.facts.readerURL, shareID: policy.facts.shareID)
     else { throw OfflineRefusal.noVersion }
-    if try await backend.spaceHomeIsIndex(id: artifactID) { throw OfflineRefusal.space }
     guard policy.pages.count <= OfflineLimits.pages else { throw OfflineRefusal.tooLarge }
     var gaps: [OfflineGap: Int] = [:]
     let unsavable = policy.pages.filter { !$0.savable }.count
     if unsavable > 0, kind == .manual { gaps[.page] = unsavable }
-    var wanted = [(page: String?.none, title: policy.facts.title, version: head)]
+    var wanted = head.map { [(page: String?.none, title: policy.facts.title, version: $0)] } ?? []
     wanted += policy.pages.filter(\.savable).map { (page: Optional($0.id), title: $0.title, version: $0.version) }
     if kind == .automatic {
       let held = Set(base?.documents.map(\.pageID) ?? []).union(read.map { [$0.pageID] } ?? [])
@@ -134,7 +141,7 @@ struct OfflineCapture {
     var shelf = OfflineResources(
       owner: OfflineOwner(artifactID: artifactID, share: policy.facts.shareID), origin: readerOrigin, scope: scope,
       capture: id, fetcher: fetcher, now: device.now(), library: scope.library(readerOrigin.absoluteString),
-      total: total)
+      total: total, budget: budget)
     var documents: [OfflineDocument] = []
     var reused: Set<String?> = []
     let sharing = base.map { $0.facts.sameSharing(as: policy.facts) } ?? false
@@ -159,7 +166,8 @@ struct OfflineCapture {
     func manifest(_ documents: [OfflineDocument], checkedAt: Date, facts: OfflineFacts) -> OfflineManifest {
       OfflineManifest(
         copyID: copyID, kind: kind, facts: facts, readerOrigin: readerOrigin.absoluteString, savedAt: checkedAt,
-        checkedAt: checkedAt, documents: documents, gaps: gaps, homeID: policy.homeID, aliases: aliases)
+        checkedAt: checkedAt, documents: documents, gaps: gaps, homeID: policy.homeID, aliases: aliases,
+        index: index)
     }
     let draft = manifest(documents, checkedAt: device.now(), facts: policy.facts)
     var diagnosed: [OfflineDocument] = []
@@ -176,11 +184,12 @@ struct OfflineCapture {
     }
     let confirmed = try await Self.policy(artifactID, backend: backend, clock: clock)
     guard confirmed.offered else { throw OfflineRefusal.notOffered }
-    if let refusal = confirmed.facts.refusal(now: device.now()) { throw refusal }
+    if let refusal = draft.refusal(confirmed.facts, now: device.now()) { throw refusal }
     guard confirmed == policy else { return nil }
     try Task.checkCancellation()
     let final = manifest(diagnosed, checkedAt: device.now(), facts: confirmed.facts)
     guard final.size <= total else { throw OfflineRefusal.tooLarge }
+    guard final.size <= budget ?? total else { throw OfflineRefusal.budget }
     if let base, sharing, !base.suspended, final.isLessComplete(than: base) {
       throw OfflineRefusal.lessComplete
     }
@@ -321,6 +330,7 @@ struct OfflineResources {
   let now: Date
   let library: [String: OfflineEntry]
   let total: Int
+  let budget: Int?
   private var known: [OfflineResource: Outcome] = [:]
   private var credentials: [OfflineResource: String] = [:]
   private var counted: [String: Int] = [:]
@@ -333,7 +343,7 @@ struct OfflineResources {
 
   init(
     owner: OfflineOwner, origin: URL, scope: OfflineScope, capture: String, fetcher: any OfflineFetching, now: Date,
-    library: [String: OfflineEntry], total: Int
+    library: [String: OfflineEntry], total: Int, budget: Int?
   ) {
     self.owner = owner
     self.origin = origin
@@ -343,6 +353,7 @@ struct OfflineResources {
     self.now = now
     self.library = library
     self.total = total
+    self.budget = budget
   }
 
   var host: String {
@@ -358,7 +369,9 @@ struct OfflineResources {
 
   mutating func count(_ entries: [OfflineEntry]) throws {
     for entry in entries { counted[entry.sha256] = entry.size }
-    guard counted.values.reduce(0, +) <= total else { throw OfflineRefusal.tooLarge }
+    let bytes = counted.values.reduce(0, +)
+    guard bytes <= total else { throw OfflineRefusal.tooLarge }
+    guard bytes <= budget ?? total else { throw OfflineRefusal.budget }
   }
 
   mutating func collect(

@@ -358,6 +358,7 @@ enum OfflineLink: Equatable {
     case .allow, .cancel:
       return nil
     case .showPage(let pageID, let fragment, let version):
+      if manifest.opensList(pageID, version: version) { return .page(nil, fragment: nil, version: nil) }
       guard let document = manifest.document(ref: pageID), version == nil || version == document.version else {
         return .notSaved
       }

@@ -51,7 +51,7 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
     }
     await hook?(count)
     var row = try lock.withLock { () throws -> [String: JSONValue] in
-      if let failure { throw failure }
+      if let failure = refused[id] ?? failure { throw failure }
       return storedFacts
     }
     row["id"] = .string(id)
@@ -76,7 +76,14 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
     }
   }
 
-  func spaceHomeIsIndex(id: String) async throws -> Bool { false }
+  private var storedSpaces: [String: OfflineSpace] = [:]
+  private var refused: [String: Error] = [:]
+
+  func setSpace(_ id: String, _ space: OfflineSpace?) { lock.withLock { storedSpaces[id] = space } }
+
+  func refuse(_ id: String, _ error: Error?) { lock.withLock { refused[id] = error } }
+
+  func offlineSpace(id: String) async throws -> OfflineSpace? { lock.withLock { storedSpaces[id] } }
 
   private var storedComments = Make.listing()
   private var commentsFailure: Error?
@@ -115,7 +122,11 @@ final class FakeFetcher: OfflineFetching, @unchecked Sendable {
   private var failures: [String: Error] = [:]
   private var storedRequests: [URL] = []
 
+  private var storedAllowances: [Bool] = []
+
   var requests: [URL] { lock.withLock { storedRequests } }
+
+  var allowsMetered: [Bool] { lock.withLock { storedAllowances } }
 
   func answer(_ path: String, _ data: Data, type: String, status: Int = 200, policy: String = "sandbox allow-scripts") {
     lock.withLock { answers[path] = OfflineResponse(status: status, type: type, policy: policy, data: data) }
@@ -126,6 +137,7 @@ final class FakeFetcher: OfflineFetching, @unchecked Sendable {
   func fetch(_ request: OfflineRequest) async throws -> OfflineResponse {
     try lock.withLock {
       storedRequests.append(request.url)
+      storedAllowances.append(request.allowsExpensive || request.allowsConstrained)
       if let failure = failures[request.url.path] { throw failure }
       guard let answer = answers[request.url.path] else {
         return OfflineResponse(status: 404, type: "application/json", policy: "", data: Data())

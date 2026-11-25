@@ -21,6 +21,7 @@ struct ArtifactScreen: View {
   @State private var opener = ArtifactLinkOpener()
   @State private var pinnedVersion: Int?
   @State private var homeIsIndex = false
+  @State private var isSpace = false
   @State private var shown: LoadKey?
   @State private var pageCheck: Task<Void, Never>?
   @State private var checking = false
@@ -72,6 +73,15 @@ struct ArtifactScreen: View {
           )
           .id(ObjectIdentifier(reader))
         }
+      } else if let index = offline.index {
+        VStack(spacing: 0) {
+          if let savedCopy {
+            OfflineBanner(
+              manifest: savedCopy.manifest, pageID: nil,
+              offersUpdate: opening.updateOffered || app.offline.network.reachable, onUpdate: updateSaved, isList: true)
+          }
+          SpaceIndexScreen(spaceID: route.id, api: api, stored: savedCopy?.manifest.index ?? index)
+        }
       } else if case .locked(let access) = opening.phase {
         ListMessage(title: nil, message: OfflineText.locked(access), actionTitle: PhoneText.tryAgain) { attempt += 1 }
       } else if protected {
@@ -109,6 +119,9 @@ struct ArtifactScreen: View {
       guard passageNotice != nil else { return }
       try? await Task.sleep(for: .seconds(6))
       if !Task.isCancelled { passageNotice = nil }
+    }
+    .safeAreaInset(edge: .top, spacing: 0) {
+      if let offlineOrigin { OfflineSpaceBanner(spaceID: route.id, origin: offlineOrigin) }
     }
     .safeAreaInset(edge: .top, spacing: 0) {
       if let comments, !comments.savesForLater, !comments.waiting.isEmpty {
@@ -159,7 +172,7 @@ struct ArtifactScreen: View {
       if let savedContent { await readSavedComments(savedContent) }
     }
     .onChange(of: savedContent == nil) { _, closed in
-      guard closed, let comments, comments.isSaved || opening.phase == .closed || isLocked else { return }
+      guard closed, let comments, comments.isSaved || offline.index != nil || opening.phase == .closed || isLocked else { return }
       closeComments()
       self.comments = nil
     }
@@ -246,7 +259,7 @@ struct ArtifactScreen: View {
   }
 
   private var offersSaving: Bool {
-    guard let offlineOrigin, !showsIndex else { return false }
+    guard let offlineOrigin else { return false }
     return app.offline.offersSaving(route.id, origin: offlineOrigin)
   }
 
@@ -280,11 +293,15 @@ struct ArtifactScreen: View {
     return refusal
   }
 
-  private var showsIndex: Bool { homeIsIndex && pageID == nil && pinnedVersion == nil }
+  private var showsIndex: Bool {
+    offline.index != nil || (homeIsIndex && pageID == nil && pinnedVersion == nil)
+  }
 
   private var shownPages: [PageChoice] {
-    guard let savedContent else { return pages.map { PageChoice(id: $0.id, title: $0.title) } }
-    return savedContent.manifest.documents.compactMap { document in
+    guard let saved = savedContent?.manifest ?? (offline.index == nil ? nil : savedCopy?.manifest) else {
+      return pages.map { PageChoice(id: $0.id, title: $0.title) }
+    }
+    return saved.documents.compactMap { document in
       document.pageID.map { PageChoice(id: $0, title: document.title) }
     }
   }
@@ -351,7 +368,16 @@ struct ArtifactScreen: View {
 
   private var moreMenu: some View {
     Menu {
-      if let offlineOrigin, offersSaving { OfflineControl(artifactID: route.id, origin: offlineOrigin, historical: showsHistory) }
+      if let offlineOrigin, offersSaving {
+        if homeIsIndex || offline.index != nil {
+          OfflineSpaceControl(spaceID: route.id, origin: offlineOrigin)
+        } else {
+          OfflineControl(artifactID: route.id, origin: offlineOrigin, historical: showsHistory)
+          if isSpace, app.offline.offered(offlineOrigin) == true {
+            Button(OfflineText.saveMembers) { app.offline.saveSpace(route.id, origin: offlineOrigin) }
+          }
+        }
+      }
       if let link = currentReaderLink {
         Section {
           ShareLink(item: link) { Label(PhoneText.share, systemImage: "square.and.arrow.up") }
@@ -767,7 +793,7 @@ struct ArtifactScreen: View {
             pageID = selected
           })
       ) {
-        if savedContent?.manifest.document(pageID: nil) != nil || savedContent == nil {
+        if savedContent?.manifest.shows(pageID: nil) ?? true {
           Text(PhoneText.homePage).tag(String?.none)
         }
         ForEach(shownPages) { page in
@@ -788,7 +814,7 @@ struct ArtifactScreen: View {
 
   private func load(_ running: Int) async -> Bool {
     let finished = await loadOnline(running)
-    if !Task.isCancelled, failure != nil || showsIndex { _ = offline.answered(running) }
+    if !Task.isCancelled, failure != nil || (showsIndex && !offline.showsSaved) { _ = offline.answered(running) }
     return finished
   }
 
@@ -809,14 +835,19 @@ struct ArtifactScreen: View {
         let ask = offlineOrigin.flatMap { app.offline.ask($0) }
         async let detail = api.artifact(id: route.id)
         async let listed = pagesOrEmpty()
-        async let index = indexOrAuthored()
+        async let mode = spaceHome()
         let found = try await detail
         if found.id == route.id { await app.offline.heard(found.offlineCopies, ask) }
         guard opening.isWaiting(running) else { return offline.showsSaved }
         info = found
         app.noteReaderURL(info?.readerURL, from: api)
         pages = await listed
-        homeIsIndex = await index
+        switch await mode {
+        case .success(let home):
+          isSpace = home != nil
+          homeIsIndex = home?.homeMode == "index"
+        case .failure: break
+        }
       }
       guard opening.isWaiting(running) else { return offline.showsSaved }
       guard let info else { return false }
@@ -863,7 +894,7 @@ struct ArtifactScreen: View {
       guard opening.isWaiting(running) else { return lateFailure(running, error) }
       guard !Task.isCancelled else { return false }
       if offline.failed(running, error) { return true }
-      if OfflineFailure.of(error) == .unavailable, let savedCopy, savedCopy.manifest.document(pageID: pageID) == nil {
+      if OfflineFailure.of(error) == .unavailable, let savedCopy, !savedCopy.manifest.shows(pageID: pageID) {
         failure = OfflineText.pageNotSaved
         return false
       }
@@ -878,9 +909,12 @@ struct ArtifactScreen: View {
     return offline.showsSaved
   }
 
-  private func indexOrAuthored() async -> Bool {
-    if homeIsIndex { return true }
-    return (try? await api.spaceHomeIsIndex(id: route.id)) ?? false
+  private func spaceHome() async -> Result<SpaceIndexPage?, Error> {
+    do {
+      return .success(try await api.spaceHome(id: route.id))
+    } catch {
+      return .failure(error)
+    }
   }
 
   private func pagesOrEmpty() async -> [ArtifactPageInfo] {

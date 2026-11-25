@@ -106,7 +106,7 @@ struct ArtifactPageInfo: Identifiable, Equatable, Sendable {
   }
 }
 
-struct SpaceIndexItem: Identifiable, Equatable, Sendable {
+struct SpaceIndexItem: Identifiable, Codable, Equatable, Sendable {
   let id: String
   let title: String
   let summary: String?
@@ -146,7 +146,7 @@ struct SpaceIndexItem: Identifiable, Equatable, Sendable {
   }
 }
 
-struct SpaceIndexGroup: Identifiable, Equatable, Sendable {
+struct SpaceIndexGroup: Identifiable, Codable, Equatable, Sendable {
   let label: String?
   var items: [SpaceIndexItem]
 

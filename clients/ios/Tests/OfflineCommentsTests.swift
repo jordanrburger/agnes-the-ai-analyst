@@ -755,9 +755,13 @@ final class OfflineCommentsTests: XCTestCase {
     panel.sheetAppeared()
     panel.documentReplaced()
     XCTAssertFalse(panel.sheetIsGone)
-    let waiting = Task { await panel.waitForSheet(pause: .milliseconds(5), tries: 6000) }
+    var returned = false
+    let waiting = Task {
+      await panel.waitForSheet(pause: .milliseconds(5), tries: 6000)
+      returned = true
+    }
     try await Task.sleep(for: .milliseconds(20))
-    XCTAssertFalse(panel.sheetIsGone)
+    XCTAssertFalse(returned)
     panel.sheetDismissed()
     await waiting.value
     XCTAssertTrue(panel.sheetIsGone)

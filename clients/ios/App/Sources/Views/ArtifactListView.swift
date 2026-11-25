@@ -245,7 +245,7 @@ struct ArtifactListView: View {
     } label: {
       OfflineRow(
         copy: row.copy, activity: activity, kept: app.offline.kept(row.id, origin: session.origin),
-        waiting: waiting[row.id] ?? 0
+        waiting: waiting[row.id] ?? 0, space: app.offline.spaceSave(row.id, origin: session.origin)
       )
       .keepsListPlace(row.id)
     }
@@ -290,7 +290,8 @@ struct ArtifactListView: View {
             ArtifactRowView(
               row: row, loader: loader, searching: model.searched,
               copy: app.offline.copy(row.id, origin: session.origin),
-              activity: app.offline.activity(row.id, origin: session.origin)
+              activity: app.offline.activity(row.id, origin: session.origin),
+              space: app.offline.spaceSave(row.id, origin: session.origin)
             )
             .keepsListPlace(row.id)
           }
@@ -449,6 +450,7 @@ struct ArtifactRowView: View {
   let searching: Bool
   var copy: OfflineCopy?
   var activity: OfflineActivity?
+  var space: OfflineSpaceSave?
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
@@ -475,6 +477,7 @@ struct ArtifactRowView: View {
           .foregroundStyle(Paper.textMuted)
           .lineLimit(1)
         OfflineRowNote(activity: activity)
+        OfflineSpaceNote(space: space)
       }
       Spacer(minLength: 0)
       if let copy { OfflineMark(copy: copy) }

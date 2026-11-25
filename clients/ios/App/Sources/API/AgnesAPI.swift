@@ -312,13 +312,13 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     }
   }
 
-  func spaceHomeIsIndex(id: String) async throws -> Bool {
+  func spaceHomeIsIndex(id: String) async throws -> Bool { try await spaceHome(id: id)?.homeMode == "index" }
+
+  func spaceHome(id: String) async throws -> SpaceIndexPage? {
     do {
-      let value = try await send(
-        "GET", "/api/artifacts/\(Self.segment(id))/space-index", query: [URLQueryItem(name: "limit", value: "1")])
-      return value["home_mode"]?.stringValue == "index"
+      return try await spaceIndex(id: id, offset: 0, limit: 1)
     } catch let error as APIError where Self.noSpaceIndex(error) {
-      return false
+      return nil
     }
   }
 
@@ -380,7 +380,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
 
   func offlinePages(id: String) async throws -> OfflinePageList {
     let value = try await offlineRead(
-      "/api/artifacts/\(Self.segment(id))/pages", empty: "artifact_knowledge_spaces_disabled"
+      "/api/artifacts/\(Self.segment(id))/pages", empty: { code, _ in code == "artifact_knowledge_spaces_disabled" }
     ).value
     return value.isNull ? OfflinePageList(pages: []) : try OfflinePageList.decode(value)
   }
@@ -396,8 +396,28 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     return listing
   }
 
+  func offlineSpace(id: String) async throws -> OfflineSpace? {
+    let query = [
+      URLQueryItem(name: "limit", value: String(OfflineSpaceSave.members)),
+      URLQueryItem(name: "include_locked", value: "true"),
+    ]
+    let value = try await offlineRead(
+      "/api/artifacts/\(Self.segment(id))/space-index", query: query,
+      empty: { Self.noSpaceIndex(.server(status: 404, code: $0, message: $1)) }
+    ).value
+    if value.isNull { return nil }
+    guard let mode = value["home_mode"]?.stringValue, let page = SpaceIndexPage.decode(value) else {
+      throw OfflineFailure.unreadable
+    }
+    return OfflineSpace(
+      homeIsIndex: mode == "index",
+      index: OfflineSpaceIndex(
+        title: page.title,
+        groups: page.groups.map { SpaceIndexGroup(label: $0.label, items: $0.items.map(\.stored)) }, more: page.nextOffset != nil))
+  }
+
   private func offlineRead(
-    _ path: String, query: [URLQueryItem]? = nil, limit: Int? = nil, expensive: Bool = true, empty: String? = nil
+    _ path: String, query: [URLQueryItem]? = nil, limit: Int? = nil, expensive: Bool = true, empty: (String, String?) -> Bool = { _, _ in false }
   ) async throws -> (value: JSONValue, time: Date?) {
     guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
       throw OfflineFailure.unreadable
@@ -420,7 +440,9 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     }
     guard let http = response as? HTTPURLResponse else { throw OfflineFailure.unreadable }
     let value = try? JSONDecoder().decode(JSONValue.self, from: data)
-    if let empty, http.statusCode == 404, value?["detail"]?["error"]?.stringValue == empty { return (.null, nil) }
+    if http.statusCode == 404, let detail = value?["detail"], let code = detail["error"]?.stringValue,
+      empty(code, detail["message"]?.stringValue)
+    { return (.null, nil) }
     guard http.statusCode == 200 else {
       throw OfflineFailure.of(
         status: http.statusCode, body: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
