@@ -1,7 +1,8 @@
+import type { ApiClient } from '../../api/client'
 import { RunCard } from '../agent-conversation/RunCard'
 import type { RunCardView } from './useRunCards'
 
-export const RunCardSlot = ({ view }: { view: RunCardView }) => (
+export const RunCardSlot = ({ view, api }: { view: RunCardView; api?: ApiClient }) => (
   <div
     data-run-ids={view.entry.runIds.join(' ')}
     data-run-card={view.entry.type}
@@ -9,6 +10,6 @@ export const RunCardSlot = ({ view }: { view: RunCardView }) => (
     data-reading
     className="run-card-slot"
   >
-    <RunCard card={view.card} on={view.handlers} reveal={view.pulsing} />
+    <RunCard api={api} card={view.card} on={view.handlers} reveal={view.pulsing} />
   </div>
 )
