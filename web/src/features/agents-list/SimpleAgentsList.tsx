@@ -1,7 +1,9 @@
 import { Button, Tooltip } from '@keboola/design'
 import { PlusIcon } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
-import { StateView, type OverflowMenuItem } from '../../patterns'
+import { formatNumber, KindTile, StateView, type OverflowMenuItem } from '../../patterns'
+import { ListRow } from '../../patterns/ListRow'
+import { pluralize } from '../../patterns/pluralize'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import { PHONE_QUERY, useNarrow } from '../../patterns/useNarrow'
@@ -29,6 +31,8 @@ export interface SimpleAgentsListProps {
   onRename: (agent: AgentIndexRow, name: string) => void
   renamingId: string | null
   onRenameDone: () => void
+  shared: { total: number; listed: number }
+  onShared: () => void
 }
 
 export function SimpleAgentsList({
@@ -48,6 +52,8 @@ export function SimpleAgentsList({
   onRename,
   renamingId,
   onRenameDone,
+  shared,
+  onShared,
 }: SimpleAgentsListProps) {
   const phone = useNarrow(PHONE_QUERY)
   const searching = term.trim() !== ''
@@ -117,6 +123,16 @@ export function SimpleAgentsList({
           />
         ) : null}
         {rows()}
+        {shared.total > 0 ? (
+          <section className="agents-simple__list" aria-label="Shared with you">
+            <ListRow
+              mark={<KindTile kind="agent" size={28} />}
+              title="Shared with you"
+              sub={`${pluralize(shared.total, 'agent')}, ${formatNumber(shared.listed)} in your list`}
+              onClick={onShared}
+            />
+          </section>
+        ) : null}
       </>
     )
   }
