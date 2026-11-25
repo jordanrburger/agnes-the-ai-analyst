@@ -34,7 +34,7 @@ other document in {{ brand }}.
    account's `client_email` (an address ending in `iam.gserviceaccount.com`) as
    a **Viewer**. A Shared Drive folder works the same way.
 3. **Add the connection.** In **Admin > Sources**, choose **Add source**, then
-   **Google Drive**. The server needs the `gdrive` extra (`agnes[gdrive]`, or an
+   **Google Drive**. The server needs the `gdrive` extra (`agnes[gdrive]`, included in the default image, or an
    image that includes it) and the Postgres app-state backend; without them the
    option is not offered, and adding the connection from the command line
    answers with a message naming what is missing.

@@ -91,7 +91,7 @@ COPY pyproject.toml uv.lock ./
 COPY scripts/ci/install-from-lock.sh scripts/ci/install-from-lock.sh
 
 ARG EXTRA_EXTRAS=""
-RUN scripts/ci/install-from-lock.sh --no-dev --no-project server slack-socket telegram extraction session-analysis embeddings $(printf '%s' "$EXTRA_EXTRAS" | tr ',' ' ')
+RUN scripts/ci/install-from-lock.sh --no-dev --no-project server slack-socket telegram extraction session-analysis embeddings gdrive $(printf '%s' "$EXTRA_EXTRAS" | tr ',' ' ')
 
 RUN COPILOT_CLI_EXTRACT_DIR=/opt/agnes-copilot python -m copilot download-runtime \
     && ln -s "$(find /opt/agnes-copilot/prebuilds -name copilot-runtime -type f)" /opt/agnes-copilot/copilot-runtime \

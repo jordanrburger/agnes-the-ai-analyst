@@ -77,8 +77,8 @@ instance `sync_documents` stops when it builds its sink, before it reads a chang
 
 ## Limits that stay open
 
-- The knowledge graph is built from collection files only through a SharePoint connection
-  (`run_facts_extraction`), so a new source fills search but not the graph until TEAG-2045.
+- A new source fills the Collection's search index. The knowledge graph reads collection files only through a
+  SharePoint connection (`run_facts_extraction`) and is not a goal for these documents.
 - Chunking is 3200 characters with 400 overlap, with no awareness of headings or table rows, and
   the embedded text carries no title (TEAG-2397).
 - SharePoint still uses its own writer (`connectors/sharepoint/crawler.py::_Ingestor`); moving it
