@@ -147,8 +147,9 @@ def chat_connection_card(
 
     `kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not
     use it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),
-    `request_access` (ask an admin; with `admin` true the person is an admin who can approve their own request,
-    and `href` is then set when the connection's member access has to be turned on first), `requested`, or
+    `request_access` (ask an admin; with `admin` true the person is an admin who can approve their own request
+    now, which leaves out an admin who paused Admin mode in this browser, and `href` is then set when the
+    connection's member access or tools have to be set up first), `requested`, or
     `not_registered` (no such service; `admin` says whether the person can add it at `href`). The state is the
     one the chat has: a chat acts without the person's admin rights, so an admin needs access through a group
     like everyone else. Called by the `connection_offer` tool and by the card itself in the browser with

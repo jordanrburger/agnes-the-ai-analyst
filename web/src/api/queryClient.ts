@@ -30,9 +30,11 @@ const FETCH_FAILED = /failed to fetch|networkerror|load failed/i
 
 export const serverUnavailable = (error: unknown): boolean =>
   error instanceof ApiError
-    ? [502, 503, 504].includes(error.status) &&
-      (typeof error.body !== 'object' || error.body === null)
+    ? [502, 503, 504].includes(error.status) && typeof error.body === 'string'
     : error instanceof TypeError && FETCH_FAILED.test(error.message)
+
+export const retryWhileServerIsAway = (failures: number, error: unknown): boolean =>
+  serverUnavailable(error) && failures < UNAVAILABLE_RETRIES
 
 export function createQueryClient(): QueryClient {
   return new QueryClient({

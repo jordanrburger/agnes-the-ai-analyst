@@ -258,6 +258,14 @@ def test_an_admin_sees_in_the_browser_what_their_chat_can_use_and_lets_themselve
     crm_team = user_groups_repo().get_by_name(f"team-{SIGNED_IN}")["id"]
     set_member_access(SIGNED_IN, group_ids=[crm_team], allow_writes=False, actor_id="admin1")
     assert (in_browser()["admin"], in_browser()["href"]) == (True, None)
+    from app.auth.elevation import ELEVATION_COOKIE, PAUSED
+
+    paused = world.client.get(
+        "/api/v1/chat-connections/card",
+        params={"source_id": SIGNED_IN, "session": session.id},
+        headers={**admin, "Cookie": f"{ELEVATION_COOKIE}={PAUSED}"},
+    ).json()
+    assert (paused["kind"], paused["admin"]) == ("request_access", False)
     filed = world.client.post(
         "/api/v1/connection-access-requests", json={"source_id": SIGNED_IN, "session_id": session.id}, headers=admin
     )

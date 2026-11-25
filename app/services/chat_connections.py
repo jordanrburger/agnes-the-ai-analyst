@@ -75,6 +75,13 @@ def person_is_admin(user: dict[str, Any]) -> bool:
     return is_admin_person(str(user.get("id") or ""))
 
 
+def _can_approve_now(user: dict[str, Any]) -> bool:
+    from app.auth.admin_gate import run_with_gate_state
+    from app.auth.elevation import elevation_paused
+
+    return person_is_admin(user) and not run_with_gate_state(None, elevation_paused, str(user["id"]))
+
+
 def _chat_closes_admin_gate() -> bool:
     from app.auth.run_identity import DOCKER_BROKER, KAI_ENGINE, run_shape
     from src.agent_tool_preflight import current_engine
@@ -250,7 +257,7 @@ def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> di
         return {**common, "kind": "attach" if context.owns_agent else "not_in_agent"}
     if offer["state"] == REQUESTED:
         return {**common, "kind": "requested"}
-    if not person_is_admin(context.user):
+    if not _can_approve_now(context.user):
         return {**common, "kind": "request_access"}
     if approvable(offer["source_id"]):
         return {**common, "kind": "request_access", "admin": True}

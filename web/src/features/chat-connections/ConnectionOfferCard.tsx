@@ -1,3 +1,4 @@
+import { retryWhileServerIsAway } from '../../api/queryClient'
 import { Button, ButtonInline } from '@keboola/design'
 import { Link2Icon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -51,7 +52,7 @@ export const ConnectionOfferCard = ({
     queryFn: () => client.card(target, card.session_id),
     initialData: card,
     initialDataUpdatedAt: 0,
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
   const current = live.data
   const sourceId = current.source_id ?? ''

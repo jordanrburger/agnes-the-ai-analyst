@@ -245,7 +245,37 @@ def _remember_scenario(message: str) -> list[dict] | None:
     return None
 
 
+_CONNECTION_OFFER_TOOL_NAME = "mcp__host__connection_offer"
+
+
+def _connection_card_scenario(message: str) -> list[dict] | None:
+    if "connectcard" not in (message or "").lower():
+        return None
+    card = {
+        "kind": "request_access",
+        "name": _remember_token(message, "name", "CRM"),
+        "source_id": _remember_token(message, "source", "stub-source"),
+        "session_id": _remember_token(message, "session", "stub-session"),
+    }
+    return _assign_part_ids(
+        [
+            _text("I'll check that connection. "),
+            _tool_call("call_offer", _CONNECTION_OFFER_TOOL_NAME, {"source_id": card["source_id"]}),
+            _tool_output("call_offer", _mcp_envelope({"status": "shown", "connection_card": card})),
+            _text("The card below gets you access."),
+            {"type": "finish"},
+        ]
+    )
+
+
 SCENARIOS: dict[str, list[dict]] = {
+    "hiddenstep": [
+        _text("No, I can't reach Slack yet.\n\n"),
+        _tool_call("call_who", "server_info", {}),
+        _tool_output("call_who", _mcp_envelope({"authenticated": True})),
+        _text("I can ask an admin to share it with you."),
+        {"type": "finish"},
+    ],
     "findfiles": [
         _text("I'll look through your documents. "),
         _tool_call(
@@ -1951,6 +1981,9 @@ def _pick_scenario(message: str) -> list[dict]:
     remember_turn = _remember_scenario(message)
     if remember_turn is not None:
         return remember_turn
+    connection_turn = _connection_card_scenario(message)
+    if connection_turn is not None:
+        return connection_turn
     low = (message or "").lower()
     for key, events in SCENARIOS.items():
         if key != "default" and key in low:

@@ -1,3 +1,4 @@
+import { retryWhileServerIsAway } from '../../api/queryClient'
 import { useQuery } from '@tanstack/react-query'
 import { Button, ButtonInline } from '@keboola/design'
 import { AppLink, ReadMore } from '../../patterns'
@@ -110,12 +111,12 @@ export function AboutTab({
   const owner = agent.ownership.owner_name || 'its owner'
   const reach = useQuery<AgentReach>({
     ...agentReachQuery(agent.id, () => client.reach(agent.id)),
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
   const instructions = useQuery({
     queryKey: ['agent-instructions', agent.id],
     queryFn: () => conversationApi.instructions(agent.id),
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
   const canShare = !recipient && agent.mine && agent.ownership.kind === 'mine' && !agent.is_default
   const shared = (agent.sharing?.groups ?? []).filter(Boolean)
@@ -123,7 +124,7 @@ export function AboutTab({
     queryKey: ['agent-admin-added', agent.id, shared.join('\n')],
     queryFn: () => client.adminAddedGroups(agent.id),
     enabled: canShare && shared.length > 0,
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
   const areas = reach.data?.areas ?? []
   const everywhere = areas.length > 0 && areas.every((a) => a.open_ended)

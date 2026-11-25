@@ -1,3 +1,4 @@
+import { retryWhileServerIsAway } from '../../api/queryClient'
 import type { QueryClient } from '@tanstack/react-query'
 import type { Middleware } from 'openapi-fetch'
 import type { ApiClient } from '../../api/client'
@@ -23,7 +24,7 @@ export const fetchAgentDetail = (queryClient: QueryClient, api: ApiClient, agent
     queryFn: () =>
       unwrap(api.GET('/api/v1/agents/{agent_id}', { params: { path: { agent_id: agentId } } })),
     staleTime: AGENT_OPEN_FRESH_MS,
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
 
 export const forgetAgentDetail = (queryClient: QueryClient, agentId: string) =>

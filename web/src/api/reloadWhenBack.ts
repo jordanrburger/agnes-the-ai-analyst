@@ -1,11 +1,17 @@
 import { sessionFetch } from './sessionExpiry'
 
 const LONGEST_WAIT_MS = 10_000
-const GIVE_UP_AFTER_MS = 120_000
+const PROBE_TIMEOUT_MS = 5_000
+
+let waiting = false
 
 const answers = async (): Promise<boolean> => {
   try {
-    return (await sessionFetch('/api/version', { cache: 'no-store' })).ok
+    const response = await sessionFetch('/api/version', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    })
+    return response.ok
   } catch {
     return false
   }
@@ -14,12 +20,9 @@ const answers = async (): Promise<boolean> => {
 const pause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms))
 
 export async function reloadWhenServerIsBack(): Promise<void> {
-  let waited = 0
-  for (let attempt = 0; waited < GIVE_UP_AFTER_MS; attempt += 1) {
-    if (await answers()) break
-    const ms = Math.min(1_000 * 2 ** attempt, LONGEST_WAIT_MS)
-    await pause(ms)
-    waited += ms
-  }
+  if (waiting) return
+  waiting = true
+  for (let attempt = 0; !(await answers()); attempt += 1)
+    await pause(Math.min(1_000 * 2 ** attempt, LONGEST_WAIT_MS))
   window.location.reload()
 }
