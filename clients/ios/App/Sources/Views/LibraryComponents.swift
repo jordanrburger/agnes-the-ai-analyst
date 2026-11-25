@@ -124,7 +124,9 @@ struct CoverTile: View {
         return
       }
       image = loader.cached(coverURL)
-      if image == nil { image = await loader.load(coverURL) }
+      guard image == nil else { return }
+      let loaded = await loader.load(coverURL)
+      if !Task.isCancelled { image = loaded }
     }
   }
 }
