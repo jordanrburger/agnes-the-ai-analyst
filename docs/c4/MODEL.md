@@ -1368,8 +1368,10 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
   - → `coordination` Coordination backend — Stores single-use render grants [in-process or Redis]
   - → `appsRunner` apps-runner — Takes one artifact preview screenshot at a time and asks for a recycle after a problem [HTTP]
 - Used by:
+  - ← `apiReadAloud` Read aloud — Gets the visible text of a version from one render in the isolated browser, opened with a single-use read-aloud grant [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does [in-process]
+  - ← `apiArtifactsReader` Artifacts reader host — Redeems an identity-less read-aloud grant for one live version; read-aloud-bound asset tokens hold only until the grant's deadline [in-process]
   - ← `apiArtifactsService` Artifacts service — Queues a preview after a live publish or head pin, and cancels previews and deletes Agnes screenshots when a password, viewer data or purge is saved [in-process]
 
 ##### Artifacts API — `apiArtifacts`
@@ -1444,6 +1446,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
 - Uses:
   - → `apiRender` Render service — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
   - → `apiRender` Render service — Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does [in-process]
+  - → `apiRender` Render service — Redeems an identity-less read-aloud grant for one live version; read-aloud-bound asset tokens hold only until the grant's deadline [in-process]
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Serves live data and queues a refresh [in-process]
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access [in-process]
@@ -1583,10 +1586,11 @@ The spreadsheet engine of Sheets (IronCalc, the same version as the browser edit
 
 *Component · Python*
 
-The artifact viewer's play button behind artifact_read_aloud: reports how a version is read (language, voice, which audio parts are ready), queues the artifact-read-aloud-render job on publish and for a reading with no audio yet, and serves each finished MP3 part from DATA_DIR/read_aloud/audio. The job reads the text a reader sees (the version rendered in a headless Chromium with scripts off, or its HTML when that fails), turns it into speakable parts and has the voice engine speak them.
+The artifact viewer's play button behind artifact_read_aloud: reports how a version is read (language, voice, which audio parts are ready), queues the artifact-read-aloud-render job on publish and for a reading with no audio yet, and serves each finished MP3 part from DATA_DIR/read_aloud/audio. The job reads the text a reader sees (the version opened once in the render service's isolated browser with scripts on, or its HTML when the render service is absent or fails), turns it into speakable parts and has the voice engine speak them.
 
 - Uses:
   - → `worker` role: worker — Queues the read-aloud render job for a published version [job queue]
+  - → `apiRender` Render service — Gets the visible text of a version from one render in the isolated browser, opened with a single-use read-aloud grant [in-process]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Plans a version read aloud and serves its audio parts [in-process]
 
@@ -2617,7 +2621,7 @@ Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, 
   - → `analytics` Analytics plane — Rebuilds master views under the rebuild mutex [DuckDB]
   - → `coordination` Coordination backend — Singleton leases for some job kinds; publishes notify:{user} [in-process or Redis]
   - → `stateDisk` Instance data disk — Marketplace clones, packaged knowledge, collected sessions [File]
-  - → `appsRunner` apps-runner — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots [HTTP]
+  - → `appsRunner` apps-runner — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots; renders a version once for the text read aloud [HTTP]
   - → `readAloudEngine` Read-aloud voice engine — Starts one per read-aloud render job; sends each part's text, gets WAV [subprocess, HTTP on 127.0.0.1]
   - → `voiceModel` Read-aloud voice model — Downloads the read-aloud voice model once [HTTPS]
 - Used by:
@@ -3443,7 +3447,7 @@ The only container with the Docker socket mounted (host-side tooling such as the
 - Used by:
   - ← `api` role: api — Data-app container control [HTTP]
   - ← `gateway` role: gateway — Creates the docker sandbox; stdin and frame stream [HTTP]
-  - ← `worker` role: worker — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots [HTTP]
+  - ← `worker` role: worker — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots; renders a version once for the text read aloud [HTTP]
   - ← `kaiAgent` kai-agent engine — E2B-compatible sandbox gateway when sandboxes run locally [HTTP]
   - ← `nativeRuntimeHost` Native runtime host operations — Recreates the pinned runner as part of the selected host topology [Docker socket]
   - ← `apiRender` Render service — Builds the render image and runs one render job [HTTP]
@@ -3476,7 +3480,7 @@ A second instance of the egress-proxy image on the data-apps network: any public
 
 *Container · Docker, Chromium*
 
-One disposable container per render job from the Agnes image, which carries Chromium and Playwright, so nothing is built or pulled at render time. Sits alone on an internal network created for the job, with a read-only root, no capabilities, no mounts, CPU, memory, PID and tmpfs limits from render.browser\_\* and a hard lifetime; every navigation, redirect and subresource goes through the job's render egress proxy. Prints screenshots and load findings and exits.
+One disposable container per render job from the Agnes image, which carries Chromium and Playwright, so nothing is built or pulled at render time. Sits alone on an internal network created for the job, with a read-only root, no capabilities, no mounts, CPU, memory, PID and tmpfs limits from render.browser\_\* and a hard lifetime; every navigation, redirect and subresource goes through the job's render egress proxy. Prints screenshots and load findings, or for read aloud the page's visible text blocks, and exits.
 
 - Uses:
   - → `renderEgressProxy` Render egress proxy — Every navigation, redirect and subresource [HTTP proxy, CONNECT]
