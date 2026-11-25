@@ -254,28 +254,6 @@ final class OfflineSpaceTests: XCTestCase {
     XCTAssertEqual(fetcher.requests, [])
   }
 
-  func testRemovingTheListWithItsArtifactsTakesOnlyWhatThisSpaceSaved() async throws {
-    let library = await begun()
-    library.save("a1", origin: origin)
-    await settle(library)
-    backend.setSpace("sp2", space(["a1", "a2", "a4"]))
-    await saveSpace(library)
-    library.saveSpace("sp2", origin: origin)
-    await settle(library)
-    XCTAssertEqual(kept(library), ["sp", "sp2", "a1", "a2", "a3", "a4"])
-    clock.advance(OfflineLibrary.checkInterval + 1)
-    await library.verify("a3", origin: origin)
-    let relaunched = await begun()
-    XCTAssertEqual(relaunched.savedMembers("sp", origin: origin), ["a3"])
-    relaunched.removeSpace("sp", origin: origin, members: true)
-    await relaunched.waitForOwners()
-    XCTAssertEqual(kept(relaunched), ["sp2", "a1", "a2", "a4"])
-    XCTAssertEqual(Set(relaunched.savedMembers("sp2", origin: origin)), ["a2", "a4"])
-    relaunched.save("a4", origin: origin)
-    await settle(relaunched)
-    XCTAssertEqual(relaunched.savedMembers("sp2", origin: origin), ["a2"])
-  }
-
   func testTheRestRightAfterStopWaitsAndAnUnchangedListIsNotSavedAgain() async throws {
     let library = await begun()
     let gate = Pass()
@@ -311,21 +289,6 @@ final class OfflineSpaceTests: XCTestCase {
         id: "l", title: "Title", summary: nil, coverURL: nil, updatedAt: nil, locked: true, requestAccessURL: nil))
   }
 
-  func testTwoSpacesSavedAtOnceBothOwnTheSharedMember() async throws {
-    let library = await begun()
-    await saveSpace(library)
-    for id in ["b1", "b2", "b3"] { backend.setSpace(id, space(["a1", "a2"], isIndex: false)) }
-    for id in ["b1", "b2", "b3"] { library.saveSpace(id, origin: origin) }
-    await settle(library)
-    let relaunched = await begun()
-    for shelf in [library, relaunched] {
-      for id in ["a1", "a2"] {
-        XCTAssertEqual(shelf.copy(id, origin: origin)?.manifest.savedBySpace, ["sp", "b1", "b2", "b3"])
-      }
-    }
-    for id in ["b1", "b2", "b3"] { XCTAssertEqual(library.spaceSave(id, origin: origin)?.saved, 2) }
-  }
-
   func testSavingASpaceHearsTheSwitchOffAndAMissingFieldDeletesNothing() async throws {
     let library = await begun()
     await saveSpace(library)
@@ -344,32 +307,79 @@ final class OfflineSpaceTests: XCTestCase {
     XCTAssertEqual(kept(relaunched), [])
   }
 
-  func testASpaceWithAWrittenHomeKeepsItsMembersUntilThePersonRemovesThem() async throws {
-    backend.setSpace("forecast", space(["a1", "a4"], isIndex: false))
+  func testRemovingTheListKeepsItsArtifactsAndRemovingThemTakesWhatIsSavedByHandNow() async throws {
     let library = await begun()
-    await saveSpace(library)
-    library.saveSpace("forecast", origin: origin)
+    library.save("other", origin: origin)
     await settle(library)
-    XCTAssertFalse(kept(library).contains("forecast"))
+    await saveSpace(library)
+    library.remove("sp", origin: origin)
+    XCTAssertEqual(kept(library), ["a1", "a2", "a3", "other"])
+    XCTAssertNil(state(library))
+    await saveSpace(library)
+    library.remove("a2", origin: origin)
+    library.saveRead(OfflineRead(artifactID: "a2", pageID: nil, version: 3), origin: origin)
+    await settle(library)
+    XCTAssertEqual(library.copy("a2", origin: origin)?.manifest.kind, .automatic)
     let relaunched = await begun()
-    relaunched.removeSpace("sp", origin: origin, members: true)
-    await relaunched.waitForOwners()
-    XCTAssertEqual(kept(relaunched), ["a1", "a4"])
+    let members = ["a1", "a2", "a3", "never"]
+    XCTAssertEqual(relaunched.savedMembers(members, origin: origin), ["a1", "a3"])
+    relaunched.removeMembers(members, of: "sp", origin: origin)
+    XCTAssertEqual(kept(relaunched), ["sp", "a2", "other"])
     let again = await begun()
-    XCTAssertEqual(Set(again.savedMembers("forecast", origin: origin)), ["a1", "a4"])
-    again.removeMembers("forecast", origin: origin)
-    XCTAssertEqual(kept(again), [])
+    XCTAssertEqual(kept(again), ["sp", "a2", "other"])
   }
 
-  func testRemovingOnlyTheListEndsItsOwnershipAndKeepsTheArtifacts() async throws {
+  func testRemovingTheArtifactsStopsARunningSave() async throws {
     let library = await begun()
+    let gate = Pass()
+    defer { gate.open() }
+    let ids = { [backend] in backend.ids }
+    backend.onRead { _ in if ids().last == "a2" { await gate.wait() } }
+    library.saveSpace("sp", origin: origin)
+    try await until { gate.arrived }
+    library.removeMembers(["a1", "a2", "a3"], of: "sp", origin: origin)
+    gate.open()
+    await settle(library)
+    XCTAssertEqual(kept(library), ["sp"])
+    XCTAssertNil(state(library))
+  }
+
+  func testAnArtifactThatIsTooLargeItselfIsNamedAndTheRestIsSaved() async throws {
+    backend.setPages([("pg_1", 1)])
+    let library = await begun()
+    fetcher.fail("/p/share1/pages/pg_1/v/1/embed", OfflineFetchError.tooLarge)
+    backend.setSpace("sp", space(["a1", "a2"], isIndex: false))
     await saveSpace(library)
-    library.removeSpace("sp", origin: origin, members: false)
-    await library.waitForOwners()
-    let relaunched = await begun()
-    XCTAssertEqual(kept(relaunched), ["a1", "a2", "a3"])
-    XCTAssertEqual(relaunched.savedMembers("sp", origin: origin), [])
-    XCTAssertNil(relaunched.copy("a1", origin: origin)?.manifest.savedBySpace)
+    XCTAssertEqual(state(library)?.phase, .finished)
+    XCTAssertEqual(state(library)?.excluded.map(\.reason), [.tooLarge, .tooLarge])
+    fetcher.fail("/p/share1/pages/pg_1/v/1/embed", nil)
+    backend.setPages([])
+    await saveSpace(library)
+    XCTAssertEqual(kept(library), ["a1", "a2"])
+  }
+
+  func testASpentBudgetIsItsOwnRefusalAndAnOversizedRequestIsNot() async throws {
+    fetcher.answer("/big", Data(count: 20), type: "text/html")
+    let url = try XCTUnwrap(URL(string: "https://reader.example.com/big"))
+    for (shares, expected) in [(true, OfflineRefusal.budget), (false, .tooLarge)] {
+      let budget = OfflineBudget(fetcher, limit: 10, expensive: false, reports: true, sharesBudget: shares)
+      for _ in 0..<2 {
+        do {
+          _ = try await budget.fetch(OfflineRequest(url: url, limit: 100, types: ["text/html"]))
+          XCTFail("fetched")
+        } catch {
+          XCTAssertEqual(error as? OfflineRefusal, expected)
+        }
+      }
+    }
+    fetcher.fail("/big", OfflineFetchError.tooLarge)
+    do {
+      _ = try await OfflineBudget(fetcher, limit: 10, expensive: false, reports: true, sharesBudget: true)
+        .fetch(OfflineRequest(url: url, limit: 5, types: ["text/html"]))
+      XCTFail("fetched")
+    } catch {
+      XCTAssertEqual(error as? OfflineFetchError, .tooLarge)
+    }
   }
 
   func testAPageOfASavedListLeadsBackToTheList() async throws {
@@ -425,7 +435,8 @@ final class OfflineSpaceTests: XCTestCase {
     await saveSpace(library)
     XCTAssertFalse(fetcher.allowsMetered.isEmpty)
     XCTAssertFalse(fetcher.allowsMetered.contains(true))
-    library.removeSpace("sp", origin: origin, members: true)
+    library.remove("sp", origin: origin)
+    library.removeMembers(["a1", "a2", "a3"], of: "sp", origin: origin)
     fetcher.fail(
       "/p/share1/v/3/embed",
       URLError(.notConnectedToInternet, userInfo: [NSURLErrorNetworkUnavailableReasonKey: 1]))
@@ -483,18 +494,6 @@ final class OfflineSpaceTests: XCTestCase {
     XCTAssertNil(save.question(sizes: [501 << 20], list: 0, metered: false))
   }
 
-  func testRemovingTheListKeepsTheMembersUnlessThePersonChoosesThemToo() async throws {
-    let library = await begun()
-    await saveSpace(library)
-    library.removeSpace("sp", origin: origin, members: false)
-    XCTAssertEqual(kept(library), ["a1", "a2", "a3"])
-    await saveSpace(library)
-    library.removeSpace("sp", origin: origin, members: true)
-    XCTAssertEqual(kept(library), [])
-    let relaunched = await begun()
-    XCTAssertEqual(kept(relaunched), [])
-  }
-
   func testACheckRefreshesTheListAndADeniedSpaceLeavesItsMembers() async throws {
     let library = await begun()
     await saveSpace(library)
@@ -520,7 +519,8 @@ final class OfflineSpaceTests: XCTestCase {
     XCTAssertEqual(state(library)?.excluded.prefix(3).map(\.reason), [.noVersion, .noVersion, .noVersion])
     backend.set("head_version", .number(3))
     backend.setSpace("sp", space(["a1"], isIndex: false))
-    library.removeSpace("sp", origin: origin, members: true)
+    library.remove("sp", origin: origin)
+    library.removeMembers(["a1", "a2", "a3"], of: "sp", origin: origin)
     await saveSpace(library)
     XCTAssertEqual(kept(library), ["a1"])
     XCTAssertEqual(state(library)?.phase, .finished)

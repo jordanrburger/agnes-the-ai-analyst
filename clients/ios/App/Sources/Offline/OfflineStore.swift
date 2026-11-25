@@ -51,7 +51,6 @@ struct OfflineManifest: Codable, Equatable, Sendable {
   var homeID: String?
   var aliases: [String: String] = [:]
   var index: OfflineSpaceIndex?
-  var savedBySpace: Set<String>?
 
   var artifactID: String { facts.artifactID }
 

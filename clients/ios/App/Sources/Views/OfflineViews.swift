@@ -352,7 +352,6 @@ struct OfflineSpaceControl: View {
 
   var body: some View {
     let copy = app.offline.copy(spaceID, origin: origin)
-    let members = app.offline.savedMembers(spaceID, origin: origin).count
     Section(copy.map(OfflineText.state) ?? "") {
       if app.offline.spaceSave(spaceID, origin: origin)?.isRunning == true {
         Button(OfflineText.stop) { app.offline.stopSpace(spaceID, origin: origin) }
@@ -363,12 +362,7 @@ struct OfflineSpaceControl: View {
       }
       if copy != nil {
         Button(OfflineText.removeList, role: .destructive) {
-          app.offline.removeSpace(spaceID, origin: origin, members: false)
-        }
-        if members > 0 {
-          Button(OfflineText.removeListAndMembers(members), role: .destructive) {
-            app.offline.removeSpace(spaceID, origin: origin, members: true)
-          }
+          app.offline.remove(spaceID, origin: origin)
         }
       }
     }

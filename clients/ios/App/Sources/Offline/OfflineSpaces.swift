@@ -97,12 +97,6 @@ extension SpaceIndexItem {
 }
 
 extension OfflineManifest {
-  func spaces(addedBy spaceID: String?, asked: Bool) -> Set<String>? {
-    guard let spaceID else { return asked ? nil : savedBySpace }
-    guard kind == .manual else { return [spaceID] }
-    return savedBySpace?.union([spaceID])
-  }
-
   func shows(pageID: String?) -> Bool { document(pageID: pageID) != nil || (pageID == nil && index != nil) }
 
   func opensList(_ ref: String?, version: Int?) -> Bool {

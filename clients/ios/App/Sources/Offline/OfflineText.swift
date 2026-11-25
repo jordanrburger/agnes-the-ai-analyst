@@ -101,7 +101,8 @@ enum OfflineText {
   static let notNow = "Not now"
   static let whatIsNotSaved = "What is not saved"
   static let removeList = "Remove the list from this phone"
-  static let removeListTitle = "Remove this Space from this phone?"
+  static let removeMembersTitle = "Remove the saved artifacts of this Space from this phone?"
+  static let removeMembersMessage = "This also removes the ones you saved separately or through another Space. Nothing changes on the server."
   static let notSavedRow = "Not saved on this phone"
   static let cannotOpen = "You cannot open it."
   static let notSavedYet = "Not saved yet."
@@ -119,10 +120,6 @@ enum OfflineText {
 
   static func removeMembers(_ count: Int) -> String {
     count == 1 ? "Remove its saved artifact" : "Remove its \(count) saved artifacts"
-  }
-
-  static func removeListAndMembers(_ count: Int) -> String {
-    count == 1 ? "Remove the list and its saved artifact" : "Remove the list and its \(count) saved artifacts"
   }
 
   static func listBanner(_ date: Date) -> String { "Saved list, \(checked(date))" }
@@ -237,6 +234,7 @@ enum OfflineText {
     case .offline: "The server could not be reached. Try again when you have a connection."
     case .busy: "The server is busy. Try again in a moment."
     case .metered: spaceMetered
+    case .budget: "The artifacts of this Space need more than 500 MB on this phone."
     case .denied: "You cannot open this artifact any more, so it was not saved."
     }
   }

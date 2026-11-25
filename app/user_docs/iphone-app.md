@@ -370,10 +370,11 @@ it that you can read and that can be saved, one after another, at most 100. The 
 continues later with what is missing. **What is not saved** names the others and why. A Space inside the Space is
 not saved with it. A Space whose home is a written page is saved like any artifact; **Save its artifacts** in its menu saves the
 artifacts in it. On mobile data or in Low Data Mode the app asks first, and again when the artifacts need more than 500 MB.
-Saved artifacts of a Space are ordinary saved copies: removing the list keeps them unless you choose to remove them too; that takes only
-the ones this Space saved, never one you saved yourself or one another saved Space has too. A title you cannot open is kept in the list as a title only.
+Saved artifacts of a Space are ordinary saved copies: removing the list removes only the list.
+**Remove its … saved artifacts** in the menu of a Space removes the artifacts directly in it that are saved by hand now, also the ones you saved
+separately or through another Space; the app asks first and says so. Without a connection it is offered only where the list of the Space is saved. A title you cannot open is kept in the list as a title only.
 Without a connection the Space opens its saved list; the artifacts that are not saved say so. The list is refreshed with the checks.
-A Space is never saved with its artifacts by itself; a written page you read in it is kept like any Page you read. **Remove its saved artifacts** in the menu of a Space with a written home removes what that Space saved. Unlocked rows of a Space have the same swipe and menu as the list of artifacts.
+A Space is never saved with its artifacts by itself; a written page you read in it is kept like any Page you read.
 
 Artifacts protected with a password, artifacts with live data and sheets cannot be saved. Saving also needs a passcode on the phone
 and 500 MB of free space. An artifact with a page over 16 MB, or with something in it

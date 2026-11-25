@@ -108,10 +108,10 @@ final class ReaderFetcher: NSObject, OfflineFetching, URLSessionDataDelegate, @u
       let type = Self.type(of: http)
       if !job.request.types.contains(type) {
         job.failure = OfflineFetchError.type(type)
-      } else if let meter = job.request.meter, http.expectedContentLength > Int64(meter.remaining) {
-        job.failure = OfflineRefusal.tooLarge
       } else if http.expectedContentLength > Int64(job.request.limit) {
         job.failure = OfflineFetchError.tooLarge
+      } else if let meter = job.request.meter, http.expectedContentLength > Int64(meter.remaining) {
+        job.failure = OfflineRefusal.tooLarge
       }
       return job.failure == nil
     }
@@ -121,11 +121,12 @@ final class ReaderFetcher: NSObject, OfflineFetching, URLSessionDataDelegate, @u
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
     let over = lock.withLock { () -> Bool in
       guard var job = jobs[dataTask.taskIdentifier] else { return true }
-      if job.request.meter?.take(data.count) == false {
-        job.failure = OfflineRefusal.tooLarge
-        job.data = Data()
-      } else if job.data.count + data.count > job.request.limit {
+      let spent = job.request.meter?.take(data.count) == false
+      if job.data.count + data.count > job.request.limit {
         job.failure = OfflineFetchError.tooLarge
+        job.data = Data()
+      } else if spent {
+        job.failure = OfflineRefusal.tooLarge
         job.data = Data()
       } else {
         job.data.append(data)
@@ -177,18 +178,20 @@ final class OfflineBudget: OfflineFetching {
   private let expensive: Bool
   private let constrained: Bool
   private let reports: Bool
+  private let sharesBudget: Bool
   private let meter: OfflineMeter
 
-  init(_ fetcher: any OfflineFetching, limit: Int, expensive: Bool, constrained: Bool = false, reports: Bool = false) {
+  init(_ fetcher: any OfflineFetching, limit: Int, expensive: Bool, constrained: Bool = false, reports: Bool = false, sharesBudget: Bool = false) {
     self.fetcher = fetcher
     self.expensive = expensive
     self.constrained = constrained
     self.reports = reports
+    self.sharesBudget = sharesBudget
     meter = OfflineMeter(limit)
   }
 
   func fetch(_ request: OfflineRequest) async throws -> OfflineResponse {
-    guard meter.remaining > 0 else { throw OfflineRefusal.tooLarge }
+    guard meter.remaining > 0 else { throw sharesBudget ? OfflineRefusal.budget : .tooLarge }
     do {
       return try await fetcher.fetch(
         OfflineRequest(
@@ -196,6 +199,8 @@ final class OfflineBudget: OfflineFetching {
           allowsConstrained: constrained, meter: meter))
     } catch let error as URLError where reports && error.networkUnavailableReason != nil {
       throw OfflineRefusal.metered
+    } catch OfflineRefusal.tooLarge where sharesBudget {
+      throw OfflineRefusal.budget
     }
   }
 

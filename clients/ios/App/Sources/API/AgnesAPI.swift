@@ -312,13 +312,11 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     }
   }
 
-  func spaceHomeIsIndex(id: String) async throws -> Bool { try await spaceHomeMode(id: id) == "index" }
+  func spaceHomeIsIndex(id: String) async throws -> Bool { try await spaceHome(id: id, limit: 1)?.homeMode == "index" }
 
-  func spaceHomeMode(id: String) async throws -> String? {
+  func spaceHome(id: String, limit: Int = OfflineSpaceSave.members) async throws -> SpaceIndexPage? {
     do {
-      let value = try await send(
-        "GET", "/api/artifacts/\(Self.segment(id))/space-index", query: [URLQueryItem(name: "limit", value: "1")])
-      return value["home_mode"]?.stringValue
+      return try await spaceIndex(id: id, offset: 0, limit: limit)
     } catch let error as APIError where Self.noSpaceIndex(error) {
       return nil
     }
