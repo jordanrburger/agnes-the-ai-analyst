@@ -319,6 +319,43 @@ final class OfflineCommentsTests: XCTestCase {
     XCTAssertEqual(ids(own), ["mine"])
   }
 
+  func testALiveOwnListingRemovesWiderCommentsAlsoInLowDataModeAndFencesABroaderWrite() async throws {
+    backend.setComments(Make.listing([Make.thread("theirs"), Make.thread("mine", mine: true)]))
+    let library = await begun()
+    await save(library)
+    let gate = Gate()
+    defer { gate.open() }
+    backend.onComments { await gate.wait() }
+    library.refreshComments("art_1", origin: origin)
+    try await until { gate.arrived }
+    library.apply(OfflineNetwork(constrained: true))
+    await library.narrowComments("art_1", origin: origin, ask: library.ask(origin))
+    gate.open()
+    await library.waitForComments()
+    let narrowed = await stored(library)
+    XCTAssertNil(narrowed)
+    XCTAssertFalse(files(containing: "theirs"))
+    let relaunched = await begun()
+    let after = await stored(relaunched)
+    XCTAssertNil(after)
+    library.apply(OfflineNetwork())
+    backend.onComments(nil)
+    backend.setComments(
+      CommentListing(threads: [Make.thread("mine", mine: true)], seesEveryone: false, mayComment: true, mayModerate: false))
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    let own = await stored(library)
+    XCTAssertEqual(ids(own), ["mine"])
+    await library.narrowComments("art_1", origin: origin, ask: library.ask(origin))
+    let still = await stored(library)
+    XCTAssertEqual(ids(still), ["mine"])
+    backend.setComments(Make.listing([Make.thread("theirs")]))
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    let wide = await stored(library)
+    XCTAssertEqual(ids(wide), ["theirs"])
+  }
+
   func testLiveCommentsOverASavedDocumentMarkOnlyItsVersion() async throws {
     let fake = FakeComments(
       Make.listing([
@@ -449,7 +486,7 @@ final class OfflineCommentsTests: XCTestCase {
     }
   }
 
-  func testAnAnswerOverTheLimitIsStoppedAndTheLastSetStaysWithAnHonestLine() async throws {
+  func testAnAnswerOverTheLimitIsStoppedAndLeavesOnlyTheNotice() async throws {
     CommentReply.body = Data(repeating: 32, count: OfflineCommentLimits.answer + 1)
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [CommentReply.self]
@@ -476,8 +513,13 @@ final class OfflineCommentsTests: XCTestCase {
     library.refreshComments("art_1", origin: origin)
     await library.waitForComments()
     let kept = await stored(library)
-    XCTAssertEqual(ids(kept), ["c1"])
-    XCTAssertEqual(OfflineText.comments(kept, shown: 3).last, OfflineText.commentsTooLarge)
+    XCTAssertEqual(ids(kept), [])
+    XCTAssertEqual(OfflineText.comments(kept, shown: 3), [OfflineText.commentsTooLarge])
+    XCTAssertFalse(files(containing: "\"c1\""))
+    let relaunched = await begun()
+    let after = await stored(relaunched)
+    XCTAssertEqual(ids(after), [])
+    XCTAssertEqual(after?.tooLarge, true)
   }
 
   func testCommentsAreReadInTheForegroundAndForAutomaticCopiesOnlyUnmeteredWithPower() async throws {

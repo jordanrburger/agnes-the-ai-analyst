@@ -352,7 +352,7 @@ marked; comments on another version are listed without a mark. At most 500 comme
 Page (8 MB for an artifact) are saved; the app says how many more are only online. They count in the sizes
 the app shows. When you may no longer read the comments, they are removed. They are read only while the app is open and never in Low Data Mode; for what the app
 saved by itself also not on mobile data and not in Low Power Mode. Comments that were read for an older version say **from version …**
-until they are refreshed. An artifact whose comments take more than 8 MB keeps the ones it has and says so.
+until they are refreshed. When the comments of an artifact take more than 8 MB, none are kept and the app says so.
 With a connection the panel switches to the current comments, also while a saved copy is on screen.
 
 You can write without a connection: a comment on the document or on a passage you select, or a reply. The button then
