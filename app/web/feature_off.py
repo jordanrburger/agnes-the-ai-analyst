@@ -20,6 +20,12 @@ def _decisions_switch() -> bool:
     return get_company_decisions_enabled()
 
 
+def _people_switch() -> bool:
+    from src.people.switch import people_enabled
+
+    return people_enabled()
+
+
 @dataclass(frozen=True)
 class OffFeature:
     name: str
@@ -79,6 +85,11 @@ FEATURES: dict[str, OffFeature] = {
         "Whether session telemetry is being refused, kept up with and complete.",
         "telemetry_health",
     ),
+    "artifact_data_approvals": OffFeature(
+        "Data approvals",
+        "Who an admin allowed the live data of which artifact.",
+        "artifact_data_approvals",
+    ),
     "open_counts": OffFeature(
         "App usage",
         "How often each app is opened and by how many people.",
@@ -92,6 +103,12 @@ FEATURES: dict[str, OffFeature] = {
     ),
     "wallet": OffFeature(
         "Wallet", "Budgets and purchases of paid data and tools, in one place.", "wallet", lambda: _wallet_available()
+    ),
+    "people": OffFeature(
+        "People", "Who is who, whom they report to and what they answer for.", "people", _people_switch
+    ),
+    "directory": OffFeature(
+        "Directory", "Where people sit in the company: imports, admin edits and the directory sync.", "directory"
     ),
 }
 

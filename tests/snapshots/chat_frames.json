@@ -543,6 +543,31 @@
         "title": "ApprovalDecisionFrame",
         "type": "object"
       },
+      "ApprovalDecisionRefusedFrame": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "approval_decision_refused",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "request_id",
+          "reason"
+        ],
+        "title": "ApprovalDecisionRefusedFrame",
+        "type": "object"
+      },
       "ApprovalRequestFrame": {
         "additionalProperties": false,
         "description": "A tool call held for a person's decision; ``preview`` is the artifact-write card when present.",
@@ -575,6 +600,30 @@
             "title": "Command",
             "type": "string"
           },
+          "command_cut": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Command Cut"
+          },
+          "durable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Durable"
+          },
           "id": {
             "anyOf": [
               {
@@ -586,6 +635,18 @@
             ],
             "default": null,
             "title": "Id"
+          },
+          "parked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Parked"
           },
           "plan": {
             "anyOf": [
@@ -635,8 +696,16 @@
             "title": "Seq"
           },
           "timeout_seconds": {
-            "title": "Timeout Seconds",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timeout Seconds"
           },
           "tool": {
             "title": "Tool",
@@ -677,8 +746,7 @@
           "request_id",
           "tool",
           "command",
-          "reason",
-          "timeout_seconds"
+          "reason"
         ],
         "title": "ApprovalRequestFrame",
         "type": "object"
@@ -693,7 +761,8 @@
               "deny",
               "timeout",
               "cancelled",
-              "unattended"
+              "unattended",
+              "superseded"
             ],
             "title": "Decision",
             "type": "string"
@@ -2563,6 +2632,18 @@
         "additionalProperties": false,
         "description": "The stream is attached; the per-sink variant says whether a turn is already running.",
         "properties": {
+          "computer_starting": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Computer Starting"
+          },
           "heartbeat": {
             "anyOf": [
               {
@@ -2682,6 +2763,7 @@
             "admin_change_request": "#/components/schemas/AdminChangeRequestFrame",
             "admin_change_resolved": "#/components/schemas/AdminChangeResolvedFrame",
             "admission_ready": "#/components/schemas/AdmissionReadyFrame",
+            "approval_decision_refused": "#/components/schemas/ApprovalDecisionRefusedFrame",
             "approval_request": "#/components/schemas/ApprovalRequestFrame",
             "approval_resolved": "#/components/schemas/ApprovalResolvedFrame",
             "assistant_message": "#/components/schemas/AssistantMessageFrame",
@@ -2701,7 +2783,6 @@
             "question_resolved": "#/components/schemas/QuestionResolvedFrame",
             "ready": "#/components/schemas/ReadyFrame",
             "runner_ready": "#/components/schemas/RunnerReadyFrame",
-            "session_participants": "#/components/schemas/SessionParticipantsFrame",
             "session_renamed": "#/components/schemas/SessionRenamedFrame",
             "standing_instruction": "#/components/schemas/StandingInstructionFrame",
             "steer_result": "#/components/schemas/SteerResultFrame",
@@ -2734,9 +2815,6 @@
           },
           {
             "$ref": "#/components/schemas/SessionRenamedFrame"
-          },
-          {
-            "$ref": "#/components/schemas/SessionParticipantsFrame"
           },
           {
             "$ref": "#/components/schemas/HistoryMessageFrame"
@@ -2802,6 +2880,9 @@
             "$ref": "#/components/schemas/QuestionAnswerRefusedFrame"
           },
           {
+            "$ref": "#/components/schemas/ApprovalDecisionRefusedFrame"
+          },
+          {
             "$ref": "#/components/schemas/TurnStateFrame"
           },
           {
@@ -2826,67 +2907,6 @@
             "$ref": "#/components/schemas/OutsideContentFrame"
           }
         ]
-      },
-      "SessionParticipant": {
-        "additionalProperties": false,
-        "properties": {
-          "email": {
-            "title": "Email",
-            "type": "string"
-          }
-        },
-        "required": [
-          "email"
-        ],
-        "title": "SessionParticipant",
-        "type": "object"
-      },
-      "SessionParticipantsFrame": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Id"
-          },
-          "participants": {
-            "items": {
-              "$ref": "#/components/schemas/SessionParticipant"
-            },
-            "title": "Participants",
-            "type": "array"
-          },
-          "seq": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Seq"
-          },
-          "type": {
-            "const": "session_participants",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "participants"
-        ],
-        "title": "SessionParticipantsFrame",
-        "type": "object"
       },
       "SessionRenamedFrame": {
         "additionalProperties": false,
@@ -2966,6 +2986,18 @@
             ],
             "default": null,
             "title": "Outcome"
+          },
+          "parked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Parked"
           },
           "state": {
             "enum": [
@@ -3584,7 +3616,8 @@
                   "deny",
                   "timeout",
                   "cancelled",
-                  "unattended"
+                  "unattended",
+                  "superseded"
                 ],
                 "type": "string"
               },
@@ -4241,10 +4274,34 @@
             "title": "Text",
             "type": "string"
           },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timezone"
+          },
           "type": {
             "const": "user_msg",
             "title": "Type",
             "type": "string"
+          },
+          "working_copy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkingCopy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -4374,6 +4431,40 @@
           "type"
         ],
         "title": "VoiceCallFrame",
+        "type": "object"
+      },
+      "WorkingCopy": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "base_version": {
+            "minimum": 1,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "selected_step": {
+            "default": null,
+            "title": "Selected Step",
+            "type": "string"
+          },
+          "yaml": {
+            "maxLength": 262144,
+            "minLength": 1,
+            "title": "Yaml",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "base_version",
+          "yaml"
+        ],
+        "title": "WorkingCopy",
         "type": "object"
       }
     }

@@ -34,13 +34,13 @@ Binding decisions reach an agent in two ways, and both show only the active deci
 
 **Standing instructions.** An agent's instructions say that a company decision outranks memory notes and documents. The agent cites the id of each decision it relies on, follows the decision when a note, a document or a request contradicts it and says that they disagree, and says so when a question needs a decision nobody has made instead of deciding it itself. In web chat, a cited decision appears among the answer's sources with its title, and the citation counts as a lookup in the usage that orders the file.
 
-Memory-check sessions and co-drive sessions get no rules files, so they do not receive the decisions file; co-drive sessions still reach decisions through `knowledge_search`. When company decisions are switched off, or the instance does not use the Postgres app-state backend, no file is written and no decision is returned.
+Memory-check sessions get no rules files, so they do not receive the decisions file. When company decisions are switched off, or the instance does not use the Postgres app-state backend, no file is written and no decision is returned.
 
 ## Who may record a decision
 
 To record, supersede, retire or reaffirm a decision you need **decision rights** on its memory domain: membership in a group that an admin has given decision rights on that domain on [Access](/admin/access). Admins have decision rights everywhere, and only admins record an organization-wide decision, one with no domain.
 
-Curating a domain's knowledge is not the same as deciding for it: a curator grant does not give decision rights.
+Curating a domain's knowledge is not the same as deciding for it: a curator grant does not give decision rights. If `agnes decision record` says you lack decision rights for a domain, ask an admin to grant them or ask someone who has them to record the decision. For an organization-wide decision, ask an admin to record it.
 
 Recording, confirming and every other change need your own sign-in or your own personal access token. A chat sandbox, an agent or a connector cannot do it for you.
 

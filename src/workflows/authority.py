@@ -237,7 +237,7 @@ def _check_instance(gate: _Gate, contract: Any, owner: str | None) -> None:
 
     if exposure.is_instance_owner(owner) and contract.name not in INSTANCE_ACTIONS:
         gate.refuse(
-            "instance_action_refused", f"an instance workflow may only start its granted job, not {contract.name}"
+            "instance_action_refused", f"a service workflow may only start its granted job, not {contract.name}"
         )
 
 
@@ -245,7 +245,7 @@ def _check_contract(gate: _Gate, contract: Any, activation: dict[str, Any]) -> N
     pinned = ((activation["pins"] or {}).get("contracts") or {}).get(contract.name)
     if pinned is None:
         gate.refuse("contract_not_pinned", f"{contract.name} was not part of the activation")
-    elif pinned != contract.fingerprint():
+    elif not contract.pin_matches(pinned):
         gate.refuse("contract_drift", f"the contract of {contract.name} changed since the activation")
 
 
@@ -513,7 +513,7 @@ def claim_check(conn: Any, inv: Any) -> None:
     pins = head["pins"] or {}
     _check_approvers_runnable(conn, inv)
     _check_approver_pins(conn, inv, head)
-    if (pins.get("contracts") or {}).get(contract.name) != contract.fingerprint():
+    if not contract.pin_matches((pins.get("contracts") or {}).get(contract.name)):
         raise AuthorityRevoked(f"{contract.name} is not part of the activation as it is now")
     if contract.switch is not None and not contract_registry.switch_on(contract):
         raise AuthorityRevoked(f"{contract.name} is turned off on this instance")

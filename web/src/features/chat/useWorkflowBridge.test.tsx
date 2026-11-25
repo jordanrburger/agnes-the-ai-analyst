@@ -1,7 +1,8 @@
-import { renderHook } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
-import { useWorkflowBridge } from './useWorkflowBridge'
+import { useFirstAskSend, useWorkflowBridge } from './useWorkflowBridge'
+import { WORKING_COPY_WAIT_MS, WorkingCopyMissing } from './workflowPropose'
 
 const call = (id: string, artifact: string, tool = 'mcp__agnes__workflow_update') =>
   ({ type: 'tool_call', tool, tool_use_id: id, args: { artifact_id: artifact } }) as ServerFrame
@@ -13,6 +14,33 @@ const result = (id: string, isError = false, version?: number) =>
     result: version === undefined ? {} : { artifact_id: 'wf-1', version_number: version },
   }) as ServerFrame
 
+const OPS = [{ op: 'set', step: 'read', field: 'title', value: 'Fetch issues' }]
+const preview = (id: string, artifact: string, ops: unknown = OPS) =>
+  ({
+    type: 'tool_call',
+    tool: 'mcp__agnes-foundation__workflow_edit_preview',
+    tool_use_id: id,
+    args: { artifact_id: artifact, yaml: 'workflow: watch\n', ops },
+  }) as ServerFrame
+
+const fromParent = () => {
+  const post = vi.fn()
+  const parent = { postMessage: post } as unknown as Window
+  vi.spyOn(window, 'parent', 'get').mockReturnValue(parent)
+  const send = (data: unknown, source: unknown = parent, origin = window.location.origin) =>
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', { data, origin, source: source as Window }))
+    })
+  return { post, parent, send }
+}
+
+const copy = (baseVersion: number, artifactId = 'wf-1') => ({
+  type: 'agnes:workflow-working-copy',
+  artifactId,
+  baseVersion,
+  yaml: 'workflow: watch\n',
+})
+
 describe('useWorkflowBridge', () => {
   afterEach(() => vi.restoreAllMocks())
 
@@ -20,17 +48,17 @@ describe('useWorkflowBridge', () => {
     const post = vi.fn()
     vi.spyOn(window, 'parent', 'get').mockReturnValue({ postMessage: post } as unknown as Window)
     const { result: hook } = renderHook(() => useWorkflowBridge('wf-1'))
-    hook.current(call('a', 'wf-1'))
-    hook.current(call('b', 'wf-2'))
-    hook.current(call('c', 'wf-1'))
-    hook.current(call('d', 'wf-1', 'mcp__agnes__workflow_create'))
-    hook.current(result('b'))
-    hook.current(result('c', true))
-    hook.current(result('d'))
-    hook.current(result('unknown'))
+    hook.current.onFrame(call('a', 'wf-1'))
+    hook.current.onFrame(call('b', 'wf-2'))
+    hook.current.onFrame(call('c', 'wf-1'))
+    hook.current.onFrame(call('d', 'wf-1', 'mcp__agnes__workflow_create'))
+    hook.current.onFrame(result('b'))
+    hook.current.onFrame(result('c', true))
+    hook.current.onFrame(result('d'))
+    hook.current.onFrame(result('unknown'))
     expect(post).not.toHaveBeenCalled()
-    hook.current(result('a', false, 3))
-    hook.current(result('a', false, 3))
+    hook.current.onFrame(result('a', false, 3))
+    hook.current.onFrame(result('a', false, 3))
     expect(post).toHaveBeenCalledTimes(1)
     expect(post).toHaveBeenCalledWith(
       { type: 'agnes:workflow-saved', artifactId: 'wf-1', version: 3 },
@@ -42,11 +70,119 @@ describe('useWorkflowBridge', () => {
     const post = vi.fn()
     vi.spyOn(window, 'parent', 'get').mockReturnValue({ postMessage: post } as unknown as Window)
     const { result: hook } = renderHook(() => useWorkflowBridge('wf-1'))
-    hook.current(call('a', 'wf-1'))
-    hook.current(result('a'))
+    hook.current.onFrame(call('a', 'wf-1'))
+    hook.current.onFrame(result('a'))
     expect(post).toHaveBeenCalledWith(
       { type: 'agnes:workflow-saved', artifactId: 'wf-1' },
       window.location.origin,
     )
+  })
+
+  it('sends with each message the latest working copy its own page posted', async () => {
+    const { post, send } = fromParent()
+    const { result: hook } = renderHook(() => useWorkflowBridge('wf-1', true))
+    expect(post).toHaveBeenCalledWith(
+      { type: 'agnes:workflow-frame-ready', artifactId: 'wf-1' },
+      window.location.origin,
+    )
+    const first = hook.current.workingCopy()
+    send(copy(4), window)
+    send(copy(4), undefined, 'https://elsewhere.example.com')
+    send(copy(4, 'wf-2'))
+    send(copy(0))
+    send({ ...copy(4), yaml: 'x'.repeat(256 * 1024 + 1) })
+    send(copy(4))
+    await expect(first).resolves.toEqual({
+      artifact_id: 'wf-1',
+      base_version: 4,
+      yaml: 'workflow: watch\n',
+    })
+    send(copy(5))
+    await expect(hook.current.workingCopy()).resolves.toMatchObject({ base_version: 5 })
+  })
+
+  it('hands a successful preview of its own workflow to the page as a proposal, once', async () => {
+    const { post, send } = fromParent()
+    const { result: hook } = renderHook(() => useWorkflowBridge('wf-1', true))
+    send(copy(4))
+    await hook.current.workingCopy()
+    post.mockClear()
+    hook.current.onFrame(preview('p1', 'wf-1'))
+    hook.current.onFrame(preview('p2', 'wf-1'))
+    hook.current.onFrame(preview('p3', 'wf-2'))
+    hook.current.onFrame(preview('p4', 'wf-1', 'rename it'))
+    hook.current.onFrame(result('p2', true))
+    hook.current.onFrame(result('p3'))
+    hook.current.onFrame(result('p4'))
+    expect(post).not.toHaveBeenCalled()
+    hook.current.onFrame(result('p1'))
+    hook.current.onFrame(result('p1'))
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post).toHaveBeenCalledWith(
+      { type: 'agnes:workflow-proposed', artifactId: 'wf-1', ops: OPS, baseVersion: 4 },
+      window.location.origin,
+    )
+  })
+
+  it('refuses to send when its page never hands over the working copy', async () => {
+    vi.useFakeTimers()
+    try {
+      fromParent()
+      const { result: hook } = renderHook(() => useWorkflowBridge('wf-1', true))
+      const asked = hook.current.workingCopy().catch((error: unknown) => error)
+      await vi.advanceTimersByTimeAsync(WORKING_COPY_WAIT_MS)
+      expect(await asked).toBeInstanceOf(WorkingCopyMissing)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('outside the diagram editor sends no working copy and proposes nothing', async () => {
+    const { post, send } = fromParent()
+    const { result: hook } = renderHook(() => useWorkflowBridge('wf-1'))
+    send(copy(4))
+    await expect(hook.current.workingCopy()).resolves.toBeNull()
+    hook.current.onFrame(preview('p1', 'wf-1'))
+    hook.current.onFrame(result('p1'))
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('takes the first message of a new workflow from the page once per frame', () => {
+    const { send } = fromParent()
+    const { result: hook } = renderHook(() => useWorkflowBridge('wf-1', true))
+    const ask = (text: unknown, artifactId = 'wf-1') =>
+      send({ type: 'agnes:workflow-first-ask', artifactId, text })
+    ask('Every Monday', 'wf-2')
+    ask(42)
+    ask('x'.repeat(4001))
+    expect(hook.current.firstAsk).toBeNull()
+    send({ type: 'agnes:workflow-first-ask', artifactId: 'wf-1', text: 'Hi' }, window)
+    expect(hook.current.firstAsk).toBeNull()
+    ask('Every Monday, tell finance')
+    expect(hook.current.firstAsk).toBe('Every Monday, tell finance')
+    act(() => hook.current.clearFirstAsk())
+    ask('Every Monday, tell finance')
+    expect(hook.current.firstAsk).toBeNull()
+  })
+})
+
+describe('useFirstAskSend', () => {
+  const run = (hasTurns: boolean, ready = true) => {
+    const send = vi.fn()
+    const clear = vi.fn()
+    renderHook(() => useFirstAskSend({ text: 'Build it', ready, hasTurns, send, clear }))
+    return { send, clear }
+  }
+
+  it('sends the first message only into an empty, loaded conversation', () => {
+    const empty = run(false)
+    expect(empty.send).toHaveBeenCalledWith('Build it')
+    expect(empty.clear).toHaveBeenCalled()
+    const busy = run(true)
+    expect(busy.send).not.toHaveBeenCalled()
+    expect(busy.clear).toHaveBeenCalled()
+    const loading = run(false, false)
+    expect(loading.send).not.toHaveBeenCalled()
+    expect(loading.clear).not.toHaveBeenCalled()
   })
 })

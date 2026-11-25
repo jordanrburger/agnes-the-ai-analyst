@@ -1,14 +1,16 @@
-import { HoverCard, ThinkingIndicator } from '@keboola/design'
+import { Button, HoverCard, ThinkingIndicator } from '@keboola/design'
 import {
   ArrowRight,
   ChevronDown,
   Info,
   MessageCircle,
-  OctagonAlert,
+  Pencil,
+  Square,
   TriangleAlert,
 } from '@keboola/design/icons'
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { AgentAvatar } from './AgentAvatar'
+import { AppLink } from './AppLink'
 import { ListRow } from './ListRow'
 import { useLookNext } from './look'
 import { ThinkingOrb, type ThinkingMoment } from './motion'
@@ -62,7 +64,7 @@ export function ChatThinking({
   const next = useLookNext()
   if (!next) return <ThinkingIndicator label={label} />
   return (
-    <div className="chat-thinking">
+    <div className="chat-thinking" data-moment={moment}>
       <ThinkingOrb moment={moment} size={20} label={label} />
       <span className="chat-thinking__label" aria-hidden>
         {label}
@@ -324,24 +326,45 @@ export function ChatSuggestions({
   items,
   disabled,
   onPick,
+  onEdit,
 }: {
   items: readonly string[]
   disabled?: boolean
   onPick: (text: string) => void
+  onEdit?: (text: string) => void
 }) {
+  const next = useLookNext()
   return (
     <div role="group" aria-label="Ask next" className="chat-suggestions">
-      {items.map((item) => (
-        <button
-          key={item}
-          type="button"
-          className="chat-suggestion"
-          disabled={disabled}
-          onClick={() => onPick(item)}
-        >
-          <ArrowRight aria-hidden />
-          <span>{item}</span>
-        </button>
+      {next && (
+        <span className="chat-suggestions__label" aria-hidden>
+          Ask next
+        </span>
+      )}
+      {items.slice(0, 3).map((item) => (
+        <div key={item} className="chat-suggestion-row">
+          <button
+            type="button"
+            className="chat-suggestion"
+            disabled={disabled}
+            onClick={() => onPick(item)}
+          >
+            <ArrowRight aria-hidden />
+            <span>{item}</span>
+          </button>
+          {onEdit && (
+            <button
+              type="button"
+              className="chat-suggestion-edit"
+              disabled={disabled}
+              aria-label={`Edit before asking: ${item}`}
+              title="Edit before asking"
+              onClick={() => onEdit(item)}
+            >
+              <Pencil aria-hidden />
+            </button>
+          )}
+        </div>
       ))}
     </div>
   )
@@ -357,14 +380,23 @@ export function ChatAgentChip({
   agent,
   onOpen,
   openLabel,
+  href,
 }: {
   agent: ChatThreadAgent
   onOpen?: () => void
   openLabel?: string
+  href?: string
 }) {
   const face = (
     <AgentAvatar seed={agent.seed} size={18} kind={agent.isDefault ? 'default' : 'named'} />
   )
+  if (href)
+    return (
+      <AppLink href={href} className="chat-agent-chip" aria-label={openLabel} externalMark={false}>
+        {face}
+        {agent.label}
+      </AppLink>
+    )
   if (onOpen)
     return (
       <button type="button" className="chat-agent-chip" aria-label={openLabel} onClick={onOpen}>
@@ -484,44 +516,88 @@ export function ChatCardEyebrow({ icon, children }: { icon?: ReactNode; children
   )
 }
 
-const NOTICE_ICON = { error: OctagonAlert, warn: TriangleAlert, info: Info } as const
+const NOTICE_ICON = {
+  error: TriangleAlert,
+  warn: TriangleAlert,
+  info: Info,
+  stopped: Square,
+} as const
+
+export type ChatNoticeAction =
+  | { label: string; onClick: () => void; disabledReason?: string; keyshortcuts?: string }
+  | { label: string; href: string; external?: boolean }
+
+function ChatNoticeButton({
+  action,
+  variant,
+}: {
+  action: ChatNoticeAction
+  variant: 'secondary' | 'invisible'
+}) {
+  return 'href' in action ? (
+    <Button asChild variant={variant} size="small">
+      <AppLink href={action.href} external={action.external}>
+        {action.label}
+      </AppLink>
+    </Button>
+  ) : (
+    <Button
+      variant={variant}
+      size="small"
+      disabledReason={action.disabledReason}
+      aria-keyshortcuts={action.keyshortcuts}
+      onClick={action.onClick}
+    >
+      {action.label}
+    </Button>
+  )
+}
 
 export function ChatInlineNotice({
   tone,
   details,
   action,
+  secondaryAction,
   children,
 }: {
   tone: keyof typeof NOTICE_ICON
   details?: string
-  action?: { label: string; onClick: () => void }
+  action?: ChatNoticeAction
+  secondaryAction?: ChatNoticeAction
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const detailsId = useId()
   const Icon = NOTICE_ICON[tone]
+  const quiet = tone === 'stopped'
+  const variant = quiet ? 'invisible' : 'secondary'
   return (
-    <div className="chat-notice" data-tone={tone} role={tone === 'info' ? 'status' : 'alert'}>
-      <p className="chat-notice__line">
+    <div
+      className="chat-notice"
+      data-tone={tone}
+      role={tone === 'info' || quiet ? 'status' : 'alert'}
+    >
+      <div className="chat-notice__line">
         <Icon aria-hidden className="chat-notice__icon" />
-        <span>{children}</span>
-        {action && (
-          <button type="button" className="chat-notice__link" onClick={action.onClick}>
-            {action.label}
-          </button>
+        <span className="chat-notice__text">{children}</span>
+        {(action || secondaryAction || details) && (
+          <span className="chat-notice__actions">
+            {secondaryAction && <ChatNoticeButton action={secondaryAction} variant="invisible" />}
+            {action && <ChatNoticeButton action={action} variant={variant} />}
+            {details && (
+              <Button
+                variant="invisible"
+                size="small"
+                aria-expanded={open}
+                aria-controls={detailsId}
+                onClick={() => setOpen((value) => !value)}
+              >
+                Details
+              </Button>
+            )}
+          </span>
         )}
-        {details && (
-          <button
-            type="button"
-            className="chat-notice__link chat-notice__link--quiet"
-            aria-expanded={open}
-            aria-controls={detailsId}
-            onClick={() => setOpen((value) => !value)}
-          >
-            Details
-          </button>
-        )}
-      </p>
+      </div>
       {details && (
         <pre id={detailsId} hidden={!open} className="chat-notice__details">
           {details}
@@ -531,45 +607,65 @@ export function ChatInlineNotice({
   )
 }
 
-export interface ChatFileCardItem {
-  id: string
-  name: string
-  meta?: string
-  kind?: string
-  actions?: ReactNode
-  onOpen: () => void
-}
-
-export function ChatFileCards({ items }: { items: readonly ChatFileCardItem[] }) {
-  return (
-    <ul className="chat-files">
-      {items.map((item) => (
-        <li key={item.id} className="chat-file">
-          <button
-            type="button"
-            className="chat-file__open"
-            onClick={item.onOpen}
-            aria-label={`Open ${item.name}`}
-          >
-            <span className="chat-file__kind" aria-hidden>
-              {item.kind ?? 'FILE'}
-            </span>
-            <span className="chat-file__text">
-              <span className="chat-file__name">{item.name}</span>
-              {item.meta && <span className="chat-file__meta">{item.meta}</span>}
-            </span>
-          </button>
-          {item.actions && <span className="chat-file__actions">{item.actions}</span>}
-        </li>
-      ))}
-    </ul>
-  )
-}
-
 export function ChatDock({ label, children }: { label: string; children: ReactNode }) {
   return (
     <section className="chat-dock" aria-label={label} aria-live="polite">
       {children}
     </section>
+  )
+}
+
+export interface ChatDataColumn {
+  key: string
+  label: string
+  numeric?: boolean
+}
+
+export function ChatDataTable({
+  columns,
+  rows,
+  caption,
+  footer,
+  scroll = false,
+}: {
+  columns: readonly ChatDataColumn[]
+  rows: readonly (readonly string[])[]
+  caption?: ReactNode
+  footer?: ReactNode
+  scroll?: boolean
+}) {
+  return (
+    <figure className="chat-data">
+      {caption && <figcaption>{caption}</figcaption>}
+      <div className={scroll ? 'chat-data__body chat-data__body--scroll' : 'chat-data__body'}>
+        <table className="chat-data__table">
+          <thead>
+            <tr>
+              {columns.map((column) => (
+                <th
+                  key={column.key}
+                  scope="col"
+                  className={column.numeric ? 'chat-data__num' : undefined}
+                >
+                  {column.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={index}>
+                {columns.map((column, at) => (
+                  <td key={column.key} className={column.numeric ? 'chat-data__num' : undefined}>
+                    {row[at]}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {footer && <div className="chat-data__foot">{footer}</div>}
+    </figure>
   )
 }

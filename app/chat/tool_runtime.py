@@ -180,11 +180,12 @@ def take_slot(user_email: str, session_id: str, config: Any) -> Callable[[], Non
 def admit(user_email: str, chat_id: str, prompt: str) -> Callable[[], None]:
     from app.chat.manager import enforce_sender_limits
     from app.chat.persistence import ChatRepository
+    from app.chat.tool_runtime_turn import ENGINE
     from connectors.llm.runtime import run_coroutine
 
     config = chat_config()
     repo = ChatRepository(None)
-    run_coroutine(lambda: enforce_sender_limits(repo, config, user_email, chat_id, text=prompt))
+    run_coroutine(lambda: enforce_sender_limits(repo, config, user_email, chat_id, text=prompt, harness=ENGINE))
     return take_slot(user_email, chat_id, config)
 
 
@@ -315,6 +316,7 @@ def message_fields(outcome: TurnOutcome) -> dict[str, Any]:
         "llm_calls": outcome.llm_calls,
         "llm_duration_ms": outcome.llm_duration_ms,
         "model": outcome.model,
+        "spend_usd": outcome.spend_usd,
     }
 
 

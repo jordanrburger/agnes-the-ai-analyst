@@ -57,9 +57,11 @@ import subprocess
 import time
 import unicodedata
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
+import anyio
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -97,7 +99,7 @@ from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encryp
 from src.audit_helpers import log_safe
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.data_apps import alerts as app_alerts
-from src.data_apps import files, query_cost, runtime_settings, secret_blob, sizes, usage
+from src.data_apps import files, runtime_settings, secret_blob, sizes, usage
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
 from src.data_apps.description import MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, effective_description
 from src.data_apps.external_url import is_safe_operator_link_url
@@ -116,6 +118,7 @@ from src.data_apps.packages import (
     declared_package_ids_of,
 )
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, plain_text_line, up_timeout
+from src.data_apps.service_sharing import bind_confirmation_detail
 from src.data_apps.slug_check import slug_conflict, slug_format_refusal
 from src.data_apps.spec import (
     AGNES_INTERNAL_URL,
@@ -166,6 +169,13 @@ def _is_git_valid_branch(branch: str) -> bool:
     )
 
 
+RESERVED_DRAFT_BRANCHES = frozenset({"main", "agnes-live"})
+
+
+def is_reserved_draft_branch(branch: str | None) -> bool:
+    return (branch or "").strip().lower() in RESERVED_DRAFT_BRANCHES
+
+
 _IDLE_TIMEOUT_MIN = 60
 _IDLE_TIMEOUT_MAX = 172800
 
@@ -189,6 +199,8 @@ _DEPLOY_RECOVER_AFTER_S = 60
 # `updated_at` and therefore defers the confirming look by a whole start grace —
 # the spacing that keeps Docker's restart backoff from reading as a dead app.
 _RECONCILE_PENDING = "reconcile-pending"
+CONTAINER_GONE_DETAIL = "container gone; the app starts again on its next visit"
+_GONE_ERROR_DETAILS = frozenset({"container absent while state=running", "container absent", "absent"})
 
 # Fallback values for keys instance.yaml's `data_apps:` block may omit —
 # mirrors the documented defaults in config/instance.yaml.example so an
@@ -219,6 +231,11 @@ _CONFIG_DEFAULTS = {
     "default_mem_limit": "1g",
     "default_cpus": 1.0,
     "max_apps_per_user": 3,
+    "code_open_max_bytes": 524288,
+    "code_tree_max_entries": 5000,
+    "code_upload_max_file_bytes": 5242880,
+    "code_upload_max_bytes": 26214400,
+    "code_upload_max_files": 500,
     # Container-hardening posture — instance-wide, never per-app-overridable
     # (an app author choosing their own sandbox escape hatch would defeat the
     # point). `cap_drop: ALL` / `no-new-privileges` are unconditional and have
@@ -424,6 +441,53 @@ def require_op_lease(slug: str) -> str:
         if attempt < _OP_LEASE_RETRIES - 1:
             time.sleep(_OP_LEASE_RETRY_DELAY_S)
     raise HTTPException(status_code=409, detail="operation_in_progress")
+
+
+def _deploy_lease(slug: str, row: dict) -> str:
+    if not row.get("is_draft"):
+        return require_op_lease(slug)
+    from app.services.data_app_code import pause_for_reload, reload_running
+
+    deadline = time.monotonic() + op_lease_ttl_s()
+    while True:
+        try:
+            return require_op_lease(slug)
+        except HTTPException:
+            if not reload_running(slug) or time.monotonic() >= deadline:
+                raise
+            pause_for_reload()
+
+
+def _audience_lease_name(slug: str) -> str:
+    return f"dataapp:audience:{slug}"
+
+
+@contextlib.contextmanager
+def audience_lease(slug: str) -> Iterator[None]:
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from app.coordination.leases import default_holder_id
+
+    holder = default_holder_id()
+    name = _audience_lease_name(slug)
+    acquired = False
+    try:
+        for attempt in range(_OP_LEASE_RETRIES):
+            acquired = coordination().lease_acquire(name, holder, ttl_s=op_lease_ttl_s())
+            if acquired:
+                break
+            if attempt < _OP_LEASE_RETRIES - 1:
+                time.sleep(_OP_LEASE_RETRY_DELAY_S)
+        else:
+            raise HTTPException(status_code=409, detail="operation_in_progress")
+    except CoordinationUnavailable:
+        logger.warning("data app %s: audience lease unavailable, proceeding unserialized", slug, exc_info=True)
+    try:
+        yield
+    finally:
+        if acquired:
+            with contextlib.suppress(CoordinationUnavailable):
+                coordination().lease_release(name, holder)
 
 
 def _effective_config() -> dict:
@@ -759,6 +823,17 @@ def _purge_app_collaborators(app_id: str) -> None:
         logger.warning("_purge_app_collaborators: delete failed for app %s: %s", app_id, exc)
 
 
+def _purge_app_nav_pins(slug: str) -> None:
+    from src.repositories import RequiresPostgresBackend, nav_pins_repo
+
+    try:
+        nav_pins_repo().delete_for_app(slug)
+    except RequiresPostgresBackend:
+        return
+    except Exception as exc:
+        logger.warning("_purge_app_nav_pins: delete failed for app %s: %s", slug, exc)
+
+
 def _last_deployment_summary(app_id: str, *, viewer: bool) -> dict | None:
     from src.repositories import RequiresPostgresBackend, data_app_deployments_repo
 
@@ -935,10 +1010,6 @@ def _get_row_or_404(
 
 
 def _trash_gate() -> None:
-    from app.instance_config import get_data_app_trash_enabled
-
-    if not get_data_app_trash_enabled():
-        raise HTTPException(status_code=404, detail="data_app_trash_disabled")
     _require_trash_backend()
 
 
@@ -1056,7 +1127,6 @@ def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False)
     out["data_package_ids"] = declared_package_ids_of(row)
     out["usage_tracking"] = usage.tracking_enabled(row)
     out["criticality"] = (row.get("criticality") or 3) if kind == "hosted" else None
-    out["query_cost_enabled"] = query_cost.enabled()
     out["size"], out["resources"] = _size_fields(row) if kind == "hosted" else (None, None)
     out["parent_slug"] = None
     if row.get("is_draft") and row.get("parent_app_id"):
@@ -1337,7 +1407,16 @@ def _revoke_service_token(row: dict) -> None:
         logger.warning("failed to revoke previous service token %s for data app %s", token_id, row["slug"])
 
 
-def _revoke_container_git_tokens_for_row(row: dict, *, holders: tuple[str | None, ...] = ()) -> None:
+def revoke_app_credentials_or_raise(row: dict) -> None:
+    _revoke_container_git_tokens_for_row(row, strict=True)
+    token_id = row.get("service_token_id")
+    if token_id:
+        access_token_repo().revoke(token_id)
+
+
+def _revoke_container_git_tokens_for_row(
+    row: dict, *, holders: tuple[str | None, ...] = (), strict: bool = False
+) -> None:
     """``_revoke_container_git_tokens`` with the slugs resolved off an app row.
 
     A draft clones its PARENT's repo, so the scope half of the name is the
@@ -1351,7 +1430,7 @@ def _revoke_container_git_tokens_for_row(row: dict, *, holders: tuple[str | None
     if not repo_slug:
         return
     for holder in container_token_holders(row, *holders):
-        _revoke_container_git_tokens(holder, repo_slug, row.get("slug") or "")
+        _revoke_container_git_tokens(holder, repo_slug, row.get("slug") or "", strict=strict)
 
 
 def container_token_holders(row: dict, *also: str | None) -> list[str]:
@@ -1530,7 +1609,9 @@ def _container_git_token_name(repo_slug: str, app_slug: str) -> str:
     return f"data-app-git:{repo_slug} (container {app_slug})"
 
 
-def _revoke_container_git_tokens(owner_id: str, repo_slug: str, app_slug: str, *, keep: str | None = None) -> None:
+def _revoke_container_git_tokens(
+    owner_id: str, repo_slug: str, app_slug: str, *, keep: str | None = None, strict: bool = False
+) -> None:
     """Revoke this app's container git tokens, optionally sparing the newest.
 
     Best-effort per token: on the deploy path this runs after a deploy the
@@ -1541,11 +1622,16 @@ def _revoke_container_git_tokens(owner_id: str, repo_slug: str, app_slug: str, *
     try:
         tokens = access_token_repo().list_for_user(owner_id, include_revoked=False)
     except Exception:
+        if strict:
+            raise
         logger.warning("could not list tokens to revoke container git credentials for %s", app_slug, exc_info=True)
         return
     for token in tokens:
         if token.get("name") == name and token.get("id") != keep:
-            _revoke_quietly(token["id"])
+            if strict:
+                access_token_repo().revoke(token["id"])
+            else:
+                _revoke_quietly(token["id"])
 
 
 def _credential_window_days(key: str) -> int:
@@ -2250,6 +2336,18 @@ class CreateDraftRequest(BaseModel):
     branch: str = "init"
 
 
+class PublishDraftRequest(BaseModel):
+    expected_head: str = ""
+
+
+class PublishDraftOut(BaseModel):
+    sha: str
+    deployment_id: str | None = None
+    draft_removed: bool
+    deploying: bool = False
+    draft_has_newer: bool = False
+
+
 class PatchDataAppRequest(BaseModel):
     """Body of ``PATCH /{slug}``. All fields optional; an empty body is a
     400 ``nothing_to_update`` rather than a silent no-op (or, as before this
@@ -2373,7 +2471,6 @@ class DataAppSerialized(BaseModel):
     )
     data_package_ids: list[str] = []
     usage_tracking: bool = False
-    query_cost_enabled: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
     kind: Literal["hosted", "linked"]
@@ -2448,6 +2545,7 @@ class DataAppDetailOut(DataAppOut):
     visibility: Literal["private", "shared", "workspace"]
     last_deployment: DataAppLastDeploymentOut | None = None
     alerts_available: bool | None = None
+    can_author: bool | None = None
 
 
 class DataAppPatchOut(DataAppSerialized):
@@ -2552,17 +2650,6 @@ def _matches_query(app: dict, terms: list[str]) -> bool:
     return all(term in haystack for term in terms)
 
 
-def _labels_enabled() -> bool:
-    from app.instance_config import get_data_app_labels_enabled
-
-    return get_data_app_labels_enabled()
-
-
-def _labels_gate() -> None:
-    if not _labels_enabled():
-        raise HTTPException(status_code=404, detail="data_app_labels_disabled")
-
-
 def _app_ids_with_label(person_id: str, tag: str) -> list[str] | None:
     try:
         return data_app_user_tags_repo().app_ids_for_tag(person_id, tag)
@@ -2599,7 +2686,6 @@ async def list_data_apps(
         _trash_gate()
     wanted_label: str | None = None
     if label:
-        _labels_gate()
         require_person(user)
         try:
             wanted_label = normalize_tag(label)
@@ -2693,7 +2779,7 @@ async def list_data_apps(
         )
     terms = _fold_text(q).split() if q else []
     result = [serialized for serialized, _ in visible if not terms or _matches_query(serialized, terms)]
-    person_id = _person_id(user) if _labels_enabled() else None
+    person_id = _person_id(user)
     if person_id:
         app_ids = [a["id"] for a in result]
         mine_labels = await run_in_threadpool(_my_labels_for, person_id, app_ids)
@@ -2714,7 +2800,6 @@ async def list_data_apps(
 @router.get("/labels", response_model=DataAppLabelsOut)
 async def list_my_app_labels(user: dict = Depends(get_current_user)):
     _feature_gate()
-    _labels_gate()
     person_id = require_person(user)
     rows = await run_in_threadpool(lambda: data_app_user_tags_repo().list_tags(person_id))
     return {"data": [{"label": row["tag"], "count": row["count"]} for row in rows]}
@@ -2841,7 +2926,10 @@ async def patch_data_app(
     set on the parent and propagated to every draft (their outcomes are
     under ``redeploy.drafts``), and a direct PATCH on a draft is refused
     (400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the
-    distinct code never leaks an app's kind to a caller who'd get 403).
+    distinct code never leaks an app's kind to a caller who'd get 403). Binding an app that is
+    already shared with a group to a service account answers 409
+    ``service_app_share_needs_confirmation`` unless ``confirm_broad_share`` is set, because
+    everyone it is shared with then sees what the account may see.
 
     **data_package_ids** (**linked and external-hosted apps only**, issue
     #2554): an **internal-hosted** app sources this declarative claim from
@@ -2917,7 +3005,11 @@ async def patch_data_app(
         op_lease_holder = require_op_lease(slug)
         row = repo.get_by_slug(slug) or row
 
+    audience = contextlib.ExitStack()
     try:
+        if payload.data_identity is not None:
+            audience.enter_context(audience_lease(slug))
+            row = repo.get_by_slug(slug) or row
         if _runtime_settings_requested(payload):
             runtime_updates, runtime_changes, redeploy_fields = _plan_runtime_settings(row, payload, user)
 
@@ -3001,6 +3093,22 @@ async def patch_data_app(
                         "hint": "Only the app's owner or an Admin can change whose data the app reads.",
                     },
                 )
+            newly_bound_account = (
+                identity_change.target_account
+                if identity_change is not None
+                and identity_changes
+                and identity_change.target_account != identity_change.previous_account
+                else None
+            )
+            if newly_bound_account is not None and share_group_ids:
+                if not payload.confirm_broad_share:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=bind_confirmation_detail(newly_bound_account, sorted(share_group_ids)),
+                    )
+                confirmed_risks.setdefault("data_package_ids", effective_package_ids)
+                confirmed_risks["group_ids"] = share_group_ids
+                confirmed_risks["service_account_id"] = newly_bound_account
             if (
                 payload.data_package_ids is not None
                 and sorted(payload.data_package_ids) != sorted(previous_package_ids)
@@ -3142,9 +3250,15 @@ async def patch_data_app(
                     "group_ids": confirmed_risks["group_ids"],
                     "rls_package_ids": confirmed_risks.get("rls_package_ids", []),
                     "missing_package_grants": confirmed_risks.get("missing_package_grants", []),
+                    **(
+                        {"service_account_id": confirmed_risks["service_account_id"]}
+                        if "service_account_id" in confirmed_risks
+                        else {}
+                    ),
                 },
             )
     finally:
+        audience.close()
         if op_lease_holder is not None:
             release_op_lease(slug, op_lease_holder)
 
@@ -3357,7 +3471,6 @@ def _invalid_label(exc: InvalidTag) -> HTTPException:
 @router.put("/{slug}/labels", response_model=DataAppLabelsUpdateOut)
 async def set_my_app_labels(slug: str, body: DataAppLabelsUpdate, user: dict = Depends(get_current_user)):
     _feature_gate()
-    _labels_gate()
     person_id = require_person(user)
     row = _get_row_or_404(slug, user=user)
     if not _can_view(user, row):
@@ -3387,7 +3500,7 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     owner = users_repo().get_by_id(row["owner_user_id"])
     out["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
     out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
-    person_id = _person_id(user) if _labels_enabled() else None
+    person_id = _person_id(user)
     if person_id:
         mine_labels = await run_in_threadpool(_my_labels_for, person_id, [row["id"]])
         if mine_labels is not None:
@@ -3395,13 +3508,9 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     if out["kind"] == "hosted":
         out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
     out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
-    if (
-        out["kind"] == "hosted"
-        and not row.get("is_draft")
-        and out["my_role"] in ("owner", "admin")
-        and use_pg()
-        and app_alerts.enabled()
-    ):
+    if out["can_edit"] and out["kind"] == "hosted":
+        out["can_author"] = await run_in_threadpool(_has_data_app_authoring, user)
+    if out["kind"] == "hosted" and not row.get("is_draft") and out["my_role"] in ("owner", "admin") and use_pg():
         out["alerts_available"] = True
     # Drafts are hidden from the list endpoint (`include_drafts=False`);
     # this is where they surface instead — inlined on their PROD parent's
@@ -3448,6 +3557,11 @@ async def deploy_data_app(
     return await run_recorded_deploy(slug, payload, user, conn, row, trigger="manual")
 
 
+def _owner_changed_since(row: dict) -> bool:
+    current = data_apps_repo().get(row["id"])
+    return current is not None and current.get("owner_user_id") != row.get("owner_user_id")
+
+
 async def run_recorded_deploy(
     slug: str,
     payload: DeployRequest,
@@ -3458,18 +3572,28 @@ async def run_recorded_deploy(
     trigger: str,
     rollback_of: str | None = None,
     audit_action: str = "data_app.deploy",
+    recorded_ids: list | None = None,
 ) -> dict:
     from src.data_apps import deployments
 
-    holder = require_op_lease(slug)
-    deployment_id = await run_in_threadpool(
-        _begin_deployment,
-        row,
-        sha=payload.sha or "",
-        trigger=trigger,
-        triggered_by=user.get("email") or user["id"],
-        rollback_of=rollback_of,
-    )
+    holder = await run_in_threadpool(_deploy_lease, slug, row)
+    try:
+        if await run_in_threadpool(_owner_changed_since, row):
+            raise HTTPException(status_code=409, detail="app_ownership_changed")
+        deployment_id = await run_in_threadpool(
+            _begin_deployment,
+            row,
+            sha=payload.sha or "",
+            trigger=trigger,
+            triggered_by=user.get("email") or user["id"],
+            rollback_of=rollback_of,
+        )
+        if recorded_ids is not None:
+            recorded_ids.append(deployment_id)
+    except BaseException:
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(release_op_lease, slug, holder)
+        raise
     try:
         with app_alerts.deploy_scope(deployment_id is not None):
             result = await _deploy_locked(
@@ -3642,6 +3766,10 @@ async def _deploy_locked(
             # no /api/health, no sign-in, every other request queued behind
             # an image download. `_run_wake_fn` in `data_apps_proxy.py`
             # already offloads the very same callable for the wake path.
+            if row.get("is_draft"):
+                from app.services.data_app_code import clear_pending_reload
+
+                await run_in_threadpool(clear_pending_reload, slug)
             await run_in_threadpool(redeploy_current, row)
         except ServiceAccountUnavailableError as exc:
             raise service_account_unavailable(exc) from exc
@@ -3746,10 +3874,15 @@ async def mint_git_credential(
     return {"git_clone_url": url}
 
 
+class PreviewGrantRequest(BaseModel):
+    purpose: Literal["view"] | None = None
+
+
 @router.post("/{slug}/preview-grant", dependencies=[Depends(reject_keboola_header_credential)])
 async def create_preview_grant(
     slug: str,
     request: Request,
+    payload: PreviewGrantRequest | None = None,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -3769,6 +3902,11 @@ async def create_preview_grant(
     row = _get_row_or_404(slug, user=user)
     if not _can_view(user, row):
         raise HTTPException(status_code=403, detail="forbidden")
+    if payload is not None and payload.purpose == "view":
+        from app.instance_config import get_agent_data_app_access_enabled
+
+        if not get_agent_data_app_access_enabled() or _my_role(user, row) != "owner":
+            raise HTTPException(status_code=403, detail="preview_owner_only")
     _reject_linked(row)
     from app.auth.data_app_viewer import refuse_viewer_data_for_a_refused_session
     from app.auth.session_binding import request_chat_session_id
@@ -3848,7 +3986,11 @@ async def create_draft(
     _reject_linked(parent)
     if parent.get("is_draft"):
         raise HTTPException(status_code=400, detail="parent_is_draft")
-    if not _BRANCH_RE.match(payload.branch) or not _is_git_valid_branch(payload.branch):
+    if (
+        not _BRANCH_RE.match(payload.branch)
+        or not _is_git_valid_branch(payload.branch)
+        or is_reserved_draft_branch(payload.branch)
+    ):
         raise HTTPException(status_code=400, detail="invalid_branch")
     # Before the row and the branch exist: this call ends in a push credential
     # for the PARENT's owner, and a refusal after the write would leave an
@@ -3936,8 +4078,9 @@ async def _teardown_draft(
     draft: dict,
     conn: duckdb.DuckDBPyConnection,
     actor_id: str,
-    held_holder: str | None = None,
-) -> None:
+    held_holders: dict[str, str] | None = None,
+    expected_head: str | None = None,
+) -> bool:
     """Shared draft-teardown body: best-effort container stop, service-token
     revoke, draft-branch delete on the PARENT repo, registry row delete,
     and config-dir cleanup. Used by both ``delete_draft`` (single draft) and
@@ -3957,50 +4100,64 @@ async def _teardown_draft(
     already `async def` handlers, and a blocking sidecar call left inline
     there runs on the single event loop.
     """
+    return await run_in_threadpool(
+        _teardown_draft_sync, repo, parent_slug, draft, conn, actor_id, held_holders, expected_head
+    )
+
+
+def _teardown_draft_sync(
+    repo,
+    parent_slug: str,
+    draft: dict,
+    conn: duckdb.DuckDBPyConnection,
+    actor_id: str,
+    held_holders: dict[str, str] | None,
+    expected_head: str | None,
+) -> bool:
     draft_slug = draft["slug"]
-    holder = held_holder or require_op_lease(draft_slug)
+    holder = (held_holders.pop(draft_slug, None) if held_holders is not None else None) or require_op_lease(draft_slug)
     try:
         current = repo.get_by_slug(draft_slug)
         if current is None or current["id"] != draft["id"]:
-            return
+            return False
+        if expected_head and not is_reserved_draft_branch(draft.get("draft_branch")):
+            from src.data_apps.git_repos import delete_branch
+
+            if not delete_branch(parent_slug, draft["draft_branch"], expected_head):
+                return False
         try:
-            await run_in_threadpool(_runner().stop, draft_slug, "purge")
+            _runner().stop(draft_slug, "purge")
         except (RunnerUnavailable, RunnerError):
             logger.warning("_teardown_draft: runner stop failed for %s (continuing)", draft_slug)
+        _remove_draft_records(repo, parent_slug, draft, current, actor_id)
+    finally:
+        release_op_lease(draft_slug, holder)
+    _purge_app_files(draft["id"])
+    _purge_app_deployments(draft["id"])
+    _audit(conn, actor_id, "data_app.draft_delete", f"data_app:{draft_slug}", {"parent": parent_slug})
+    return True
 
-        _revoke_service_token(current)
 
-        from src.data_apps import tables_service
-        from src.data_apps.git_repos import delete_branch
+def _remove_draft_records(repo, parent_slug: str, draft: dict, current: dict, actor_id: str) -> None:
+    from src.data_apps import tables_service
+    from src.data_apps.git_repos import delete_branch
 
+    draft_slug = draft["slug"]
+    _revoke_service_token(current)
+    if not is_reserved_draft_branch(draft.get("draft_branch")):
         try:
             delete_branch(parent_slug, draft["draft_branch"])
         except ValueError:
             pass
-
-        try:
-            tables_service.purge_all_for_app(
-                draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
-
-        await run_in_threadpool(_release_slug, draft_slug)
-        repo.delete(draft["id"])
-        _rmtree_config_dir(draft_slug)
-    finally:
-        if held_holder is None:
-            release_op_lease(draft_slug, holder)
-    await run_in_threadpool(_purge_app_files, draft["id"])
-    await run_in_threadpool(_purge_app_deployments, draft["id"])
-
-    _audit(
-        conn,
-        actor_id,
-        "data_app.draft_delete",
-        f"data_app:{draft_slug}",
-        {"parent": parent_slug},
-    )
+    try:
+        tables_service.purge_all_for_app(
+            draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
+    _release_slug(draft_slug)
+    repo.delete(draft["id"])
+    _rmtree_config_dir(draft_slug)
 
 
 @router.delete("/{slug}/drafts/{draft_slug}", status_code=204)
@@ -4029,6 +4186,114 @@ async def delete_draft(
         raise HTTPException(status_code=400, detail="not_a_draft")
 
     await _teardown_draft(repo, slug, draft, conn, user["id"])
+
+
+def _load_draft_for_publish(slug: str, draft_slug: str, user: dict):
+    parent = _get_row_or_404(slug, user=user)
+    _require_app_editor(user, parent)
+    repo = data_apps_repo()
+    draft = repo.get_by_slug(draft_slug)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="data_app_not_found")
+    if (
+        not draft.get("is_draft")
+        or draft.get("parent_app_id") != parent["id"]
+        or is_reserved_draft_branch(draft.get("draft_branch"))
+    ):
+        raise HTTPException(status_code=400, detail="not_a_draft")
+    return repo, parent, draft
+
+
+def _fast_forward_main_to_draft(slug: str, branch: str, expected_head: str) -> tuple[str, str]:
+    from src.data_apps import code_store
+
+    head = resolve_ref(slug, branch)
+    if head is None:
+        raise HTTPException(status_code=404, detail="data_app_not_found")
+    if expected_head and expected_head != head:
+        raise HTTPException(status_code=409, detail="draft_moved")
+    main = resolve_ref(slug, "main")
+    if main is None:
+        raise HTTPException(status_code=409, detail="deploy_empty_repo")
+    if not code_store.is_ancestor(slug, main, head):
+        raise HTTPException(status_code=409, detail="draft_behind")
+    try:
+        code_store.fast_forward_branch(slug, "main", head, expected_old=main)
+    except code_store.BranchMoved:
+        raise HTTPException(status_code=409, detail="draft_moved")
+    except code_store.CodeStoreError:
+        raise HTTPException(status_code=409, detail="draft_behind")
+    return main, head
+
+
+@router.post(
+    "/{slug}/drafts/{draft_slug}/publish",
+    response_model=PublishDraftOut,
+    responses={202: {"model": PublishDraftOut}},
+    dependencies=[Depends(reject_keboola_header_credential)],
+)
+async def publish_draft(
+    slug: str,
+    draft_slug: str,
+    payload: PublishDraftRequest,
+    user: dict = Depends(require_data_app_authoring),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Publishes a draft: moves main to the draft, deploys it, removes the
+    draft. Owner, collaborator or admin; fast-forward only. 409
+    ``draft_moved`` when the draft is not at ``expected_head``; 409
+    ``draft_behind`` when ``main`` has commits the draft lacks. A failed
+    deploy keeps the draft and answers with the deploy error and
+    ``draft_removed: false``; a deploy still starting answers 202 with
+    ``deploying: true`` and keeps the draft. A draft that got newer commits
+    while it went live stays too, with ``draft_has_newer: true``."""
+    _feature_gate()
+    repo, parent, draft = await run_in_threadpool(_load_draft_for_publish, slug, draft_slug, user)
+    _, head = await run_in_threadpool(_fast_forward_main_to_draft, slug, draft["draft_branch"], payload.expected_head)
+
+    recorded: list = []
+    publish_audit = {"draft": draft_slug, "sha": head}
+
+    async def audit_publish(**extra) -> None:
+        await run_in_threadpool(
+            _audit,
+            conn,
+            user["id"],
+            "data_app.draft_publish",
+            f"data_app:{slug}",
+            {**publish_audit, **extra},
+        )
+
+    try:
+        result = await run_recorded_deploy(
+            slug,
+            DeployRequest(sha=head),
+            user,
+            conn,
+            parent,
+            trigger="publish",
+            audit_action="data_app.deploy",
+            recorded_ids=recorded,
+        )
+    except HTTPException as exc:
+        await audit_publish(deployment_id=recorded[0] if recorded else None, draft_removed=False)
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, "draft_removed": False})
+
+    deployment_id = recorded[0] if recorded else None
+    body = json.loads(result.body) if isinstance(result, JSONResponse) else result
+    if not body.get("ready"):
+        await audit_publish(deployment_id=deployment_id, draft_removed=False)
+        return JSONResponse(
+            status_code=202,
+            content={"sha": head, "deployment_id": deployment_id, "deploying": True, "draft_removed": False},
+        )
+
+    removed = await _teardown_draft(repo, slug, draft, conn, user["id"], expected_head=head)
+    if not removed:
+        await audit_publish(deployment_id=deployment_id, draft_removed=False, draft_has_newer=True)
+        return {"sha": head, "deployment_id": deployment_id, "draft_removed": False, "draft_has_newer": True}
+    await audit_publish(deployment_id=deployment_id, draft_removed=True)
+    return {"sha": head, "deployment_id": deployment_id, "draft_removed": True}
 
 
 @router.post("/{slug}/stop", response_model=DataAppStopOut)
@@ -4119,7 +4384,7 @@ async def trash_data_app(
             if not never_ran:
                 await run_in_threadpool(repo.set_state, current["id"], "stopped")
             for draft in drafts:
-                await _teardown_draft(repo, slug, draft, conn, user["id"], draft_holders[draft["slug"]])
+                await _teardown_draft(repo, slug, draft, conn, user["id"], draft_holders)
         if not await run_in_threadpool(repo.trash, current["id"], user["id"]):
             raise HTTPException(status_code=409, detail="operation_in_progress")
         if current.get("repo_mode") != "linked":
@@ -4129,7 +4394,8 @@ async def trash_data_app(
         trashed = await run_in_threadpool(repo.get_by_slug, slug, include_trashed=True)
         return {"slug": slug, "trashed_at": trashed["trashed_at"] if trashed else None}
     finally:
-        for draft_slug, draft_holder in draft_holders.items():
+        while draft_holders:
+            draft_slug, draft_holder = draft_holders.popitem()
             release_op_lease(draft_slug, draft_holder)
         release_op_lease(slug, holder)
 
@@ -4225,14 +4491,12 @@ async def delete_data_app(
     draft down correctly.
 
     Without ``delete_tables`` the app-owned tables are kept while the
-    ``data_app_trash`` switch is on (their data and declarations stay in the
+    Postgres-backed instance (their data and declarations stay in the
     catalog as orphans an admin can still read and purge) and deleted with the
-    app while it is off. ``delete_tables=true`` or ``false`` decides either way.
+    app on a DuckDB-backed one. ``delete_tables=true`` or ``false`` decides either way.
     """
     _feature_gate()
-    from app.instance_config import get_data_app_trash_enabled
-
-    purge_tables = delete_tables if delete_tables is not None else not (get_data_app_trash_enabled() and use_pg())
+    purge_tables = delete_tables if delete_tables is not None else not use_pg()
     await _delete_data_app_row(slug, user, conn, purge_tables, require_trashed=False)
 
 
@@ -4277,6 +4541,7 @@ async def _delete_data_app_row(
                     raise HTTPException(status_code=409, detail="data_app_not_trashed")
             repo.delete(row["id"])
             await run_in_threadpool(_purge_app_collaborators, row["id"])
+            await run_in_threadpool(_purge_app_nav_pins, slug)
             _audit(
                 conn,
                 user["id"],
@@ -4321,6 +4586,7 @@ async def _delete_data_app_row(
         files_outcome = await run_in_threadpool(_purge_app_files, row["id"])
         await run_in_threadpool(_purge_app_deployments, row["id"])
         await run_in_threadpool(_purge_app_collaborators, row["id"])
+        await run_in_threadpool(_purge_app_nav_pins, slug)
 
         _audit(
             conn,
@@ -4727,11 +4993,10 @@ async def purge_trashed_data_apps(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _feature_gate()
-    from app.instance_config import get_data_app_trash_enabled
     from src.data_apps.trash import retention_days
 
     days = retention_days()
-    if not get_data_app_trash_enabled() or not use_pg() or days <= 0:
+    if not use_pg() or days <= 0:
         return DataAppTrashCleanupOut(skipped=True, retention_days=days)
     cutoff = datetime.now(UTC) - timedelta(days=days)
     deleted: list[str] = []
@@ -4757,6 +5022,14 @@ async def purge_trashed_data_apps(
         params={"retention_days": days, "automatic": True, "deleted": deleted, "failed": [f["slug"] for f in failed]},
     )
     return DataAppTrashCleanupOut(skipped=False, retention_days=days, deleted=deleted, failed=failed)
+
+
+def _sleep_if_still_gone(repo: Any, app_id: str) -> bool:
+    fresh = repo.get(app_id)
+    if fresh is None or fresh["state"] != "error" or fresh.get("state_detail") not in _GONE_ERROR_DETAILS:
+        return False
+    repo.set_state(app_id, "sleeping", CONTAINER_GONE_DETAIL)
+    return True
 
 
 @router.post("/reap-idle")
@@ -4901,6 +5174,7 @@ async def reap_idle_data_apps(
     # `exited` after a reboot, is reconciled to `error` here, and needs an
     # explicit redeploy — the ingress proxy wakes only `sleeping` rows.
     reconciled: list[str] = []
+    gone: list[str] = []
     for row in repo.list(state="running", limit=100000):
         updated_at = row.get("updated_at")
         if updated_at is None:
@@ -5015,6 +5289,11 @@ async def reap_idle_data_apps(
                     container,
                 )
                 continue
+            if container == "absent":
+                await run_in_threadpool(repo.set_state, row["id"], "sleeping", CONTAINER_GONE_DETAIL)
+                logger.info("reap-idle: %s state=running but its container is gone; put to sleep", row["slug"])
+                gone.append(row["slug"])
+                continue
             await run_in_threadpool(
                 app_alerts.mark_error,
                 repo,
@@ -5027,11 +5306,33 @@ async def reap_idle_data_apps(
         finally:
             release_op_lease(row["slug"], holder)
 
+    for row in await run_in_threadpool(repo.list, state="error", limit=100000):
+        if row.get("state_detail") not in _GONE_ERROR_DETAILS:
+            continue
+        if row.get("trashed_at") is not None or row.get("last_deploy_at") is None:
+            continue
+        try:
+            status = await run_in_threadpool(_runner().status, row["slug"])
+        except (RunnerUnavailable, RunnerError) as exc:
+            logger.warning("reap-idle: status check failed for %s: %s", row["slug"], exc)
+            continue
+        if status.get("container") != "absent":
+            continue
+        acquired, holder = await run_in_threadpool(try_acquire_op_lease, row["slug"])
+        if not acquired:
+            continue
+        try:
+            if await run_in_threadpool(_sleep_if_still_gone, repo, row["id"]):
+                logger.info("reap-idle: %s was in error because its container was gone; put to sleep", row["slug"])
+                gone.append(row["slug"])
+        finally:
+            await run_in_threadpool(release_op_lease, row["slug"], holder)
+
     _audit(
         conn,
         user["id"],
         "data_app.reap_idle",
         "data_app:*",
-        {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled},
+        {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled, "gone": gone},
     )
-    return {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled}
+    return {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled, "gone": gone}

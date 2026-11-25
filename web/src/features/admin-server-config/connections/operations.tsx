@@ -194,13 +194,7 @@ function ProcessList({
           return (
             <div
               key={target}
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: 16,
-                padding: '8px 0',
-              }}
+              className="tw:flex tw:justify-between tw:items-center tw:gap-4 tw:py-2 tw:px-0"
             >
               <div>
                 <strong>{nameOf(target)}</strong>

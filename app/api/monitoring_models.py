@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import AliasChoices, BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from src.monitoring.schemas import IndicatorAssessment
 
@@ -43,6 +43,8 @@ class MonitoringVerificationOut(BaseModel):
     certified_by_email: str | None = None
     check_health: str | None = None
     last_check_at: str | None = None
+    locked: bool | None = None
+    behind: bool | None = None
     data_as_of: str | None = None
     expires_at: str | None = None
     checked_at: str | None = None
@@ -64,6 +66,7 @@ class MonitoringObservationOut(BaseModel):
     period: str | None = None
     previous: float | None = None
     target: float | None = None
+    good: Literal["up", "down"] | None = None
     series: list[MonitoringSeriesPointOut] = Field(default_factory=list)
     refreshed_at: str | None = None
     verification: MonitoringVerificationOut | None = None
@@ -79,13 +82,22 @@ class MonitoringEvidenceOut(BaseModel):
     refreshed_at: str | None = None
 
 
+class MonitoringAssessmentOut(IndicatorAssessment):
+    model_config = ConfigDict(extra="ignore")
+
+
 class MonitoringResultOut(BaseModel):
     summary: str
     observations: list[MonitoringObservationOut]
-    assessments: list[IndicatorAssessment]
+    assessments: list[MonitoringAssessmentOut]
     evidence: list[MonitoringEvidenceOut]
     evaluated_at: datetime
     agent_id: str
+
+
+class MonitoringLastKnownOut(BaseModel):
+    evaluated_at: datetime | None = None
+    observations: list[MonitoringObservationOut]
 
 
 class MonitoringEvaluationOut(BaseModel):
@@ -100,6 +112,7 @@ class MonitoringEvaluationOut(BaseModel):
     result: MonitoringResultOut | None = None
     outdated: bool
     data_stale: bool
+    last_known: MonitoringLastKnownOut | None = None
 
 
 class MonitoringCapabilitiesOut(BaseModel):

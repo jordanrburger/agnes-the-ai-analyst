@@ -724,3 +724,30 @@ class TestPATMalformedToken:
         finally:
             conn.close()
             close_system_db()
+
+
+
+def test_token_name_is_bounded_plain_text_and_not_blank(seeded_app):
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+    refused = [
+        "x" * 201,
+        "invoice\u202egnp.exe",
+        "laptop\u2066admin\u2069",
+        "first line\nsecond line",
+        "tab\tname",
+        "\t\n",
+        "c1\u0085name",
+        "\nLaptop\t",
+    ]
+    at_bound = "\U0001f469\u200d\U0001f4bb " + "y" * 196
+
+    statuses = {name: client.post("/auth/tokens", json={"name": name}, headers=headers) for name in refused}
+    blank = client.post("/auth/tokens", json={"name": "\u200d\u200d "}, headers=headers)
+    accepted = client.post("/auth/tokens", json={"name": f"  {at_bound}  "}, headers=headers)
+
+    assert {name: resp.status_code for name, resp in statuses.items()} == dict.fromkeys(refused, 422)
+    assert all(isinstance(resp.json()["detail"], str) for resp in statuses.values())
+    assert blank.status_code == 400, blank.text
+    assert accepted.status_code == 201, accepted.text
+    assert [row["name"] for row in client.get("/auth/tokens", headers=headers).json()] == [at_bound]

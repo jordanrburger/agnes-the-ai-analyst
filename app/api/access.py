@@ -49,6 +49,7 @@ from app.auth.super_admin import (
     listed_super_admin_accounts,
     listed_super_admin_emails,
     protected_group_ids,
+    refuse_protected_right_on_unit_group,
     remove_super_admin_member,
     require_super_admin,
     require_super_admin_not_agent_token,
@@ -88,6 +89,7 @@ from app.auth.group_sources import group_labels
 from app.auth.group_write_policy import confirm_owned_write, guard_group_write, is_google_managed
 from src import owned_groups
 from src.owned_groups import SWITCH as OWNED_GROUPS_SWITCH
+from src.repository_errors import RequiresPostgresBackend
 from src.repositories import (
     audit_repo,
     corpus_files_repo,
@@ -97,12 +99,14 @@ from src.repositories import (
     resource_grants_repo,
     store_entities_repo,
     tool_registry_repo,
+    use_pg,
     user_group_members_repo,
     user_groups_repo,
     users_repo,
 )
 from src.repositories.user_groups import SystemGroupProtected
 from src.request_memo import request_memo_scope
+from src.directory.unit_groups import definitions as unit_group_definitions
 from src.service_accounts import is_person
 from src.sharepoint_access.scope import ReadScope
 from src.source_anchors import is_anchor_collection
@@ -301,6 +305,7 @@ class AccessOverviewGroup(BaseModel):
     super_admin_only: bool = False
     owner_id: str | None = None
     owner: str | None = None
+    service_managed: bool = False
 
 
 class AccessOverviewAudience(BaseModel):
@@ -390,13 +395,21 @@ def access_overview(
         logger.warning("access-overview: could not resolve the everyone carrier: %s", e)
         _carrier = None
 
-    owners = users_repo().get_by_ids(sorted({g["owner_id"] for g in groups_rows if g.get("owner_id")}))
+    owner_ids = sorted({g["owner_id"] for g in groups_rows if g.get("owner_id")})
+    accounts = users_repo()
+    owners = accounts.get_by_ids(owner_ids)
+    service_owner_ids = (
+        {account["id"] for account in accounts.list_service_accounts()}
+        if owner_ids and use_pg() and switches.switch_value(OWNED_GROUPS_SWITCH)
+        else set()
+    )
     groups = []
     for g in groups_rows:
         groups.append(
             {
                 "owner_id": g.get("owner_id"),
                 "owner": owners.get(g["owner_id"], g["owner_id"]) if g.get("owner_id") else None,
+                "service_managed": g.get("owner_id") in service_owner_ids,
                 "id": g["id"],
                 "name": g["name"],
                 "display_name": _display_name(g),
@@ -760,6 +773,12 @@ class GroupResponse(BaseModel):
     display_name: str = ""
     directory_name: str | None = None
     super_admin_only: bool = False
+    unit_path: list[str] | None = Field(
+        default=None, description="For a unit group, the unit it follows as a path from the top; otherwise null."
+    )
+    include_below: bool | None = Field(
+        default=None, description="For a unit group, whether units below that unit count; otherwise null."
+    )
 
 
 class CreateGroupRequest(BaseModel):
@@ -873,13 +892,17 @@ def _group_to_response(
     members_repo,
     grants_repo,
     super_admin_only: bool = False,
+    units: dict | None = None,
 ) -> GroupResponse:
+    unit = (units if units is not None else unit_group_definitions()).get(g["id"])
     return GroupResponse(
         id=g["id"],
         name=g["name"],
         description=group_display_description(g),
         is_system=bool(g.get("is_system", False)),
-        origin=_derive_origin(g),
+        origin="directory" if unit else _derive_origin(g),
+        unit_path=list(unit["unit_path"]) if unit else None,
+        include_below=bool(unit["include_below"]) if unit else None,
         created_at=str(g["created_at"]) if g.get("created_at") else None,
         created_by=g.get("created_by"),
         member_count=_member_count(g, members_repo),
@@ -928,7 +951,8 @@ def list_groups(
     locked_ids = frozenset() if viewer_super else protected_group_ids(groups)
     members_repo = user_group_members_repo()
     grants_repo = resource_grants_repo()
-    shown = [_group_to_response(g, members_repo, grants_repo, g["id"] in locked_ids) for g in groups]
+    units = unit_group_definitions()
+    shown = [_group_to_response(g, members_repo, grants_repo, g["id"] in locked_ids, units) for g in groups]
     return sorted(shown, key=lambda g: ((g.display_name or g.name).casefold(), g.name))
 
 
@@ -1280,7 +1304,20 @@ def _revoke_super_admin(user_id: str) -> bool:
     return remove_super_admin_member(user_id)
 
 
+def _refuse_unit_group_members(group: dict) -> None:
+    if group["id"] in unit_group_definitions():
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "unit_group_members_managed",
+                "message": "This group follows a unit of the directory, so its members come from the directory. "
+                "Change who is in the unit, or re-point the group to another unit.",
+            },
+        )
+
+
 def _add_membership(target: dict, group: dict, actor: dict, already: str = "User already a member") -> str:
+    _refuse_unit_group_members(group)
     if is_super_admin_group(group):
         if not _grant_super_admin(target, actor):
             raise HTTPException(status_code=409, detail=already)
@@ -1293,6 +1330,7 @@ def _add_membership(target: dict, group: dict, actor: dict, already: str = "User
 
 
 def _remove_membership(user_id: str, group: dict) -> None:
+    _refuse_unit_group_members(group)
     if is_super_admin_group(group):
         if not _revoke_super_admin(user_id):
             raise HTTPException(status_code=404, detail="No super admin membership for this user")
@@ -1716,6 +1754,24 @@ def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[Resour
                 ),
             },
         )
+    if rt == ResourceType.DATA_APP and payload.resource_id:
+        from src.data_apps.identity import service_account_of
+        from src.repositories import data_apps_repo
+
+        app_row = data_apps_repo().get_by_slug(payload.resource_id, include_trashed=True)
+        if app_row is not None and service_account_of(app_row) is not None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "use_service_app_sharing",
+                    "message": (
+                        "This app runs as a service account, so it is shared through the sharing API, which "
+                        "asks you to confirm that everyone in the group will see what the account may see: "
+                        "PUT /api/sharing/data_app/{slug} with confirm_broad_share, or "
+                        "`agnes app share SLUG --group G --confirm-broad-share`."
+                    ),
+                },
+            )
     if rt == ResourceType.AGENT:
         from app.services.library_sharing import agent_is_ready
         from src.repositories import agents_repo
@@ -1752,8 +1808,25 @@ def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[Resour
         from app.api.mcp_policy import refuse_purchased_access_source
 
         refuse_purchased_access_source(payload.resource_id.strip(), user_id=user.get("id"), surface="grant_create")
-    if not user_groups_repo().get(payload.group_id):
+    target_group = user_groups_repo().get(payload.group_id)
+    if not target_group:
         raise HTTPException(status_code=404, detail="Group not found")
+    if rt == ResourceType.DATA_PACKAGE_ACCESS_DECISION:
+        from src.db import SYSTEM_EVERYONE_GROUP
+        from src.repositories import package_access_requests_repo
+
+        package_access_requests_repo()
+        if payload.resource_id.strip() != rt.value:
+            raise HTTPException(
+                status_code=422,
+                detail=f"resource_type {rt.value!r} is granted on itself: send resource_id {rt.value!r}",
+            )
+        if target_group.get("name") == SYSTEM_EVERYONE_GROUP:
+            raise HTTPException(
+                status_code=422,
+                detail=f"resource_type {rt.value!r} cannot be granted to the Everyone group",
+            )
+    refuse_protected_right_on_unit_group(payload.group_id, rt.value)
     _refuse_missing_resource(rt, payload.resource_id)
     # v49 ``requirement`` is part of the create-grant contract. Validate
     # the enum here so the 422 message matches the endpoint contract
@@ -2503,6 +2576,10 @@ def batch_grants(
                 deletes.append((index, item.grant_id, _check_delete_grant(item.grant_id, user, last_group_check=False)))
         except HTTPException as exc:
             errors.append(_batch_item_error(index, exc))
+        except RequiresPostgresBackend as exc:
+            errors.append(
+                GrantBatchItemError(index=index, status=501, error="requires_postgres_backend", message=str(exc))
+            )
     errors.extend(_mcp_last_group_errors(creates, deletes))
     if errors:
         _refuse_batch(user, sorted(errors, key=lambda e: e.index), len(payload.items))

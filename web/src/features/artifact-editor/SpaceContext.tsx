@@ -106,7 +106,7 @@ export function SpaceContext({
     matchesAllTerms([item.title, item.group_label ?? ''], memberTerm),
   )
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div className="tw:flex tw:flex-col tw:gap-2">
       {members && (
         <>
           <GroupHeading

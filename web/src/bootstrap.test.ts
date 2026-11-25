@@ -31,6 +31,28 @@ describe('sectionTabsFor', () => {
     ])
   })
 
+  it('leaves out a tab whose page is switched off on this instance', () => {
+    const bootstrap = parseBootstrap(
+      JSON.stringify({
+        ...BASE,
+        route: '/admin/users',
+        flags: { guards: { directory: false }, not_found: [], access: {}, requires: {} },
+        routes: [
+          {
+            path: '/admin/users',
+            spa: true,
+            section_tabs: [
+              { label: 'People', href: '/admin/users', active: true },
+              { label: 'Directory', href: '/admin/directory', active: false },
+            ],
+          },
+          { path: '/admin/directory', spa: true, guard: 'directory' },
+        ],
+      }),
+    )
+    expect(sectionTabsFor(bootstrap, '/admin/users').map((t) => t.label)).toEqual(['People'])
+  })
+
   it('returns [] when the entry did not opt in', () => {
     const bootstrap = parseBootstrap(
       JSON.stringify({ ...BASE, routes: [{ path: '/admin/data-packages', spa: true }] }),

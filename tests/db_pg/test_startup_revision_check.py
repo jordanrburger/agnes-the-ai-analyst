@@ -444,6 +444,40 @@ def test_ensure_repairs_a_database_stranded_by_the_0077_renumbering(pg_under_app
     assert stamped == head, "must fall through to the real chain head, not stop at the repair's stamp id"
 
 
+@pytest.mark.parametrize(
+    ("old_id", "applied"),
+    [
+        ("0635_outline_source_kind", ("0636_outline_source_kind",)),
+        ("0636_search_section_origin", ("0636_outline_source_kind", "0637_search_section_origin")),
+    ],
+)
+def test_ensure_repairs_a_database_that_applied_a_renumbered_section_revision(pg_under_app, old_id, applied):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import ensure_pg_at_head
+
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, "0634_artifact_section_templates")
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            for revision in applied:
+                script.get_revision(revision).module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": old_id})
+
+    ensure_pg_at_head()
+
+    columns = {column["name"] for column in sa.inspect(pg_under_app).get_columns("session_facets")}
+    assert {"reconcile_version", "agnes_release"} <= columns
+    head, _prev = _head_and_prev()
+    with pg_under_app.connect() as conn:
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
+
+
 def test_ensure_repair_is_idempotent_against_a_half_applied_prior_attempt(pg_under_app):
     """A crash between the repair's DDL and its re-stamp (or a manual
     operator fix applying the same DDL by hand) leaves ``ontology_drafts``
@@ -544,6 +578,83 @@ def test_repair_finishes_a_revision_with_an_existing_column_and_refuses_a_schema
 
     db_pg.ensure_pg_at_head()
     assert _current_revision(pg_under_app) == head
+
+
+@pytest.mark.parametrize("between", ["nothing", "pruned_before_the_check", "a_notification_before_each_count"])
+def test_repair_accepts_the_indexes_a_replayed_revision_deferred_on_a_large_table(pg_under_app, monkeypatch, between):
+    import alembic.util.pyfiles
+    import sqlalchemy as sa
+    from alembic import command
+
+    from src import db_pg
+
+    load_module_py = alembic.util.pyfiles.load_module_py
+    arrivals = iter(range(1, 100))
+
+    def load_with_a_low_inbox_push_threshold(module_id, path):
+        module = load_module_py(module_id, path)
+        if getattr(module, "revision", None) != "0642_inbox_push":
+            return module
+        if between != "a_notification_before_each_count":
+            module._LARGE_TABLE_ROW_THRESHOLD = 0
+            return module
+        module._LARGE_TABLE_ROW_THRESHOLD = 1
+        count = module._is_large
+
+        def count_after_a_notification_arrives(bind, table):
+            if table == "notifications":
+                bind.execute(
+                    sa.text(
+                        "INSERT INTO notifications (id, user_id, kind, title, event_key) "
+                        "VALUES (:id, 'inbox-user', 'mention', 'Hello', :id)"
+                    ),
+                    {"id": f"arrival-{next(arrivals)}"},
+                )
+            return count(bind, table)
+
+        module._is_large = count_after_a_notification_arrives
+        return module
+
+    monkeypatch.setattr(alembic.util.pyfiles, "load_module_py", load_with_a_low_inbox_push_threshold)
+    stranded = "0642_inbox_push_old"
+    monkeypatch.setitem(
+        db_pg.RENUMBERED_REVISION_REPAIRS,
+        stranded,
+        db_pg._RenumberedRevisionRepair(apply=("0642_inbox_push",), stamp="0642_inbox_push"),
+    )
+    command.upgrade(_alembic_config(str(pg_under_app.url)), "0641_chat_card_facts")
+    with pg_under_app.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('inbox-user', 'inbox@example.com')"))
+        if between != "a_notification_before_each_count":
+            conn.execute(
+                sa.text(
+                    "INSERT INTO notifications (id, user_id, kind, title, event_key) "
+                    "VALUES ('inbox-note', 'inbox-user', 'mention', 'Hello', 'inbox-event')"
+                )
+            )
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+    if between == "pruned_before_the_check":
+        apply_repair = db_pg._apply_renumbered_revision_repair
+
+        def apply_repair_then_prune_notifications(engine, current):
+            apply_repair(engine, current)
+            with engine.begin() as conn:
+                conn.execute(sa.text("DELETE FROM notifications"))
+
+        monkeypatch.setattr(db_pg, "_apply_renumbered_revision_repair", apply_repair_then_prune_notifications)
+
+    db_pg.ensure_pg_at_head()
+
+    head, _prev = _head_and_prev()
+    assert _current_revision(pg_under_app) == head
+    with pg_under_app.connect() as conn:
+        assert db_pg._repairs_awaiting_schema_check(conn) == []
+    inspector = sa.inspect(pg_under_app)
+    notification_indexes = {i["name"] for i in inspector.get_indexes("notifications")}
+    assert ("ix_notifications_push_pending" in notification_indexes) is (between == "a_notification_before_each_count")
+    assert {"ix_push_deliveries_notification", "ix_push_deliveries_unsummarized"} <= {
+        i["name"] for i in inspector.get_indexes("push_deliveries")
+    }
 
 
 def test_ensure_repairs_a_dev_database_stranded_by_a_renumber_through_its_repair_file(
@@ -875,8 +986,18 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
         }
         for row in before["chat_sessions"]:
             row.update(shared_reads=None, model=None)
+            row.pop("is_co_session", None)
+        for row in before["chat_messages"]:
+            row["spend_usd"] = None
         for row in before["users"]:
-            row.update(owner_group_id=None, purpose=None, own_group_id=None, job_scopes=[])
+            row.update(
+                owner_group_id=None,
+                purpose=None,
+                own_group_id=None,
+                job_scopes=[],
+                admin_reset_token=None,
+                admin_reset_token_created=None,
+            )
         for row in before.get("copilot_background_runs", []):
             row["parent_executor_kind"] = "native"
 

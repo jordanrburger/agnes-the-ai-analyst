@@ -219,7 +219,6 @@ def _parent_on(conn: Connection, authority: dict[str, Any], *, admission: bool) 
         (
             row["surface"] != "web",
             row["archived"],
-            row["is_co_session"],
             row["agent_thread"] not in (None, "main", "topic"),
             row["thread_closed_at"] is not None,
             row["profile"] is not None,
@@ -483,7 +482,6 @@ class CopilotBackgroundRunsPgRepository:
                 or child["message_count"] != 0
                 or child["user_email"].lower() != parent["user_email"].lower()
                 or child["archived"]
-                or child["is_co_session"]
                 or child["profile"] is not None
                 or child["delegated_from"] is not None
             ):
@@ -759,7 +757,7 @@ class CopilotBackgroundRunsPgRepository:
                         "JOIN chat_sessions cs ON cs.id=b.parent_session_id AND cs.agent_id=a.id AND lower(cs.user_email)=lower(actor.email) "
                         "JOIN chat_turns t ON t.chat_id=cs.id AND t.turn_id=b.parent_turn_id "
                         "WHERE b.run_id=ANY(:runs) AND b.parent_executor_kind='native' "
-                        "AND cs.surface='web' AND cs.archived IS NOT TRUE AND cs.is_co_session IS NOT TRUE "
+                        "AND cs.surface='web' AND cs.archived IS NOT TRUE "
                         "AND (cs.agent_thread IS NULL OR cs.agent_thread IN ('main','topic')) AND cs.thread_closed_at IS NULL "
                         "AND cs.profile IS NULL AND cs.profile_context IS NULL AND cs.channel_thread_id IS NULL "
                         "AND cs.delegated_from IS NULL AND (cs.delegation_depth IS NULL OR cs.delegation_depth=0) "

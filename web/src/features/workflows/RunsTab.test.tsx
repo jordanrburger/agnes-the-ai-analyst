@@ -218,6 +218,45 @@ describe('Workflow runs', () => {
     await waitFor(() => expect(cancelled).toBe(true))
   })
 
+  it('runs a failed live run again from its failed step after listing the steps it takes over', async () => {
+    const failed = { ...RUN_LIVE, state: 'failed', error: 'step publish failed' }
+    renderAt(RUNS, {
+      'GET /api/workflow-runs/run-live': () =>
+        json({
+          ...RUN_LIVE_DETAIL,
+          run: failed,
+          console: {
+            initiator_name: null,
+            progress: { finished: 1, current: [], counts: {} },
+            activity: [],
+            activity_truncated: false,
+            rerun: { run_id: null, allowed: true, problem: null, takes_over: ['sr-live-notify'] },
+          },
+        }),
+      'POST /api/workflow-runs/run-live/rerun': () =>
+        json(
+          {
+            ...RUN_LIVE,
+            id: 'run-again',
+            trigger_kind: 'rerun',
+            rerun_of_run_id: 'run-live',
+            created: true,
+            takes_over: [{ step_path: 'notify', branch: '', iteration: 0 }],
+          },
+          201,
+        ),
+    })
+    await openRun(/Schedule/)
+    fireEvent.click(await screen.findByRole('button', { name: 'Run again from the failed step' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Notify')).toBeInTheDocument()
+    expect(requestsTo('POST', '/api/workflow-runs/run-live/rerun')).toHaveLength(0)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Run again' }))
+    await waitFor(() =>
+      expect(requestsTo('POST', '/api/workflow-runs/run-live/rerun')).toHaveLength(1),
+    )
+  })
+
   it('lets a person settle an action whose outcome is unknown after confirming', async () => {
     const invocation = (canReconcile: boolean) => ({
       ...RUN_LIVE_DETAIL.invocations[0]!,

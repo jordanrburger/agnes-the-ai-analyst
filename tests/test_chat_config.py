@@ -229,7 +229,6 @@ def test_blank_numeric_and_bool_keys_fall_back_to_their_defaults(tmp_path: Path,
         "  docker_max_total_sandboxes:\n"
         "  concurrency_per_user:\n"
         "  detach_linger_seconds:\n"
-        "  bootstrap_marketplace:\n"
         "  rate_messages_per_hour: not-a-number\n"
     )
     cfg = load_chat_config(y)
@@ -239,7 +238,6 @@ def test_blank_numeric_and_bool_keys_fall_back_to_their_defaults(tmp_path: Path,
     assert cfg.concurrency_per_user == 3
     assert cfg.detach_linger_seconds == 60
     assert cfg.idle_grace_seconds == 60
-    assert cfg.bootstrap_marketplace is True  # blank yaml value → the (on) default
     assert cfg.rate_messages_per_hour == 100
     assert "rate_messages_per_hour" in caplog.text
 

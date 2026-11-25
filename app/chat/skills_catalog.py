@@ -5,10 +5,8 @@ what is actually invokable in a given user's chat sandbox. Two independent
 sources feed it:
 
   - **bundled** — skills shipped in the chat sandbox's bundled workspace
-    template. ``app/chat/workdir.py``'s ``WorkdirManager`` copies this same
-    ``<bundled_template_dir>/.claude/skills`` tree into every session
-    (``prepare_ephemeral_session_dir``) / the whole template
-    (``initialize_default_workspace``, used by ``ensure_user_workdir``) —
+    template. ``app/chat/workdir.py``'s ``WorkdirManager`` copies the whole
+    template (``initialize_default_workspace``, used by ``ensure_user_workdir``) —
     this module reads the identical directory so the catalog matches what
     actually lands on disk.
   - **marketplace** — the caller's RBAC-filtered marketplace/store plugin
@@ -33,17 +31,6 @@ as ``{"name": "project-scope-probe", …}``. The owning plugin shows up in the
 description, never in the command token, so this module must NOT prefix a
 marketplace skill with its plugin name — doing so is exactly what would make
 the menu insert an unknown command.
-
-**Delivery** (:func:`marketplace_delivery`) is the other half of the contract:
-a marketplace skill is only invokable if something actually put it in the
-agent's project scope. Agnes materializes the skill directories server-side —
-into the per-user chat workspace for docker (``app/chat/workdir.py``), into
-the workspace tarball for kai-agent (``app/api/kai.py``) — from this module's
-own walk, so all three surfaces name the same set. With
-``chat.bootstrap_marketplace`` off nothing is materialized, delivery is
-``none``, and ``merged_skills`` omits the marketplace source entirely: a menu
-entry for an undelivered skill is exactly what produced "Unknown command:
-/keboola-cli" (#1552).
 """
 
 from __future__ import annotations
@@ -88,12 +75,9 @@ BUNDLED_TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "app" / "initial_wo
 #:               reach and the plugins are flattened into project-scope files in
 #:               the workspace tarball (``app/api/kai.py``). Every component type
 #:               still arrives; the plugin namespace does not.
-#: ``none``    — ``chat.bootstrap_marketplace`` is off; nothing is delivered, so
-#:               the menu must not offer anything from the marketplace.
 DELIVERY_PLUGIN = "plugin"
 DELIVERY_PROJECT = "project"
 DELIVERY_SKILLS = "skills"
-DELIVERY_NONE = "none"
 
 #: Providers Agnes cannot run a CLI inside — the workspace payload is the only
 #: project scope it controls, so components ship flattened. A set so a fourth
@@ -110,13 +94,7 @@ def marketplace_delivery(chat_config: object) -> str:
     archive (what the engine's project scope receives). Splitting the decision
     would let the menu offer a token no sandbox answers to — the drift this
     whole change exists to remove.
-
-    ``None``/missing config resolves to :data:`DELIVERY_NONE` rather than
-    guessing: with no chat runtime loaded there is nothing to deliver into, and
-    offering the plugins anyway is the failure mode, not the safe default.
     """
-    if chat_config is None or not getattr(chat_config, "bootstrap_marketplace", False):
-        return DELIVERY_NONE
     provider = str(getattr(chat_config, "provider", "") or "").strip().lower()
     if provider in _FLATTENED_DELIVERY_PROVIDERS:
         return DELIVERY_PROJECT
@@ -130,7 +108,7 @@ def list_bundled_skills(bundled_template_dir: Path) -> list[dict]:
     ``bundled_template_dir`` is the template root (e.g.
     ``app/initial_workspace_default``); this looks under its
     ``.claude/skills/<name>/SKILL.md`` — the same layout
-    ``WorkdirManager.prepare_ephemeral_session_dir`` copies from. A missing
+    the workspace template uses. A missing
     ``.claude/skills`` directory is normal (nothing bundled yet), not an
     error — returns an empty list.
     """
@@ -268,17 +246,6 @@ def merged_skills(
 ) -> list[dict]:
     """Merge bundled + marketplace skills into one deterministic list.
 
-    ``delivery`` is :func:`marketplace_delivery`'s answer for the running
-    configuration. :data:`DELIVERY_NONE` drops the marketplace source entirely:
-    with ``chat.bootstrap_marketplace`` off, nothing materializes those skills
-    into the session, and a menu row for one is a promise the agent cannot keep
-    (``/keboola-cli`` → "Unknown command", #1552). It defaults to
-    :data:`DELIVERY_PLUGIN` — a delivering value — so a caller that forgets the
-    argument offers exactly what it offered before this argument existed. Skill
-    names are identical under both delivering modes (a plugin's skill is
-    exposed bare, same as a project skill), so only :func:`list_marketplace_commands`
-    actually branches on it.
-
     Marketplace entries win name clashes against bundled ones (more
     user-specific). Either source failing to list is logged as a warning
     and treated as empty rather than failing the whole request — the other
@@ -291,14 +258,11 @@ def merged_skills(
         logger.warning("chat skills: bundled source failed to list", exc_info=True)
         bundled = []
 
-    if delivery == DELIVERY_NONE:
-        marketplace: list[dict] = []
-    else:
-        try:
-            marketplace = list_marketplace_skills(conn, user, delivery=delivery)
-        except Exception:
-            logger.warning("chat skills: marketplace source failed to list", exc_info=True)
-            marketplace = []
+    try:
+        marketplace = list_marketplace_skills(conn, user, delivery=delivery)
+    except Exception:
+        logger.warning("chat skills: marketplace source failed to list", exc_info=True)
+        marketplace = []
 
     by_name: dict[str, dict] = {s["name"]: s for s in bundled}
     for s in marketplace:
@@ -334,9 +298,6 @@ def list_marketplace_commands(
     Agents are deliberately absent from this listing: they are dispatched by the
     Task tool, not by a slash command, so offering one in the composer's menu
     would insert a token nothing resolves. They ARE delivered.
-
-    :data:`DELIVERY_NONE` is handled by the caller (:func:`merged_commands`),
-    which omits the whole source.
     """
     out: list[dict] = []
     for entry in marketplace_command_winners(resolve_user_marketplace(conn, user), delivery=delivery):
@@ -389,8 +350,6 @@ def merged_commands(
     A failure to list degrades to an empty list with a warning, matching
     ``merged_skills``: a broken marketplace must not empty the whole menu.
     """
-    if delivery == DELIVERY_NONE:
-        return []
     try:
         commands = list_marketplace_commands(conn, user, delivery=delivery)
     except Exception:

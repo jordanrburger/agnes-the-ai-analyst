@@ -24,10 +24,24 @@ from dataclasses import dataclass
 from typing import Any
 
 _PREFERRED = ("DUCKDB", "ANSI_SQL")  # DUCKDB is dormant — see module docstring
+OSSIE_SQL_DIALECT = "OSSIE_SQL_2026"
+
+
+def expression_dialects(expression: Any) -> list[dict]:
+    if not isinstance(expression, dict):
+        return []
+    declared = [d for d in expression.get("dialects") or [] if isinstance(d, dict)]
+    sql = expression.get("sql")
+    if isinstance(sql, str) and sql:
+        declared = [
+            {"dialect": OSSIE_SQL_DIALECT, "expression": sql},
+            *(d for d in declared if d.get("dialect") != OSSIE_SQL_DIALECT),
+        ]
+    return declared
 
 
 def resolve_expression(expression: dict) -> tuple[str | None, str | None]:
-    dialects = (expression or {}).get("dialects") or []
+    dialects = expression_dialects(expression)
     by_name = {
         d.get("dialect"): d.get("expression")
         for d in dialects
@@ -60,7 +74,7 @@ def resolve_expression_any(expression: dict) -> tuple[str | None, str | None, bo
       this instance can run locally; the caller is responsible for saying so.
     - no expression in any dialect: ``(None, None, False)``.
     """
-    dialects = (expression or {}).get("dialects") or []
+    dialects = expression_dialects(expression)
     by_name = {
         d.get("dialect"): d.get("expression")
         for d in dialects
@@ -101,6 +115,30 @@ def passes_local_gate(fragment: str) -> bool:
     if isinstance(parsed, Refusal) or parsed.catalog_listing:
         return False
     return all(function_allowed(f.name, f.kind) for f in parsed.functions)
+
+
+def passes_portable_gate(fragment: str) -> bool:
+    import sqlglot
+    from sqlglot import exp
+    from sqlglot.errors import SqlglotError
+
+    from src.sql_gate.parse import Refusal, parse_sql
+    from src.sql_length import max_inspected_sql_bytes
+
+    if not passes_local_gate(fragment):
+        return False
+    parsed = parse_sql(f"SELECT {fragment}", max_bytes=max_inspected_sql_bytes())
+    if isinstance(parsed, Refusal) or parsed.relations:
+        return False
+    try:
+        statements = sqlglot.parse(f"SELECT {fragment}", read="duckdb")
+    except SqlglotError:
+        return False
+    if len(statements) != 1 or not isinstance(statements[0], exp.Select):
+        return False
+    select = statements[0]
+    extra = {key for key, value in select.args.items() if value and key != "expressions"}
+    return len(select.expressions) == 1 and not extra and "--" not in fragment and "/*" not in fragment
 
 
 def translate_to_duckdb(fragment: str, dialect: str | None) -> str | None:
@@ -178,8 +216,8 @@ def unknown_dialect_view(entry: dict) -> dict:
 def _warehouse_variants(expression: dict) -> list[tuple[str, str]]:
     return [
         (d["dialect"], d["expression"])
-        for d in (expression or {}).get("dialects") or []
-        if isinstance(d, dict) and d.get("expression") and isinstance(d.get("dialect"), str)
+        for d in expression_dialects(expression)
+        if d.get("expression") and isinstance(d.get("dialect"), str)
     ]
 
 
@@ -187,11 +225,62 @@ def resolve_local_expression(expression: dict) -> LocalExpression:
     sql, dialect, locally_runnable = resolve_expression_any(expression)
     if sql is None or locally_runnable:
         return LocalExpression(sql, dialect, locally_runnable)
+    portable = next(
+        (d.get("expression") for d in expression_dialects(expression) if d.get("dialect") == OSSIE_SQL_DIALECT),
+        None,
+    )
+    if isinstance(portable, str) and portable and passes_portable_gate(portable):
+        return LocalExpression(portable, "ANSI_SQL", True)
     for variant_dialect, variant_sql in _warehouse_variants(expression):
         translated = translate_to_duckdb(variant_sql, variant_dialect)
         if translated is not None:
             return LocalExpression(translated, "DUCKDB", True, translated_from=variant_dialect, original=variant_sql)
     return LocalExpression(sql, dialect, False)
+
+
+DESCRIPTIVE_ONLY_DIALECTS = frozenset({"DAX", "MDX", "TABLEAU", "MAQL"})
+PLACEHOLDER_EXPRESSIONS = frozenset({"null", "blank()"})
+DEFINITION_ONLY_NOTE_MARKER = "definition only"
+
+
+def definition_only_note(dialect: str | None) -> str:
+    return (
+        f"{dialect or 'This'} expression — {DEFINITION_ONLY_NOTE_MARKER}: Agnes cannot run it anywhere. "
+        "Show the definition and say it cannot be calculated; never present a number, 0 or an empty result for it."
+    )
+
+
+def is_placeholder_expression(text: Any) -> bool:
+    if not isinstance(text, str):
+        return False
+    flattened = "".join(text.split()).casefold()
+    while flattened.startswith("(") and flattened.endswith(")"):
+        flattened = flattened[1:-1]
+    return flattened in PLACEHOLDER_EXPRESSIONS
+
+
+def definition_only_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("semantic_ossie_0_3"))
+
+
+def definition_only_dialect(expression: Any) -> str | None:
+    if not isinstance(expression, dict):
+        return None
+    resolved = resolve_local_expression(expression)
+    if resolved.sql is None or resolved.locally_runnable:
+        return None
+    allowed = (DESCRIPTIVE_ONLY_DIALECTS if definition_only_enabled() else frozenset({"DAX"})) | {OSSIE_SQL_DIALECT}
+    if any(name not in allowed for name, _ in _warehouse_variants(expression)):
+        return None
+    return resolved.dialect
+
+
+def count_definition_only_metrics(metrics: list) -> int:
+    return sum(
+        1 for metric in metrics or [] if isinstance(metric, dict) and definition_only_dialect(metric.get("expression"))
+    )
 
 
 def count_warehouse_only_metrics(
@@ -203,7 +292,7 @@ def count_warehouse_only_metrics(
     candidates = [
         (metric.get("name"), resolve_local_expression(metric.get("expression") or {}))
         for metric in metrics or []
-        if isinstance(metric, dict)
+        if isinstance(metric, dict) and not definition_only_dialect(metric.get("expression"))
     ] + [
         (metric.get("name"), resolve_unknown_dialect_expression(metric.get("sql")))
         for metric in unknown_dialect_metrics or []

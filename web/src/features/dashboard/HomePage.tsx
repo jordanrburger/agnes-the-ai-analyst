@@ -1,9 +1,8 @@
-import { Button, ButtonInline } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { Bot, ChartLine, MessageCircle } from '@keboola/design/icons'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { AppLink, ListRow, Timestamp } from '../../patterns'
-import { BriefCard } from '../../patterns/BriefCard'
 import { CtaTile } from '../../patterns/ConnectTile'
 import { FactLine } from '../../patterns/FactLine'
 import { LandingArrange } from '../../patterns/LandingArrange'
@@ -25,16 +24,12 @@ import {
 import { authorizeHref } from '../my-connections/ConnectionCard'
 import type { ConnectionSource } from '../my-connections/api'
 import { toolHref } from '../my-connections/toolCard'
-import { toast } from '../../patterns/toast'
-import { movedOrder, movedSentence, urgentSections, useUrgentDay, type MovedUp } from './urgent'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { DayPanelProvider } from './DayPanel'
 import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
 import { dayLine } from './dayLine'
 import { useLivePins } from './livePins'
-import { morningBrief } from './morningBrief'
-import { useBriefVisit } from './briefVisit'
 import type { ApiClient } from '../../api/client'
 import {
   agentResults,
@@ -46,6 +41,7 @@ import {
   type DaySignals,
 } from './model'
 import { InboxMark } from '../notifications/InboxMark'
+import { ALL_ARTIFACTS_HREF } from '../artifacts-filters/rememberedPlace'
 import { CustomizeLink, TodaySources } from './HomeCustomize'
 import { AddTileDialog, Tiles } from './Tiles'
 import {
@@ -231,69 +227,22 @@ export function TodayLine({
 const RECENT_ARTIFACTS_KEY = ['home-dashboard', 'recent-artifacts'] as const
 const UPDATES_KEY = ['home-dashboard', 'updates'] as const
 
-function MorningBrief({
-  client,
-  home,
-  layout,
-  since,
-  onDismiss,
-}: {
-  client: Client
-  home: ReturnType<typeof useHomeSummary>
-  layout: HomeLayout
-  since: Date
-  onDismiss: () => void
-}) {
-  const live = useLivePins(client)
-  const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
-  const items = morningBrief({
-    since,
-    schedules: home.summary.schedules,
-    pins: sectionOn(layout, 'numbers') ? live.pins : undefined,
-    updates: updates.data,
-    needs: sectionOn(layout, 'needs') ? home.needs.total : undefined,
-  })
-  if (items.length === 0) return <TodayLine client={client} home={home} layout={layout} />
-  return (
-    <BriefCard
-      title="Since you were last here"
-      meta={<Timestamp value={since} focusable={false} />}
-      items={items}
-      onDismiss={onDismiss}
-    />
-  )
-}
-
 export function DayLead({
   client,
   home,
   layout,
-  userId,
 }: {
   client: Client
   home: ReturnType<typeof useHomeSummary>
   layout: HomeLayout
-  userId: string
 }) {
-  const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
-  const visit = useBriefVisit(userId, updates.isSuccess && Boolean(home.summary.schedules))
-  if (visit.open)
-    return (
-      <MorningBrief
-        client={client}
-        home={home}
-        layout={layout}
-        since={visit.since}
-        onDismiss={visit.dismiss}
-      />
-    )
   return <TodayLine client={client} home={home} layout={layout} />
 }
 
 function PickUp({ client }: { client: Client }) {
   const artifacts = useQuery({ queryKey: RECENT_ARTIFACTS_KEY, queryFn: client.recentArtifacts })
   const items = recentArtifacts(artifacts.data ?? [])
-  const link = { label: 'All artifacts', href: '/artifacts' }
+  const link = { label: 'All artifacts', href: ALL_ARTIFACTS_HREF }
   if (artifacts.isError)
     return (
       <LandingCard title="Your artifacts" link={link}>
@@ -504,7 +453,6 @@ export function HomeBlocks({
   askHref = '/library',
   editing = false,
   onLayout,
-  userId = '',
   onTrack,
   onAsk,
   brand = 'Agnes',
@@ -517,7 +465,6 @@ export function HomeBlocks({
   askHref?: string
   editing?: boolean
   onLayout?: (layout: HomeLayout, message?: string) => void
-  userId?: string
   onTrack?: (text: string) => void
   onAsk?: (text: string) => void
   brand?: string
@@ -528,15 +475,6 @@ export function HomeBlocks({
   const on = (key: HomeSection) => sectionOn(layout, key) && sectionAvailable(features, key)
   const noData = useNoData(client, home)
   const meetingGroup = dayGroups(summary, layout)[0]
-  const urgent = useUrgentDay(
-    userId,
-    urgentSections({
-      needs: home.needs.group.state === 'ready' ? home.needs.group.items : [],
-      meetings: meetingGroup?.state === 'ready' ? meetingGroup.items : [],
-      now,
-    }),
-    now,
-  )
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
   const [latch, setLatch] = useState<boolean | null>(null)
@@ -576,6 +514,8 @@ export function HomeBlocks({
         results={summary.schedules ? agentResults(summary.schedules, now) : []}
         onTrack={onTrack}
         brand={brand}
+        byAttention
+        agents={summary.agents}
       />
     ) : null,
     needs,
@@ -593,49 +533,7 @@ export function HomeBlocks({
     pickup: artifacts.isPending,
   }
   const own = sectionOrder(layout).filter((key) => blocks[key])
-  const lifted = movedOrder(own, urgent.moved)
-  const flagged = new Map<HomeSection, MovedUp>(
-    urgent.moved
-      .filter(
-        (m) => lifted.indexOf(m.section) >= 0 && lifted.indexOf(m.section) < own.indexOf(m.section),
-      )
-      .map((m) => [m.section, m]),
-  )
-  const keep = (key: HomeSection) => {
-    urgent.setKept(true)
-    toast('Keeping your order today', '', {
-      id: 'home-urgent',
-      action: { label: 'Undo', onClick: () => urgent.setKept(false) },
-    })
-    requestAnimationFrame(() => {
-      const heading = document.querySelector<HTMLElement>(
-        `.landing-arrange__item[data-key="${key}"] :is(h2, h3)`,
-      )
-      if (!heading) return
-      heading.tabIndex = -1
-      heading.focus({ preventScroll: true })
-    })
-  }
-  const flag = (key: HomeSection) => {
-    const moved = flagged.get(key)
-    if (!moved) return undefined
-    const why = movedSentence(sectionLabel(key), moved.reason, editing)
-    return editing ? (
-      <>
-        <span className="landing-arrange__flag-label">Moved up today</span>
-        <span>{why}</span>
-      </>
-    ) : (
-      <>
-        <span className="landing-arrange__flag-label">Moved up today</span>
-        <span>{why}</span>
-        <ButtonInline color="link" onClick={() => keep(key)}>
-          Keep my usual order
-        </ButtonInline>
-      </>
-    )
-  }
-  const items = (editing ? own : lifted).flatMap((key) => {
+  const items = own.flatMap((key) => {
     const node = blocks[key]
     if (!node) return []
     return [
@@ -644,7 +542,6 @@ export function HomeBlocks({
         label: sectionLabel(key),
         width: sectionWidth(layout, key),
         node,
-        note: flag(key),
         loading: loading[key],
         tools:
           key === 'today' && onLayout ? (

@@ -264,7 +264,10 @@ Also Missing: a `get_value(...)` or vault read hoisted to import time, a
 module-level constant, `create_app()` or an `lru_cache`. A new non-secret key
 must be declared in `app/api/admin.py` `_KNOWN_FIELDS`; a new secret needs a
 `system_secrets` row name `<feature>/<name>` and a write-only admin endpoint.
-Find those candidates too, then confirm each against the rule:
+Find those candidates too, then confirm each against the rule: A first-boot seed input of the instance module that meets
+the predicate in `REVIEW.md` §3 (an existing setting, written into the
+`instance.yaml` overlay only while that file is absent, no `.env` line, its key
+listed as `first-boot-seed` in the config ownership map) is not Missing either.
 
     git diff -U0 <base>...HEAD -- app src services connectors \
         | grep '^+' | grep -v '^+++' \
@@ -371,29 +374,30 @@ each principle the diff's UI touches.
   to one picker, and no principle covers it. Suggest `Skill(agnes-ux-principles)`.
 - **Done:** the diff honours every accepted principle it touches, or touches no UI.
 
-### 15. New features ship behind a rollout switch (BLOCKING)
+### 15. Verified feature delivery and operational switches (BLOCKING)
 
-`CONTRIBUTING.md` → *New features ship behind a rollout switch*. A feature is
-something a user, admin or agent can newly see or use, or a changed behaviour
-of an existing capability; bug and security fixes, copy, refactors, tooling,
-tests, docs and behaviour-neutral performance changes are not, nor is an
-additive low-risk improvement to an existing capability (adds a field, link or
-clearer message, removes or changes nothing callers rely on) whose PR
-description says why it needs no switch. Otherwise, when in doubt it is a
-feature.
+Apply [REVIEW.md section 6](../../REVIEW.md#6-verified-feature-delivery-and-operational-switches).
+List what the diff adds. A match is evidence of the entry points a scenario or
+a control has to cover, not a finding:
 
     git diff -U0 <base>...HEAD -- app src cli connectors services web/pages web/src/routes \
         | grep '^+' | grep -v '^+++' \
         | grep -nE '@router\.(get|post|put|patch|delete)\(|@app\.(get|post|put|patch|delete)\(|@mcp\.tool|FOUNDATION_TOOL_NAMES|@app\.command|typer\.Typer\(|"spa": true|Switch\(|switch_value\('
 
-Report as Missing, severity BLOCKING, when the diff adds a route, page record,
-CLI command, MCP tool, agent behaviour, integration or user-visible job and
-adds no `Switch` and references no existing one through `switch_value(...)` on
-that path. Also Missing: a new `Switch` with `purpose="rollout"` that has no
-`issue` or no `introduced`, is `default=True` without `default_on_since`, or
-gates only the UI while the API, CLI or MCP path stays reachable. Done when the
-diff is not a feature (say which not-a-feature kind; for the additive
-exemption, quote the PR description's reason) or the path is gated.
+- **Missing (blocking):** a behavior change whose PR validation section does
+  not show the requested scenario on this candidate; a new outbound
+  destination, data export, paid external call or surface reachable without
+  sign-in that an operator cannot turn off without a deployment (no switch on
+  the path and no configuration it needs to run; the fleet telemetry export is
+  exempt); a control the plan or PR
+  calls for (staged enablement, rapid independent shutdown) that is absent or
+  leaves a listed entry point reachable; a new rollout or kill switch with no
+  operational reason, or a second one for the same decision; a new rollout
+  switch that has no `issue` or no `introduced`, or starts enabled. Cite the
+  missing observation, the rollout decision or the reachable path.
+- **Done:** the diff changes no behavior (say which kind), or the evidence
+  shows the scenario and every switch the diff adds has its reason and covers
+  the listed entry points. Permanent per-instance settings follow check 10.
 
 ## Output format
 

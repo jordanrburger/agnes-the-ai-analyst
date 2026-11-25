@@ -71,10 +71,13 @@ then and review its groups and grants.
 ## Tokens
 
 Mint a token with **Mint token** on the account's page or its row on
-[People](/admin/users), or with `agnes admin service-account token`. A token is minted only from your
-signed-in session, never with another token. It is shown once, so copy it
+[People](/admin/users). A token is minted only from your signed-in session in
+the browser, never with another token, so `agnes admin service-account token`,
+which signs in with a token, is refused and points you to the dialog. It is shown once, so copy it
 into the automation's secret store right away. Deactivating the account
-stops every token it holds at once.
+stops every token it holds at once. A token's name is plain text of at most
+200 characters: line breaks, tabs and invisible formatting characters are
+refused.
 
 A token lasts 90 days unless you set an expiry when you mint it (at most a
 year). Change the 90 days for every new token with **Service account token
@@ -95,6 +98,13 @@ groups are granted.
 - `read:data` reads data: queries, the catalog, table schemas and samples,
   downloads, metrics and the glossary. Nothing else, not even its own
   account details.
+- `directory-import:<source>` lets a job refresh one directory source, for
+  example `directory-import:hr`, through `PUT /api/directory/sources/hr` and
+  that source's absences through `PUT /api/directory/sources/hr/absences`, and
+  nothing else (see [Admin guide: the
+  directory](/documentation/admin-directory#refresh-from-a-job)). Mint it in
+  the **Mint token** dialog with the kind **Directory import**. The import is
+  planned and applied in one step and the directory's guards apply to it.
 - `write:own-groups` lets a job create owned groups and change the ones its
   account owns: members and deletion.
 - `read:user-lookup` lets a job find the user id of a person by exact id,
@@ -104,7 +114,7 @@ groups are granted.
 - `write:access-policies` lets a job replace the access policy of the tables
   you allowed it to write.
 
-You cannot mint the last four yourself. They are [job rights](#job-rights):
+You cannot mint the last four listed here yourself. They are [job rights](#job-rights):
 {{ brand }} puts them only on the token of one job run.
 
 In the **Mint token** dialog, **Only read data** is ticked, so a new token
@@ -118,6 +128,12 @@ With `features.sharepoint_site_registration` on, the dialog also has the kind
 account as a site registrar, and the token can only add, remove and list that
 connection's sites. See [SharePoint](/documentation/admin-sharepoint).
 
+The kind **Directory import** mints a token with `directory-import:<source>`
+for the source you pick: one the directory already imports, or a new name,
+which becomes a source with the job's first import. The token has a name and
+an expiry like any other; `admin` and names starting with `sync:` are kept for
+{{ brand }}.
+
 ## Running an app as a service account
 
 A hosted [app](/documentation/data-apps) that does a job for everyone, such
@@ -129,6 +145,11 @@ account: the app reads with the account's grants and keeps working when its
 owner leaves. Only an admin binds an app or moves it back to its owner or to
 each viewer. `agnes admin service-account show` lists the apps that run as an
 account.
+
+Such an app is a service app: lists mark it **Service app** with the account's
+name, and only an admin shares it with a group or with everyone, after
+confirming that everyone in that group will see what the account may see.
+Binding an app that is already shared asks for the same confirmation.
 
 Deactivating the account revokes the tokens of every app that runs as it, so
 those apps stop reading data. The Deactivate and Delete dialogs name those
@@ -222,14 +243,12 @@ agnes admin service-account update sync-dw --purpose "Nightly load and checks"
 agnes admin service-account update sync-dw --owner-group ""
 agnes admin service-account update sync-dw --job-right write:service-problems
 agnes admin service-account update sync-dw --no-job-rights
-agnes admin service-account token sync-dw --name github-actions \
-  --scope read:data --ttl 90d --raw
 agnes admin service-account revoke-token <token id>
 agnes admin service-account deactivate sync-dw
 ```
 
-`--scope` can be given several times; `--ttl` takes days or hours (`30d`,
-`12h`) and, when left out, the lifetime from Instance settings.
+Mint tokens with **Mint token** in the browser: the CLI signs in with a
+token, so `agnes admin service-account token` is refused there.
 `--owner-group` takes a group's name or id; an empty value gives the account
 back to Admin. `--job-right` can be given several times, on `create` and on
 `update`; on `update` it replaces the account's job rights, and

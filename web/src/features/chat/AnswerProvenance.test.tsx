@@ -55,11 +55,11 @@ describe('AnswerProvenance in the new look', () => {
       within(groups.getByRole('region', { name: 'Used to answer' })).getAllByRole('link'),
     ).toHaveLength(1)
     expect(groups.getByRole('region', { name: 'Named in the answer' })).toHaveTextContent(
-      'legacy_orders',
+      'Legacy orders',
     )
     expect(
       groups.getByRole('region', { name: 'Named in the answer, not checked' }),
-    ).toHaveTextContent('fx_rates_daily')
+    ).toHaveTextContent('FX rates daily')
     expect(groups.getByRole('region', { name: 'Assumptions' })).toHaveTextContent(
       'EUR at the order date',
     )
@@ -70,7 +70,7 @@ describe('AnswerProvenance in the new look', () => {
     const onOpen = renderProvenance()
     await user.click(line())
     const used = within(await screen.findByRole('dialog', { name: 'Sources' }))
-    await user.click(used.getByRole('link', { name: /^orders/ }))
+    await user.click(used.getByRole('link', { name: /^Orders/ }))
     expect(onOpen).toHaveBeenCalledWith({ kind: 'table', ref: 'orders', verified: true }, 'm1:0')
     await waitFor(() => expect(list()).not.toBeInTheDocument())
   })
@@ -106,6 +106,6 @@ describe('AnswerProvenance in the classic look', () => {
   it('keeps the source chips', () => {
     renderProvenance()
     expect(screen.queryByRole('dialog', { name: 'Sources' })).not.toBeInTheDocument()
-    expect(screen.getByText('orders')).toBeInTheDocument()
+    expect(screen.getByText('Orders')).toBeInTheDocument()
   })
 })

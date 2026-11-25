@@ -193,6 +193,12 @@ body {
 
 .gr-notice a { color: var(--gr-accent); font-weight: 500; }
 
+.gr-notice[hidden] { display: none; }
+
+.gr-inline { padding: 0; border: 0; background: none; color: var(--gr-accent); font: inherit; font-weight: 500; cursor: pointer; }
+
+.gr-inline:hover { text-decoration: underline; }
+
 .gr-body { flex: 1; display: flex; min-height: 0; }
 
 .gr-contents {

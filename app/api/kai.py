@@ -837,20 +837,13 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
     Slack channel binding: the mentioner), mirroring ``_mint_identity_jwt``'s
     owner-mismatch branch.
 
-    **A co-session is still refused, not resolved to the owner.** Its live
-    participant grant-intersection has an equivalent token
-    (``mint_co_session_jwt``), but the co-drive surfaces on this provider
-    (workspace, copresence seams) have not been built out — refusing keeps
-    the documented "conversation without host data access" posture instead
-    of shipping tools without the rest.
-
     On reachability, corrected: this once read "ANY ``mcp``-scoped ticket
     satisfies this route", which was true only while the engine and the native
     relay shared a scope. Confining the tool ticket to ``kai_mcp`` closed that
     path — the native runner mints ``{main, mcp, data_apps}``
     (``app/chat/manager.py``) and none of them reach here. The guards below stay
     because the remaining path is narrower but real: a row created by
-    ``/api/kai/sessions`` can BECOME a co-session, or acquire a scope-limited
+    ``/api/kai/sessions`` can acquire a scope-limited
     agent, while ``/api/kai/tickets`` keeps minting ``kai_mcp`` against it.
     Guards found by Devin Review on the original PR; the stale reachability
     claim likewise.
@@ -877,8 +870,6 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
-    if getattr(session, "is_co_session", False):
-        raise HTTPException(status_code=403, detail="mcp_not_available_to_co_session")
     agent = None
     agent_id = getattr(session, "agent_id", None)
     if agent_id:
@@ -908,9 +899,16 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
     if native_sandbox:
         kind = f"native-{kind}"
 
+    from app.auth.pat_resolver import session_revoked
+
     with _mcp_token_cache_lock:
         cached = _mcp_token_cache.get(session_id)
-        if cached and cached[2] == kind and cached[1] - _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS > now:
+        if (
+            cached
+            and cached[2] == kind
+            and cached[1] - _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS > now
+            and not session_revoked(user, cached[1] - _MCP_ACCESS_TOKEN_TTL_SECONDS)
+        ):
             return cached[0]
         _prune_mcp_token_cache(now)
 
@@ -1223,18 +1221,12 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
     template's static ``CLAUDE.md`` unchanged.
 
     The rendered document is RBAC-filtered for the session's USER — it names
-    the tables, metrics and skills that identity may reach. A co-session gets
-    the un-filtered bundled text instead (the live participant intersection
-    cannot be expressed in a static render), expressed as a downgrade rather
-    than a refusal because this route's contract is closed (``200`` or
-    ``204``) and a ``403`` would fail the turn instead of degrading it.
+    the tables, metrics and skills that identity may reach.
     """
     if override_active and not _editor_prompt_overrides_a_git_template():
         # Git-bound prompt (or none): the clone's own CLAUDE.md ships verbatim,
         # which is what the native surface does too. See the helper for why
         # "override mode" alone is NOT the right condition.
-        return None
-    if getattr(session, "is_co_session", False):
         return None
     agent_id = getattr(session, "agent_id", None)
     agent = None
@@ -1363,7 +1355,7 @@ def _profile_workspace_members(session: Any, owner: dict[str, Any] | None = None
     """The static chat profile's overlay for this session's tarball — its
     persona (plus the session's own context) as ``CLAUDE.md`` and its skill at
     ``.claude/skills/<skill_name>/SKILL.md`` — or empty for an unprofiled
-    session, a co-session, or on any failure.
+    session, or on any failure.
 
     The native providers materialize the profile into the session directory
     (``WorkdirManager._materialize_profile``); this provider reads no
@@ -1374,7 +1366,7 @@ def _profile_workspace_members(session: Any, owner: dict[str, Any] | None = None
     manager's spawn uses — never from the gateway's filesystem, which the api
     process serving this route may not share.
     """
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         return {}
     try:
         from app.chat import profile_context
@@ -1417,8 +1409,7 @@ def _session_memory_members(
     (``app.chat.session_memory.select_session_memory``), the same one the
     native workdir writes, so both providers ship the same bytes at the same
     paths. Organisation items resolve for the session's effective identity
-    (``content_principal``) and fail closed when it cannot be resolved; a
-    co-session receives no organisation files and no personal notes. The
+    (``content_principal``) and fail closed when it cannot be resolved. The
     clock is pinned to the session's start, because the engine re-fetches
     this archive on every SDK respawn.
     """
@@ -1434,7 +1425,7 @@ def _session_memory_members(
     from app.chat.session_memory import organisation_rule_files, select_session_memory, session_memory_members
     from src.memory_rules import DECISIONS_FILENAME
 
-    if not getattr(session, "is_co_session", False) and getattr(session, "user_email", None):
+    if getattr(session, "user_email", None):
         check_files = render_check_session_rules(session)
         if check_files is not None:
             return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in check_files.items()}
@@ -1509,7 +1500,7 @@ def _data_overview_members(
 ) -> dict[str, bytes]:
     if not _data_overview_enabled():
         return {}
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         return {}
     user_email = getattr(session, "user_email", None)
     started_at = getattr(session, "started_at", None)
@@ -1593,17 +1584,12 @@ def _uploads_dir_for(session: Any) -> Path | None:
     each other's work or contradicting each other about what the sandbox
     holds.
 
-    Skipped for a co-session, matching ``_session_memory_members`` beside it and
-    the native side it mirrors: ``prepare_ephemeral_session_dir`` links no
-    workspace entries at all, so a co-drive sandbox has never had the owner's
-    uploads and must not start now.
-
     Budgeted (``MAX_ARCHIVE_UPLOAD_BYTES``) and newest-first: a per-file cap
     of 20 MiB times a workspace's accumulated uploads would otherwise walk
     into the engine's 100 MiB ceiling and turn a slow first token into a
     failed turn.
     """
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         return None
     user_email = getattr(session, "user_email", None)
     if not user_email:
@@ -1688,13 +1674,12 @@ def _runtime_history_member(session: Any, conn: Any = None) -> dict[str, bytes]:
     from types import SimpleNamespace
 
     from app.chat import runtime_handoff
-    from src.repositories import chat_message_repo, chat_session_participants_repo
+    from src.repositories import chat_message_repo
 
     if session is None or not runtime_handoff.engine_seed_pending(session.id):
         return {}
     repo = SimpleNamespace(
         list_messages=chat_message_repo().list_messages,
-        get_session_participants=chat_session_participants_repo().get_session_participants,
     )
     return {".agnes/history.md": runtime_handoff.history_archive(repo, session).encode("utf-8")}
 
@@ -1702,12 +1687,12 @@ def _runtime_history_member(session: Any, conn: Any = None) -> dict[str, bytes]:
 def _visible_upload_names_for(session: Any) -> dict[str, Path]:
     """This session's chat-scoped subset of ``_uploads_dir_for`` (TEAG-212).
 
-    Same co-session / missing-email short-circuit as :func:`_uploads_dir_for`
+    Same missing-email short-circuit as :func:`_uploads_dir_for`
     (an empty mapping either way, so the archive carries no uploads for a session
     that has none by design) — the chat id is what narrows the shared
     directory down to what THIS chat may see.
     """
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         return {}
     user_email = getattr(session, "user_email", None)
     chat_id = getattr(session, "id", None)
@@ -1757,14 +1742,6 @@ def _marketplace_components(
 ) -> tuple[dict[str, Path], dict[str, Any], dict[str, Any]]:
     """``(files, hooks, mcp_servers)`` from the caller's stack, or all empty.
 
-    This is the kai-agent half of ``chat.bootstrap_marketplace``, and it is
-    deliberately a different SHAPE from the sibling providers'. They get the
-    marketplace as a directory and let the sandbox's own CLI install real
-    plugins (``app/chat/marketplace_payload.export_marketplace_tree`` +
-    ``app/chat/runner.py::_register_workspace_marketplace``). That is impossible
-    here: a plugin install writes state into the CLI's HOME registry, and Agnes
-    never enters this provider's sandbox — this tarball IS its project scope.
-
     So the plugins are flattened into project-scope files instead:
     ``.claude/skills/``, ``.claude/agents/``, ``.claude/commands/``, plus merged
     ``hooks`` and ``mcpServers`` blocks. Every component type still reaches the
@@ -1780,24 +1757,8 @@ def _marketplace_components(
     if owner is None:
         return empty
     try:
-        from app.chat.config import load_chat_config
         from app.chat.marketplace_payload import materialize_plugin_components
-        from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
-        from app.secrets import _state_dir
 
-        # Gated on delivery being enabled AT ALL, not on the provider being
-        # `kai-agent`: this route exists to serve the engine, so if it is being
-        # called the engine is in play, and the flattened shape is the only one
-        # it can receive. Reading the provider here would ALSO refuse the
-        # content on an instance whose `chat.provider` still says `docker` while
-        # the engine is configured — a distinction the caller has already
-        # settled by fetching this.
-        #
-        # The overlay file is the same one `app/main.py` boots the chat runtime
-        # from — not `switch_value()`, which would answer from the static base
-        # config the running chat config never reads (see `Switch.runtime_view`).
-        if marketplace_delivery(load_chat_config(_state_dir() / "instance.yaml")) == DELIVERY_NONE:
-            return empty
         return materialize_plugin_components(conn, owner)
     except Exception:
         logger.warning("kai workspace: marketplace unavailable, shipping template only", exc_info=True)
@@ -1808,13 +1769,8 @@ def _marketplace_plugin_roots(conn: Any, owner: dict[str, Any] | None) -> Plugin
     if owner is None:
         return None
     try:
-        from app.chat.config import load_chat_config
         from app.chat.marketplace_payload import materialize_plugin_roots
-        from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
-        from app.secrets import _state_dir
 
-        if marketplace_delivery(load_chat_config(_state_dir() / "instance.yaml")) == DELIVERY_NONE:
-            return None
         return materialize_plugin_roots(conn, owner)
     except Exception:
         logger.warning("kai workspace: plugin roots unavailable, shipping flattened components only", exc_info=True)
@@ -2159,7 +2115,9 @@ def _build_workspace_archive_once(
         # `is not None`: a zero-byte template file still gets the contract,
         # as it does natively.
         if claude_md is not None:
-            claude_md = ensure_provenance_rails(claude_md)
+            from app.chat.views_rails import sync_views_rails
+
+            claude_md = sync_views_rails(ensure_provenance_rails(claude_md))
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: dict[str, Any] = dict(hooks)

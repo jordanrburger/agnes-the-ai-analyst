@@ -600,7 +600,7 @@ class HomeStatsResponse(BaseModel):
 
 
 @router.get("/home-stats", response_model=HomeStatsResponse)
-async def get_home_stats(
+def get_home_stats(
     window: str = "24h",
     user: dict = Depends(get_current_user),
 ):
@@ -853,6 +853,7 @@ class ProfileResponse(BaseModel):
     preferred_language: str | None = None
     artifact_comment_emails: Literal["all", "mentions", "none"] | None = None
     approval_level: Literal["ask", "except_critical", "everything"] | None = None
+    approval_level_limit: Literal["ask", "except_critical", "everything"] | None = None
     telegram: ProfileTelegram
     google_chat: PersonState | None = None
     external_identity: ProfileExternalIdentity | None = None
@@ -909,6 +910,12 @@ def _profile_artifact_comment_emails(user_id: str) -> str | None:
         return str(user_preferences_repo().get_artifact_comment_emails(str(user_id)))
     except Exception:
         return None
+
+
+def _profile_approval_level_limit() -> str | None:
+    from app.chat import approval_level
+
+    return approval_level.instance_limit() if approval_level.enabled() else None
 
 
 def _profile_approval_level(user_id: str) -> str | None:
@@ -1010,6 +1017,7 @@ def get_profile(
         preferred_language=preferred_language,
         artifact_comment_emails=_profile_artifact_comment_emails(user["id"]),
         approval_level=_profile_approval_level(user["id"]),
+        approval_level_limit=_profile_approval_level_limit(),
         telegram=ProfileTelegram(
             linked=_profile_telegram_linked(user["id"]),
             bot_username=os.environ.get("TELEGRAM_BOT_USERNAME", "").strip() or None,

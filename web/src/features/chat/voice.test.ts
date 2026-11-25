@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { clock, closeText, endText, messageFor, statusText, timerText } from './voiceCopy'
 import { parsePresenceFrame, phoneViewFrom } from './voicePresence'
 import { createVoiceRefresh } from './voiceRefresh'
-import { participantsFrom, isCoDrive } from './participants'
 
 describe('voice copy', () => {
   it('maps error codes, microphone errors and the server message', () => {
@@ -88,18 +87,5 @@ describe('refresh after a call', () => {
     await Promise.resolve()
     expect(refresh).toHaveBeenCalledWith('chat')
     expect(voice.isPending()).toBe(false)
-  })
-})
-
-describe('co-presence', () => {
-  it('reads the roster from a session_participants frame', () => {
-    const roster = participantsFrom({
-      type: 'session_participants',
-      participants: [{ email: 'a@x.test' }],
-    })
-    expect(roster).toEqual([{ email: 'a@x.test' }])
-    expect(isCoDrive(roster ?? [])).toBe(true)
-    expect(isCoDrive([])).toBe(false)
-    expect(participantsFrom({ type: 'pong' })).toBeNull()
   })
 })

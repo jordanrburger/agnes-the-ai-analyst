@@ -902,7 +902,8 @@ def test_a_seat_on_the_real_manager_streams_nothing_to_members_and_runs_as_the_a
     assert coordination().stream_read(f"chat-out:{seat_id}") == []
     assert seen["email"] == world.people["bob"].email
     assert seen["record"].user_id == world.people["bob"].id
-    assert manager._repo.daily_anthropic_tokens(world.people["bob"].email) == (1, 1)
+    usage = manager._repo.daily_usage_by_model(world.people["bob"].email)
+    assert len(usage) == 1 and usage[0]["spend_usd"] > 0
     tickets = [json.loads(line) for line in handle._stdin_buf if b'"ticket_push"' in line]
     assert tickets and set(tickets[0]) == {"type", "main"}
     messages = _messages(world, thread["id"], "bob")
@@ -1461,3 +1462,20 @@ def test_a_person_mention_notifies_a_current_member_once_and_marks_the_rail_unti
 
     _read(world, thread["id"], "bob", posted.json()["message"]["seq"])
     assert _rail_channel(world, channel_id, "bob")["mentioned"] is False
+
+
+def test_an_archived_channel_refuses_a_rename_and_a_new_description_but_a_second_archive_stays_quiet(world):
+    channel = _make_channel(world)
+    channel_id = channel["id"]
+    path = f"/api/v1/chat-channels/{channel_id}"
+
+    assert _call(world, "PATCH", path, json={"archived": True}).status_code == 200
+
+    for body in ({"name": "Renamed"}, {"description": "Edited"}, {"name": "Renamed", "archived": True}):
+        refused = _call(world, "PATCH", path, json=body)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "channel_archived"
+
+    assert _call(world, "PATCH", path, json={"archived": True}).status_code == 200
+    kept = _call(world, "GET", path).json()
+    assert kept["name"] == channel["name"] and kept["archived_at"] is not None

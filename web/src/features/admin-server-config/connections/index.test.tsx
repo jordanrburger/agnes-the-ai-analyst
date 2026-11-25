@@ -382,7 +382,6 @@ describe('AreaConnections', () => {
           llm_provider: 'gateway',
           secrets: {
             anthropic_api_key: { set: false, required: false },
-            chat_llm_gateway_switch: { set: true, required: true },
             chat_gateway_base_url: { set: true, required: true },
             chat_gateway_api_key: { set: keySet, required: true },
           },
@@ -405,7 +404,9 @@ describe('AreaConnections', () => {
       <AreaConnections api={{} as never} data={settings('keboola')} area="chat" client={c} />,
     )
     await userEvent.type(await screen.findByLabelText('LLM gateway key'), 'gateway-secret')
-    await userEvent.click(screen.getByRole('button', { name: /Save key/ }))
+    const [saveGatewayKey] = screen.getAllByRole('button', { name: /Save key/ })
+    if (!saveGatewayKey) throw new Error('the gateway key has no Save key button')
+    await userEvent.click(saveGatewayKey)
     await waitFor(() => expect(saveChatGatewayKey).toHaveBeenCalledWith('gateway-secret'))
     expect(saveChatKey).not.toHaveBeenCalled()
     await waitFor(() => expect(testChatKey).toHaveBeenCalledWith(true))

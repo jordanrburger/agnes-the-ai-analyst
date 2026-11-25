@@ -181,6 +181,25 @@ def enabled() -> bool:
     return bool(switch_value("graph_exact_answers"))
 
 
+def document_mode_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("graph_exact_answers_document_mode"))
+
+
+def _refuse_in_document_mode(scope: ReadScope) -> None:
+    if not document_mode_enabled():
+        raise AggregateUnavailable(
+            "Exact answers aren't turned on while the SharePoint read model is `document`. "
+            "Use `graph_search` or `graph_edges` for rows."
+        )
+    if scope.all_evidence:
+        raise AggregateUnavailable(
+            "Exact answers aren't available while the SharePoint read model is `document` and the graph visibility "
+            "mode is `all_evidence`: that check can't finish in time. Use `graph_search` or `graph_edges` for rows."
+        )
+
+
 def _period(raw: Any) -> Period | None:
     if raw is None:
         return None
@@ -894,10 +913,7 @@ def read(engine: Engine, scope: ReadScope, spec: AggregateSpec, *, edge_gate: Ca
 
     validate(spec)
     if scope.sp_enforced:
-        raise AggregateUnavailable(
-            "Exact answers aren't available while the SharePoint read model is `document`; its timing hasn't been "
-            "measured. Use `graph_search` or `graph_edges` for rows."
-        )
+        _refuse_in_document_mode(scope)
     builder = _Builder(scope, spec)
     statement = builder.build(edge_gate)
     with _slot(), read_timeout_hint("aggregate read", "graph_aggregate_timeout"), engine.begin() as conn:

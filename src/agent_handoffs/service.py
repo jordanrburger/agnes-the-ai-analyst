@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import unicodedata
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -9,6 +8,7 @@ from typing import Any
 from src.agent_exchanges import texts
 from src.agent_exchanges.language import person_language
 from src.agent_handoffs import prompts, settings
+from src.agent_runnable import fold_agent_ref, match_agent, usable_agents
 from src.agent_tasks.commands import TaskRefusal
 
 logger = logging.getLogger(__name__)
@@ -112,11 +112,6 @@ def _conversation_url(session_id: str) -> str:
     return f"{origin}{path}" if origin else path
 
 
-def _fold(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", str(text or "").lower())
-    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).strip()
-
-
 def _short(text: str, limit: int) -> str:
     flat = " ".join(str(text or "").split())
     return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
@@ -158,15 +153,6 @@ def _owner_agents(owner_id: str) -> list[dict[str, Any]]:
     return [a for a in agents_repo().list_for_user(owner_id) if a.get("deleted_at") is None]
 
 
-def _usable_agents(person_id: str) -> list[dict[str, Any]]:
-    from src.agent_runnable import granted_agent_ids
-
-    owned = _owner_agents(person_id)
-    seen = {str(a["id"]) for a in owned}
-    shared = [_agent(agent_id) for agent_id in sorted(granted_agent_ids(person_id) - seen)]
-    return owned + [a for a in shared if a is not None and (a.get("status") or "") not in ("draft", "scratch")]
-
-
 def may_open(person_id: str, agent: dict[str, Any] | None) -> bool:
     if agent is None:
         return False
@@ -194,7 +180,7 @@ def _pairable(person_id: str, from_agent: dict[str, Any], target: dict[str, Any]
 def _pool(person_id: str, from_agent: dict[str, Any], *, chains: bool) -> list[dict[str, Any]]:
     if not chains:
         return _owner_agents(person_id)
-    return [a for a in _usable_agents(person_id) if _reaches(person_id, from_agent, a)]
+    return [a for a in usable_agents(person_id) if _reaches(person_id, from_agent, a)]
 
 
 def _resolve_target(owner_id: str, ref: str, from_agent: dict[str, Any], *, chains: bool = False) -> dict[str, Any]:
@@ -206,17 +192,10 @@ def _resolve_target(owner_id: str, ref: str, from_agent: dict[str, Any], *, chai
     namespace = str(from_agent.get("owner_user_id")) if chains else owner_id
     agent = agents_repo().get_runnable_by_slug(namespace, value)
     if agent is None:
-        wanted = _fold(value)
         pool = _pool(owner_id, from_agent, chains=chains)
-        others = [a for a in pool if str(a["id"]) != str(from_agent["id"])]
-        matches = [a for a in others if wanted in (_fold(a.get("name") or ""), _fold(a.get("slug") or ""))]
-        if not matches:
-            matches = [a for a in others if wanted and wanted in _fold(a.get("name") or "")]
-        if len(matches) != 1:
-            raise HandoffAgentNotFound(
-                [{"slug": a.get("slug"), "name": a.get("name")} for a in (matches or others)][:20]
-            )
-        agent = matches[0]
+        agent, candidates = match_agent(value, [a for a in pool if str(a["id"]) != str(from_agent["id"])])
+        if agent is None:
+            raise HandoffAgentNotFound(candidates)
     if agent.get("deleted_at") is not None or not (
         may_open(owner_id, agent) and _reaches(owner_id, from_agent, agent)
         if chains
@@ -813,11 +792,11 @@ def _pair_target(person_id: str, from_agent: dict[str, Any], ref: str) -> dict[s
     except TaskRefusal:
         if not settings.chains_enabled():
             raise
-    wanted = _fold(ref)
+    wanted = fold_agent_ref(ref)
     matches = [
         a
         for a in _pool(person_id, from_agent, chains=True)
-        if wanted and wanted in (_fold(a.get("slug") or ""), _fold(a.get("name") or ""))
+        if wanted and wanted in (fold_agent_ref(a.get("slug") or ""), fold_agent_ref(a.get("name") or ""))
     ]
     if len(matches) != 1:
         raise TaskRefusal(404, "handoff_agent_not_found")
@@ -946,6 +925,7 @@ def chain_view(chain_id: str, person_id: str) -> dict[str, Any]:
                 "handoff_id": r["id"],
                 "from_agent": agent_label(_agent(r["from_agent_id"])),
                 "to_agent": agent_label(_agent(r["to_agent_id"])),
+                "to_agent_id": str(r["to_agent_id"]),
                 "goal": r["goal"],
                 "status": _step_status(r),
                 "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
@@ -1070,6 +1050,10 @@ def _message_cards(message_keys: dict[str, str], person_id: str) -> dict[str, di
                 "from_agent": agent_label(_agent(row["from_agent_id"])),
                 "to_agent": agent_label(target),
                 "other_owner": other_owner_name(target, str(person_id)),
+                "from_agent_owner": other_owner_name(_agent(row["from_agent_id"]), str(person_id)),
+                "from_agent_id": str(row["from_agent_id"]),
+                "to_agent_id": str(row["to_agent_id"]),
+                "goal": row.get("goal"),
             }
         elif chains_on and row.get("chain_id") and str(row["chain_id"]) == handoff_id:
             if handoff_id not in chains:

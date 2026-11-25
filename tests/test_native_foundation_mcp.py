@@ -216,10 +216,13 @@ def test_the_gate_lets_a_foundation_read_through_and_asks_for_everything_else():
     from app.chat import runner
 
     assert runner._mcp_tool_is_read_only("mcp__agnes-foundation__whoami")
+    assert runner._mcp_tool_is_read_only("mcp__agnes-foundation__certified_query_run")
     assert not runner._mcp_tool_is_read_only("mcp__agnes-foundation__data_app_deploy")
     assert not runner._mcp_tool_is_read_only("mcp__agnes-foundation__admin_config_surface")
     assert not runner._mcp_tool_is_read_only("mcp__some-plugin__whoami")
     assert not runner._mcp_tool_is_read_only("mcp__agnes__whoami")
+    assert runner._tool_runs_ungated("mcp__agnes-foundation__report_cant_answer")
+    assert not runner._tool_runs_ungated("mcp__agnes-foundation__report_issue")
 
 
 def _foundation_ticket_push():
@@ -497,27 +500,6 @@ def test_a_scope_limited_agent_session_gets_the_restricted_principal_not_the_own
     assert isinstance(user, AgentPrincipal)
     assert user.agent_id == agent_id
     assert user.owner_user_id == owner_id
-
-
-def test_a_foundation_ticket_on_a_co_session_is_refused(seeded_app, monkeypatch):
-    from fastapi import HTTPException
-
-    from app.api import sandbox_foundation as foundation
-
-    session_id = _native_session()
-    real = chat_session_repo().get_session(session_id)
-
-    class _CoSession:
-        user_email = real.user_email
-        is_co_session = True
-        agent_id = None
-
-    monkeypatch.setattr(
-        foundation, "chat_session_repo", lambda: type("R", (), {"get_session": staticmethod(lambda _s: _CoSession())})()
-    )
-    with pytest.raises(HTTPException) as exc:
-        foundation._mint_mcp_access_token(session_id, native_sandbox=True)
-    assert (exc.value.status_code, exc.value.detail) == (403, "mcp_not_available_to_co_session")
 
 
 def test_a_deleted_session_cuts_the_foundation_route_off(seeded_app, forwarded):

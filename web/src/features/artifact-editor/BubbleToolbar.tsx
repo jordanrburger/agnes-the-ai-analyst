@@ -149,9 +149,9 @@ export function BubbleToolbar({
           <div
             role="group"
             aria-label="Turn into"
-            style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 200 }}
+            className="tw:flex tw:flex-col tw:gap-0.5 tw:min-w-[200px]"
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <div className="tw:flex tw:items-center tw:gap-1">
               <IconButton
                 label="Back to formatting"
                 variant="invisible"

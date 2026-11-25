@@ -34,15 +34,6 @@ function Arranged({ editing }: { editing: boolean }) {
         key,
         label: section.label,
         width: widths[key] ?? 'half',
-        note:
-          key === 'needs' && !editing ? (
-            <>
-              <span className="landing-arrange__flag-label">Moved up today</span>
-              <span>
-                Needs you is above your usual order because your agent Daily revenue report failed.
-              </span>
-            </>
-          ) : undefined,
         node: (
           <LandingCard title={section.label} count={section.rows}>
             {rows(section.rows, section.label)}

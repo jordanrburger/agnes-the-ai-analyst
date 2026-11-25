@@ -16,6 +16,7 @@ Covers:
 import base64
 import json
 import os
+import socket
 
 import pytest
 import yaml
@@ -437,6 +438,12 @@ class TestPostServerConfigAPI:
 
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
+
+        def resolve_stack(host, port, *, proto):
+            assert host == "connection.keboola.com"
+            return [(socket.AF_INET, socket.SOCK_STREAM, proto, "", ("8.8.8.8", port or 0))]
+
+        monkeypatch.setattr(socket, "getaddrinfo", resolve_stack)
 
         # Simulate a UI round-trip: send back the redacted payload verbatim.
         # The sentinel matches the string `_mask` produces.

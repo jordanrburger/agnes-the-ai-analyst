@@ -3,7 +3,7 @@
 §4.1-4.3), extended by Slice 3 (Task 9; spec §4.2, §7 step 6) with the
 CALLER-side resolution: which of a tiered collection's audience classes does
 a given caller — plain user, admin, or a restricted ``Principal``
-(``AgentPrincipal``/``SessionPrincipal``) — actually hold.
+(``AgentPrincipal``) — actually hold.
 
 An audience class (e.g. ``"full"``, ``"redacted"``) is configured per
 SharePoint scope at wizard time as an ORDERED mapping ``{class_name ->
@@ -166,12 +166,11 @@ def audience_classes_for_caller(caller: Any, collection_ids: Iterable[str]) -> D
     - admin user (the same god-mode check ``accessible_collection_ids``
       applies, via ``app.auth.access.is_user_admin``): ALL classes of the
       collection.
-    - a restricted ``Principal`` (``AgentPrincipal``/``SessionPrincipal``,
+    - a restricted ``Principal`` (``AgentPrincipal``,
       ``app.auth.session_principal.PRINCIPAL_TYPES``): default is the
       LEAST-privileged class only (the last entry of the ordered list) — an
       ``AgentPrincipal`` may instead get its scope-pinned class when the
-      pin is honored (:func:`_agent_pinned_class`); a ``SessionPrincipal``
-      (no owner identity, no scope to pin) always gets the default. Fail
+      pin is honored (:func:`_agent_pinned_class`). Fail
       toward redacted, never toward privileged: any resolution failure
       (missing owner classes, a stale/renamed pin, an unrecognized
       principal) degrades to least-privileged, never to nothing-checked.

@@ -13,9 +13,7 @@
   "assignees": [],
   "priority": null,
   "effort": null,
-  "missing_sections": [
-    "Feature switch"
-  ],
+  "missing_sections": [],
   "expected": {
     "C1-title-format": "pass",
     "C2-title-outcome": "pass",
@@ -37,7 +35,7 @@
     "F2-ears": "pass",
     "F3-no-solution-lockin": "pass",
     "F4-feature-label": "fail",
-    "F5-feature-switch": "fail"
+    "F5-feature-switch": "n/a"
   },
   "reasons": {
     "C2-title-outcome": "Names the end state: the skill files issues from a sketch.",
@@ -52,7 +50,6 @@
     "S3-area-consistent": "No area:* label to compare with the code it changes.",
     "F1-why": "Names the issue author as the role and the missing backlog search as the problem; the evidence (duplicates filed) is in the parent, which it points to.",
     "F3-no-solution-lockin": "Says what the skill does; the skill design lives in the linked proposal.",
-    "F4-feature-label": "Belongs to the agnes-backlog feature (epic #4145) but has no feature:agnes-backlog label.",
-    "F5-feature-switch": "No '## Feature switch' section; the issue was filed before the rule."
+    "F4-feature-label": "Belongs to the agnes-backlog feature (epic #4145) but has no feature:agnes-backlog label."
   }
 }

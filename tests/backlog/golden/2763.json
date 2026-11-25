@@ -18,8 +18,7 @@
     "Acceptance criteria",
     "Out of scope",
     "Open questions",
-    "Related",
-    "Feature switch"
+    "Related"
   ],
   "expected": {
     "C1-title-format": "pass",
@@ -42,7 +41,7 @@
     "F2-ears": "fail",
     "F3-no-solution-lockin": "fail",
     "F4-feature-label": "fail",
-    "F5-feature-switch": "fail"
+    "F5-feature-switch": "n/a"
   },
   "reasons": {
     "C2-title-outcome": "Names what exists afterwards: a per-agent credential vault.",
@@ -59,7 +58,6 @@
     "F1-why": "No Why section; the Problem states a code fact, with no user role and no evidence (report, metric or ask).",
     "F2-ears": "The Acceptance list is prose, not EARS.",
     "F3-no-solution-lockin": "Scope fixes the table, migration, endpoints and resolution order in the issue rather than leaving them to the linked spec.",
-    "F4-feature-label": "Belongs to autonomous-coding-agents (epic #2762) but has no feature:autonomous-coding-agents label.",
-    "F5-feature-switch": "No '## Feature switch' section; the issue was filed before the rule."
+    "F4-feature-label": "Belongs to autonomous-coding-agents (epic #2762) but has no feature:autonomous-coding-agents label."
   }
 }

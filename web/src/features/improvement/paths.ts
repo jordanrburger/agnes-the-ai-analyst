@@ -37,6 +37,7 @@ export interface ReviewRoles {
   isAdmin: boolean
   curator: boolean
   metricOwner: boolean
+  decisionOwner?: boolean
   curatedDomainIds: readonly string[]
   questions: boolean
   skillProposals?: boolean
@@ -50,6 +51,7 @@ export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
     isAdmin,
     curator: roles ? roles.curator : true,
     metricOwner: roles ? roles.metric_owner : false,
+    decisionOwner: roles?.decision_owner === true,
     curatedDomainIds: roles?.curated_domain_ids ?? [],
     questions: roles?.questions ?? true,
     skillProposals: roles?.skill_proposals === true,
@@ -78,6 +80,7 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
         (tab.href !== DATA_REQUESTS_PATH || dataRequestsOn(bootstrap)) &&
         !FOLDED_TABS.has(tab.href) &&
         (tab.href === IMPROVEMENT_PATH ||
+          (roles.decisionOwner === true && tab.href === QUESTIONS_PATH) ||
           (roles.curator &&
             (roles.isAdmin || !ADMIN_ONLY_TABS.has(tab.href) || tab.href === QUESTIONS_PATH))),
     )
@@ -90,6 +93,10 @@ export function topicFindingsOn(bootstrap: Bootstrap): boolean {
 
 export function curatorRoutingOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.curator_routing === true
+}
+
+export function businessOwnerRoutingOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.business_owner_routing === true
 }
 
 export function questionDecideOn(bootstrap: Bootstrap): boolean {

@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
-from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 
 DENIED = {"detail": {"code": "chat_access_denied"}}
 NOT_FOUND = {"detail": {"code": "agent_not_found"}}
@@ -255,12 +255,6 @@ def test_pat_for_deleted_agent_keeps_runtime_answer(env, route):
 
 def _restricted_principals():
     return [
-        SessionPrincipal(
-            session_id="s",
-            participant_user_ids=["u1", "u2"],
-            participant_emails=["a@example.com", "b@example.com"],
-            intersection={},
-        ),
         AgentPrincipal(
             session_id="s",
             agent_id="a",

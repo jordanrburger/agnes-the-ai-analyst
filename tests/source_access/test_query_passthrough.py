@@ -173,11 +173,25 @@ def test_access_denied_maps_to_protected_in_source(passthrough):
         "Access Denied: Table test-data-prj:fin.ue: User does not have permission to query table.",
         errors=[{"reason": "accessDenied", "message": "Access Denied: Table test-data-prj:fin.ue: User does not"}],
     )
+    from src.repositories import data_packages_repo, resource_grants_repo, user_groups_repo
+
+    passthrough.monkeypatch.setattr("app.services.restricted_tables.access_requests_enabled", lambda: True)
+    package_id = data_packages_repo().create(
+        name="Unit economics", slug="unit-economics", description=None, icon=None, color=None, created_by="seed"
+    )
+    data_packages_repo().add_table(package_id, "bq.fin.ue", added_by="seed")
+    admin_group = next(g["id"] for g in user_groups_repo().list_all() if g["name"] == "Admin")
+    resource_grants_repo().create(group_id=admin_group, resource_type="data_package", resource_id=package_id)
     r = passthrough.client.post("/api/query", json={"sql": "SELECT * FROM ue"}, headers=_auth(passthrough.token))
 
     assert r.status_code == 403, r.text
     detail = r.json()["detail"]
     assert detail["reason"] == "protected_in_source"
+    assert detail["restricted_by"] == "source"
+    assert detail["tables"] == ["bq.fin.ue"]
+    assert [(p["slug"], p["url"].endswith("/catalog/p/unit-economics")) for p in detail["request_access_packages"]] == [
+        ("unit-economics", True)
+    ]
     _no_bigquery_on_analytics(passthrough.analytics)
 
 
@@ -383,19 +397,6 @@ def _chat_token(chat_session_id, scope="chat"):
     return create_access_token(
         "analyst1", "analyst@test.com", extra_claims={"scope": scope, "chat_session_id": chat_session_id}
     )
-
-
-def test_session_principal_refused(passthrough):
-    from app.api.query import _passthrough_bq_or_none
-    from app.auth.session_principal import SessionPrincipal
-
-    principal = SessionPrincipal(
-        session_id="co_1", participant_user_ids=["admin1"], participant_emails=["admin@test.com"], intersection={}
-    )
-    with pytest.raises(SourceAccessRefusal) as exc:
-        _passthrough_bq_or_none(principal, None, rows=[UE_ROW])
-    assert exc.value.reason == "principal_unresolvable"
-    assert passthrough.token_calls == []
 
 
 @pytest.mark.parametrize(

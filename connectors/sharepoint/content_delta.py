@@ -56,6 +56,7 @@ from connectors.sharepoint.crawler import (
 )
 from connectors.sharepoint.content_delta_log import age_seconds, log_event
 from connectors.sharepoint.drive_paths import scope_kind
+from connectors.sharepoint.run_liveness import is_stalled
 from connectors.sharepoint.settings import resolve_sharepoint_settings
 from src.repositories import (
     RequiresPostgresBackend,
@@ -71,6 +72,7 @@ logger = logging.getLogger(__name__)
 
 CONTENT_SHARE = 0.7
 DEFER_WHILE_CRAWLING_S = 60
+RETRY_REPLAY_BUDGET_S = 900
 MAX_PARENT_LOOKUPS = 500
 GRAPH_STABLE_ID_PREFIX = "graph:"
 PROGRESS_LOG_EVERY_PAGES = 10
@@ -83,6 +85,10 @@ class LimitedGraphTransport(GraphTransport):
     def __init__(self, auth: GraphAuth, stats: CrawlStats, limiter: ResourceUnitLimiter, **kwargs: Any) -> None:
         super().__init__(auth, stats, **kwargs)
         self._limiter = limiter
+
+    @property
+    def limiter(self) -> ResourceUnitLimiter:
+        return self._limiter
 
     async def get_json(self, url: str) -> dict[str, Any]:
         await self._limiter.acquire(ru_cost("GET", url))
@@ -583,38 +589,74 @@ async def _read_feed(run: _Run, cursor: str | None) -> bool:
     return True
 
 
+def retry_replay_budget_s() -> int:
+    from app.instance_config import get_value
+
+    value = get_value("extraction", "retry_replay_budget_s", default=RETRY_REPLAY_BUDGET_S)
+    try:
+        resolved = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return RETRY_REPLAY_BUDGET_S
+    return resolved if resolved > 0 else RETRY_REPLAY_BUDGET_S
+
+
+def _routes_with_failures(run: _Run) -> list[_Route]:
+    oldest: dict[str, str] = {}
+    for entry in (run.state.get("failed_items") or {}).values():
+        attempted = str(entry.get("last_failed_at") or "")
+        key = str(entry.get("state_key"))
+        oldest[key] = min(attempted, oldest.get(key, attempted))
+    return sorted(
+        (route for route in run.routes if route.target.state_key in oldest), key=lambda r: oldest[r.target.state_key]
+    )
+
+
 async def _replay_failed(run: _Run) -> None:
     ctags = run.state["ctags"]
     replay_started = time.monotonic()
-    for route in run.routes:
+    limit_s = retry_replay_budget_s()
+    if run.deadline.timeout_s > 0:
+        limit_s = min(limit_s, run.deadline.timeout_s / 2)
+    budget = _Deadline(limit_s)
+    time_boxed = False
+    for route in _routes_with_failures(run):
         entries = [
             entry["item"]
             for entry in (run.state.get("failed_items") or {}).values()
             if entry.get("state_key") == route.target.state_key and isinstance(entry.get("item"), dict)
         ]
         before = {str(item["id"]): ctags.get(_stable_id(str(item["id"]))) for item in entries}
-        await _retry_failed_items(
-            route.target,
-            ctx=route.ctx,
-            transport=run.transport,
-            ingestor=run.ingestor,
-            connection_id=run.connection_id,
-            state=run.state,
-            stats=run.stats,
-            max_file_mb=run.max_file_mb,
-            anonymization_key=run.anonymization_key,
-            detector=run.detector,
-            deadline=run.deadline,
-            recorder=None,
-            convert_pool=run.convert_pool,
-            include_given_up=True,
-            save_state_fn=run.save,
-        )
+        try:
+            await _retry_failed_items(
+                route.target,
+                ctx=route.ctx,
+                transport=run.transport,
+                ingestor=run.ingestor,
+                connection_id=run.connection_id,
+                state=run.state,
+                stats=run.stats,
+                max_file_mb=run.max_file_mb,
+                anonymization_key=run.anonymization_key,
+                detector=run.detector,
+                deadline=budget,
+                recorder=None,
+                convert_pool=run.convert_pool,
+                include_given_up=True,
+                save_state_fn=run.save,
+            )
+        except CrawlTimeout:
+            time_boxed = True
+            with _state_lock:
+                run.save()
         await _bind_ingested(run, route, entries, before)
+        if time_boxed:
+            break
     _log(
         run,
         "replayed failed items",
         failed_items=len(run.state.get("failed_items") or {}),
+        time_boxed=time_boxed,
+        budget_s=round(budget.timeout_s),
         elapsed_s=round(time.monotonic() - replay_started),
     )
 
@@ -782,15 +824,16 @@ def run_content_delta(
         return {"status": "skipped", "reason": "connection_missing"}
     crawl = _running_crawl(connection_id)
     if crawl is not None:
-        log_event(
-            connection_id,
-            drive_id,
-            "deferred",
-            crawl_run=crawl.get("id"),
-            crawl_phase=crawl.get("phase"),
-            crawl_checkpoint_age_s=age_seconds(crawl.get("checkpoint_at")),
-        )
-        return {"status": "deferred", "run_after_s": DEFER_WHILE_CRAWLING_S}
+        checkpoint_age = age_seconds(crawl.get("checkpoint_at"))
+        crawl_fields = {
+            "crawl_run": crawl.get("id"),
+            "crawl_phase": crawl.get("phase"),
+            "crawl_checkpoint_age_s": checkpoint_age,
+        }
+        if not is_stalled(checkpoint_age):
+            log_event(connection_id, drive_id, "deferred", **crawl_fields)
+            return {"status": "deferred", "run_after_s": DEFER_WHILE_CRAWLING_S}
+        log_event(connection_id, drive_id, "stalled crawl ignored", logging.WARNING, **crawl_fields)
     epoch = repo.acquire_stream(connection_id, drive_id, Stream.CONTENT)
     try:
         return asyncio.run(

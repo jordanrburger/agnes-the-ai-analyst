@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -15,7 +16,15 @@ from app import instance_config
 from app.api import broker
 from app.api.broker_agent_policy import usage_accumulator
 from app.chat.copilot_runtime import CopilotBridge, _model_request_handler
-from app.chat.manager import ChatManager, LiveSession, get_current_chat_manager, set_current_chat_manager
+from app.chat.manager import (
+    ChatManager,
+    LiveSession,
+    daily_spend_usd,
+    frame_spend_usd,
+    get_current_chat_manager,
+    set_current_chat_manager,
+    turn_spend_usd,
+)
 from app.chat.runner import TurnStopSignal
 from app.chat.session_status import publish_executing_turn
 from app.chat.turn_context import TurnRecord, publish_turn
@@ -1359,6 +1368,10 @@ def test_handler_routes_one_task_and_preserves_opaque_history_and_actual_cost(ro
         app.state.chat_config = SimpleNamespace(
             llm_provider="vertex", vertex_project_id="test-project", vertex_region="global", agent_api_utility_models=[]
         )
+        instance_config._instance_config["chat"]["llm"] = {
+            "provider": "vertex",
+            "vertex": {"project_id": "test-project", "region": "global"},
+        }
         monkeypatch.setattr("app.auth.vertex_gcp.get_vertex_access_token", lambda: "fixture-credential")
 
     async def run():
@@ -2268,7 +2281,8 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
     assert (frame["llm_calls"], frame["llm_duration_ms"], frame["llm_ttfb_ms"]) == (
         (2, 100, 20) if ledger_calls == 0 else (3, 900, None)
     )
-    saved = manager._repo.append_message(
+    frame["spend_usd"] = frame_spend_usd(frame)
+    manager._repo.append_message(
         session_id=session.id,
         role="assistant",
         turn_id="route-turn",
@@ -2284,13 +2298,21 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
                 "llm_calls",
                 "llm_duration_ms",
                 "llm_ttfb_ms",
+                "spend_usd",
             )
         },
     )
-    manager._record_daily_tokens(session.user_email, saved.tokens_in, saved.tokens_out, saved.cache_creation_tokens)
+    manager._record_daily_spend(session.user_email, frame["spend_usd"])
     manager._record_turn_usage(live, frame)
     assert manager._repo.session_total_tokens(session.id) == 60040
-    assert manager._daily_token_totals(session.user_email) == (60020, 20)
+    assert frame["spend_usd"] == pytest.approx(
+        turn_spend_usd("routed", tokens_in=60000, tokens_out=20, cache_read_tokens=300, cache_creation_tokens=20),
+        abs=1e-6,
+    )
+    assert daily_spend_usd(manager._repo, session.user_email) == pytest.approx(frame["spend_usd"])
+    assert [row["spend_usd"] for row in manager._repo.daily_usage_by_model(session.user_email)] == [
+        pytest.approx(frame["spend_usd"])
+    ]
     with engine.connect() as conn:
         usage_row = conn.execute(
             sa.text(
@@ -3158,12 +3180,151 @@ def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(fi
     asyncio.run(run())
 
 
-def test_fixed_ticket_rotation_and_cold_reconstruction_keep_the_confirmed_role(fixed_app, monkeypatch):
+@pytest.fixture
+def fixed_app_with_one_pg_connection(fixed_app, monkeypatch):
+    with ExitStack() as stack:
+        config = stack.enter_context(monkeypatch.context())
+        config.setenv("AGNES_PG_POOL_SIZE", "1")
+        config.setenv("AGNES_PG_MAX_OVERFLOW", "0")
+        config.setenv("AGNES_PG_POOL_TIMEOUT_S", "1")
+        db_pg.dispose()
+        stack.callback(db_pg.dispose)
+        yield fixed_app, stack.close
+
+
+def test_active_fixed_copilot_keeps_its_model_authority_past_ticket_expiry(
+    fixed_app_with_one_pg_connection, monkeypatch, tmp_path
+):
+    import time
+    from unittest.mock import Mock
+
+    from app.auth.jwt import create_access_token
+    from app.chat import manager as manager_mod
+    from app.chat import routing, runner
+    from app.chat.config import ChatConfig
+    from app.chat.persistence import ChatRepository
+    from app.chat.relay import Relay
+    from src.repositories import ticket_pg
+    from tests.chat_fakes import FakeProvider
+    from tests.test_chat_manager import _make_workdir_mgr
+
+    (app, session, _, _), restore_pg_pool = fixed_app_with_one_pg_connection
+    elapsed = timedelta()
+
+    wall_clock = SimpleNamespace(now=lambda tz: datetime.now(tz) + elapsed)
+    clock = Mock(wraps=time)
+    clock.monotonic.side_effect = lambda: time.monotonic() + elapsed.total_seconds()
+    monkeypatch.setattr(manager_mod, "time", clock)
+    monkeypatch.setattr(ticket_pg, "datetime", wall_clock)
+    monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
+
+    async def run():
+        nonlocal elapsed
+        _, live = await _ready(session, version=4, expected=4)
+        repo = ChatRepository(None)
+        manager = ChatManager(
+            provider=FakeProvider(),
+            workdir_mgr=_make_workdir_mgr(tmp_path, repo),
+            repo=repo,
+            config=ChatConfig(enabled=True, provider="docker", harness="copilot"),
+        )
+        manager._live[session.id] = live
+        live.turn_in_flight = True
+        live.turn_id = "route-turn"
+        frames = []
+        relay = Relay("http://test")
+        monkeypatch.setattr(runner, "_relay", relay)
+        queue = asyncio.Queue()
+
+        renewal_writing = asyncio.Event()
+        release_write = asyncio.Event()
+
+        async def drain():
+            if len(frames) > 1:
+                renewal_writing.set()
+                await release_write.wait()
+            await runner._dispatch_frame(frames[-1], queue)
+
+        live.handle.stdin.drain = drain
+        live.handle.stdin.write = lambda data: frames.append(json.loads(data))
+        await manager._claim_routing_lease(session.id)
+        await manager._push_ticket_frame(live)
+        original = frames[-1]
+        elapsed = timedelta(minutes=59)
+        await manager._renew_routing_leases()
+        await asyncio.wait_for(renewal_writing.wait(), timeout=3)
+        try:
+            other = repo.create_session(user_email=session.user_email, surface=Surface.WEB)
+            now = datetime.now(UTC)
+            other_live = LiveSession(other.id, other.user_email, SessionState.ACTIVE, None, now, now)
+            other_live.owner_generation = chat_turns_repo().acquire_owner(other.id, "route-gateway", 1)
+            manager._live[other.id] = other_live
+            await manager._claim_routing_lease(other.id)
+            other_expiry = chat_turns_repo().get_owner(other.id)["lease_expires_at"]
+            await manager._renew_routing_leases()
+            assert chat_turns_repo().get_owner(other.id)["lease_expires_at"] > other_expiry
+            token = create_access_token("route-owner", session.user_email)
+            with monkeypatch.context() as pin_state:
+                pin_state.setattr(app.state, "chat_repo", repo, raising=False)
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                    pinned = await client.put(
+                        f"/api/chat/sessions/{session.id}/pin",
+                        json={"pinned": True},
+                        headers={"Authorization": f"Bearer {token}"},
+                    )
+            assert pinned.status_code == 200, pinned.text
+            assert pinned.json()["pinned"]
+        finally:
+            release_write.set()
+        await asyncio.gather(*live.tasks)
+        elapsed = timedelta(minutes=61)
+        current = frames[-1]
+        restore_pg_pool()
+        body = _body()
+        body["messages"][0]["content"] = body["messages"][0]["content"][1:]
+
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"model": "claude-haiku-5-5"}))
+        ) as upstream:
+            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                relay._client = client
+                expired = await client.post(
+                    "/api/broker/anthropic/v1/messages",
+                    json=body,
+                    headers={"authorization": "Bearer " + original["model"]},
+                )
+                assert expired.status_code == 401
+                assert expired.json()["detail"] == "invalid_or_expired_ticket"
+                renewed = await relay._forward(
+                    "/anthropic/v1/messages", json.dumps(body).encode(), {"content-type": "application/json"}
+                )
+                assert renewed.status_code == 200, renewed.text
+                assert renewed.json()["model"] == "claude-haiku-5-5"
+
+        for scope in ("main", "mcp", "data_apps", "foundation_mcp"):
+            assert ticket_repo().resolve(original[scope]) is None
+            assert ticket_repo().resolve(current[scope])["scope"] == scope
+
+        assert chat_turns_repo().begin_quiesce(
+            session.id, "route-gateway", live.owner_generation, live.handle.sandbox_id
+        )
+        elapsed = timedelta(minutes=118)
+        await manager._renew_routing_leases()
+        await asyncio.gather(*live.tasks)
+        assert frames[-1] == current
+
+    asyncio.run(run())
+
+
+def test_fixed_ticket_rotation_and_cold_reconstruction_keep_the_confirmed_role(
+    fixed_app_with_one_pg_connection, monkeypatch
+):
     from app.chat import manager as manager_mod
     from app.chat import routing
     from app.chat.copilot_policy import FAST_CONVERSATION_SCOPE
 
-    _, session, _, _ = fixed_app
+    (_, session, _, _), _ = fixed_app_with_one_pg_connection
     frames = []
     monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
     monkeypatch.setattr(
@@ -3221,6 +3382,20 @@ def test_fixed_ticket_rotation_and_cold_reconstruction_keep_the_confirmed_role(f
             owner_generation=1,
             new_protocol_version=0,
         )
+        stale = LiveSession(
+            session.id, session.user_email, SessionState.ACTIVE, initial_handle, datetime.now(UTC), datetime.now(UTC)
+        )
+        stale.owner_generation = 1
+        async with stale._stdin_lock:
+            stale_push = asyncio.create_task(manager._push_ticket_frame(stale))
+            await asyncio.sleep(0)
+            await manager._install_runner(stale, SimpleNamespace(**vars(initial_handle)))
+            replacement_ticket = ticket_repo().mint(session.id, "main")
+        with pytest.raises(manager_mod.SessionRuntimeUnavailable):
+            await stale_push
+        assert frames == []
+        assert ticket_repo().resolve(replacement_ticket)["scope"] == "main"
+
         await manager._push_ticket_frame(initial)
         assert not initial.fixed_credentials_ready.is_set()
         assert json.loads(frames[0])["main"] == json.loads(frames[0])["mcp"] == ""
@@ -4409,9 +4584,7 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "llm.internal:8000")
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     _reset_ephemeral_key_for_tests()
-    settings["features"].update(
-        copilot_model_providers=True, llm_model_routing_enabled=True, inprocess_llm_runtime_enabled=True
-    )
+    settings["features"].update(llm_model_routing_enabled=True, inprocess_llm_runtime_enabled=True)
     messages = [{"role": "user", "content": "ping"}]
     completions = "/api/broker/openai/chat/completions"
     responses = "/api/broker/openai/responses"
@@ -4518,7 +4691,7 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
                     headers=headers,
                 )
                 assert (claude.status_code, claude.json()["detail"]["code"]) == (403, "model_not_allowed")
-                settings["features"]["copilot_model_providers"] = False
+                settings["features"]["llm_model_routing_enabled"] = False
                 switched_off = await client.post(path, json=body, headers=headers)
                 assert (switched_off.status_code, switched_off.json()["detail"]["code"]) == (
                     503,
@@ -4569,7 +4742,7 @@ def test_named_provider_tiers_pick_each_calls_model_on_the_provider_path(routing
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "llm.internal:8000")
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     _reset_ephemeral_key_for_tests()
-    settings["features"].update(copilot_model_providers=True, llm_model_routing_enabled=True)
+    settings["features"].update(llm_model_routing_enabled=True)
     settings["ai"] = {
         "providers": {
             "local": {
@@ -4674,8 +4847,6 @@ def test_a_person_holds_a_conversation_to_a_model_the_admin_allowed(fixed_app, m
                     copilot_runner_policy, "route-agent", surface="web", session_id=session.id
                 )
 
-            assert await choose("claude-opus-5-5") == (409, "model_choice_unavailable")
-            settings["features"]["copilot_model_choice"] = True
             offered = await client.get("/api/chat/models", headers=owner)
             assert offered.json() == {"models": ["claude-opus-5-5"], "cache_seconds": 300}
             assert await choose("not-served") == (422, "model_not_allowed")
@@ -4693,9 +4864,8 @@ def test_a_person_holds_a_conversation_to_a_model_the_admin_allowed(fixed_app, m
             assert await choose("claude-opus-5-5") == (409, "model_choice_locked")
             assert (await frame())["model"] == "claude-sonnet-5-5"
             agents_repo().update("route-agent", model=None)
-            settings["features"]["copilot_model_choice"] = False
-            assert (await frame()).get("copilot_routing") == {"max_changes": 8}
             assert await choose(None) == (200, None)
+            assert (await frame()).get("copilot_routing") == {"max_changes": 8}
 
     asyncio.run(run())
 

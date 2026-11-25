@@ -50,6 +50,7 @@ from src.process_restart import (
     supervisor_detected,
 )
 from src.scheduler import INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT, is_table_due
+from src.scheduler_outcomes import classify, newest
 
 setup_logging(__name__)
 logger = logging.getLogger(__name__)
@@ -118,6 +119,90 @@ def _persist_last_run(last_run: dict[str, "str | None"]) -> None:
             os.replace(tmp, _LAST_RUN_PATH)
     except Exception:
         logger.warning("scheduler: could not persist last_run to %s (non-fatal)", _LAST_RUN_PATH, exc_info=True)
+
+
+_STATUS_PATH = _LAST_RUN_PATH.with_name("scheduler_status.json")
+_STATUS_VERSION = 1
+_STATUS_ERROR_MAX = 300
+_status_lock = threading.Lock()
+_status: dict = {"rows": [], "outcomes": {}, "failures": {}}
+_call_detail = threading.local()
+
+
+def _short_error(text: str) -> str:
+    folded = " ".join("".join(ch if ch.isprintable() else " " for ch in text).split())
+    return folded[: _STATUS_ERROR_MAX - 1] + "…" if len(folded) > _STATUS_ERROR_MAX else folded
+
+
+def _status_row(row: tuple) -> dict:
+    name, schedule, endpoint, method = row[:4]
+    body = row[5] if len(row) > 5 else None
+    entry = {"name": name, "schedule": schedule, "endpoint": endpoint, "method": method}
+    if isinstance(body, dict) and isinstance(body.get("kind"), str):
+        entry["kind"] = body["kind"]
+    return entry
+
+
+def _load_status() -> None:
+    try:
+        if not _STATUS_PATH.exists():
+            return
+        stored = json.loads(_STATUS_PATH.read_text())
+        with _status_lock:
+            for key in ("outcomes", "failures"):
+                value = stored.get(key)
+                if isinstance(value, dict):
+                    _status[key] = {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, dict)}
+    except Exception:
+        logger.warning("scheduler: could not read %s; starting from no outcomes", _STATUS_PATH, exc_info=True)
+
+
+def _on_disk() -> dict:
+    try:
+        if _STATUS_PATH.exists():
+            stored = json.loads(_STATUS_PATH.read_text())
+            return stored if isinstance(stored, dict) else {}
+    except Exception:
+        logger.debug("scheduler: could not read %s before writing it", _STATUS_PATH, exc_info=True)
+    return {}
+
+
+def _persist_status() -> None:
+    try:
+        with _status_lock:
+            stored = _on_disk()
+            for key in ("outcomes", "failures"):
+                _status[key] = newest(_status[key], stored.get(key))
+            payload = {
+                "version": _STATUS_VERSION,
+                "process": _process_identity(),
+                "seen_at": datetime.now(UTC).isoformat(),
+                "rows": list(_status["rows"]),
+                "outcomes": dict(_status["outcomes"]),
+                "failures": dict(_status["failures"]),
+            }
+            _STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            tmp = _STATUS_PATH.with_suffix(f".json.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(payload))
+            os.replace(tmp, _STATUS_PATH)
+    except Exception:
+        logger.warning("scheduler: could not persist its status to %s (non-fatal)", _STATUS_PATH, exc_info=True)
+
+
+def _report_rows(jobs: list) -> None:
+    with _status_lock:
+        _status["rows"] = [_status_row(row) for row in jobs]
+    _persist_status()
+
+
+def _record_outcome(name: str, at: str, ok: bool, status: "int | None", error: "str | None") -> None:
+    state = classify(ok, status, error)
+    entry = {"at": at, "ok": ok, "status": status, "error": error, "state": state}
+    with _status_lock:
+        _status["outcomes"][name] = entry
+        if state == "failed":
+            _status["failures"][name] = entry
+    _persist_status()
 
 
 API_URL = os.environ.get("API_URL", "http://localhost:8000")
@@ -582,6 +667,19 @@ def _corporate_memory_improve_schedule() -> "str | None":
     return _seconds_to_schedule(3600)
 
 
+def _session_sensitivity_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_sensitivity_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_sensitivity_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read session sensitivity config; no session-sensitivity-rate row")
+        return None
+    return _seconds_to_schedule(600)
+
+
 def _corporate_memory_check_schedule() -> "str | None":
     try:
         from app.instance_config import get_memory_config
@@ -624,14 +722,39 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
     return "every 15m"
 
 
-def _computers_idle_sweep_schedule() -> "str | None":
+def _capability_evidence_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
 
         if not use_pg():
             return None
     except Exception:
-        logger.exception("scheduler: could not tell the app-state backend; no computers-idle-sweep row")
+        logger.exception("scheduler: could not tell the app-state backend; no capability-evidence row")
+        return None
+    return "every 6h"
+
+
+def _directory_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no directory-sweep row")
+        return None
+    return "every 5m"
+
+
+def _computers_idle_sweep_schedule() -> "str | None":
+    try:
+        from app.switches import switch_value
+        from src.repositories import use_pg
+
+        if not use_pg() or not switch_value("computers"):
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read the computers switch; no computers-idle-sweep row")
         return None
     return "every 5m"
 
@@ -744,6 +867,18 @@ def _artifact_follow_maintenance_schedule() -> "str | None":
     return "every 1h"
 
 
+def _artifact_thumbs_fill_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-thumbs-fill row")
+        return None
+    return "every 5m"
+
+
 def _issue_connector_maintenance_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -792,6 +927,18 @@ def _push_maintenance_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no push-maintenance row")
         return None
     return "every 5m"
+
+
+def _push_inbox_drain_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no push-inbox-drain row")
+        return None
+    return "every 1m"
 
 
 def _knowledge_repository_relabel_sweep_schedule() -> "str | None":
@@ -976,18 +1123,20 @@ def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":
     return "every 1m", "daily 00:15"
 
 
-def _product_events_schedules() -> "tuple[str, str, str] | None":
+def _product_events_schedules() -> "tuple[str, str, str | None] | None":
     try:
+        from src.product_events import emit
         from src.product_events.sink import settings
         from src.repositories import use_pg
 
         if not use_pg():
             return None
         flush_interval_s = int(settings()["flush_interval_s"])
+        recording = emit.enabled()
     except Exception:
         logger.exception("scheduler: could not read the product events settings; no product-events rows")
         return None
-    return f"every {max(1, flush_interval_s // 60)}m", "daily 02:10", "every 10m"
+    return f"every {max(1, flush_interval_s // 60)}m", "daily 02:10", "every 10m" if recording else None
 
 
 def _ops_export_schedule() -> "str | None":
@@ -1052,6 +1201,19 @@ def _session_failure_issues_schedule() -> "str | None":
     return "daily 06:30"
 
 
+def _session_data_requests_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_analysis_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_analysis_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: failed to read the session-analysis Data Requests config")
+        return None
+    return "daily 06:45"
+
+
 def _issue_triage_sweep_schedule() -> "str | None":
     try:
         from app.switches import switch_value
@@ -1081,9 +1243,9 @@ def _session_topic_findings_schedule() -> "str | None":
 
 def _corpus_chunks_embed_schedule() -> "str | None":
     try:
-        from src.ingest.embeddings import embedding_extra_installed
+        from src.ingest.embeddings import embedding_source_available
 
-        installed = embedding_extra_installed()
+        installed = embedding_source_available()
     except Exception:
         logger.exception("scheduler: could not tell whether the embeddings extra is installed")
         return None
@@ -1235,6 +1397,7 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # unconditionally — harmless on a legacy-backend instance.
     "ducklake-maintenance": {"kind": "ducklake-maintenance", "idempotency_key": "ducklake-maintenance"},
     "jobs-prune": {"kind": "jobs-prune", "idempotency_key": "jobs-prune"},
+    "session-sensitivity-rate": {"kind": "session-sensitivity-rate", "idempotency_key": "session-sensitivity-rate"},
     # Jira organizations dimension. Daily rather than interval-driven: organization
     # names and detail fields change on a scale of weeks, and the refresh costs one
     # API request per organization. The handler no-ops when Jira is unconfigured, so
@@ -1301,6 +1464,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "session-failure-issues",
         "idempotency_key": "session-failure-issues",
     },
+    "session-data-requests": {
+        "kind": "session-data-requests",
+        "idempotency_key": "session-data-requests",
+    },
     "issue-triage-sweep": {
         "kind": "issue-triage-sweep",
         "idempotency_key": "issue-triage-sweep",
@@ -1319,6 +1486,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifacts-expiry-reminders": {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
+    },
+    "capability-evidence": {
+        "kind": "capability-evidence",
+        "idempotency_key": "capability-evidence",
+    },
+    "directory-sweep": {
+        "kind": "directory-sweep",
+        "idempotency_key": "directory-sweep",
     },
     "computers-idle-sweep": {
         "kind": "computers-idle-sweep",
@@ -1343,6 +1518,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifact-follow-maintenance": {
         "kind": "artifact-follow-maintenance",
         "idempotency_key": "artifact-follow-maintenance",
+    },
+    "artifact-thumbs-fill": {
+        "kind": "artifact-thumbs-fill",
+        "idempotency_key": "artifact-thumbs-fill",
     },
     "issue-connector-maintenance": {
         "kind": "issue-connector-maintenance",
@@ -1383,6 +1562,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "push-maintenance": {
         "kind": "push-maintenance",
         "idempotency_key": "push-maintenance",
+    },
+    "push-inbox-drain": {
+        "kind": "push-inbox-drain",
+        "idempotency_key": "push-inbox-drain",
     },
     "admin-queue-notifications": {
         "kind": "admin-queue-notifications",
@@ -1921,6 +2104,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    sensitivity_sched = _session_sensitivity_schedule()
+    if sensitivity_sched is not None:
+        jobs.append(
+            (
+                "session-sensitivity-rate",
+                sensitivity_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-sensitivity-rate"],
+            )
+        )
+
     improve_sched = _corporate_memory_improve_schedule()
     if improve_sched is not None:
         jobs.append(
@@ -2004,6 +2200,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    data_requests_sched = _session_data_requests_schedule()
+    if data_requests_sched is not None:
+        jobs.append(
+            (
+                "session-data-requests",
+                data_requests_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-data-requests"],
+            )
+        )
+
     triage_sweep_sched = _issue_triage_sweep_schedule()
     if triage_sweep_sched is not None:
         jobs.append(
@@ -2042,6 +2251,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifacts-expiry-reminders"],
+            )
+        )
+
+    capability_evidence_sched = _capability_evidence_schedule()
+    if capability_evidence_sched is not None:
+        jobs.append(
+            (
+                "capability-evidence",
+                capability_evidence_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["capability-evidence"],
+            )
+        )
+
+    directory_sweep_sched = _directory_sweep_schedule()
+    if directory_sweep_sched is not None:
+        jobs.append(
+            (
+                "directory-sweep",
+                directory_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["directory-sweep"],
             )
         )
 
@@ -2133,6 +2368,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifact-follow-maintenance"],
+            )
+        )
+
+    thumbs_fill_sched = _artifact_thumbs_fill_schedule()
+    if thumbs_fill_sched is not None:
+        jobs.append(
+            (
+                "artifact-thumbs-fill",
+                thumbs_fill_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-thumbs-fill"],
             )
         )
 
@@ -2247,6 +2495,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["push-maintenance"],
+            )
+        )
+
+    push_inbox_drain_sched = _push_inbox_drain_schedule()
+    if push_inbox_drain_sched is not None:
+        jobs.append(
+            (
+                "push-inbox-drain",
+                push_inbox_drain_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["push-inbox-drain"],
             )
         )
 
@@ -2437,10 +2698,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
 
     product_events_scheds = _product_events_schedules()
     if product_events_scheds is not None:
-        for name, sched in zip(
+        for name, event_sched in zip(
             ("product-events-flush", "product-events-prune", "product-events-unfinished-turns"), product_events_scheds
         ):
-            jobs.append((name, sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
+            if event_sched is None:
+                continue
+            jobs.append((name, event_sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
 
     ops_export_sched = _ops_export_schedule()
     if ops_export_sched is not None:
@@ -2608,6 +2871,7 @@ def _call_api(
     token = _get_auth_token()
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    _call_detail.value = None
     try:
         if method == "POST":
             resp = httpx.post(url, headers=headers, timeout=timeout_sec, json=json_body)
@@ -2615,11 +2879,14 @@ def _call_api(
             resp = httpx.get(url, headers=headers, timeout=timeout_sec)
         if resp.status_code < 400:
             logger.info(f"Job {endpoint}: {resp.status_code}")
+            _call_detail.value = (resp.status_code, None)
             return True
         else:
             logger.warning(f"Job {endpoint}: HTTP {resp.status_code} - {resp.text[:200]}")
+            _call_detail.value = (resp.status_code, _short_error(f"HTTP {resp.status_code}: {resp.text[:200]}"))
             return False
     except Exception as e:
+        _call_detail.value = (None, _short_error(f"{type(e).__name__}: {e}"))
         logger.error(
             "Job %s failed: %s",
             endpoint,
@@ -2845,6 +3112,8 @@ def run():
         return
 
     last_run: dict[str, str | None] = _load_last_run({name for name, *_ in jobs}, keep_others=True)
+    _load_status()
+    _report_rows(jobs)
 
     # Suppress the first ``bq-metadata-refresh`` fire by pretending the
     # job ran ``bqmeta_offset`` seconds ago at startup. ``is_table_due``
@@ -2923,6 +3192,7 @@ def run():
         if time.monotonic() >= next_reconcile:
             next_reconcile = time.monotonic() + RECONCILE_INTERVAL_SECONDS
             reconcile_tick(jobs, last_run, reconcile_state)
+            _report_rows(jobs)
         time.sleep(tick)
 
     if _restart_requested:
@@ -2969,14 +3239,22 @@ def _run_job(
     ``json_body`` (default None) is forwarded to ``_call_api`` unchanged —
     set only for the four enqueue-migrated jobs (see ``_ENQUEUE_BODIES``).
     """
+    _call_detail.value = None
+    ok = False
     try:
-        _call_api(endpoint, method, timeout, json_body=json_body)
+        ok = bool(_call_api(endpoint, method, timeout, json_body=json_body))
+    except Exception as exc:
+        _call_detail.value = (None, _short_error(f"{type(exc).__name__}: {exc}"))
+        raise
     finally:
         last_run[name] = now_iso
         # Persist so this run survives a scheduler restart/recreate (see
         # _LAST_RUN_PATH). Best-effort — never blocks the tick loop's
         # bookkeeping on a disk error.
         _persist_last_run(last_run)
+        detail = getattr(_call_detail, "value", None)
+        status, error = detail if detail else (None, None if ok else "The call failed.")
+        _record_outcome(name, now_iso, ok, status, error)
         with in_flight_lock:
             in_flight.discard(name)
 

@@ -45,6 +45,7 @@ import asyncio
 import base64
 import contextlib
 import dataclasses
+import functools
 import hashlib
 import json
 import logging
@@ -67,6 +68,7 @@ from app.agent_run_access import (
     transcript_basis,
     transcript_history,
     transcript_scope,
+    transcript_visibility,
 )
 from app.api.chat_session_files import (
     SessionFilesResponse,
@@ -115,7 +117,7 @@ from app.chat.agent_use import AgentUnavailable
 from app.chat.artifact_delegation_guard import deny_in_artifact_conversation
 from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
-from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager, is_blank_message
+from app.chat.manager import ComputerStartFailed, ConcurrencyCapHit, get_current_chat_manager, is_blank_message
 from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
@@ -335,9 +337,8 @@ def require_agent_runtime_principal(
     """Auth dependency for every `/api/v1/agents/{slug}/...` runtime route.
 
     Any restricted principal is hard-denied — this surface needs a real
-    (interactive-session or user-PAT) credential naming a single caller. A
-    `SessionPrincipal` carries no single identity to resolve an agent
-    against; an `AgentPrincipal` is the sandbox's own narrowed credential,
+    (interactive-session or user-PAT) credential naming a single caller. An
+    `AgentPrincipal` is the sandbox's own narrowed credential,
     which must never be able to drive the caller-facing agent API (nor
     read `user["id"]` off a frozen dataclass).
 
@@ -627,7 +628,7 @@ async def create_agent_response(
 
 #: Token types that mean "a person is driving this right now". Anything
 #: else presenting a valid credential is a program.
-_INTERACTIVE_TOKEN_TYPES = frozenset({"session", "co_session", "agent_session"})
+_INTERACTIVE_TOKEN_TYPES = frozenset({"session", "agent_session"})
 
 
 def _mandate_refusal(exc: MandateRefused) -> HTTPException:
@@ -1065,6 +1066,9 @@ async def _create_agent_response_impl(
                 if exc.code != RUN_CANCELLED:
                     raise _run_record_unavailable(exc.code) from None
                 refused = exc
+            except ComputerStartFailed as exc:
+                await asyncio.to_thread(_abandon_run, run_id, exc.code, str(exc))
+                raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from None
             except ConcurrencyCapHit as exc:
                 _abandon_run(run_id, "concurrency_cap", str(exc))
                 # Mirrors `app/api/chat.py::create_session`'s 429 for the same
@@ -1778,6 +1782,27 @@ def _withhold_content(serialized: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_CHAT_TEXT_RUN_FIELDS = ("attention_reason", "summary", "headline", "error_message", "end_detail")
+
+
+def _withhold_chat_text(serialized: dict[str, Any]) -> dict[str, Any]:
+    return {**serialized, **dict.fromkeys(_CHAT_TEXT_RUN_FIELDS), "content_withheld": True}
+
+
+async def _chats_shown(user: dict[str, Any], rows: list[dict[str, Any]]) -> set[str]:
+    from app.auth.session_sensitivity import chats_shown_in_full
+
+    return await asyncio.to_thread(
+        functools.partial(chats_shown_in_full, via="agent_runs"),
+        user,
+        [str(r["session_id"]) for r in rows if r.get("session_id")],
+    )
+
+
+def _chat_text_shown(run: dict[str, Any], shown: set[str]) -> bool:
+    return not run.get("session_id") or str(run["session_id"]) in shown
+
+
 def _started_by(run: dict[str, Any], caller_id: str) -> str:
     by = run.get("triggered_by_user_id")
     if by and by == caller_id:
@@ -2057,9 +2082,14 @@ async def list_agent_runs(
 
         viewer = dataclasses.replace(viewer, existing_copilot_runs=await asyncio.to_thread(existing_copilot_runs, rows))
     owner_id = principal.agent.get("owner_user_id")
+    shown = await _chats_shown(principal.user, rows)
     return {
         "data": [
-            _serialize_run(r, links, viewer)
+            (
+                _serialize_run(r, links, viewer)
+                if _chat_text_shown(r, shown)
+                else _withhold_chat_text(_serialize_run(r, links, viewer))
+            )
             if _run_content_readable(
                 r,
                 principal,
@@ -2114,6 +2144,8 @@ async def get_agent_run(
         by_agent_pat=agent_id_from_request(request) is not None,
     ):
         return {**_withhold_content(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
+    if not _chat_text_shown(row, await _chats_shown(principal.user, [row])):
+        return {**_withhold_chat_text(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
     return {**_serialize_run(row, links, viewer), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
 
 
@@ -2162,6 +2194,7 @@ class AgentRunTranscriptOut(BaseModel):
     purchases: list[RunTranscriptPurchaseOut]
     purchases_truncated: bool = False
     unattributed_purchases: int = 0
+    content_hidden_after: str | None = None
 
 
 def _iso(value: Any) -> str | None:
@@ -2169,16 +2202,22 @@ def _iso(value: Any) -> str | None:
 
 
 def _transcript_messages(
-    run: dict[str, Any], scope: str, after_id: str | None, page_size: int
-) -> tuple[list[dict[str, Any]], bool, str | None]:
+    run: dict[str, Any], scope: str, after_id: str | None, page_size: int, vis: Any = None
+) -> tuple[list[dict[str, Any]], bool, str | None, bool]:
     session_id = run.get("session_id")
     if scope == "unavailable" or not session_id:
-        return [], False, None
+        return [], False, None, False
     repo = chat_message_repo()
     if after_id is not None and not repo.turn_has_message(session_id, run["turn_id"], after_id):
         raise_invalid_cursor()
     rows = repo.list_messages_for_turn(session_id, run["turn_id"], after_id=after_id, limit=page_size + 1)
     more = len(rows) > page_size
+    hidden = False
+    if vis is not None:
+        from src.session_sensitivity.projection import project_chat_messages
+
+        shown, _, hidden = project_chat_messages(rows[:page_size], vis.checked)
+        rows, more = (shown, False) if hidden else (shown + rows[page_size:], more)
     budget = transcript_parts.PAGE_CHAR_BUDGET
     out: list[dict[str, Any]] = []
     used = 0
@@ -2204,7 +2243,7 @@ def _transcript_messages(
         out.append(message)
         used += size
     next_cursor = encode_id_cursor(out[-1]["id"], scope=run["id"]) if out and (cut or more) else None
-    return out, cut, next_cursor
+    return out, cut, next_cursor, hidden
 
 
 def _transcript_purchases(run: dict[str, Any], scope: str) -> tuple[list[dict[str, Any]], bool, int]:
@@ -2279,13 +2318,30 @@ async def get_agent_run_transcript(
         raise HTTPException(
             status_code=403, detail={"code": RUN_TRANSCRIPT_FORBIDDEN, "message": _RUN_TRANSCRIPT_FORBIDDEN_MESSAGE}
         )
+    vis = transcript_visibility(run, user, basis)
+    if vis is not None and vis.kind == "none":
+        log_safe(
+            user_id=user["id"],
+            action="agent_run.transcript_denied",
+            resource=f"agent_run:{run_id}",
+            params={**audit_params, "reason": vis.reason},
+            result="denied",
+        )
+        pending = vis.reason in ("pending", "unchecked_tail")
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "transcript_pending" if pending else "transcript_restricted",
+                "message": _RUN_TRANSCRIPT_PENDING if pending else _RUN_TRANSCRIPT_RESTRICTED,
+            },
+        )
     try:
         after_id = decode_id_cursor(cursor, scope=run_id)
     except ValueError:
         raise_invalid_cursor()
     scope = transcript_scope(run)
-    messages, messages_truncated, next_cursor = _transcript_messages(
-        run, scope, after_id, limit or TRANSCRIPT_DEFAULT_PAGE_SIZE
+    messages, messages_truncated, next_cursor, hidden = _transcript_messages(
+        run, scope, after_id, limit or TRANSCRIPT_DEFAULT_PAGE_SIZE, vis
     )
     purchases, purchases_truncated, unattributed = (
         _transcript_purchases(run, scope) if after_id is None else ([], False, 0)
@@ -2311,7 +2367,16 @@ async def get_agent_run_transcript(
         "purchases": purchases,
         "purchases_truncated": purchases_truncated,
         "unattributed_purchases": unattributed,
+        **({"content_hidden_after": vis.through_key or ""} if hidden else {}),
     }
+
+
+_RUN_TRANSCRIPT_PENDING = (
+    "Session analysis has not checked this conversation for sensitive content yet, so its messages are not shown."
+)
+_RUN_TRANSCRIPT_RESTRICTED = (
+    "Session analysis marked this conversation as sensitive, so only a super admin can read its messages."
+)
 
 
 @router.post("/agents/{slug}/runs/{run_id}/acknowledge", response_model=AgentRunOut)

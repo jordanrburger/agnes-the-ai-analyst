@@ -135,7 +135,7 @@ function ArtifactWatchesRoute() {
           id: 'new-channel',
           title: 'New channel',
           description:
-            'Example: one agent for every policy you follow, delivered to Telegram as an hourly summary.',
+            'Example: one agent for every policy you watch, delivered to Telegram as an hourly summary.',
           body: (
             <NewChannelForm
               api={channelApi}

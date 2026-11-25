@@ -52,9 +52,11 @@ Open a package to see:
 - when it was last updated and how large it is
 - its **Availability**, which says whether the package is also copied to your computer (see below)
 
+If your organization measures how well its packages are kept with its own quality tool, and your admin has turned on quality reports, the package page also shows that tool's score in the facts under the title, named after the tool. Rest the pointer on it for a summary of its parts; click it for the full report: what the score is made of, the notice that limits it, recommendations, findings and when it was measured. Each table in the table list shows its own score, with a dashed ring when the score is provisional. {{ brand }} only shows the report; the tool computes it, usually once a week. A package the tool has not scored yet says Not scored yet.
+
 To find the package that holds a table you know, search the [Library](/library) for the table's name or id: search matches a data package by the names and ids of its tables as well as its own name and description.
 
-From the {{ brand }} CLI, `agnes library show data_package <id>` lists the same tables by name, each with its sync state and, where it differs from the name, the table's id. `agnes library list` gives the package's id.
+From the {{ brand }} CLI, `agnes library show data_package <id>` lists the same tables by name, each with its sync state and, where it differs from the name, the table's id. When quality reports are turned on and the package has one, it also prints the score, the grade and the most important notice. `agnes library list` gives the package's id.
 
 ### Required and optional packages
 
@@ -72,6 +74,22 @@ This choice only matters if you work with {{ brand }} from the command line or C
 If your instance runs hosted apps and an app saves what people submit into its own tables, those tables are listed in the [Library](/library) as **App table** rows, next to the data packages. A row shows the table's name, the app it belongs to (select the app to open its page), its description, how many columns and rows it has and who owns it. Search matches the table name, the app name and the column names. `agnes library show data_app_table <table>` prints the columns and their types and an example `agnes query` for the table.
 
 Only the app's owner, its collaborators and admins can see these rows and query these tables. Sharing the app itself does not share its tables, and a person without access sees nothing about them. To give more people the data, ask a package manager to add the table to a data package. You cannot add or remove an App table from your agents' stack, so the row has no **Add to my agents** button.
+
+### Tables you can't read in full
+
+An access policy can hide a table's rows or some of its columns from you. When a package lists a table the policy gives you no rows of, the table shows a lock and **No access**. The note under it says you can read its documentation but can't query it, and who decides access: a line your admin writes, or "Access is decided by the people who manage this package." The table's notes stay readable. When the policy masks some column values for you, the table names the hidden columns; a person the masks do not apply to sees no mark. The **Tables in this package** heading counts them, for example "2 tables · 1 restricted for you".
+
+A table read with your own permissions in the source shows "Your own access in the source decides whether you can query it." That is a neutral notice, not a lock: {{ brand }} cannot tell in advance whether the source lets you read it. {{ brand }} marks a restriction only when it can tell without running your query, so a table whose policy depends on its data shows no mark.
+
+When your agent reads a restricted table, the answer starts with that the table is restricted for you, instead of an empty result or "no data", and points you to the package page. A refusal by the data source itself is reported the same way.
+
+### Requesting access
+
+When your admin has set up a place for requests, a data package page shows **Request access** above its tables and on each restricted table, and a table whose access depends on your own permissions in the source offers it too. The dialog lists the restricted tables you don't have yet; pick the ones you need and add a reason if you like (up to 500 characters, plain text). {{ brand }} sends the request to your organization's own approval process. It never grants access itself.
+
+After you ask, the table shows **Requested** with the date and, if your organization's system gave one, a request number and a link to follow it. When your admin's setup opens a request form instead, the table shows **Request opened** and you finish the request in that form, and **Open request form** brings it back with your details filled in if you closed the tab. Asking for more tables while one request is open files a request for the new tables only. A request that was turned down shows **Declined** with the note your organization left, and you can ask again. Once you can read the table, the note goes away. On the **Not shared with you yet** page, the same button asks for the whole package; without a place for requests it keeps **Copy request for your admin**.
+
+In a chat, when your agent meets a restricted table, it shows a card with the restricted tables and the same **Request access** button.
 
 ## Table detail pages
 
@@ -223,6 +241,8 @@ The value as written and its quote stay unchanged. Facts read before the setting
 
 A period is a value on the fact itself, such as a fiscal year, and it has to match exactly: `FY22` and `2022` are different. If the server is busy, or the read can't finish in 20 seconds, you get no number at all, never a partial one, so retry or narrow the question.
 
+Where SharePoint permissions are read per document, an exact answer counts only facts from documents you can open, and it needs an admin to have turned that on as well. The first answer about a large subject can take too long and answer on a retry.
+
 ### The knowledge map
 
 Where an admin has turned it on, the [Library](/library) opens with a card named after what your agents know, such as **What Agnes knows**: a map of the entities found in the documents you can read and how they connect, coloured by type. The legend shows how many of each type there are; click a type to hide it or show it again. Pick an entity to open it, or use **Explore** for the full-screen map with search.
@@ -247,9 +267,9 @@ If you can't find the data you expected, work through these steps:
 4. **Check your groups.** Your [settings](/settings/access) lists the groups you belong to. Access comes through groups, so a colleague in another team may see packages you don't.
 5. **Ask your admin.** If the data isn't listed anywhere, either nobody has granted it to your group or it hasn't been connected to {{ brand }} yet. Tell your admin which data you need and why. They can grant an existing package to your group, or connect and register a new source.
 
-When an admin has turned on Can't-Answer Reports, the agent does this last step for you: when it cannot answer because the data is not in {{ brand }}, it files a report saying what is missing and tells you it did. Reports from everyone who needs the same data become one **data request** that the admins see in their Inbox. You never see anyone else's report, and nobody else sees yours apart from the admins. From the command line it is `agnes report cant-answer "<your question>" --missing data --what "<the missing data>"`.
+On an instance that keeps its app-state in Postgres, the agent does this last step for you: when it cannot answer because the data is not in {{ brand }}, it files a report saying what is missing and tells you it did. It does this without asking you for approval, so it also works in a run nobody watches, such as a schedule. Reports from everyone who needs the same data become one **data request** that the admins see in their Inbox. You never see anyone else's report, and nobody else sees yours apart from the admins. From the command line it is `agnes report cant-answer "<your question>" --missing data --what "<the missing data>"`.
 
-If you know where the data lives, say so in the conversation: the system it is in, the schema or table, or a report or dashboard that already uses it. When the admin has also turned on source hints (they work only where Can't-Answer Reports are on), the agent passes what you said with the report, so the admin knows where to look. It includes your own words as a quote, and the admins see that quote; in a private conversation the agent passes where the data lives but not your words. From the command line: `--source-system`, `--source-location`, `--source-report` and `--source-quote`.
+If you know where the data lives, say so in the conversation: the system it is in, the schema or table, or a report or dashboard that already uses it. When the admin has turned on source hints, the agent passes what you said with the report, so the admin knows where to look. It includes your own words as a quote, and the admins see that quote; in a private conversation the agent passes where the data lives but not your words. From the command line: `--source-system`, `--source-location`, `--source-report` and `--source-quote`.
 
 When an admin adds the data or declines the request, you get a notification in your own words, with the admin's note. `agnes report cant-answer-list` lists the reports filed for you and what became of each, including **in progress** once an admin has started on it; the agent can show you the same list.
 

@@ -64,6 +64,17 @@ def transcript_basis(provenance: RunProvenance, caller_id: str, conn: Any = None
     return None
 
 
+def transcript_visibility(run: dict[str, Any], caller: dict[str, Any], basis: str) -> Any | None:
+    if basis != BASIS_ADMIN or not run.get("session_id"):
+        return None
+    from app.auth.session_sensitivity import sensitivity_on, visibility
+
+    if not sensitivity_on():
+        return None
+    vis = visibility(caller, "chat", str(run["session_id"]), via="agent_run_transcript")
+    return None if vis.whole else vis
+
+
 def started_and_ran_as(
     run: dict[str, Any], agent: dict[str, Any], caller_id: str, cache: dict[str, str | None]
 ) -> bool:

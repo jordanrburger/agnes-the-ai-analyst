@@ -1,6 +1,14 @@
+import io
+
 import pyarrow as pa
 
-from app.api.v2_arrow import arrow_table_to_ipc_bytes, parse_ipc_bytes
+from app.api.v2_arrow import arrow_table_to_ipc_bytes, parse_ipc_bytes, write_ipc_capped
+
+
+def _capped(source, max_bytes):
+    sink = io.BytesIO()
+    truncated, rows = write_ipc_capped(source, max_bytes, sink)
+    return sink.getvalue(), truncated, rows
 
 
 def test_round_trip_simple_table():
@@ -29,20 +37,16 @@ def test_round_trip_record_batch_reader():
 
 class TestCappedSerialization:
     def test_under_cap_is_identical_to_uncapped(self):
-        from app.api.v2_arrow import arrow_to_ipc_bytes_capped
-
         src = pa.table({"a": list(range(100))})
-        body, truncated, rows = arrow_to_ipc_bytes_capped(src, 10_000_000)
+        body, truncated, rows = _capped(src, 10_000_000)
         assert body == arrow_table_to_ipc_bytes(src)
         assert truncated is False
         assert rows == 100
 
     def test_reader_over_cap_is_truncated_and_parseable(self):
-        from app.api.v2_arrow import arrow_to_ipc_bytes_capped
-
         src = pa.table({"a": list(range(10_000))})
         reader = pa.RecordBatchReader.from_batches(src.schema, src.to_batches(max_chunksize=512))
-        body, truncated, rows = arrow_to_ipc_bytes_capped(reader, 4096)
+        body, truncated, rows = _capped(reader, 4096)
         got = parse_ipc_bytes(body)
         assert 0 < got.num_rows < 2_000
         assert rows == got.num_rows
@@ -52,21 +56,17 @@ class TestCappedSerialization:
         assert truncated is True
 
     def test_empty_reader_yields_parseable_empty_stream(self):
-        from app.api.v2_arrow import arrow_to_ipc_bytes_capped
-
         schema = pa.schema([("a", pa.int64())])
         reader = pa.RecordBatchReader.from_batches(schema, [])
-        body, truncated, rows = arrow_to_ipc_bytes_capped(reader, 4096)
+        body, truncated, rows = _capped(reader, 4096)
         got = parse_ipc_bytes(body)
         assert got.num_rows == 0 and rows == 0
         assert got.schema.equals(schema)
         assert truncated is False
 
     def test_cap_below_schema_prelude_yields_empty_but_parseable(self):
-        from app.api.v2_arrow import arrow_to_ipc_bytes_capped
-
         src = pa.table({"a": list(range(1_000))})
-        body, truncated, rows = arrow_to_ipc_bytes_capped(src, 1)
+        body, truncated, rows = _capped(src, 1)
         got = parse_ipc_bytes(body)
         assert got.num_rows == 0 and rows == 0
         assert got.schema.equals(src.schema)
@@ -78,8 +78,6 @@ class TestCappedSerialization:
         whole: behind `/api/v2/scan` the reader is a BigQuery download, and
         materializing a multi-GB snapshot before cutting it OOM-killed the
         app. Count how many batches the serializer actually pulled."""
-        from app.api.v2_arrow import arrow_to_ipc_bytes_capped
-
         batch = pa.record_batch({"a": list(range(512))})
         pulled = []
 
@@ -89,7 +87,7 @@ class TestCappedSerialization:
                 yield batch
 
         reader = pa.RecordBatchReader.from_batches(batch.schema, gen())
-        body, truncated, rows = arrow_to_ipc_bytes_capped(reader, 3 * batch.nbytes)
+        body, truncated, rows = _capped(reader, 3 * batch.nbytes)
         assert truncated is True
         assert rows == parse_ipc_bytes(body).num_rows
         assert len(pulled) <= 5
@@ -99,10 +97,8 @@ class TestCappedSerialization:
         batch's size can compute a `keep` larger than the batch -- the slice
         clamps, and the count must follow the slice, not `keep`. Sweep every
         cap across the batch boundary so that case is always hit."""
-        from app.api.v2_arrow import arrow_to_ipc_bytes_capped
-
         batch = pa.record_batch({"s": ["a"] * 6 + ["xxx"] * 4})  # nbytes 58: avg 5, keep 11 fits under 58
-        full = len(arrow_to_ipc_bytes_capped(pa.table(batch), 10**6)[0])
+        full = len(_capped(pa.table(batch), 10**6)[0])
         for cap in range(1, full + 64):
-            body, _, rows = arrow_to_ipc_bytes_capped(pa.table(batch), cap)
+            body, _, rows = _capped(pa.table(batch), cap)
             assert rows == parse_ipc_bytes(body).num_rows, cap

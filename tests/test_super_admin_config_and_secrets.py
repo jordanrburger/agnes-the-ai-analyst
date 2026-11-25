@@ -153,26 +153,12 @@ def _better_search_on(monkeypatch):
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "better_search" else real(name))
 
 
-def test_search_key_routes_are_absent_while_better_search_is_off(seeded_app, monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "better_search" else real(name))
-    client = seeded_app["client"]
-    stored_before = _vault_names()
-    for method in ("GET", "PUT", "DELETE"):
-        answered = client.request(method, "/api/admin/search/api-key", json={"value": "s3cret-value"}, headers=ADMIN)
-        assert answered.status_code == 404, answered.text
-    assert _vault_names() == stored_before
-
-
 def _url(path: str) -> str:
     return path.format(**PATH_VALUES)
 
 
 SWITCH_GATED_PATHS = {
     "/api/admin/ai/providers/{name}/key": "llm_model_routing_enabled",
-    "/api/admin/ai/chat-gateway/key": "chat_llm_gateway_enabled",
 }
 
 
@@ -398,3 +384,14 @@ def test_admin_stores_and_rotates_tokens_while_the_mode_is_off(token_bound_marke
     assert stored.json()["has_token"] is True
     repointed = {**template, "url": "https://example.com/other.git"}
     assert client.post("/api/admin/initial-workspace", json=repointed, headers=ADMIN).status_code == 200
+
+
+def test_the_search_check_answers_the_index_block_and_takes_the_throughput_flag(seeded_app):
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+
+    plain = seeded_app["client"].get("/api/admin/search/check", headers=headers)
+    timed = seeded_app["client"].get("/api/admin/search/check?throughput=true", headers=headers)
+
+    assert plain.status_code == 200 and timed.status_code == 200
+    assert plain.json()["index"]["state"] == "off"
+    assert "chunks_per_second" not in plain.json()["index"]

@@ -22,6 +22,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 import typer
 from rich.console import Console
@@ -241,6 +242,7 @@ def _print_tool_table(rows: list[dict], *, title: str = "MCP tools") -> None:
     table.add_column("MODE")
     table.add_column("SCHEDULE")
     table.add_column("ENABLED")
+    table.add_column("READ_ONLY")
     for row in rows:
         table.add_row(
             *terminal_row(
@@ -251,6 +253,7 @@ def _print_tool_table(rows: list[dict], *, title: str = "MCP tools") -> None:
                 row.get("mode"),
                 row.get("schedule"),
                 "yes" if row.get("enabled", True) else "no",
+                "yes" if row.get("admin_read_only") else "no",
             )
         )
     _console.print(table)
@@ -1028,7 +1031,9 @@ def source_register_suggested(
     ``allow_mutating``). A tool that is already registered — under this
     command's id or under any other, matched by the upstream tool's name — is
     left alone and reported, so the command can be re-run after registering
-    some tools by hand.
+    some tools by hand. The one exception is a registered tool stored without
+    an input schema: it gets the upstream's schema, so its arguments reach
+    the source again.
 
     Each tool is POSTed individually; the first 4xx aborts the batch (with
     the count of successes so far printed) so a misconfigured proposal
@@ -1116,8 +1121,29 @@ def source_register_suggested(
 
     already = [c for c in candidates if _have(c)]
     candidates = [c for c in candidates if not _have(c)]
+    rows_by_id = {t.get("tool_id"): t for t in existing_rows}
+    schemaless = [
+        c for c in already if c["input_schema"] and not rows_by_id.get(_existing_id(c), {}).get("input_schema")
+    ]
     for c in already:
-        typer.echo(f"  = already registered {c['original_name']} ({_existing_id(c)}); left unchanged")
+        if c not in schemaless:
+            typer.echo(f"  = already registered {c['original_name']} ({_existing_id(c)}); left unchanged")
+    for c in schemaless:
+        if dry_run:
+            typer.echo(
+                f"  [DRY RUN] would restore the missing input schema of {c['original_name']} ({_existing_id(c)})"
+            )
+            continue
+        resp = api_put(
+            f"/api/admin/mcp-tools/{quote(_existing_id(c), safe='.')}", json={"input_schema": c["input_schema"]}
+        )
+        if resp.status_code != 200:
+            typer.echo(
+                f"  ! failed to restore the input schema of {c['original_name']}: HTTP {resp.status_code} {resp.text}",
+                err=True,
+            )
+            raise typer.Exit(1)
+        typer.echo(f"  ~ restored the missing input schema of {c['original_name']} ({_existing_id(c)})")
     if not candidates:
         typer.echo(f"Nothing new to register on source {name_or_id}.")
         return
@@ -1387,6 +1413,15 @@ def tool_update(
         "--mutating/--no-mutating",
         help="Mark the tool as write/mutating, or clear the flag. Omit to leave it unchanged.",
     ),
+    read_only: bool | None = typer.Option(
+        None,
+        "--read-only/--no-read-only",
+        help=(
+            "Mark the tool read-only, so chat may call it without an approval card and a workflow may read with it, "
+            "or take the mark back while the tool stays non-mutating. A mutating tool cannot be marked. "
+            "Needs a server that returns the mark. Omit to leave it unchanged."
+        ),
+    ),
     enabled: bool | None = typer.Option(
         None,
         "--enabled/--disabled",
@@ -1419,6 +1454,8 @@ def tool_update(
     payload: dict = {}
     if mutating is not None:
         payload["mutating"] = mutating
+    if read_only is not None:
+        payload["admin_read_only"] = read_only
     if enabled is not None:
         payload["enabled"] = enabled
     if description is not None:
@@ -1433,17 +1470,35 @@ def tool_update(
         payload["input_schema"] = _parse_input_schema(input_schema)
     if not payload:
         typer.echo(
-            "Nothing to update: pass at least one of --mutating/--no-mutating, --enabled/--disabled, "
+            "Nothing to update: pass at least one of --mutating/--no-mutating, --read-only/--no-read-only, "
+            "--enabled/--disabled, "
             "--description, --description-file or --input-schema",
             err=True,
         )
         raise typer.Exit(2)
     from urllib.parse import quote
 
-    resp = api_put(f"/api/admin/mcp-tools/{quote(tool_id, safe='.')}", json=payload)
+    path = f"/api/admin/mcp-tools/{quote(tool_id, safe='.')}"
+    if read_only is not None:
+        _require_read_only_mark_support(path)
+    resp = api_put(path, json=payload)
     if resp.status_code != 200:
         _fail(resp)
     typer.echo(f"Updated tool {tool_id}: {', '.join(sorted(payload))}")
+
+
+def _require_read_only_mark_support(path: str) -> None:
+    resp = api_get(path)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not isinstance(body, dict) or "admin_read_only" not in body:
+        typer.echo(
+            "This server does not support --read-only/--no-read-only yet: its tool detail has no "
+            "admin_read_only field. Nothing was changed. Upgrade the server and run the command again.",
+            err=True,
+        )
+        raise typer.Exit(1)
 
 
 @tool_app.command("delete")

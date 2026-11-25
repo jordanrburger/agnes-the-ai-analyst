@@ -1,21 +1,19 @@
-import type { CatalogEntry, DiscoveredTool, OAuthDiscoveryDetail } from './types'
-
-export type Reached = { toolsRegistered: boolean; accessGranted: boolean }
+import type { CatalogEntry, OAuthDiscoveryDetail } from './types'
 
 export type ConnectPhase =
   | { kind: 'browse' }
   | { kind: 'form'; entry: CatalogEntry; failure: string | null }
-  | { kind: 'curation'; entry: CatalogEntry; tools: DiscoveredTool[] }
-  | { kind: 'grant'; entry: CatalogEntry; registered: number; skipped: string[] }
-  | { kind: 'oauth-done'; entry: CatalogEntry; signInRedirectUri: string | null }
+  | { kind: 'enable'; entry: CatalogEntry; signInRedirectUri: string | null }
   | { kind: 'oauth-manual'; entry: CatalogEntry; detail: OAuthDiscoveryDetail }
-  | ({
+  | {
       kind: 'result'
       entry: CatalogEntry
       sourceId: string
       title: string
       lines: string[]
-    } & Reached)
+      signInRedirectUri: string | null
+      oauth: boolean
+    }
 
 export interface ErrorLink {
   label: string
@@ -29,8 +27,9 @@ export interface ConnectState {
   busy: boolean
   progress: string | null
   leaving: boolean
-  selectedTools: ReadonlySet<string>
   selectedGroups: ReadonlySet<string>
+  groupsChosen: boolean
+  allowWrites: boolean
   sourceId: string | null
   nameOverride: string | null
 }
@@ -47,19 +46,20 @@ export type ConnectAction =
   | { type: 'name-taken'; alternative: string; message: string }
   | { type: 'form-failed'; entry: CatalogEntry; failure: string; link?: ErrorLink | null }
   | { type: 'oauth-manual'; entry: CatalogEntry; detail: OAuthDiscoveryDetail }
-  | { type: 'oauth-done'; entry: CatalogEntry; signInRedirectUri: string | null }
-  | { type: 'curation'; entry: CatalogEntry; tools: DiscoveredTool[] }
-  | { type: 'grant'; entry: CatalogEntry; registered: number; skipped: string[] }
-  | ({
+  | { type: 'enable'; entry: CatalogEntry; signInRedirectUri: string | null }
+  | {
       type: 'result'
       entry: CatalogEntry
       sourceId: string
       title: string
       lines: string[]
-    } & Reached)
+      signInRedirectUri: string | null
+      oauth: boolean
+    }
   | { type: 'leaving'; leaving: boolean }
-  | { type: 'select-tools'; names: ReadonlySet<string> }
+  | { type: 'default-groups'; ids: ReadonlySet<string> }
   | { type: 'select-groups'; ids: ReadonlySet<string> }
+  | { type: 'allow-writes'; on: boolean }
 
 export const initialConnectState: ConnectState = {
   phase: { kind: 'browse' },
@@ -68,8 +68,9 @@ export const initialConnectState: ConnectState = {
   busy: false,
   progress: null,
   leaving: false,
-  selectedTools: new Set(),
   selectedGroups: new Set(),
+  groupsChosen: false,
+  allowWrites: false,
   sourceId: null,
   nameOverride: null,
 }
@@ -79,7 +80,7 @@ const cleared = { error: null, errorLink: null }
 export function connectReducer(state: ConnectState, action: ConnectAction): ConnectState {
   switch (action.type) {
     case 'reset':
-      return { ...initialConnectState, selectedTools: new Set(), selectedGroups: new Set() }
+      return { ...initialConnectState, selectedGroups: new Set() }
     case 'choose':
       return {
         ...state,
@@ -124,29 +125,13 @@ export function connectReducer(state: ConnectState, action: ConnectAction): Conn
         ...state,
         phase: { kind: 'oauth-manual', entry: action.entry, detail: action.detail },
       }
-    case 'oauth-done':
+    case 'enable':
       return {
         ...state,
         phase: {
-          kind: 'oauth-done',
+          kind: 'enable',
           entry: action.entry,
           signInRedirectUri: action.signInRedirectUri,
-        },
-      }
-    case 'curation':
-      return {
-        ...state,
-        selectedTools: new Set(action.tools.filter((t) => t.readOnly).map((t) => t.name)),
-        phase: { kind: 'curation', entry: action.entry, tools: action.tools },
-      }
-    case 'grant':
-      return {
-        ...state,
-        phase: {
-          kind: 'grant',
-          entry: action.entry,
-          registered: action.registered,
-          skipped: action.skipped,
         },
       }
     case 'result':
@@ -159,16 +144,24 @@ export function connectReducer(state: ConnectState, action: ConnectAction): Conn
           sourceId: action.sourceId,
           title: action.title,
           lines: action.lines,
-          toolsRegistered: action.toolsRegistered,
-          accessGranted: action.accessGranted,
+          signInRedirectUri: action.signInRedirectUri,
+          oauth: action.oauth,
         },
       }
     case 'leaving':
       return { ...state, leaving: action.leaving }
-    case 'select-tools':
-      return { ...state, selectedTools: action.names }
-    case 'select-groups':
+    case 'default-groups':
+      if (state.groupsChosen) return state
+      if (
+        state.selectedGroups.size === action.ids.size &&
+        [...action.ids].every((id) => state.selectedGroups.has(id))
+      )
+        return state
       return { ...state, selectedGroups: action.ids }
+    case 'select-groups':
+      return { ...state, selectedGroups: action.ids, groupsChosen: true }
+    case 'allow-writes':
+      return { ...state, allowWrites: action.on }
   }
 }
 

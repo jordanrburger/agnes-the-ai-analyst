@@ -601,17 +601,6 @@ def test_a_service_account_gets_no_plugin_through_an_everyone_grant(repo):
     assert readable_plugin_keys(_user(OWNER)) == frozenset()
 
 
-def _session(intersection: dict) -> object:
-    from app.auth.session_principal import SessionPrincipal
-
-    return SessionPrincipal(
-        session_id="chat_1",
-        participant_user_ids=[READER, OWNER],
-        participant_emails=[f"{READER}@test.com", f"{OWNER}@test.com"],
-        intersection=intersection,
-    )
-
-
 def _agent(intersection: dict, *, agent_id: str = "agent-1") -> object:
     from app.auth.session_principal import AgentPrincipal
 
@@ -623,24 +612,6 @@ def _agent(intersection: dict, *, agent_id: str = "agent-1") -> object:
         intersection=intersection,
         caller_user_id=READER,
     )
-
-
-def test_a_session_reads_only_what_its_live_intersection_holds(repo):
-    from app.store_audience import readable_store_entity_ids
-    from src.marketplace_filter import readable_plugin_keys
-
-    _on()
-    _plugin()
-    _plugin(name="other", skill="people-guide")
-    store = _store_skill()
-    hidden = _store_skill(status="hidden", body="hidden")
-    empty = _session({})
-    assert readable_plugin_keys(empty) == frozenset()
-    assert readable_store_entity_ids(empty, "skill") == frozenset()
-
-    held = _session({"marketplace_plugin": frozenset({"mk/tools"}), "store_entity": frozenset({store, hidden})})
-    assert readable_plugin_keys(held) == {("mk", "tools")}
-    assert readable_store_entity_ids(held, "skill") == {store}
 
 
 def test_an_agent_reads_a_plugin_only_when_its_owner_holds_it_and_its_scope_names_it(repo, monkeypatch):

@@ -8,11 +8,12 @@ Template: src/repositories/corpus_files.py.
 
 from __future__ import annotations
 
-import re
 import secrets
 from typing import TYPE_CHECKING, Any
 
 import duckdb
+
+from src.search.words import words
 
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
@@ -51,7 +52,6 @@ _SELECT_NO_EMBED = ", ".join(_COLS_NO_EMBED)
 # ambiguous.
 _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _COLS_NO_EMBED)
 
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
 # Bounds the OR'd ILIKE clause below — a pathologically long query must not
 # turn into a pathologically long WHERE clause.
 #
@@ -83,7 +83,7 @@ def _ilike_terms(text: str) -> list[str]:
     below (the filename path receives pre-tokenized terms from the
     caller)."""
     seen: list[str] = []
-    for t in _TOKEN_RE.findall((text or "").lower()):
+    for t in words(text):
         if t not in seen:
             seen.append(t)
         if len(seen) >= _MAX_ILIKE_TERMS:
@@ -222,7 +222,14 @@ class CorpusChunksRepository:
         ).fetchall()
         return [dict(zip(_COLS, r)) for r in rows]
 
-    def list_for_corpus_batch(self, corpus_id: str, *, after_id: str | None = None, limit: int) -> list[dict[str, Any]]:
+    def list_for_corpus_batch(
+        self,
+        corpus_id: str,
+        *,
+        after_id: str | None = None,
+        limit: int,
+        outside_sharepoint_only: bool = False,
+    ) -> list[dict[str, Any]]:
         """One bounded, keyset-paginated page of a corpus's chunks, ordered
         by ``id`` ascending (TCRD-296 synthesis C.15 — knowledge-packaging
         memory bound).
@@ -245,16 +252,18 @@ class CorpusChunksRepository:
         (``src.knowledge_packaging.corpus_fingerprint`` hashes by id already;
         an artifact's insertion order is cosmetic).
         """
-        if after_id is None:
-            rows = self.conn.execute(
-                f"SELECT {_SELECT} FROM corpus_chunks WHERE corpus_id = ? ORDER BY id LIMIT ?",
-                [corpus_id, limit],
-            ).fetchall()
-        else:
-            rows = self.conn.execute(
-                f"SELECT {_SELECT} FROM corpus_chunks WHERE corpus_id = ? AND id > ? ORDER BY id LIMIT ?",
-                [corpus_id, after_id, limit],
-            ).fetchall()
+        where = "corpus_id = ?"
+        params: list[Any] = [corpus_id]
+        if outside_sharepoint_only:
+            where += " AND file_id IN (SELECT id FROM corpus_files WHERE corpus_id = ?)"
+            params.append(corpus_id)
+        if after_id is not None:
+            where += " AND id > ?"
+            params.append(after_id)
+        rows = self.conn.execute(
+            f"SELECT {_SELECT} FROM corpus_chunks WHERE {where} ORDER BY id LIMIT ?",
+            [*params, limit],
+        ).fetchall()
         return [dict(zip(_COLS, r)) for r in rows]
 
     def list_for_corpora(
@@ -316,9 +325,20 @@ class CorpusChunksRepository:
         row = self.conn.execute(f"SELECT COUNT(*) FROM corpus_chunks WHERE {collection_sql}", params).fetchone()
         return int(row[0]) if row else 0
 
-    def count_for_corpus(self, corpus_id: str) -> int:
+    def count_for_corpus(
+        self, corpus_id: str, *, limit: int | None = None, outside_sharepoint_only: bool = False
+    ) -> int:
         """Unscoped chunk count of one corpus, for the packaging job."""
-        row = self.conn.execute("SELECT COUNT(*) FROM corpus_chunks WHERE corpus_id = ?", [corpus_id]).fetchone()
+        where = "corpus_id = ?"
+        params: list[Any] = [corpus_id]
+        if outside_sharepoint_only:
+            where += " AND file_id IN (SELECT id FROM corpus_files WHERE corpus_id = ?)"
+            params.append(corpus_id)
+        query = f"SELECT COUNT(*) FROM corpus_chunks WHERE {where}"
+        if limit is not None:
+            query = f"SELECT COUNT(*) FROM (SELECT 1 FROM corpus_chunks WHERE {where} LIMIT ?) AS bounded"
+            params.append(limit)
+        row = self.conn.execute(query, params).fetchone()
         return int(row[0]) if row else 0
 
     def list_embeddings_for_ids(self, scope: ReadScope, ids: list[str]) -> dict[str, list[float]]:

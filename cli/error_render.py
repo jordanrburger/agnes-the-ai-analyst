@@ -63,8 +63,8 @@ _ACCESS_POLICY_HINTS: dict[str, str] = {
     ),
     "policy_identity_unresolvable": (
         "This table has a per-user access policy, and the current session "
-        "has no single identity to bind it against (e.g. a shared co-drive "
-        "session with several participants). Open the table in a solo "
+        "has no single identity to bind it against (e.g. an agent "
+        "session). Open the table in a solo "
         "session and retry."
     ),
     "policy_mapping_empty": (

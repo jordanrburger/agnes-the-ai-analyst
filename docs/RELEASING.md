@@ -1131,7 +1131,7 @@ Notes:
   mark_only=true` (a `stable-YYYY.MM.N` tag works too). It writes only
   `:deprecated-vX.Y.Z` (or `:deprecated-YYYY.MM.N`), by digest, into GHCR and
   the mirror, re-points nothing and opens no issue. Use the workflow rather
-  than a local `docker` push: only these workflows can write to the mirror.
+  than a local `docker` push: only these workflows write the app's tags to the mirror.
 
 ### `promote-daily.yml` — the daily delivery channel
 
@@ -1435,8 +1435,22 @@ is one verdict message per candidate, posted at the end.
     `tests/remote/profiles/regression.yaml` to both instances
     (`apply_profile.py --apply --check`), fingerprints them and compares the
     fingerprints. Instances that differ stop the run with no verdict: the
-    comparison would be meaningless. So does a profile that was applied but
-    needs a restart (`apply_profile.py` exit 3): the record says "restart
+    comparison would be meaningless. The comparison leaves out what says
+    nothing about the candidate: build tag and version; per-instance identity
+    and endpoints (`instance.slug`, object-store locations, AI gateway
+    endpoints, leaves named `project_id`: `PER_INSTANCE_PATHS`,
+    `PER_INSTANCE_PATTERN` and `NEVER_HASHED_LEAVES` in
+    `scripts/rc/fingerprint.py`); a switch unless both
+    releases have it and one instance pins it (sets it, or reports it locked); a setting unless both releases
+    have it and one instance configures it; settings and config values under
+    profile keys unknown on either release; and keys the candidate lists as retired (a leftover
+    `chat.bootstrap_marketplace` on the baseline, for example). A retired key
+    is skipped by name, whatever the baseline sets it to: when a failing
+    test exercises that behaviour, compare the baseline's effective behaviour
+    with the candidate's for the same test case. Within the
+    sections the profile touches, a captured config value present on only one
+    instance, or with a different effective value, still stops the run.
+    So does a profile that was applied but needs a restart (`apply_profile.py` exit 3): the record says "restart
     pending on <instance>" and nothing is restarted.
   - **S2 upgrade.** Not part of the run yet: it is tracked in
     [TEAG-1254](https://linear.app/keboola/issue/TEAG-1254). The semaphore is

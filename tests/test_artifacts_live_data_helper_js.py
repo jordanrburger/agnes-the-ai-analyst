@@ -131,6 +131,74 @@ async function followRun(Agnes) {
 }
 
 const scenarios = {
+  async audience_refusal_drops_rows() {
+    const refused = [403, {error: 'audience_exceeded', reason: 'reader'}];
+    routes = {'GET /': [MANIFEST], 'GET /a': [[200, {rows: [[1]], verification: {status: 'kept'}}]], 'GET /b': [refused]};
+    const Agnes = load();
+    await settle();
+    await Agnes.data('a');
+    const kept = await Agnes.verification('a');
+    routes['GET /a'] = [refused];
+    const bySibling = await Agnes.data('b').catch(e => e.code);
+    const after = await Agnes.verification('a').then(() => 'cached', e => e.code);
+    routes['GET /b'] = [[403, {error: 'audience_exceeded'}]];
+    routes['GET /a'] = [[200, {rows: [[2]], verification: {status: 'kept'}}]];
+    await Agnes.data('a');
+    const reads = count('GET /a');
+    await Agnes.data('b').catch(() => null);
+    await Agnes.verification('a');
+    return {kept, bySibling, after, offReads: count('GET /a') - reads};
+  },
+
+  async followed_run_after_refusal() {
+    const ready = [200, {status: 'ready', run_key: 'k1', rows: [[99]]}];
+    routes = {'GET /': [MANIFEST], 'GET /b': [[403, {error: 'audience_exceeded', reason: 'reader'}]],
+      'POST /a/runs': [[202, {status: 'running', run_key: 'k1', max_wait_s: 600}]],
+      'GET /a/runs/k1': [ready]};
+    const Agnes = load();
+    await settle();
+    let first = null;
+    Agnes.run('a', {}).then(x => { first = x.rows; }, e => { first = e.code; });
+    await settle();
+    await Agnes.data('b').catch(() => null);
+    let guard = 0;
+    while (!first && guard++ < 20 && await runNext()) { }
+    const pollsForFirst = count('GET /a/runs/k1');
+    let second = null;
+    Agnes.run('a', {}).then(x => { second = x.rows; }, e => { second = e.code; });
+    await settle();
+    guard = 0;
+    while (!second && guard++ < 20 && await runNext()) { }
+    return {first, pollsForFirst, second};
+  },
+
+  async renewal_audience_refusal() {
+    routes = {'GET /': [MANIFEST], 'GET /a': [[200, {rows: [[1]], verification: {status: 'kept'}}]],
+      'POST /token': [[403, {error: 'audience_exceeded', reason: 'reader'}]]};
+    const Agnes = load();
+    await settle();
+    const kept = (await Agnes.data('a')).rows;
+    clock += 601000;
+    const pending = Agnes.data('a').then(x => x.rows, e => e.code);
+    const outcome = await pending;
+    const after = await Agnes.verification('a').then(() => 'cached', e => e.code);
+    return {kept, outcome, after, disconnected: Agnes.freshness().disconnected};
+  },
+
+  async late_answer_after_refusal() {
+    routes = {'GET /': [MANIFEST], 'GET /b': [[403, {error: 'audience_exceeded', reason: 'reader'}]],
+      'POST /a/runs': [[200, {status: 'ready', rows: [[9]]}]], 'GET /a': [[200, {rows: [[1]]}]]};
+    const Agnes = load();
+    await settle();
+    const outcomes = await Promise.all([
+      Agnes.data('b').catch(e => e.code),
+      Agnes.data('a').then(r => r.rows, e => e.code),
+      Agnes.run('a', {}).then(r => r.rows, e => e.code),
+    ]);
+    const again = (await Agnes.data('a')).rows;
+    return {outcomes, again};
+  },
+
   async parallel_cold_panels() {
     let refreshed = false;
     routes = {'GET /': [MANIFEST], 'POST /refresh': [[200, {refreshed: true, generation: 1}]]};
@@ -211,6 +279,18 @@ const scenarios = {
       polling: timers.filter(t => t.kind === 'interval' && !t.cleared).length,
       events,
     };
+  },
+
+  async password_set_disconnects() {
+    routes = {
+      'GET /': [MANIFEST],
+      'GET /a': [[403, {error: 'password_required'}]],
+    };
+    const Agnes = load();
+    await settle();
+    let error = null;
+    try { await Agnes.data('a'); } catch (e) { error = e.code; }
+    return {error, disconnected: Agnes.freshness().disconnected, renewals: count('POST /token'), reads: count('GET /a')};
   },
 
   async bind_marks_elements() {
@@ -371,7 +451,7 @@ Object.assign(scenarios, {
 
   async filtered_kpi_keeps_waiting() {
     routes = {
-      'GET /': [[200, {mode: 'shared', reader_parameters: true, queries: [{name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}]}]],
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}]}]],
       'GET /a': [[200, {columns: ['value'], rows: [[5]]}]],
       'POST /a/runs': [[202, {run_key: 'k1', status: 'running', name: 'a', max_wait_s: 3660}]],
       'GET /a/runs/k1': runAnswer({filters: {params: {from: '2026-08-12', to: '2026-11-10'}}}),
@@ -444,7 +524,18 @@ def test_a_refused_token_is_renewed_once_and_the_call_retried():
     assert result["disconnected"] is False
 
 
-def test_a_refused_renewal_disconnects_and_asks_for_a_reload():
+def test_a_refusal_drops_rows_and_a_refused_renewal_disconnects_and_asks_for_a_reload():
+    dropped = _run("audience_refusal_drops_rows")
+    assert dropped["kept"] == {"status": "kept"}
+    assert dropped["bySibling"] == "audience_exceeded"
+    assert dropped["after"] == "audience_exceeded"
+    assert dropped["offReads"] == 0
+    late = _run("late_answer_after_refusal")
+    assert late["outcomes"] == ["audience_exceeded", "audience_exceeded", "audience_exceeded"]
+    assert late["again"] == [[1]]
+    assert _run("followed_run_after_refusal") == {"first": "audience_exceeded", "pollsForFirst": 0, "second": [[99]]}
+    renewal = _run("renewal_audience_refusal")
+    assert renewal == {"kept": [[1]], "outcome": "disconnected", "after": "disconnected", "disconnected": True}
     result = _run("renewal_refused_disconnects")
     assert result["error"] == "invalid_data_token"
     assert result["disconnected"] is True
@@ -456,6 +547,12 @@ def test_a_refused_renewal_disconnects_and_asks_for_a_reload():
     assert result["can_refresh"] is False
     assert result["polling"] == 0  # live() polling stopped
     assert "agnes:data-disconnected" in result["events"]
+    assert _run("password_set_disconnects") == {
+        "error": "password_required",
+        "disconnected": True,
+        "renewals": 0,
+        "reads": 1,
+    }
 
 
 def test_a_failed_renewal_is_retried_with_backoff_not_a_disconnect():

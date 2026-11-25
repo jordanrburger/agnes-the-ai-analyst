@@ -35,8 +35,11 @@ CALL_SITE_DEFAULTS: dict[str, tuple[str | None, str | None]] = {
     "artifacts/artifact_code_review_probe": ("src.artifacts.code_review:legacy_model", None),
     "artifacts/editor_assistant_turn": ("src.artifacts.editor_assistant:legacy_model", None),
     "chat/standing_instruction_capture": ("src.standing_instructions.settings:extractor_model", None),
+    "chat/ask_agent_route": (None, "light"),
+    "chat/ask_follow_up": (None, "light"),
     "session_analysis/session_facets": ("app.worker.kinds_session_facets:facets_legacy_model", None),
     "session_analysis/session_taxonomy": ("app.worker.kinds_session_taxonomy:naming_legacy_model", None),
+    "session_analysis/sensitivity": ("app.worker.kinds_session_facets:facets_legacy_model", None),
     "corporate_memory": ("src.corporate_memory.llm_client:memory_legacy_model", None),
     "issue_triage/issue_triage": ("src.issue_triage:triage_legacy_model", None),
     "session_analysis/skill_draft": ("app.worker.kinds_session_facets:facets_legacy_model", None),
@@ -53,6 +56,7 @@ UNROUTED_CALL_SITES: frozenset[str] = frozenset(
         "agent_api/completion",
         "corporate_memory/memory_check_run",
         "session_analysis/shadow_compare",
+        "voice_call",
     }
 )
 RESOLVER_PURPOSES: dict[str, str | None] = {

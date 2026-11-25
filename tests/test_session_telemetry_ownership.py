@@ -119,3 +119,18 @@ def test_desktop_code_tab_sessions_are_claimed_as_claude_code():
         ]
     )
     assert claims[("claude_code", "s1")].identity == ClientIdentity("email", "anna@example.com")
+
+
+def test_the_ingest_keeps_no_session_of_a_client_the_sensitivity_gate_does_not_know(monkeypatch):
+    from src.session_telemetry import cowork
+    from src.session_telemetry.clients import STORED_CLIENTS
+    from src.session_telemetry.ingest import _decode
+    from tests.session_telemetry_fixtures import cowork_batch
+
+    monkeypatch.setattr(cowork, "enabled", lambda: True)
+    body = cowork_batch("cw-gate")
+    events, claims = _decode("logs", body)
+    assert events and claims and {e.client for e in events} | {k[0] for k in claims} <= set(STORED_CLIENTS)
+
+    monkeypatch.setattr(cowork, "CLIENT", "unlisted")
+    assert _decode("logs", body) == ([], {})

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import json
 import logging
@@ -13,6 +14,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterable
 from contextlib import AsyncExitStack, suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -51,6 +53,7 @@ _DEFAULT_BACKGROUND_FRACTION = 0.8
 _MAX_QUESTIONS = 4
 _MAX_QUESTION_OPTIONS = 4
 _AGNES_SERVERS = ("agnes-foundation", "agnes")
+_PASSTHROUGH_SERVER = "agnes"
 _ROUTING_TOOL = "request_model_tier"
 _ROUTING_TIERS = {"light": 0, "standard": 1, "heavy": 2}
 _ROUTING_REASONS = frozenset({"routine", "analysis", "reasoning", "verification", "recovery"})
@@ -118,6 +121,16 @@ _PLAN_MODE_REFUSAL = (
 )
 
 
+_APPROVAL_UNAVAILABLE = (
+    "This approval request is no longer waiting in the agent's session, so nothing was run. "
+    "Ask the agent to do it again if it is still needed."
+)
+_APPROVAL_NOT_DELIVERED = (
+    "Your answer could not be passed to the agent's session, so nothing was run yet. Answer the request again."
+)
+_DEFER_KEY: contextvars.ContextVar[str] = contextvars.ContextVar("copilot_defer_key", default="")
+
+
 def _deny(reason: str, text: str | None = None) -> dict[str, Any]:
     verdict: dict[str, Any] = {"permissionDecision": "deny", "denial": reason}
     if text is not None:
@@ -146,6 +159,9 @@ _BUDGET_REFUSAL_MESSAGES = {
         "This run reached its run budget, so the agent was stopped. "
         "The agent's owner can raise the run budget in the agent's execution settings."
     ),
+}
+_RUN_REFUSAL_MESSAGES = {
+    "task_yielded": "This run handed its task on and stopped here; a later run continues it.",
 }
 
 
@@ -176,6 +192,17 @@ def mcp_tool_candidates(name: str, *, servers: Iterable[str]) -> list[str]:
                 if candidate is not None and candidate not in candidates:
                     candidates.append(candidate)
     return candidates
+
+
+def passthrough_tool(name: str, server: Any, tool: Any, *, servers: Iterable[str]) -> tuple[str, str] | None:
+    known = frozenset(servers)
+    if server != _PASSTHROUGH_SERVER or server not in known or not isinstance(tool, str):
+        return None
+    if "." not in tool or not re.fullmatch(r"[A-Za-z0-9_.-]+", tool):
+        return None
+    prefix = f"mcp__{server}__"
+    paired = next((item for item in mcp_tool_candidates(name, servers=known) if item.startswith(prefix)), None)
+    return None if paired is None else (paired, prefix + tool)
 
 
 def _questions(value: Any) -> list[dict]:
@@ -453,6 +480,9 @@ def _model_request_handler(bridge: Any) -> Any:
                 and refusal in _BUDGET_REFUSAL_MESSAGES
             ):
                 bridge.budget_refusal = refusal
+            run_refusal = response.headers.get("x-agnes-run-refusal")
+            if eligible and current_request() and response.status_code == 403 and run_refusal in _RUN_REFUSAL_MESSAGES:
+                bridge.run_refusal = run_refusal
             return response
 
         async def open_websocket(self, context: Any) -> Any:
@@ -501,6 +531,7 @@ class CopilotBridge:
         self.cancelled = False
         self.cause: str | None = None
         self.budget_refusal: str | None = None
+        self.run_refusal: str | None = None
         self.failed = self.context_exhausted = False
         self.context_signals: set[str] = set()
         self.model_calls = 0
@@ -515,6 +546,7 @@ class CopilotBridge:
         self.tools: dict[str, str] = {}
         self.completed_tools: set[str] = set()
         self.call_inputs: dict[str, str] = {}
+        self.paired_names: dict[str, str] = {}
         self.claimed_calls: set[str] = set()
         self.approved_calls: set[str] = set()
         self.call_registered = asyncio.Event()
@@ -545,6 +577,12 @@ class CopilotBridge:
         self.hook_processes: set[asyncio.subprocess.Process] = set()
         self.plugin_hooks = PluginHookRunner(workdir, processes=self.hook_processes)
         self.hook_env_file = workdir / ".agnes-runtime" / "copilot" / "hook-env.sh"
+        self.cards: dict[str, list[tuple[Any, dict]]] = {}
+        self.parked_path = workdir / ".agnes-runtime" / "copilot" / "parked-approvals.json"
+        self.parked: dict[str, dict] = {}
+        self.approved_keys: set[str] = set()
+        self.resumed_calls: set[str] = set()
+        self.idle_seen = asyncio.Event()
 
     def provider_config(self) -> dict:
         return _provider(self.wire)
@@ -640,6 +678,7 @@ class CopilotBridge:
         self.context_signals.clear()
         self.cause = None
         self.budget_refusal = None
+        self.run_refusal = None
         self.messages: list[str] = []
         self.deltas: list[str] = []
         self.mergeable = False
@@ -651,8 +690,11 @@ class CopilotBridge:
         self.tools.clear()
         self.completed_tools.clear()
         self.call_inputs.clear()
+        self.paired_names.clear()
         self.claimed_calls.clear()
         self.approved_calls.clear()
+        self.cards.clear()
+        self.resumed_calls.clear()
         from app.chat import runner
 
         self.max_model_calls = runner._max_turns_from_env()
@@ -833,7 +875,7 @@ class CopilotBridge:
         args = args if isinstance(args, dict) else {}
         if self.gate is None:
             return _deny("approval_gate_unavailable", "Approval gate is unavailable")
-        if name == "Bash":
+        if name == "Bash" and not self.defers_approvals():
             return await self.pre_tool_hooks(name, args)
         tool_id = ""
         if (
@@ -853,13 +895,31 @@ class CopilotBridge:
                 )
                 return _deny("unpaired", "The tool call cannot be uniquely paired with its registered execution")
             self.claimed_calls.add(tool_id)
+            if name.startswith("mcp__") and tool_id in self.call_inputs:
+                paired_key = self.call_inputs[tool_id]
+                self.paired_names[paired_key] = name if self.paired_names.get(paired_key, name) == name else ""
             if _disallowed(name, rules):
                 return _deny("subagent_disallowed", "This subagent may not use this tool")
         allowed = await self.pre_tool_hooks(name, args)
         if allowed["permissionDecision"] == "deny":
             return allowed
-        result = await self.gate.check({"tool_name": name, "tool_input": args}, tool_id, {})
+        key = self.permission_key(str(data.get("toolName", "")), args)
+        if key in self.approved_keys:
+            self.approved_keys.discard(key)
+            if tool_id:
+                self.approved_calls.add(tool_id)
+            return allowed
+        token = _DEFER_KEY.set(key)
+        try:
+            result = await self.gate.check({"tool_name": name, "tool_input": args}, tool_id, {})
+        finally:
+            _DEFER_KEY.reset(token)
         verdict = result.get("hookSpecificOutput", {})
+        if verdict.get("permissionDecision") == "ask":
+            return {
+                "permissionDecision": "ask",
+                "permissionDecisionReason": verdict.get("permissionDecisionReason", ""),
+            }
         if verdict.get("permissionDecision") == "deny":
             if name == "ExitPlanMode" and verdict.get("permissionDecisionReason") == runner._PLAN_COPY.denied:
                 self.plan_mode = False
@@ -882,16 +942,28 @@ class CopilotBridge:
         return {"session_id": self.native_session_id or "", **fields}
 
     async def post_tool(self, data: dict, context: dict) -> dict | None:
-        name = canonical_tool(str(data.get("toolName", "")), servers=self.known_servers())
+        from app.chat import runner
+
+        args = data.get("toolArgs")
+        args = args if isinstance(args, dict) else {}
+        requested = str(data.get("toolName", ""))
+        servers = self.known_servers()
+        keys = [self.permission_key(item, args) for item in mcp_tool_candidates(requested, servers=servers)]
+        paired = {self.paired_names[key] for key in keys if key in self.paired_names}
+        name = (paired.pop() if len(paired) == 1 else "") or canonical_tool(requested, servers=servers)
         if name is None or self.cancelled:
             return None
-        args = data.get("toolArgs") if isinstance(data.get("toolArgs"), dict) else {}
         failed = "error" in data and "toolResult" not in data
         event = "PostToolUseFailure" if failed else "PostToolUse"
         outcome = data.get("error") if failed else data.get("toolResult")
         fields = {"tool_name": name, "tool_input": args, ("error" if failed else "tool_response"): outcome}
         hooked = await self.plugin_hooks.run(event, name, self.hook_fields(**fields))
-        added = "\n\n".join(part for part in (hooked.context, self.instructions_for(name, args or {}, data)) if part)
+        parts = (
+            hooked.context,
+            self.instructions_for(name, args or {}, data),
+            runner.blocked_site_note(name, args, outcome),
+        )
+        added = "\n\n".join(part for part in parts if part)
         return {"additionalContext": added} if added else None
 
     def instructions_for(self, name: str, args: dict, data: dict) -> str:
@@ -972,6 +1044,12 @@ class CopilotBridge:
             if len({value for _ident, value in matches}) > 1:
                 return ""
             ident = matches[0][0] if matches else ""
+            if (
+                ident
+                and len({self.tools.get(other) for other, value in self.call_inputs.items() if value == matches[0][1]})
+                > 1
+            ):
+                return ""
             remaining = deadline - time.monotonic()
             if ident or remaining <= 0:
                 return ident
@@ -987,9 +1065,274 @@ class CopilotBridge:
         return ""
 
     async def permission(self, request: Any, invocation: Any) -> Any:
+        from copilot import PermissionNoResult
         from copilot.generated.rpc import PermissionDecisionReject
 
+        if getattr(request, "kind", None) == "hook":
+            key = self.permission_key(str(getattr(request, "tool_name", "")), getattr(request, "tool_args", None) or {})
+            tool_id = str(getattr(request, "tool_call_id", None) or "")
+            if self.cards.get(key) or any(
+                entry.get("key") == key and (not tool_id or entry.get("tool_call_id") == tool_id)
+                for entry in self.parked.values()
+            ):
+                return PermissionNoResult()
         return PermissionDecisionReject(feedback="Only explicitly gated tools are authorized")
+
+    def defers_approvals(self) -> bool:
+        return self.gate is not None and getattr(self.gate, "defer", None) is not None
+
+    def defer_card(self, req: Any, frame: dict) -> None:
+        self.cards.setdefault(_DEFER_KEY.get(), []).append((req, frame))
+
+    def park_request(self, data: dict) -> None:
+        from app.chat import runner
+
+        request = data.get("permissionRequest")
+        request = request if isinstance(request, dict) else {}
+        request_id = data.get("requestId")
+        if request.get("kind") != "hook" or not isinstance(request_id, str) or not request_id:
+            return
+        key = self.permission_key(str(request.get("toolName", "")), request.get("toolArgs") or {})
+        queue = self.cards.get(key)
+        if not queue:
+            return
+        req, frame = queue.pop(0)
+        if not queue:
+            self.cards.pop(key, None)
+        tool_id = str(request.get("toolCallId") or "")
+        req = replace(req, tool_use_id=tool_id or req.tool_use_id)
+        self.parked[request_id] = {
+            "request": runner.approval_record(req),
+            "key": key,
+            "tool_call_id": tool_id,
+            "tool": self.tools.get(tool_id, req.tool_name),
+            "call_input": self.call_inputs.get(tool_id, ""),
+            "args": request.get("toolArgs") if isinstance(request.get("toolArgs"), dict) else {},
+        }
+        self.save_parked()
+        self.emit({**frame, "request_id": request_id, **({"tool_use_id": tool_id} if tool_id else {})})
+
+    def save_parked(self) -> None:
+        with suppress(OSError):
+            self.parked_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            temporary = self.parked_path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(self.parked), encoding="utf-8")
+            temporary.replace(self.parked_path)
+
+    def load_parked(self, pending: Iterable[Any] | None) -> None:
+        try:
+            stored = json.loads(self.parked_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            stored = {}
+        stored = (
+            {ident: entry for ident, entry in stored.items() if isinstance(entry, dict)}
+            if isinstance(stored, dict)
+            else {}
+        )
+        if pending is None:
+            self.parked = stored
+            return
+        self.parked = {}
+        for item in pending:
+            request_id = getattr(item, "request_id", None)
+            if not isinstance(request_id, str) or not request_id:
+                continue
+            self.parked[request_id] = stored.get(request_id) or self.rebuilt_entry(getattr(item, "request", None))
+        self.parked = {ident: entry for ident, entry in self.parked.items() if entry}
+        self.save_parked()
+
+    def rebuilt_entry(self, request: Any) -> dict:
+        if getattr(request, "kind", None) != "hook":
+            return {}
+        name = str(getattr(request, "tool_name", "") or "")
+        args = getattr(request, "tool_args", None)
+        args = args if isinstance(args, dict) else {}
+        tool_id = str(getattr(request, "tool_call_id", None) or "")
+        plan = name.lower() == "exitplanmode"
+        command = str(args.get("command") or "") if name.lower() == "bash" else f"{name}({json.dumps(args)[:200]})"
+        return {
+            "request": {
+                "tool_name": "ExitPlanMode" if plan else name,
+                "command": command,
+                "reason": str(getattr(request, "hook_message", None) or ""),
+                "session_key": "",
+                "copy": "plan" if plan else "unknown",
+                "plan": str(args.get("plan") or "") if plan else "",
+                "tool_use_id": tool_id,
+            },
+            "key": self.permission_key(name, args),
+            "tool_call_id": tool_id,
+            "tool": name,
+            "call_input": "",
+            "args": args,
+        }
+
+    def park(self, request_id: str) -> None:
+        if request_id not in self.parked or not self.active or self.finalized or self.finished.is_set():
+            return
+        self.cause = "awaiting_approval"
+        self.terminal = True
+        self.settle()
+
+    def resume_parked_call(self, request_id: str) -> dict | None:
+        entry = self.parked.get(request_id)
+        if entry is None:
+            return None
+        tool_id = entry.get("tool_call_id") or ""
+        if tool_id:
+            self.tools[tool_id] = entry.get("tool") or "unknown"
+            if entry.get("call_input"):
+                self.call_inputs[tool_id] = entry["call_input"]
+            self.claimed_calls.add(tool_id)
+            self.resumed_calls.add(tool_id)
+            self.emit(
+                {
+                    "type": "tool_call",
+                    "tool_use_id": tool_id,
+                    "tool": self.tools[tool_id],
+                    "args": entry.get("args") or {},
+                    "emitted_at": time.monotonic(),
+                }
+            )
+        return entry
+
+    async def answer_parked(self, session: Any, request_id: str, decision: str, change: str = "") -> bool:
+        from copilot.generated.rpc import (
+            PermissionDecisionApproveOnce,
+            PermissionDecisionReject,
+            PermissionDecisionRequest,
+        )
+
+        from app.chat import runner
+
+        entry = self.parked.get(request_id)
+        if entry is None or session is None:
+            return False
+        req = runner.approval_from_record(entry["request"])
+        resolved: list[dict] = []
+        verdict = self.gate.settle(req, request_id, decision, change, resolved=resolved).get("hookSpecificOutput", {})
+        tool_id = entry.get("tool_call_id") or ""
+        allowed = verdict.get("permissionDecision") == "allow"
+        reason = verdict.get("permissionDecisionReason", "Denied")
+        if req.tool_name == "ExitPlanMode":
+            rejected = not allowed and reason == runner._PLAN_COPY.denied
+            self.plan_mode = not rejected
+            if rejected:
+                reason = _PLAN_REJECTED
+        result: Any = PermissionDecisionApproveOnce() if allowed else PermissionDecisionReject(feedback=reason)
+        if allowed:
+            if tool_id:
+                self.approved_calls.add(tool_id)
+            self.approved_keys.add(entry["key"])
+        try:
+            await session.rpc.permissions.handle_pending_permission_request(
+                PermissionDecisionRequest(request_id=request_id, result=result)
+            )
+        except BaseException:
+            self.approved_keys.discard(entry["key"])
+            if tool_id:
+                self.approved_calls.discard(tool_id)
+            raise
+        self.parked.pop(request_id, None)
+        self.save_parked()
+        if not allowed:
+            self.record_denial(req.tool_name, "approval_denied")
+        for frame in resolved:
+            self.emit(frame)
+        return True
+
+    async def answer_parked_logged(self, session: Any, request_id: str, decision: str, change: str = "") -> None:
+        try:
+            await self.answer_parked(session, request_id, decision, change)
+        except Exception:
+            logging.getLogger(__name__).warning("Copilot approval answer was not accepted", exc_info=True)
+
+    async def resume_approval(self, session: Any, resume: dict) -> None:
+        from app.chat import runner
+
+        request_id = str(resume.get("request_id", ""))
+        if self.resume_parked_call(request_id) is None:
+            self.emit(runner._resolved_frame(request_id, "cancelled", ""))
+            self.emit({"type": "error", "kind": "approval_unavailable", "message": _APPROVAL_UNAVAILABLE})
+            self.terminal = True
+            self.settle()
+            return
+        try:
+            await self.answer_parked(
+                session, request_id, str(resume.get("decision", "")), str(resume.get("change") or "")
+            )
+        except Exception:
+            logging.getLogger(__name__).warning("Copilot approval answer was not accepted", exc_info=True)
+            self.emit(
+                {
+                    "type": "error",
+                    "kind": "approval_not_delivered",
+                    "message": _APPROVAL_NOT_DELIVERED,
+                    "request_id": request_id,
+                }
+            )
+            self.terminal = True
+            self.settle()
+
+    def cancel_parked(self) -> None:
+        from app.chat import runner
+
+        for request_id, entry in self.parked.items():
+            self.emit(runner._resolved_frame(request_id, "cancelled", entry.get("tool_call_id") or ""))
+        self.forget_parked()
+
+    def superseded_note(self) -> str:
+        from app.chat import runner
+
+        actions = []
+        for entry in self.parked.values():
+            with suppress(Exception):
+                actions.append(runner.approval_from_record(entry["request"]).command)
+        if not actions:
+            return ""
+        listed = "; ".join(action for action in actions if action) or "the action you asked about"
+        return (
+            f"[Agnes: You asked the person to approve: {listed}. They did not answer that request and sent the "
+            "message below instead, so it was not done. Handle their message first. If the action is still needed "
+            "afterwards, request it again at the end of your answer; do not ask whether to request it.]\n\n"
+        )
+
+    async def supersede_parked(self, session: Any) -> str:
+        note = self.superseded_note()
+        if self.parked and session is not None:
+            self.idle_seen.clear()
+            with suppress(Exception):
+                await session.abort()
+                async with asyncio.timeout(_MAINTENANCE_CLEANUP_SECONDS):
+                    await self.idle_seen.wait()
+        self.forget_parked()
+        return note
+
+    def forget_parked(self) -> None:
+        for entry in self.parked.values():
+            self.approved_keys.discard(entry.get("key", ""))
+            self.approved_calls.discard(entry.get("tool_call_id") or "")
+        self.parked.clear()
+        self.save_parked()
+
+    async def reconcile_parked(self, session: Any) -> None:
+        from copilot.generated.rpc import HandlePendingToolCallRequest
+
+        try:
+            pending = await session.rpc.permissions.pending_requests()
+            self.load_parked(pending.items)
+        except Exception:
+            logging.getLogger(__name__).warning("Copilot pending approvals could not be listed", exc_info=True)
+            self.load_parked(None)
+        with suppress(Exception):
+            tools = await session.rpc.tools.list_pending_requests()
+            for item in tools.items:
+                await session.rpc.tools.handle_pending_tool_call(
+                    HandlePendingToolCallRequest(
+                        request_id=item.request_id,
+                        error="The sandbox restarted while this tool was running; effects may have occurred.",
+                    )
+                )
 
     def root_invocation(self, invocation: Any) -> bool:
         return (
@@ -1185,7 +1528,11 @@ class CopilotBridge:
             or self.gate is None
         ):
             return ToolResult(result_type="denied", text_result_for_llm="Turn is stopped or approval gate unavailable")
-        verdict = await self.gate.check({"tool_name": "Bash", "tool_input": args}, invocation.tool_call_id, {})
+        verdict = (
+            {}
+            if self.defers_approvals()
+            else await self.gate.check({"tool_name": "Bash", "tool_input": args}, invocation.tool_call_id, {})
+        )
         if verdict.get("hookSpecificOutput", {}).get("permissionDecision") == "deny":
             self.record_denial("bash", "approval_denied")
             return ToolResult(
@@ -1331,6 +1678,7 @@ class CopilotBridge:
                         )
                 await session.abort()
                 await self.finished.wait()
+            self.cancel_parked()
         except Exception:
             logging.getLogger(__name__).warning(
                 "Copilot session settlement requires executor retirement", exc_info=True
@@ -1399,6 +1747,8 @@ class CopilotBridge:
                 if isinstance(count, int) and not isinstance(count, bool) and 0 <= count <= 100_000:
                     self.mark_phase(f"mcp_{server}_tools_loaded_ms")
                     self.diagnostics.setdefault(f"mcp_{server}_tools_count", count)
+        if kind == "session.idle" and not value.get("agentId"):
+            self.idle_seen.set()
         if not self.active:
             return
         self.last_activity = time.monotonic()
@@ -1465,21 +1815,33 @@ class CopilotBridge:
             data.get("toolName") == _ROUTING_TOOL or data.get("toolCallId") in self.routing_calls
         ):
             return
+        if kind == "permission.requested":
+            self.park_request(data)
+            return
         if kind == "tool.execution_start":
             tool_id = data.get("toolCallId", "")
+            servers = self.known_servers()
             name = (
                 canonical_tool(
                     data.get("toolName", ""),
                     data.get("mcpServerName"),
                     data.get("mcpToolName"),
-                    servers=self.known_servers(),
+                    servers=servers,
                 )
                 or "unauthorized_tool"
             )
+            paired_name = name
+            passthrough = passthrough_tool(
+                str(data.get("toolName", "")), data.get("mcpServerName"), data.get("mcpToolName"), servers=servers
+            )
+            if passthrough is not None:
+                paired_name, name = passthrough
             self.tools[tool_id] = name
             if tool_id and name != "unauthorized_tool":
-                self.call_inputs[tool_id] = self.permission_key(name, data.get("arguments") or {})
+                self.call_inputs[tool_id] = self.permission_key(paired_name, data.get("arguments") or {})
                 self.wake_pairing()
+            if tool_id in self.resumed_calls:
+                return
             args = data.get("arguments", {})
             if name == "Task" and isinstance(args, dict):
                 args = {
@@ -1542,27 +1904,30 @@ class CopilotBridge:
             if self.terminal:
                 self.uncertain_maintenance()
                 return
-            from app.chat.runner import CONTEXT_EXHAUSTED_MESSAGE
-
             self.failed = True
             self.context_exhausted = self.context_exhausted or (
                 not child and (bool(self.context_signals) or context_exhausted(data))
             )
-            self.emit(
-                {
-                    "type": "error",
-                    "kind": self.budget_refusal or ("context_exhausted" if self.context_exhausted else "copilot_error"),
-                    "message": _BUDGET_REFUSAL_MESSAGES[self.budget_refusal]
-                    if self.budget_refusal
-                    else CONTEXT_EXHAUSTED_MESSAGE
-                    if self.context_exhausted
-                    else data.get("message", "Copilot turn failed"),
-                }
-            )
+            self.emit(self.error_frame(data))
         elif kind == "session.idle":
             self.terminal = True
             self.wake_pairing()
             self.settle()
+
+    def error_frame(self, data: dict) -> dict:
+        if self.budget_refusal:
+            return {
+                "type": "error",
+                "kind": self.budget_refusal,
+                "message": _BUDGET_REFUSAL_MESSAGES[self.budget_refusal],
+            }
+        if self.run_refusal:
+            return {"type": "error", "kind": self.run_refusal, "message": _RUN_REFUSAL_MESSAGES[self.run_refusal]}
+        if self.context_exhausted:
+            from app.chat.runner import CONTEXT_EXHAUSTED_MESSAGE
+
+            return {"type": "error", "kind": "context_exhausted", "message": CONTEXT_EXHAUSTED_MESSAGE}
+        return {"type": "error", "kind": "copilot_error", "message": data.get("message", "Copilot turn failed")}
 
     def finish(self) -> None:
         if (
@@ -2158,6 +2523,9 @@ def _subagent_tool(name: str, servers: frozenset[str]) -> str | None:
     server, _, tool = name.removeprefix("mcp__").partition("__")
     if name.startswith("mcp__") and server in servers and re.fullmatch(r"[A-Za-z0-9_-]+", tool):
         return f"{server}-{tool}"
+    offered = f"{server}-{tool.replace('.', '-')}"
+    if name.startswith("mcp__") and passthrough_tool(offered, server, tool, servers=servers) is not None:
+        return offered
     return None
 
 
@@ -2228,8 +2596,26 @@ async def copilot_agent_loop(
     bridge.diagnostics = dict(diagnostics or {})
     bridge.mark_phase("native_loop_started_ms")
     dropped: set[str | None] = set()
+    if gate is not None and not bridge.action_mode():
+        gate.defer = bridge.defer_card
+    answers: set[asyncio.Task] = set()
 
     def control(frame: dict) -> bool:
+        kind = frame.get("type")
+        request_id = str(frame.get("request_id", ""))
+        if kind == "approval_park":
+            bridge.park(request_id)
+            return True
+        if kind == "approval_decision" and request_id in bridge.parked:
+            if bridge.active and not bridge.finished.is_set() and session is not None:
+                task = asyncio.create_task(
+                    bridge.answer_parked_logged(
+                        session, request_id, str(frame.get("decision", "")), str(frame.get("change") or "")
+                    )
+                )
+                answers.add(task)
+                task.add_done_callback(answers.discard)
+            return True
         return _control(frame, gate, question_gate)
 
     from copilot import CopilotClient, RuntimeConnection
@@ -2349,7 +2735,7 @@ async def copilot_agent_loop(
             try:
                 bridge.mark_turn_phase("session_create_or_resume_begin")
                 opened = (
-                    await client.resume_session(session_id, continue_pending_work=False, **options)
+                    await client.resume_session(session_id, continue_pending_work=True, **options)
                     if exists
                     else await client.create_session(session_id=session_id, name=session_id, **options)
                 )
@@ -2380,7 +2766,7 @@ async def copilot_agent_loop(
                         background_runs=frame.get("copilot_background_runs") is True,
                         wire=_wire(frame),
                     )
-                    opened = await client.resume_session(session_id, continue_pending_work=False, **options)
+                    opened = await client.resume_session(session_id, continue_pending_work=True, **options)
                     verified = await _context_info(opened, policy[0])
                     if (
                         context is None
@@ -2395,6 +2781,8 @@ async def copilot_agent_loop(
                     background_fraction = desired
                 if bridge.lazy_tools is not None:
                     await bridge.lazy_tools.bind(opened, resumed=exists, stop=asyncio.Event())
+                if exists:
+                    await bridge.reconcile_parked(opened)
                 bridge.diagnostics.setdefault("session_open_ms", runner._elapsed_ms(opened_ns))
                 return opened, policy, fingerprint, background_fraction
             except BaseException:
@@ -2602,6 +2990,8 @@ async def copilot_agent_loop(
                 if incoming is not None and incoming.done():
                     pending.insert(0, frame)
                     continue
+                resume = frame.get("approval_resume") if isinstance(frame.get("approval_resume"), dict) else None
+                note = await bridge.supersede_parked(session) if resume is None and bridge.parked else ""
                 bridge.begin(frame.get("turn_id"), *policy, routing=frame.get("copilot_routing"), wire=_wire(frame))
                 bridge.mergeable = bool(frame.get("mergeable"))
                 bridge.merge_group = frame.get(runner.MERGE_GROUP)
@@ -2614,7 +3004,10 @@ async def copilot_agent_loop(
                 shutdown_requested = False
                 try:
                     bridge.mark_turn_phase("sdk_send_begin")
-                    await session.send(harness_text(str(frame.get("text", ""))))
+                    if resume is None:
+                        await session.send(harness_text(note + str(frame.get("text", ""))))
+                    else:
+                        await bridge.resume_approval(session, resume)
                     bridge.mark_turn_phase("sdk_send_returned")
                     while not bridge.finished.is_set() and not bridge.retired:
                         if bridge.terminal and (
@@ -2671,6 +3064,7 @@ async def copilot_agent_loop(
                         waiting = bool(
                             (gate is not None and gate.awaiting_approval())
                             or (question_gate is not None and question_gate.awaiting_answer())
+                            or bridge.parked
                         )
                         idle = float(os.environ.get("AGNES_TURN_IDLE_SECONDS", "300"))
                         if waiting:

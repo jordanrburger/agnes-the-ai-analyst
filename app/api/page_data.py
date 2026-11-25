@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 
+from app.api.package_access_requests import PackageAccessRequestState
 from app.auth.dependencies import get_current_user
 
 router = APIRouter(prefix="/api/page-data", tags=["page-data"])
@@ -29,6 +30,8 @@ class MemoryReviewPageData(BaseModel):
     team_hint: bool | None = None
     data_requests: bool | None = None
     curator_routing: bool | None = None
+    business_owner_routing: bool | None = None
+    decision_owner: bool | None = None
     question_decide: bool | None = None
     metric_notes: bool | None = None
     questions: bool | None = None
@@ -112,6 +115,13 @@ class NotSharedReason(BaseModel):
     kind: Literal["not_shared"]
     object_kind: str
     name: str
+    request_destination: Literal["url", "webhook"] | None = None
+    request: PackageAccessRequestState | None = None
+
+
+class ArtifactUnavailableReason(BaseModel):
+    kind: Literal["artifact_unavailable"]
+    share: str
 
 
 class BridgeReason(BaseModel):
@@ -144,7 +154,15 @@ class ErrorPage(BaseModel):
     title: str
     explain: str
     tone: Literal["gone", "locked", "broken", "wait"]
-    reason: NotSharedReason | BridgeReason | ViewAsSelfReason | ViewAsReason | AdminElevationPausedReason | None
+    reason: (
+        NotSharedReason
+        | ArtifactUnavailableReason
+        | BridgeReason
+        | ViewAsSelfReason
+        | ViewAsReason
+        | AdminElevationPausedReason
+        | None
+    )
     request_id: str | None
     debug: ErrorDebug | None
 

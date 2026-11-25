@@ -396,6 +396,7 @@ def _evaluate(
     run.ok("owner_active", "the owner's account is active")
 
     validated = _definition_checks(run, version, owner)
+    _steps_check(run, definition)
     _budget_check(run, definition)
     contracts_used = view.used_contracts(definition)
     report.pins["contracts"] = contract_registry.fingerprints_for(contracts_used)
@@ -472,6 +473,13 @@ def _definition_checks(run: _Run, version: dict[str, Any], owner: str) -> Any:
     else:
         run.ok("contracts_current", "every action contract is as it was when the version was saved")
     return result
+
+
+def _steps_check(run: _Run, definition: dict[str, Any]) -> None:
+    if definition.get("do"):
+        run.ok("has_steps", "the workflow has steps", path="do")
+    else:
+        run.red("no_steps", "the workflow has no steps yet: add one", path="do")
 
 
 def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
@@ -663,6 +671,25 @@ def _is_borrowed(name: str, ref: str, borrowed: set[tuple[str, str]]) -> bool:
     return any(p == rights.norm_connection(ref) for p, _s in borrowed)
 
 
+def _role_check(run: _Run, owner: str, address: str, path: str) -> None:
+    from src.people import roles
+    from src.people.switch import people_enabled
+    from src.repositories import users_repo
+
+    if not people_enabled():
+        run.red(
+            "role_unresolved", f"{address}: role bindings need the People section, which is switched off", path=path
+        )
+        return
+    try:
+        found = roles.resolve(address, users_repo().get_by_id(owner) or {})
+    except roles.RoleRefused as refusal:
+        run.red("role_unresolved", f"{refusal.message} ({refusal.code})", path=path)
+        return
+    person = found["person"]
+    run.ok("binding_role", f"{address} is {person.get('name') or person['email']} today", path=path)
+
+
 def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed: set[tuple[str, str]]) -> None:
     for name, entry in (definition.get("bindings") or {}).items():
         kind = next((k for k in entry if k != "owner"), None)
@@ -674,6 +701,8 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.red("binding_person", f"{value} is not an active person", path=path)
             else:
                 run.ok("binding_person", f"{value} is an active person", path=path)
+        elif kind == "role":
+            _role_check(run, owner, value, path)
         elif kind == "artifact":
             result = rights.artifact_rights(owner, value, "manage")
             if result.ok:
@@ -1375,8 +1404,13 @@ def _email_checks(
         from src.workflows import reply_mailbox as routing
 
         if si.REPLIES_CONTRACT not in used:
-            problem = routing.routing_problem()
-            if problem:
+            if not routing.reply_address_template():
+                run.ok(
+                    "replies_not_received",
+                    "no reply address is set, so emails go out without one: replies reach only the sender and "
+                    "Agnes does not receive them",
+                )
+            elif problem := routing.routing_problem():
                 run.red("replies_template_invalid", problem)
             else:
                 run.ok("replies_template_set", "every email carries a reply address that the reply mailbox can search")
@@ -1398,13 +1432,17 @@ def _email_checks(
         live = workflow_authority_repo().live_consents(run.artifact_id, run.now)
         row = si.live_sender_row(live, req)
         recipients = ", ".join(req.recipients)
+        replies = (
+            f"replies are received and processed by Agnes at {req.reply_domain}"
+            if req.reply_domain
+            else "replies are not received by Agnes"
+        )
         if row is None:
             run.red(
                 "sender_consent_missing",
                 f"{email} has not agreed to send to {recipients}; with the consent the sender confirms workflow "
-                f"version {report.version_number}, the email action {req.contract_fingerprint}, that replies are "
-                f"received and processed by Agnes at {req.reply_domain or 'no reply domain'} and the digest "
-                f"{req.disclosure_digest} of the data that can reach the email",
+                f"version {report.version_number}, the email action {req.contract_fingerprint}, that {replies} "
+                f"and the digest {req.disclosure_digest} of the data that can reach the email",
                 subject=email,
                 person=email,
             )
@@ -1472,7 +1510,8 @@ def _phone_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
 
 
 def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
-    from src.repositories import data_app_jobs_repo
+    from app.services.data_app_jobs import schedulable
+    from src.repositories import data_app_jobs_repo, data_apps_repo
     from src.workflows import exposure, job_grants
 
     steps = [
@@ -1497,8 +1536,31 @@ def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None
                 subject=name,
             )
             continue
-        if data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"]) is None:
+        app_row = data_apps_repo().get(grant["app_id"])
+        runnable = app_row is not None and schedulable(app_row)
+        if not runnable:
+            run.red(
+                "app_not_runnable",
+                f"app {grant['app_slug']!r} is not deployed and running, so the {granted} cannot start",
+                subject=name,
+            )
+        job_row = data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"])
+        if job_row is None:
             run.red("job_not_found", f"the app no longer declares the granted {granted}", subject=name)
+            continue
+        from src.workflows.param_schema import MISSING, literal_problems
+
+        missing = [
+            message
+            for _param, message, kind in literal_problems(job_row.get("params"), (call_input or {}).get("params"))
+            if kind == MISSING
+        ]
+        if missing:
+            run.red(
+                "job_params_invalid",
+                f"the step does not set every param the {granted} needs: {missing[0]}",
+                subject=name,
+            )
             continue
         problem = job_grants.check_job_start(run.artifact_id, grant["app_id"], grant["job_name"])
         if problem == job_grants.JOB_HAS_SCHEDULE:
@@ -1517,7 +1579,7 @@ def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None
             run.red("service_account_inactive", "the service account the job runs as is not active", subject=name)
         elif problem is not None:
             run.red("job_not_granted", f"the {granted} cannot be started by this workflow", subject=name)
-        else:
+        elif runnable:
             run.ok("job_granted", f"the workflow may start the {granted}", subject=name)
 
 

@@ -28,7 +28,7 @@ from src.corporate_memory.retrieval import Candidate
 from src.corporate_memory.source_gaps import SOURCE_GAP
 from src.observability.llm_context import llm_context
 
-MAX_DECISION_TOKENS = 1500
+MAX_DECISION_TOKENS = 6000
 MAX_TITLE_CHARS = 120
 MAX_STATEMENT_CHARS = 1000
 _ITEM_ACTIONS = frozenset({"update", "retire", "resolve_conflict"})

@@ -6,6 +6,7 @@ import { SidePanelSection } from '../../patterns/SidePanel'
 import {
   ambiguousTitle,
   missingTitle,
+  USED_BUT_UNLISTED,
   refsLabel,
   termClaim,
   verdictCopy,
@@ -32,7 +33,8 @@ export const CitationBody = ({
   onFollow: (next: ClaimRef) => void
   onOpenPreview: (target: PreviewTarget) => void
 }) => {
-  const verdict = verdictCopy(claim.verified)
+  const usedButUnlisted = citation.status === 'missing' && claim.verified === true
+  const verdict = usedButUnlisted ? null : verdictCopy(claim.verified)
   const settled = citation.status === 'ok'
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
@@ -62,7 +64,8 @@ export const CitationBody = ({
           ))}
         </p>
       )}
-      {citation.status === 'missing' && (
+      {usedButUnlisted && <ChatNotice tone="info">{USED_BUT_UNLISTED}</ChatNotice>}
+      {citation.status === 'missing' && !usedButUnlisted && (
         <ChatNotice tone="info">
           <strong>{missingTitle(citation.kind)}</strong> {citation.detail ?? ''}
         </ChatNotice>

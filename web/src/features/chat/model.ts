@@ -61,6 +61,7 @@ export type ApprovalDecision =
   | 'timeout'
   | 'cancelled'
   | 'unattended'
+  | 'superseded'
 
 export type ApprovalChoice = 'allow' | 'allow_session' | 'deny'
 
@@ -84,6 +85,7 @@ export interface ApprovalCard {
   requestId: string
   tool: string
   command: string
+  commandCut?: boolean
   plan: string
   preview: JsonValue | undefined
   toolUseId?: string
@@ -91,6 +93,7 @@ export interface ApprovalCard {
   sending: boolean
   submitted?: ApprovalChoice
   sessionAllowed?: boolean
+  durable?: boolean
 }
 
 export interface QuestionCard {
@@ -177,6 +180,7 @@ export interface ChatNotice {
   resumable?: boolean
   retry?: boolean
   resendId?: string
+  askAgainId?: string
   action?: { label: string; run: () => void }
 }
 
@@ -227,6 +231,7 @@ export interface TranscriptState {
   artifacts: readonly ConversationArtifact[]
   companionClosed: string | null
   restartInterruptedTurn: boolean
+  computerStarting?: boolean
 }
 
 export const emptyTranscript: TranscriptState = {

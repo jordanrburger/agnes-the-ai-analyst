@@ -125,9 +125,6 @@ def note_engine_answer(chat_id: str) -> None:
 def history_messages(repo: Any, session: Any) -> list[Any]:
     from app.chat.steering_state import steering_of
 
-    allowed = None
-    if session.is_co_session:
-        allowed = {p.user_email for p in repo.get_session_participants(session.id) if p.left_at is None}
     from src.repositories import chat_turns_repo, use_pg
 
     result = []
@@ -137,12 +134,6 @@ def history_messages(repo: Any, session: Any) -> list[Any]:
         for msg in page:
             steering = steering_of(msg)
             if steering is not None and steering.status != "delivered":
-                continue
-            if (
-                msg.role == "user"
-                and allowed is not None
-                and (getattr(msg, "sender_email", None) or session.user_email) not in allowed
-            ):
                 continue
             result.append(msg)
         if len(page) < 500:

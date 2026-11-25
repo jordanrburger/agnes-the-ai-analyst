@@ -331,16 +331,6 @@ class IssueConnectorsPgRepository:
             {"c": connector_id, "m": message_id, "i": issue_id, "k": comment_id},
         )
 
-    def request_threads(self, conn: Connection, issue_id: str) -> int:
-        return conn.execute(
-            sa.text(
-                "INSERT INTO issue_connector_events (event_id, issue_id, connector_id, kind) "
-                f"SELECT {_NEW_EVENT_ID}, :i, c.id, 'thread.requested' FROM issue_connectors c "
-                "WHERE c.enabled AND c.opens_threads ORDER BY c.id"
-            ),
-            {"i": issue_id},
-        ).rowcount
-
     def request_answer(self, conn: Connection, issue_id: str, connector_id: str, answer_by: datetime) -> None:
         conn.execute(
             sa.text(
@@ -431,7 +421,7 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.source_surface, r.created_by, "
-                    f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, t.responder_id, "
+                    f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT}, t.responder_id, "
                     "t.responder_kind, h.state AS hold_state, h.answer_by, r.status, r.resolved_by, "
                     "r.external_resolved_by, r.external_key, "
                     "CASE WHEN r.status = 'resolved' THEN (SELECT NULLIF(x.name, '') FROM users x "
@@ -596,7 +586,7 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT e.event_id, e.issue_id, e.occurred_at, r.number, r.title, r.body, r.status, r.page_url, "
-                    f"r.source_surface, {_REPORTER_NAME} AS reporter_name "
+                    f"r.source_surface, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT} "
                     "FROM issue_connector_events e JOIN issue_reports r ON r.id = e.issue_id "
                     "LEFT JOIN users u ON u.id = r.created_by "
                     f"WHERE e.connector_id = :c AND e.position IS NOT NULL AND {_LIVE_REQUEST} "
@@ -611,7 +601,7 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT h.issue_id, h.answer_by, r.number, r.title, r.body, r.page_url, r.source_surface, r.created_by, "
-                    f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, "
+                    f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT}, "
                     "t.responder_id, "
                     "t.responder_kind, l.thread_ref FROM issue_answer_holds h "
                     "JOIN issue_reports r ON r.id = h.issue_id LEFT JOIN users u ON u.id = r.created_by "
@@ -713,6 +703,17 @@ _LIVE_REQUEST = (
 _NEW_EVENT_ID = "'ice_' || replace(gen_random_uuid()::text, '-', '')"
 
 
+def request_threads(conn: Connection, issue_id: str) -> int:
+    return conn.execute(
+        sa.text(
+            "INSERT INTO issue_connector_events (event_id, issue_id, connector_id, kind) "
+            f"SELECT {_NEW_EVENT_ID}, :i, c.id, 'thread.requested' FROM issue_connectors c "
+            "WHERE c.enabled AND c.opens_threads ORDER BY c.id"
+        ),
+        {"i": issue_id},
+    ).rowcount
+
+
 _POSTER_NAME = (
     "(SELECT NULLIF(p.display_name, '') FROM issue_connector_links pl "
     "JOIN issue_connectors pc ON pc.id = pl.connector_id AND pc.service_account_id = r.created_by "
@@ -728,6 +729,7 @@ _RESOLVING_REPLY = (
     "AND c.created_at BETWEEN r.resolved_at AND h.ended_at ORDER BY c.created_at DESC LIMIT 1) rc ON TRUE"
 )
 _REPORTER_NAME = f"COALESCE({_POSTER_NAME}, NULLIF(u.name, ''), r.created_by_email)"
+_REPORTER_ACCOUNT = "u.email AS reporter_email, u.kind AS reporter_kind"
 _EVENT_MOVE = "LEFT JOIN issue_responder_moves m ON e.kind = 'responder.changed' AND m.id = e.data ->> 'move_id'"
 
 

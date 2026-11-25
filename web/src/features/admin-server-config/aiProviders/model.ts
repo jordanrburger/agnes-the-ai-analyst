@@ -10,6 +10,7 @@ export type ChatMain = NonNullable<OverviewResponse['ai_chat_main']>
 export type ChatTarget = 'main' | 'own'
 
 export const CHAT_PROVIDER = 'chat.llm.provider'
+export const CHAT_GATEWAY_PROVIDER = 'chat.llm.gateway.provider'
 
 export const ROUTING_SWITCH = 'features.llm_model_routing_enabled'
 export const RUNTIME_SWITCH = 'features.inprocess_llm_runtime_enabled'
@@ -77,6 +78,8 @@ export interface ProviderForm {
   models: string[]
   effort: string
   key: string
+  anthropicOn: boolean
+  anthropicAddress: string
 }
 
 export function mainForm(data: SettingsResponse): ProviderForm {
@@ -89,6 +92,8 @@ export function mainForm(data: SettingsResponse): ProviderForm {
     models: [],
     effort: '',
     key: '',
+    anthropicOn: false,
+    anthropicAddress: '',
   }
 }
 
@@ -104,6 +109,8 @@ export function namedForm(data: SettingsResponse, name: string | null): Provider
     models: Array.isArray(block.models) ? block.models.map(text).filter(Boolean) : [],
     effort: text(block.reasoning_effort),
     key: '',
+    anthropicOn: !!text(block.anthropic_base_url),
+    anthropicAddress: text(block.anthropic_base_url),
   }
 }
 
@@ -111,6 +118,7 @@ export interface FormProblems {
   name?: string
   kind?: string
   address?: string
+  anthropicAddress?: string
   project?: string
   region?: string
   models?: string
@@ -142,6 +150,8 @@ export function problemsOf(
   if (!form.kind) problems.kind = 'Pick what kind of provider this is.'
   if (form.kind === 'openai_compat' && !isHttpUrl(form.address))
     problems.address = 'Enter the full address, starting with https://.'
+  if (form.kind === 'openai_compat' && form.anthropicOn && !isHttpUrl(form.anthropicAddress.trim()))
+    problems.anthropicAddress = 'Enter the full address, starting with https://.'
   if (form.kind === 'vertex' && !form.project) problems.project = 'Enter the Google Cloud project.'
   if (!mode.main && form.models.length === 0) problems.models = 'Add at least one model.'
   if (form.kind === 'anthropic' && form.key.trim() && !form.key.trim().startsWith('sk-ant-'))
@@ -183,7 +193,7 @@ export function sameSettings(a: ProviderForm, b: ProviderForm): boolean {
   return sameForm({ ...a, key: '' }, { ...b, key: '' })
 }
 
-const COMPAT_ONLY = ['base_url', 'structured_output', 'verify_ssl']
+const COMPAT_ONLY = ['base_url', 'anthropic_base_url', 'structured_output', 'verify_ssl']
 
 export function providerBlock(
   existing: Record<string, unknown> | undefined,
@@ -195,7 +205,11 @@ export function providerBlock(
   delete block.reasoning_effort
   block.provider = form.kind
   block.models = form.models
-  if (form.kind === 'openai_compat') block.base_url = form.address.trim()
+  if (form.kind === 'openai_compat') {
+    block.base_url = form.address.trim()
+    if (form.anthropicOn) block.anthropic_base_url = form.anthropicAddress.trim()
+    else delete block.anthropic_base_url
+  }
   if (form.kind === 'vertex') {
     const vertex: Record<string, unknown> = { project_id: form.project.trim() }
     if (form.region.trim()) vertex.region = form.region.trim()
@@ -270,8 +284,12 @@ export function refusalOf(err: unknown, fallback: string): Refusal {
   const field = text(detail.field)
   if (code === 'llm_base_url_host_not_allowed')
     return {
-      field: 'address',
+      field: field.endsWith('.anthropic_base_url') ? 'anthropicAddress' : 'address',
       text: 'The server doesn’t allow this address yet. Ask whoever runs the server to allow its host (AGNES_LLM_BASE_URL_HOST_ALLOWLIST).',
+    }
+  if (code === 'chat_llm_gateway_provider_invalid')
+    return {
+      text: 'Chat’s Claude calls still go to this provider through its Anthropic address. Send them somewhere else first, then try again.',
     }
   if (code === 'ai_provider_bad_name')
     return {
@@ -283,6 +301,8 @@ export function refusalOf(err: unknown, fallback: string): Refusal {
     return { text: text(detail.message) }
   if (REFUSALS[code]) return { text: REFUSALS[code] }
   if (code === 'ai_provider_incomplete' || code === 'ai_provider_invalid') {
+    if (field.endsWith('.anthropic_base_url'))
+      return { field: 'anthropicAddress', text: 'Enter the full address, starting with https://.' }
     if (field.endsWith('.base_url'))
       return { field: 'address', text: 'Enter the full address, starting with https://.' }
     if (field.endsWith('.project_id'))
@@ -297,6 +317,14 @@ export function refusalOf(err: unknown, fallback: string): Refusal {
   return { text: fallback }
 }
 
+export function formatsText(formats: readonly string[]): string {
+  if (!formats.length) return ''
+  const names = formats.map((f) => (f === 'anthropic' ? 'Anthropic' : 'OpenAI'))
+  return names.length > 1
+    ? `, speaks the ${names.join(' and ')} formats`
+    : `, speaks the ${names[0]} format`
+}
+
 export function usesText(uses: ProviderUse[], limit = 3): string {
   if (!uses.length) return 'Nothing uses it yet.'
   const shown = uses.slice(0, limit).map((u) => u.label)
@@ -309,13 +337,15 @@ export function chatSwitchText(
   chatMain: ChatMain | null,
   rows: ProviderRow[] | null,
 ): string {
-  const restart = 'This applies after Agnes restarts.'
+  const when = 'This applies from chat’s next message.'
   if (to === 'own')
     return chatMain?.own_key_stored
-      ? `Chat’s Claude calls will go to Anthropic with the chat key. Agnes’s own AI calls stay on the main provider. ${restart}`
-      : `Chat’s Claude calls will go to Anthropic with the chat key, but no chat key is stored. Chat stops answering after the restart until you add one on the Chat key card. ${restart}`
+      ? `Chat’s Claude calls will go to Anthropic with the chat key. Agnes’s own AI calls stay on the main provider. ${when}`
+      : `Chat’s Claude calls will go to Anthropic with the chat key, but no chat key is stored, so Agnes won’t save this until you add one on the Chat key card. ${when}`
   const main = rows?.find((r) => r.role === 'main')
-  const chat = rows?.find((r) => r.role === 'chat')
+  const chat =
+    rows?.find((r) => r.role === 'chat') ??
+    rows?.find((r) => r.role === 'named' && r.uses.some((u) => u.kind === 'chat'))
   const label = chatMain?.main_label ?? main?.kind_label ?? 'the main provider'
   const how = main?.kind === 'vertex' ? 'in its Google Cloud project' : 'with its key'
   const stored = chat?.key === 'stored'
@@ -323,6 +353,22 @@ export function chatSwitchText(
   if (chat?.kind === 'anthropic')
     own = stored ? ' The chat key stays stored but is no longer used.' : ''
   else if (chat)
-    own = ` Chat stops using ${chat.kind_label}.${stored ? ' Its key stays stored but is no longer used.' : ''}`
-  return `Chat’s Claude calls will go to the main provider (${label}), ${how}.${own} ${restart}`
+    own = ` Chat stops using ${chat.name ?? chat.kind_label}.${stored ? ' Its key stays stored but is no longer used.' : ''}`
+  return `Chat’s Claude calls will go to the main provider (${label}), ${how}.${own} ${when}`
+}
+
+export function speaksAnthropic(row: ProviderRow): boolean {
+  return row.role === 'named' && row.formats.includes('anthropic')
+}
+
+export function usedByChat(row: ProviderRow): boolean {
+  return row.uses.some((use) => use.kind === 'chat')
+}
+
+export function chatGatewayText(name: string, rows: ProviderRow[] | null): string {
+  const current = rows?.find((r) => r.role === 'chat')
+  if (current?.kind === 'gateway')
+    return `Chat’s Claude calls will go to ${name} in the Anthropic format, with ${name}’s own key. The gateway address and key you set for chat are no longer used. This applies from chat’s next message.`
+  const left = current ? ` Chat stops using ${current.kind_label}.` : ''
+  return `Chat’s Claude calls will go to ${name} in the Anthropic format, with ${name}’s own key. Agnes’s own AI calls and the other providers stay as they are.${left} This applies from chat’s next message.`
 }

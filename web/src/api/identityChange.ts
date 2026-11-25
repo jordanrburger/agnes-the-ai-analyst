@@ -9,6 +9,22 @@ export const identOf = (cookie: string): string => {
   return value ? decodeURIComponent(value) : ''
 }
 
+export function currentIdentity(): string {
+  try {
+    return identOf(document.cookie)
+  } catch {
+    return ''
+  }
+}
+
+export function responseMatchesIdentity(response: Response, identity: string): boolean {
+  return (
+    Boolean(identity) &&
+    response.headers.get('X-Agnes-Ident') === identity &&
+    currentIdentity() === identity
+  )
+}
+
 export const forgetIdentity = (client: QueryClient): void => {
   client.removeQueries({ type: 'inactive' })
   void client.resetQueries()

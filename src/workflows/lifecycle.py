@@ -101,7 +101,7 @@ def _refuse_instance_owner_change(conn: Connection, artifact_id: str, new_owner_
             status_code=409,
             detail={
                 "error": "instance_workflow_owner_fixed",
-                "message": "an instance workflow stays owned by Agnes; create a new workflow instead",
+                "message": "a service workflow stays owned by Agnes; create a new workflow instead",
             },
         )
     new_owner = (

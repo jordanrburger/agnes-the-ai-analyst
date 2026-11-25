@@ -29,6 +29,10 @@ function returnTo(): string | null {
 }
 
 export const Route = createFileRoute('/apps/detail/$slug')({
+  validateSearch: (search: Record<string, unknown>): { file?: string; return?: string } => ({
+    ...(typeof search.file === 'string' && search.file ? { file: search.file } : {}),
+    ...(typeof search.return === 'string' ? { return: search.return } : {}),
+  }),
   component: DataAppDetailRoute,
 })
 
@@ -71,12 +75,12 @@ function DataAppDetailRoute() {
     query.data !== undefined &&
     (query.data.can_edit ??
       (query.data.owner_user_id === bootstrap.user.id || bootstrap.user.is_admin))
-  const canDiscuss =
-    bootstrap.switches?.data_app_discuss_chat === true && bootstrap.user.can_chat !== false
+  const canDiscuss = bootstrap.user.can_chat !== false && query.data?.can_author !== false
 
   const form = useFormSections()
   const [editingDescription, setEditingDescription] = useState(false)
   const [editingCover, setEditingCover] = useState(false)
+  const [codeOpen, setCodeOpen] = useState<boolean | null>(null)
   const trashEnabled = bootstrap.switches?.data_app_trash === true
   const actions = useDataAppHeaderActions(
     api,
@@ -86,6 +90,7 @@ function DataAppDetailRoute() {
     canDiscuss,
     trashEnabled,
     bootstrap.artifacts?.viewer === true,
+    bootstrap.switches?.data_app_viewer === true,
   )
   const fromList = returnTo()
   const back = fromList
@@ -141,7 +146,10 @@ function DataAppDetailRoute() {
                 bootstrap.user.is_admin && bootstrap.switches?.data_app_service_identity === true,
               form,
               canChat: bootstrap.user.can_chat === true,
+              agentAccess: bootstrap.switches?.agent_data_app_access === true,
               openShare: actions?.openShare,
+              codeOpen,
+              onCodeOpenChange: setCodeOpen,
             })
       }
       aside={(app) =>

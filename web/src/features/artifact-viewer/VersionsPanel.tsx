@@ -1,6 +1,6 @@
 import { humanError } from '../../api/errorMessages'
 import { Button, Label, Select } from '@keboola/design'
-import { ChevronDown, ChevronUp } from '@keboola/design/icons'
+import { Check, ChevronDown, ChevronUp } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -17,7 +17,7 @@ import {
   StateView,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
-import { embedSrc } from './embed'
+import { accessRequestHref, embedSrc } from './embed'
 import { VIEWER_KEYS, type VersionRow } from './api'
 import { versionWhen } from './bar'
 import { pluralize } from '../../patterns/pluralize'
@@ -112,6 +112,7 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
           return (
             <ListRow
               key={v.number}
+              mark={isHead ? <Check aria-hidden size={16} /> : <span aria-hidden />}
               title={`Version ${v.number}${v.note?.trim() ? ` · ${v.note.trim()}` : ''}`}
               sub={[
                 isHead ? 'Current version' : null,
@@ -451,6 +452,7 @@ export function CompareView({
                   title={`Version ${n}`}
                   seed={`${ctx.id}-${n}`}
                   openHref={ctx.url ? `${ctx.url}/v/${n}` : null}
+                  accessHref={accessRequestHref(ctx.url)}
                   loadKey={`${n}:${i === 0 ? b : a}`}
                   load={async () => {
                     const src = await embedSrc(

@@ -120,7 +120,7 @@ git -c http.extraHeader="X-Agnes-Lease-Token: <token>" -c http.extraHeader="X-Ag
 
 ## Sharing part of it
 
-When your organization turns this on, you can open a folder or a note to named colleagues, from Scout on your laptop. They then [read it as notes shared with them](/documentation/shared-with-me), and {{ brand }} records which notes they were shown. Admins reading the audit log can see those note paths, never the notes themselves. Private notes, your Local-Only Paths, your people notes, your daily action items and your session logs are never shared, whatever folder they sit in.
+When your organization turns this on, you can open a folder or a note to named colleagues, from Scout on your laptop. They then [read it as notes shared with them](/documentation/shared-with-me), and {{ brand }} records which notes they were shown. Admins reading the audit log can see those note paths, never the notes themselves. Private notes, your Local-Only Paths, your people notes, your daily action items and your session logs are never shared, whatever folder they sit in. Neither is a note built from a note someone shared with you (its front matter `source:` names `shared:…`), nor an agent's text you accepted but have not promoted (a `source: delegate:…` note, or a note under `knowledge-base/from-agents/` without `promoted_from`).
 
 ### What you share, who read it, and stopping a share
 

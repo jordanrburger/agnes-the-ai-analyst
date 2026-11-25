@@ -100,9 +100,9 @@ def _display_ref(ref: str) -> str:
 def _doctor_client_section() -> dict:
     """The client half of `agnes doctor` (never the admin-only server half —
     that one calls out to the server and can carry another user's data)."""
-    from cli.commands.doctor import _build_bundle
+    from cli.commands.doctor import attachable_client_section
 
-    return _build_bundle()["client"]
+    return attachable_client_section()
 
 
 def _age(iso_ts: str | None) -> str:
@@ -490,7 +490,7 @@ def list_participants(
         typer.echo(json.dumps(block, indent=2, default=str))
         return
     if block is None:
-        typer.echo("Participants are off on this instance.")
+        typer.echo("Participants are not available on this server.")
         return
     people = block.get("people") or []
     if not people:

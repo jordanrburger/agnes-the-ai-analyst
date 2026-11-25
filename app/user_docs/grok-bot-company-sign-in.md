@@ -33,14 +33,15 @@ from the start.
 ## What the Bot can and cannot do
 
 - **It works as you.** It sees only the data you are allowed to see.
-- **It uses the tools your admin allows.** Usually these only read, for
-  example finding tables, running read-only queries, and reading documentation
-  and artifacts. Then sharing, publishing, webhooks, settings and admin tools
-  are closed for this connection, even if you are an admin.
-- **It can change things only if your admin opened that.** Your admin can give
-  this connection the same tools as any other way you connect to {{ brand }}.
-  Then the Bot can also change things, as you, and an admin's Bot gets admin
-  tools too.
+- **It uses the tools your admin allows.** Your admin can limit this
+  connection to a list of tools, often ones that only read, for example
+  finding tables, running read-only queries, and reading documentation and
+  artifacts. A tool that is not on the list is closed for this connection,
+  even if you are an admin.
+- **It can change things if your admin allows that.** Without a list, or with
+  tools that change things on it, the Bot has the same tools as any other way
+  you connect to {{ brand }}: it can change things, as you, and an admin's Bot
+  gets admin tools too.
 - **Outside services only when your admin allows them.** A tool that your
   admin connected from another service works only if your admin allowed it for
   this connection and you have access to it. If that service signs in as you,

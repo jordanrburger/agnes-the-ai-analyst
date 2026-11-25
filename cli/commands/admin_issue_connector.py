@@ -13,7 +13,9 @@ admin_issue_connector_app = typer.Typer(
 )
 
 _PATH = "/api/admin/issue-connectors"
-_SHARES_PEOPLE_HELP = "Tell the connector the names and email addresses of each group responder's people"
+_SHARES_PEOPLE_HELP = (
+    "Tell the connector the names and email addresses of each group responder's people, and the reporter's email"
+)
 
 
 def _fail(resp) -> None:

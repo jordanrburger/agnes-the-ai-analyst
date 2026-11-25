@@ -828,3 +828,138 @@ router = APIRouter(tags=["metrics"])
 @router.get(METRICS_PATH)
 def metrics_endpoint() -> Response:
     return metrics_response()
+
+
+_PREVIEW_REASONS = frozenset({"new_version", "backfill"})
+_PREVIEW_RENDER_BUCKETS = (1, 2, 5, 10, 20, 30, 60, 120, float("inf"))
+
+preview_outcomes_total = Counter(
+    "agnes_artifact_preview_outcomes_total",
+    "Artifact preview queue rows the preview service closed or retried, by why the row was queued "
+    "(new_version, backfill) and its outcome (rendered, a skipped_* reason, retry_*, failed_*, discarded_*).",
+    ["reason", "outcome", "role", "replica"],
+    registry=REGISTRY,
+)
+
+preview_render_seconds = Histogram(
+    "agnes_artifact_preview_render_seconds",
+    "Time one artifact preview render took in the preview container, by outcome.",
+    ["outcome", "role"],
+    buckets=_PREVIEW_RENDER_BUCKETS,
+    registry=REGISTRY,
+)
+
+preview_recycles_total = Counter(
+    "agnes_artifact_preview_recycles_total",
+    "Times the long-lived preview container was thrown away, by reason (a problem such as timeout or blank, "
+    "or the age, renders and config schedule).",
+    ["reason", "role", "replica"],
+    registry=REGISTRY,
+)
+
+
+def _bounded_preview_label(value: str) -> str:
+    text = str(value or "unknown")
+    if len(text) > 48 or not all(ch.isalnum() or ch == "_" for ch in text):
+        return "other"
+    return text
+
+
+def record_preview_outcome(reason: str, outcome: str, render_s: float | None) -> None:
+    try:
+        bounded_reason = reason if reason in _PREVIEW_REASONS else "other"
+        bounded_outcome = _bounded_preview_label(outcome)
+        preview_outcomes_total.labels(
+            reason=bounded_reason, outcome=bounded_outcome, role=role_label(), replica=_REPLICA_ID
+        ).inc()
+        if render_s is not None:
+            preview_render_seconds.labels(outcome=bounded_outcome, role=role_label()).observe(float(render_s))
+    except Exception:
+        logger.exception("metrics: failed to record an artifact preview outcome")
+
+
+def record_preview_recycle(reason: str) -> None:
+    try:
+        preview_recycles_total.labels(
+            reason=_bounded_preview_label(reason), role=role_label(), replica=_REPLICA_ID
+        ).inc()
+    except Exception:
+        logger.exception("metrics: failed to record an artifact preview recycle")
+
+
+artifact_searches_total = Counter(
+    "agnes_artifact_searches_total",
+    "Artifact searches ranked by relevance, by how they were answered.",
+    ["mode", "partial", "role", "replica"],
+    registry=REGISTRY,
+)
+
+search_model_calls_total = Counter(
+    "agnes_search_model_calls_total",
+    "Search-time calls to the embedding and re-ranking models, by result.",
+    ["endpoint", "result", "role", "replica"],
+    registry=REGISTRY,
+)
+
+_SEARCH_MODES = ("semantic", "degraded")
+_SEARCH_MODEL_ENDPOINTS = ("embeddings", "reranker")
+_SEARCH_MODEL_RESULTS = ("ok", "error", "timeout", "paused")
+
+
+def record_artifact_search(mode: str, partial: bool) -> None:
+    try:
+        artifact_searches_total.labels(
+            mode=mode if mode in _SEARCH_MODES else "other",
+            partial="true" if partial else "false",
+            role=role_label(),
+            replica=_REPLICA_ID,
+        ).inc()
+    except Exception:
+        logger.exception("metrics: failed to record an artifact search")
+
+
+def record_search_model_call(endpoint: str, result: str) -> None:
+    try:
+        search_model_calls_total.labels(
+            endpoint=endpoint if endpoint in _SEARCH_MODEL_ENDPOINTS else "other",
+            result=result if result in _SEARCH_MODEL_RESULTS else "other",
+            role=role_label(),
+            replica=_REPLICA_ID,
+        ).inc()
+    except Exception:
+        logger.exception("metrics: failed to record a search model call")
+
+
+class _ArtifactPreviewQueueCollector:
+    def collect(self):
+        try:
+            from src.artifacts.previews import available
+
+            if not available():
+                return
+            from src.repositories import artifact_previews_repo
+
+            stats = artifact_previews_repo().queue_stats()
+        except Exception:
+            logger.exception("metrics: artifact preview queue collector failed (non-fatal)")
+            _bump_collector_error("artifact_previews")
+            return
+        depth = GaugeMetricFamily(
+            "agnes_artifact_preview_queue_depth",
+            "Artifact preview queue rows waiting or rendering, by status, sampled at scrape time. Global value: "
+            "use max(), never sum().",
+            labels=["status"],
+        )
+        depth.add_metric(["queued"], float(stats["queued"]))
+        depth.add_metric(["running"], float(stats["running"]))
+        yield depth
+        oldest = GaugeMetricFamily(
+            "agnes_artifact_preview_oldest_queued_age_seconds",
+            "Age in seconds of the oldest queued artifact preview row, 0 when none waits. Keeps rising while the "
+            "preview service makes no progress (for example apps-runner is down). Global value: use max().",
+        )
+        oldest.add_metric([], float(stats["oldest_queued_age_s"] or 0.0))
+        yield oldest
+
+
+REGISTRY.register(_ArtifactPreviewQueueCollector())

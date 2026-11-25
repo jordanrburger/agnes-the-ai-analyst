@@ -35,7 +35,7 @@ import math
 import re
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any
 
@@ -79,7 +79,8 @@ CONCAT = "$concat"
 SOURCE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
 TOOL_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}$")
 ARG_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-]{0,127}$")
-PATH_RE = re.compile(r"^[A-Za-z0-9_\-]{1,128}(?:\.[A-Za-z0-9_\-]{1,128}){0,15}$")
+_PATH_SEGMENT = r"[A-Za-z0-9_\-](?:[A-Za-z0-9_\- ]{0,126}[A-Za-z0-9_\-])?"
+PATH_RE = re.compile(rf"^{_PATH_SEGMENT}(?:\.{_PATH_SEGMENT}){{0,15}}$")
 _FETCH_KEYS = frozenset(
     {
         "name",
@@ -93,6 +94,7 @@ _FETCH_KEYS = frozenset(
         "missing_rows_are_empty",
         "max_pages",
         "dedupe_on",
+        "key_column",
     }
 )
 _COLUMN_KEYS = frozenset({"name", "path", "type", "required"})
@@ -166,6 +168,8 @@ class Query:
     certified: dict[str, Any] | None = None
     parameters: tuple[dict[str, Any], ...] = ()
     over: str | None = None
+    artifact_id: str | None = field(default=None, compare=False)
+    lock: bool | None = field(default=None, compare=False)
 
     @property
     def over_fetches(self) -> bool:
@@ -255,6 +259,7 @@ class Fetch:
     incomplete_path: str | None = None
     dedupe_on: str | None = None
     missing_rows_are_empty: bool = False
+    key_column: str | None = None
 
     @property
     def tool_ref(self) -> str:
@@ -278,6 +283,8 @@ class Fetch:
             out["dedupe_on"] = self.dedupe_on
         if self.missing_rows_are_empty:
             out["missing_rows_are_empty"] = True
+        if self.key_column is not None:
+            out["key_column"] = self.key_column
         return out
 
 
@@ -329,6 +336,21 @@ class Manifest:
             if q.certified is not None and q.pin is not None
         ]
 
+    def bound_to(self, artifact_id: str | None) -> Manifest:
+        if not any(q.certified is not None for q in self.queries):
+            return self
+        return replace(self, queries=tuple(replace(q, artifact_id=artifact_id) for q in self.queries))
+
+    def with_lock_choices(self, choices: dict[str, bool]) -> Manifest:
+        if not any(q.name in choices for q in self.queries):
+            return self
+        return replace(
+            self, queries=tuple(replace(q, lock=choices[q.name]) if q.name in choices else q for q in self.queries)
+        )
+
+    def lock_choices(self) -> dict[str, bool]:
+        return {q.name: q.lock for q in self.queries if q.lock is not None}
+
     def get(self, name: str) -> Query | None:
         for query in self.queries:
             if query.name == name:
@@ -347,8 +369,7 @@ EMPTY = Manifest(queries=())
 
 
 MetricPinner = Callable[[Query], tuple[Query, str]]
-CertifiedPinner = Callable[[Query], tuple[Query, str]]
-ParametersGate = Callable[[], None]
+CertifiedPinner = Callable[[Query], tuple[Query, str, frozenset[str]]]
 
 _AUTHOR_REFUSED_KEYS = ("pin", "pins", "approval_id", "definition_hash", "evidence", "compiled_sql", "verification")
 _METRIC_PARAM_KEYS = ("dimensions", "filters", "time_range", "grain")
@@ -356,6 +377,17 @@ _PIN_KEYS = ("approval_id", "definition_hash", "table")
 _READER_KEYS = ("reader_filters", "reader_time_range")
 MAX_READER_FILTERS = 8
 _CERTIFIED_PIN_KEYS = ("certified_query_id", "certification_id", "definition_hash", "reference_owner_user_id")
+
+
+def lock_choices_of(raw: Any) -> dict[str, bool]:
+    items = raw.get("queries") if isinstance(raw, dict) else raw
+    if not isinstance(items, list):
+        return {}
+    return {
+        str(item.get("name") or "unnamed query")[:64]: item["lock"]
+        for item in items[:MAX_QUERIES]
+        if isinstance(item, dict) and isinstance(item.get("lock"), bool)
+    }
 
 
 def parse_manifest(raw: Any) -> Manifest:
@@ -378,7 +410,6 @@ def validate_manifest(
     trusted: bool = False,
     metric_pinner: MetricPinner | None = None,
     certified_pinner: CertifiedPinner | None = None,
-    parameters_gate: ParametersGate | None = None,
     fetch_gate: Any = None,
 ) -> Manifest:
     """Validate a query manifest, or raise :class:`InvalidQueries` (422).
@@ -415,13 +446,8 @@ def validate_manifest(
     resolved: list[Query] = []
     for index, query in enumerate(manifest.queries):
         checked_sql = query.sql
+        input_names: set[str] = set()
         if query.parameters:
-            if not trusted:
-                if parameters_gate is None:
-                    findings.append({"index": index, "name": query.name, "error": "parameters are not supported here"})
-                    resolved.append(query)
-                    continue
-                parameters_gate()
             try:
                 checked_sql = reader_params.table_sql(query)
             except CertifiedQueryError as exc:
@@ -430,7 +456,7 @@ def validate_manifest(
                 continue
         if query.metric is not None or query.certified is not None:
             if trusted:
-                for table in query.pinned_tables:
+                for table in query.pinned_tables if query.metric is not None else ():
                     if table in remote_ids:
                         findings.append(
                             {"index": index, "name": query.name, "error": f"{table} is a remote table; {remote_hint}"}
@@ -438,6 +464,7 @@ def validate_manifest(
                         break
                 resolved.append(query)
                 continue
+            pinner: Callable[[Query], tuple[Any, ...]] | None
             pinner = metric_pinner if query.metric is not None else certified_pinner
             if pinner is None:
                 kind = "metric" if query.metric is not None else "certified query"
@@ -445,7 +472,8 @@ def validate_manifest(
                 resolved.append(query)
                 continue
             try:
-                query, checked_sql = pinner(query)
+                query, checked_sql, *named = pinner(query)
+                input_names = {n.casefold() for names in named for n in names}
             except MetricRefused as exc:
                 findings.append({"index": index, "name": query.name, "error": str(exc)})
                 resolved.append(query)
@@ -459,13 +487,15 @@ def validate_manifest(
                 findings.append({"index": index, "name": query.name, "error": error})
             continue
         if error is None and not remote_allowed:
+            visible = [row for row in remote_rows if not _named_like(row, input_names)]
             remote = _memoized_allowance(
                 _REMOTE_REFERENCE_CACHE,
-                (checked_sql, rows_fingerprint),
-                lambda sql=checked_sql: _remote_reference(sql, remote_rows),
+                (checked_sql, _rows_fingerprint(visible) if input_names else rows_fingerprint),
+                lambda sql=checked_sql, rows=visible: _remote_reference(sql, rows),
             )
             if remote is None:
-                pinned_remote = next((t for t in query.pinned_tables if t in remote_ids), None)
+                visible_ids = {str(row.get("id")) for row in visible} if input_names else remote_ids
+                pinned_remote = next((t for t in query.pinned_tables if t in visible_ids), None)
                 if pinned_remote is not None:
                     remote = f"{pinned_remote} is a remote table"
             if remote is not None:
@@ -478,6 +508,24 @@ def validate_manifest(
     if not trusted and checked.fetches:
         fetch_gate.admit(checked)
     return checked
+
+
+def _named_like(row: dict[str, Any], names: set[str]) -> bool:
+    return any(str(row.get(key) or "").casefold() in names for key in ("id", "name"))
+
+
+def remote_refusal(sql: str, tables: list[str], catalog: Any) -> str | None:
+    remote_rows = _remote_rows(catalog)
+    found = _memoized_allowance(
+        _REMOTE_REFERENCE_CACHE,
+        (sql, _rows_fingerprint(remote_rows)),
+        lambda: _remote_reference(sql, remote_rows),
+    )
+    if found is not None:
+        return found
+    remote_ids = {str(row.get("id")) for row in remote_rows}
+    table = next((t for t in tables if t in remote_ids), None)
+    return f"{table} is a remote table" if table is not None else None
 
 
 def declares_fetches(raw: Any) -> bool:
@@ -556,6 +604,8 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
             error = "pins, approvals, evidence and compiled SQL are set by Agnes, not by the bundle"
         elif "over" in item and (over_error := _over_error(item, is_metric or is_certified)) is not None:
             error = over_error
+        elif "lock" in item and not is_certified:
+            error = "lock only applies to a certified query entry"
         elif is_metric:
             error = _metric_error(item, metric_id, trusted)
         elif is_certified:
@@ -598,6 +648,7 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
                     max_rows=max_rows,
                     certified={"slug": str(certified_slug), "params": dict(item.get("params") or {})},
                     pin=dict(item["pin"]) if trusted and isinstance(item.get("pin"), dict) else None,
+                    lock=item.get("lock"),
                 )
             )
             continue
@@ -687,6 +738,8 @@ def _certified_error(item: dict[str, Any], slug: Any, trusted: bool) -> str | No
     params = item.get("params")
     if params is not None and not isinstance(params, dict):
         return "params must be an object"
+    if "lock" in item and (trusted or not isinstance(item["lock"], bool)):
+        return "lock must be true or false" if not trusted else "a stored certified query entry carries no lock"
     if trusted:
         pin = item.get("pin")
         if (
@@ -817,6 +870,11 @@ def _fetch_error(item: Any, page_cap: int) -> str | None:
         if error is not None:
             return error
         names.add(column["name"])
+    key_column = item.get("key_column")
+    if "key_column" in item:
+        error = _key_column_error(key_column, names)
+        if error is not None:
+            return error
     if "incomplete_path" in item and (
         not isinstance(item["incomplete_path"], str) or not PATH_RE.fullmatch(item["incomplete_path"])
     ):
@@ -835,8 +893,21 @@ def _fetch_error(item: Any, page_cap: int) -> str | None:
             return "max_pages above 1 needs paging"
     elif "paging" in item:
         return "max_pages is required with paging"
-    if "dedupe_on" in item and (not isinstance(item["dedupe_on"], str) or item["dedupe_on"] not in names):
+    row_names = names if key_column is None else names | {key_column}
+    if "dedupe_on" in item and (not isinstance(item["dedupe_on"], str) or item["dedupe_on"] not in row_names):
+        if key_column is not None:
+            return "dedupe_on must name one of the declared columns or the key_column"
         return "dedupe_on must name one of the declared columns"
+    return None
+
+
+def _key_column_error(key_column: Any, names: set[str]) -> str | None:
+    if not isinstance(key_column, str) or not NAME_RE.fullmatch(key_column):
+        return "key_column must match ^[a-z][a-z0-9_]{0,63}$"
+    if key_column in names:
+        return f"key_column {key_column} is also a declared column name"
+    if len(names) + 1 > MAX_FETCH_COLUMNS:
+        return f"the declared columns and key_column must be at most {MAX_FETCH_COLUMNS} columns"
     return None
 
 
@@ -935,6 +1006,7 @@ def _build_fetch(item: dict[str, Any]) -> Fetch:
         incomplete_path=item.get("incomplete_path"),
         dedupe_on=item.get("dedupe_on"),
         missing_rows_are_empty=item.get("missing_rows_are_empty") is True,
+        key_column=item.get("key_column"),
     )
 
 

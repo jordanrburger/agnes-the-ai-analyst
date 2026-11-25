@@ -204,6 +204,16 @@ class CorpusFilesPgRepository:
             ).all()
         return [r[0] for r in rows]
 
+    def has_files_outside_sharepoint(self, corpus_id: str) -> bool:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM corpus_files WHERE corpus_id = :corpus_id AND sp_origin <> 'sharepoint' LIMIT 1"
+                ),
+                {"corpus_id": corpus_id},
+            ).first()
+        return row is not None
+
     def list_for_corpus(
         self,
         corpus_id: str,

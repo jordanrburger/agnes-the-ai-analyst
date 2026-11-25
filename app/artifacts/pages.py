@@ -1092,7 +1092,7 @@ def space_index_page(
 .pubindex-cards li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
 .pubindex-cards li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 .pubindex-cards li a > div { padding: 1rem; }
-.pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; }
+.pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; object-position: top center; }
 .pubindex-compact ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem; }
 .pubindex-compact li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
 .pubindex-compact li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
@@ -1130,6 +1130,7 @@ def reader_menu_script_tag(
     version: int | None = None,
     hidden: Sequence[str] = (),
     manage_url: str | None = None,
+    sharing_url: str | None = None,
     edit_url: str | None = None,
     edit_label: str | None = None,
     brand: str | None = None,
@@ -1141,6 +1142,7 @@ def reader_menu_script_tag(
     pages_url: str | None = None,
     open_comments: int | None = None,
     xlsx: bool = False,
+    share_url: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -1246,6 +1248,8 @@ def reader_menu_script_tag(
         attrs += f' data-hide="{html.escape(hidden_str, quote=True)}"'
     if manage_url:
         attrs += f' data-manage="{html.escape(manage_url, quote=True)}"'
+    if sharing_url:
+        attrs += f' data-sharing="{html.escape(sharing_url, quote=True)}"'
     if edit_url:
         attrs += f' data-edit="{html.escape(edit_url, quote=True)}"'
         if edit_label:
@@ -1268,6 +1272,8 @@ def reader_menu_script_tag(
         attrs += f' data-pages-url="{html.escape(pages_url, quote=True)}"'
     if copy_path:
         attrs += f' data-copy-path="{html.escape(copy_path, quote=True)}"'
+    if share_url:
+        attrs += f' data-share-url="{html.escape(share_url, quote=True)}"'
     if open_comments is not None:
         count = str(int(open_comments))
         attrs += f' data-open-comments="{html.escape(count, quote=True)}"'
@@ -1830,11 +1836,13 @@ def embed_gate_page(share_id: str, *, reason: str, parent_origin: str) -> str:
     """
     texts = {
         "password": "This artifact is password-protected. Open it once to unlock it on the reader host.",
+        "no_access": "This artifact isn't shared with you. Only people it's shared with can read it.",
         "unavailable": "This version's preview isn't available. Open the artifact to see it.",
     }
     text = texts.get(reason, "Open the artifact once to sign in on the reader host.")
+    titles = {"no_access": "No access", "unavailable": "Preview unavailable"}
     return _page(
-        "Preview unavailable" if reason == "unavailable" else "Sign in required",
+        titles.get(reason, "Sign in required"),
         _UNLOCK_CSS,
         f"""<div class="gate"><div class="card"><p>{html.escape(text)}</p></div></div>
 <script src="/_static/embed-gate.js" data-reason="{html.escape(reason, quote=True)}"
@@ -1995,7 +2003,27 @@ _NUMBERS_CAUSES: dict[str, tuple[str, bool]] = {
     "definition_changed": ("The definition changed after it was approved.", True),
     "certification_revoked": ("The certification this number relied on was withdrawn.", True),
     "certification_superseded": (
-        "The query was certified again. Ask the author to publish a new version to pin the new certification.",
+        "The query was certified again and its new version has not been computed yet. Refresh the numbers in the"
+        " document, then check again.",
+        False,
+    ),
+    "locked_to_earlier_definition": (
+        "The author keeps this number on an earlier version of the certified query, so it is not verified. Ask the"
+        " author to unlock it to follow the newest version.",
+        False,
+    ),
+    "parameters_incompatible": (
+        "The parameters stored in this document no longer fit the certified query. Ask the author to publish a new"
+        " version with parameters that fit.",
+        False,
+    ),
+    "inputs_invalid": (
+        "The inputs of this certified query cannot be used on this instance. Its owner or an admin has to fix them.",
+        False,
+    ),
+    "input_needs_viewer_mode": (
+        "The certified query now reads data with each reader's own sign-in, which this document's shared data"
+        " cannot do. Ask the author to use the viewer data mode.",
         False,
     ),
 }
@@ -2019,7 +2047,19 @@ def _numbers_next_step(item: dict, request: dict | None) -> str:
         return ""
     if item.get("error") and verification.get("reason") in (None, "provenance_unknown"):
         return ""
+    reason = str(verification.get("reason") or "")
+    if item.get("inputs_off") and reason == "feature_disabled":
+        text = "Certified queries that read MCP inputs are turned off on this instance."
+        return f'<p class="empty">Why it is not verified: {html.escape(text)}</p>'
+    if item.get("input_refused") and reason not in _NUMBERS_CAUSES:
+        return ""
     text, can_request = _NUMBERS_CAUSES.get(str(verification.get("reason") or ""), _NUMBERS_CAUSE_DEFAULT)
+    if verification.get("locked") and reason == "certification_revoked":
+        text, can_request = (
+            "The locked version was revoked, numbers are hidden. Ask the author to unlock it to follow the newest"
+            " version.",
+            False,
+        )
     link = ""
     if can_request and request and request.get("origin") and request.get("artifact_id"):
         href = html.escape(_numbers_request_href(item, request), quote=True)
@@ -2059,6 +2099,14 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
             ("Daily check", html.escape(str(verification.get("check_health") or "none"))),
             ("Last check", _when(verification.get("last_check_at"), "never")),
         ]
+        if verification.get("locked"):
+            behind = verification.get("behind")
+            lock = "Locked to an earlier version" if behind else "Locked to this version"
+            if reason == "certification_revoked":
+                lock = "The locked version was revoked, numbers are hidden; unlock to follow"
+            if behind:
+                origin = [*origin[:2], ("Daily check", "not checked for an earlier version")]
+            origin.append(("Version lock", lock))
     else:
         origin = [
             ("Metric", _numbers_metric(item, verification)),
@@ -2185,6 +2233,7 @@ def review_page(
     sign_out_csrf: str | None = None,
     guest_note: str | None = None,
     draft_reader: str = "",
+    lang: str | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -2219,6 +2268,8 @@ def review_page(
         )
     else:
         frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
+    if lang:
+        frame_src += ("&" if "?" in frame_src else "?") + html.escape(urlencode({"lang": lang}), quote=True)
     who = html.escape(
         identity
         if identity
@@ -2395,6 +2446,7 @@ def render_respond_page(
     reader_name: str,
     audience: str,
     max_bytes: int,
+    reader: str = "",
 ) -> str:
     safe_id = html.escape(share_id, quote=True)
     if state == "ready":
@@ -2411,7 +2463,7 @@ def render_respond_page(
         actions = '<button type="button" class="btn" id="rs-cancel">Close</button>'
     max_bytes_text = str(int(max_bytes))
     body = f"""<div class="rs" id="rs-root" data-state="{html.escape(state, quote=True)}" data-share="{safe_id}"
-  data-max-bytes="{html.escape(max_bytes_text, quote=True)}">
+  data-max-bytes="{html.escape(max_bytes_text, quote=True)}"{_html_attr("data-reader", reader) if reader else ""}>
 <div class="rule">answer to {html.escape(title)}</div>
 <h1>Send your answer</h1>
 <p id="rs-lead">{lead}</p>
@@ -2760,6 +2812,7 @@ def guest_reader_page(
     tail: str = "",
     draft_reader: str = "",
     draft_page: str = "",
+    resumed: bool = False,
     draft_load: str = "",
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
@@ -2777,11 +2830,20 @@ def guest_reader_page(
     )
     notices = []
     if older:
-        latest = "/p/" + quote(share_id, safe="")
+        latest = "/p/" + quote(share_id, safe="") + "?latest=1"
+        reading = f"You're reading Version {int(version or 0)}."
+        if resumed:
+            reading = f"You're reading Version {int(version or 0)}, where your unsent answers are."
         notices.append(
             f'<div class="gr-notice gr-notice--info" role="note">{_guest_icon("info")}<span><strong>'
-            f"You're reading Version {int(version or 0)}.</strong> The latest is Version {int(latest_version or 0)}. "
+            f"{reading}</strong> The latest is Version {int(latest_version or 0)}. "
             f'<a href="{html.escape(latest, quote=True)}">Read the latest</a></span></div>'
+        )
+    if draft_reader:
+        notices.append(
+            f'<div class="gr-notice gr-notice--info" id="gr-elsewhere" role="status" hidden>{_guest_icon("info")}'
+            '<span><strong id="gr-elsewhere-text"></strong> <a id="gr-elsewhere-open" href="#">Open it</a> · '
+            '<button type="button" class="gr-inline" id="gr-elsewhere-discard">Discard unsent answers</button></span></div>'
         )
     if link_ends_at:
         notices.append(

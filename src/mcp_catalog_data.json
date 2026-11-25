@@ -133,8 +133,14 @@
       "docs_url": "https://developers.intercom.com/docs/guides/mcp",
       "verified_note": "OAuth supports dynamic client registration, but hosted callback URLs must first be allowlisted by Intercom Support. EU workspaces use https://mcp.eu.intercom.com/mcp; AU workspaces are unsupported. An API bearer token is an alternative. Fin Operator tools require separate access and sending Operator messages consumes credits.",
       "summary": "Find customer conversations and help-center articles in your Intercom workspace.",
-      "can_do_read": ["Search and read conversations, contacts and companies", "Find and read help-center articles"],
-      "can_do_write": ["Add internal notes to conversations", "Create and update help-center articles"],
+      "can_do_read": [
+        "Search and read conversations, contacts and companies",
+        "Find and read help-center articles"
+      ],
+      "can_do_write": [
+        "Add internal notes to conversations",
+        "Create and update help-center articles"
+      ],
       "cannot_do_read": "Agnes cannot add notes, change articles or apply changes in Intercom.",
       "example_question": "What are the open conversations for this customer?"
     },
@@ -149,8 +155,14 @@
       "docs_url": "https://developers.intercom.com/docs/guides/mcp",
       "verified_note": "OAuth supports dynamic client registration, but hosted callback URLs must first be allowlisted by Intercom Support. US workspaces use https://mcp.intercom.com/mcp; AU workspaces are unsupported. An API bearer token is an alternative. Fin Operator tools require separate access and sending Operator messages consumes credits.",
       "summary": "Find customer conversations and help-center articles in your EU-hosted Intercom workspace.",
-      "can_do_read": ["Search and read conversations, contacts and companies", "Find and read help-center articles"],
-      "can_do_write": ["Add internal notes to conversations", "Create and update help-center articles"],
+      "can_do_read": [
+        "Search and read conversations, contacts and companies",
+        "Find and read help-center articles"
+      ],
+      "can_do_write": [
+        "Add internal notes to conversations",
+        "Create and update help-center articles"
+      ],
       "cannot_do_read": "Agnes cannot add notes, change articles or apply changes in Intercom.",
       "example_question": "What are the open conversations for this customer?"
     },
@@ -516,8 +528,14 @@
       "docs_url": "https://docs.stripe.com/mcp",
       "verified_note": "OAuth supports dynamic client registration and PKCE S256. Select the accounts or sandboxes and permissions on Stripe's consent page. Agent API keys are an alternative for non-interactive clients. Starting December 2026, bearer authentication requires an Agent-tagged API key. Analytics tools may require a separate Stripe entitlement.",
       "summary": "Review customers, subscriptions and invoices in the Stripe accounts you connect.",
-      "can_do_read": ["Look up customers, subscriptions and invoices", "Read payment records and search Stripe documentation"],
-      "can_do_write": ["Create or update customers and subscriptions", "Create or update invoices, subject to your Stripe permissions"],
+      "can_do_read": [
+        "Look up customers, subscriptions and invoices",
+        "Read payment records and search Stripe documentation"
+      ],
+      "can_do_write": [
+        "Create or update customers and subscriptions",
+        "Create or update invoices, subject to your Stripe permissions"
+      ],
       "cannot_do_read": "Agnes cannot create or change customers, subscriptions, invoices or payments in Stripe.",
       "example_question": "Which subscriptions are active for this customer?"
     },
@@ -1014,6 +1032,100 @@
       ],
       "cannot_do_read": "Agnes cannot send messages or change what you have read.",
       "example_question": "What did my team discuss in our project space this week?"
+    },
+    {
+      "slug": "salesforce",
+      "name": "Salesforce",
+      "description": "Read Salesforce records from your production org with the hosted sobject-reads MCP server.",
+      "category": "CRM & Sales",
+      "endpoint": "https://api.salesforce.com/platform/mcp/v1/d/{mydomain}/platform/sobject-reads",
+      "endpoint_params": [
+        {
+          "key": "mydomain",
+          "label": "My Domain",
+          "placeholder": "acme",
+          "help": "The part of your org's login host before .my.salesforce.com."
+        }
+      ],
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://github.com/forcedotcom/mcp-hosted/wiki/Configuring-an-External-Client-App",
+      "verified_note": "Salesforce's own hosted MCP server, read-only sobject-reads tool set. Salesforce does not support dynamic client registration: each org needs an External Client App created by its admin, and its consumer key is entered as the OAuth client. Access follows the connecting user's own Salesforce permissions. Production orgs use /d/<My Domain>/platform/...; the OAuth authorization server for that URL is https://<My Domain>.my.salesforce.com (confirmed against the server's own protected-resource metadata). Salesforce's published skills (forcedotcom/sf-skills) also list a shared production URL without a My Domain, which signs in through login.salesforce.com."
+    },
+    {
+      "slug": "salesforce-developer",
+      "name": "Salesforce Developer Edition",
+      "description": "Read Salesforce records from a developer org with the hosted sobject-reads MCP server.",
+      "category": "CRM & Sales",
+      "endpoint": "https://api.salesforce.com/platform/mcp/v1/d/{mydomain}/develop/platform/sobject-reads",
+      "endpoint_params": [
+        {
+          "key": "mydomain",
+          "label": "My Domain",
+          "placeholder": "acme-dev-ed",
+          "help": "The part of your org's login host before .develop.my.salesforce.com."
+        }
+      ],
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://github.com/forcedotcom/mcp-hosted/wiki/Configuring-an-External-Client-App",
+      "verified_note": "Salesforce's own hosted MCP server, read-only sobject-reads tool set. Salesforce does not support dynamic client registration: each org needs an External Client App created by its admin, and its consumer key is entered as the OAuth client. Access follows the connecting user's own Salesforce permissions. Developer orgs use the /develop/ form, with authorization server https://<My Domain>.develop.my.salesforce.com. Sandboxes use /sandbox/ and scratch orgs /scratch/ in the same position; add a separate source for those."
+    },
+    {
+      "slug": "snowflake",
+      "name": "Snowflake",
+      "description": "Run the tools of a Snowflake-managed MCP server: Cortex Analyst, Cortex Search and SQL.",
+      "category": "Data & Analytics",
+      "endpoint": "https://{account}.snowflakecomputing.com/api/v2/databases/{database}/schemas/{schema}/mcp-servers/{name}",
+      "endpoint_params": [
+        {
+          "key": "account",
+          "label": "Account host",
+          "placeholder": "myorg-myaccount",
+          "help": "Your organization and account name joined with a hyphen, the part before .snowflakecomputing.com. Use hyphens, not underscores."
+        },
+        {
+          "key": "database",
+          "label": "Database",
+          "placeholder": "ANALYTICS",
+          "help": "The database that holds the MCP server object."
+        },
+        {
+          "key": "schema",
+          "label": "Schema",
+          "placeholder": "PUBLIC",
+          "help": "The schema that holds the MCP server object."
+        },
+        {
+          "key": "name",
+          "label": "MCP server name",
+          "placeholder": "MY_MCP_SERVER",
+          "help": "The name given in CREATE MCP SERVER."
+        }
+      ],
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-agents-mcp",
+      "verified_note": "Snowflake-managed MCP server; each one is an object an admin creates with CREATE MCP SERVER, so the URL is per account, database, schema and server. Snowflake OAuth by default (External OAuth optional); Snowflake does not support dynamic client registration, so a security integration and its client ID are needed."
+    },
+    {
+      "slug": "databricks-sql",
+      "name": "Databricks SQL (AWS)",
+      "description": "Run SQL on Databricks through the workspace's managed SQL MCP server.",
+      "category": "Data & Analytics",
+      "endpoint": "https://{workspace}.cloud.databricks.com/api/2.0/mcp/sql",
+      "endpoint_params": [
+        {
+          "key": "workspace",
+          "label": "Workspace",
+          "placeholder": "dbc-a1b2c3d4-e5f6",
+          "help": "The first part of your workspace URL, before .cloud.databricks.com."
+        }
+      ],
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://docs.databricks.com/aws/en/agents/mcp-tools/built-in-mcp-services",
+      "verified_note": "Databricks-managed MCP server on an AWS workspace (workspace URLs end in .cloud.databricks.com, per Databricks' workspace-URL docs); Azure and GCP workspaces use other hostnames and are not covered by this entry. A workspace admin must enable Managed MCP Servers on the workspace Previews page. OAuth scope: sql."
     }
   ]
 }

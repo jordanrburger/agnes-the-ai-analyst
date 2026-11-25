@@ -16,6 +16,7 @@ PROFILE_UNSAFE_RE = re.compile(r"[^A-Za-z0-9_-]")
 GUEST_SCREENS_URL = "http://127.0.0.1:8900/screens"
 OWNER_BROWSER_SCRIPT = "/opt/agnes-computer/owner-browser.py"
 OWNER_CONFIG_PATH = "/home/agent/.agnes-owner-extension.json"
+OWNER_PROXY_PATH = "/home/agent/.agnes-owner-browser-proxy"
 LIST_TIMEOUT_SECONDS = 6
 LAUNCH_TIMEOUT_SECONDS = 30
 
@@ -171,6 +172,17 @@ def start_owner_browser(computer: dict) -> bool:
         return False
     if code != 0:
         logger.warning("computer %s: the owner's browser did not start: %s", computer.get("id"), err[:200])
+    return code == 0
+
+
+def forget_owner_browser(computer: dict) -> bool:
+    if computer.get("status") != "running":
+        return False
+    try:
+        code, _, _ = _guest(computer, ["rm", "-f", OWNER_CONFIG_PATH, OWNER_PROXY_PATH], LIST_TIMEOUT_SECONDS)
+    except Exception:
+        logger.warning("computer %s: the owner's browser config was not removed", computer.get("id"), exc_info=True)
+        return False
     return code == 0
 
 

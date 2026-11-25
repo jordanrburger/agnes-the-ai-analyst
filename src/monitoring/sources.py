@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -12,6 +13,7 @@ from src.monitoring.schemas import MonitoringRefused
 from src.source_access.refusals import SourceAccessRefusal
 
 CONTEXT_LIMIT = 40_000
+logger = logging.getLogger(__name__)
 
 
 def _skills(principal: Any) -> list[dict]:
@@ -199,6 +201,7 @@ def _artifact_descriptor(artifact_id: str, principal: Any, query_name: str | Non
     manifest = live.manifest(artifact)
     if query_name is not None and query_name not in manifest.names:
         raise MonitoringRefused("no_such_query", status=404)
+    queries = [query for query in manifest.queries if query_name in (None, query.name)]
     data = {
         key: artifact.get(key)
         for key in (
@@ -214,30 +217,46 @@ def _artifact_descriptor(artifact_id: str, principal: Any, query_name: str | Non
         )
     }
     if artifact.get("data_mode") == "shared":
-        live._require_audience(artifact)
+        from functools import partial
+
+        from app.auth.elevation import run_unnarrowed
+
+        live._require_audience(artifact, reader=principal)
         identity = live._identity(artifact)
         data["identity"] = identity.get("active", True)
         data["policies"] = {
-            query.name: live._dependencies(query.sql, identity)
-            for query in manifest.queries
+            query.name: run_unnarrowed(partial(live._dependencies, query.sql, identity))
+            for query in queries
             if getattr(query, "sql", None)
         }
+        certified = {
+            query.name: run_unnarrowed(partial(live.certified_fingerprint, query, identity, inputs=False))
+            for query in queries
+            if getattr(query, "certified", None) is not None
+        }
+        if certified:
+            data["certified"] = certified
         rows = live._current_rows(artifact, manifest)
         data["time_withheld"] = [
             query.name
-            for query in manifest.queries
+            for query in queries
             if query.name in rows and live._shared_time_withheld(query, rows[query.name])
         ]
     elif artifact.get("data_mode") == "viewer" and principal.personal_user_id:
         person = _people(principal)[0]
         data["policies"] = {
-            query.name: live._dependencies(query.sql, person)
-            for query in manifest.queries
-            if getattr(query, "sql", None)
+            query.name: live._dependencies(query.sql, person) for query in queries if getattr(query, "sql", None)
         }
+        certified = {
+            query.name: live.certified_fingerprint(query, person, inputs=True)
+            for query in queries
+            if getattr(query, "certified", None) is not None
+        }
+        if certified:
+            data["certified"] = certified
         data["withheld"] = {
-            query.name: (live.snapshot(artifact, query.name, viewer=person) or {}).get("last_error")
-            for query in manifest.queries
+            query.name: (live.snapshot(artifact, query.name, viewer=person, include_rows=False) or {}).get("last_error")
+            for query in queries
         }
     return {"kind": "artifact", "id": artifact_id, "definition": digest(data)}
 
@@ -393,6 +412,7 @@ def shape_number(result: dict, *, stale_after_s: int = 172800, decimal_strings: 
         "period": str(latest.get("period")) if latest.get("period") is not None else None,
         "previous": previous,
         "target": _number(latest.get("target"), decimal_strings=decimal_strings),
+        "good": latest.get("good") if latest.get("good") in ("up", "down") else None,
         "series": [
             {"period": str(v.get("period")), "value": _number(v.get("value"), decimal_strings=decimal_strings)}
             for v in values[-12:]
@@ -449,7 +469,7 @@ def _observation(indicator: dict, principal: Any) -> tuple[dict, dict]:
             elif artifact.get("data_mode") != "shared":
                 raise MonitoringRefused("monitoring_live_value_unavailable")
             if artifact.get("data_mode") == "shared":
-                live._require_audience(artifact)
+                live._require_audience(artifact, reader=principal)
                 live._identity(artifact)
             result = live.snapshot(artifact, source["query_name"], viewer=viewer) or {}
         else:
@@ -539,6 +559,81 @@ def dependencies_current(row: dict, principal: Any, deps: list[dict]) -> bool:
     return True
 
 
+def _refresh_due(live: Any, artifact: dict, sources: list[dict]) -> bool:
+    now = datetime.now(UTC)
+    for source in sources:
+        try:
+            snapshot = live.snapshot(artifact, source["query_name"]) or {}
+        except ArtifactError:
+            continue
+        stamp = _period_instant(snapshot.get("refreshed_at")) if snapshot.get("refreshed_at") else None
+        limit = int(source.get("stale_after_s") or 172800) / 2
+        if stamp is None or (now - stamp).total_seconds() > limit:
+            return True
+    return False
+
+
+def _refresh_with_lease(live: Any, artifact: dict, owner_user_id: str) -> None:
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from app.coordination.leases import default_holder_id
+    from app.worker.kinds import _artifacts_refresh_lease_ttl_s
+    from src.audit_helpers import log_safe
+
+    lease = f"artifacts-refresh:{artifact['id']}"
+    holder = default_holder_id()
+    held = None
+    try:
+        if not coordination().lease_acquire(lease, holder, ttl_s=_artifacts_refresh_lease_ttl_s()):
+            return
+        held = holder
+    except CoordinationUnavailable:
+        pass
+    try:
+        result = live.refresh_shared(artifact, actor_user_id=owner_user_id, by_principal=True)
+        log_safe(
+            user_id=owner_user_id,
+            action="artifact.data.refresh",
+            resource=f"artifact:{artifact['id']}",
+            params={"generation": result.get("generation"), "refreshed": result.get("refreshed"), "by": "monitoring"},
+            result="success",
+            client_kind="scheduler",
+        )
+    finally:
+        if held is not None:
+            try:
+                coordination().lease_release(lease, held)
+            except CoordinationUnavailable:
+                pass
+
+
+def refresh_shared_sources(row: dict, principal: Any) -> None:
+    from src.repositories import monitoring_repo
+
+    by_artifact: dict[str, list[dict]] = {}
+    for indicator in monitoring_repo().list_indicators(row["id"]):
+        source = indicator["source"]
+        if source.get("kind") == "artifact" and source.get("artifact_id") and source.get("query_name"):
+            by_artifact.setdefault(source["artifact_id"], []).append(source)
+    if not by_artifact:
+        return
+    try:
+        live = _live()
+    except Exception:
+        logger.warning(
+            "monitoring: report data is unavailable, so no report is refreshed before a check", exc_info=True
+        )
+        return
+    for artifact_id, sources in by_artifact.items():
+        try:
+            artifact = _artifact(artifact_id, principal)
+            if artifact.get("data_mode") != "shared" or not _refresh_due(live, artifact, sources):
+                continue
+            _refresh_with_lease(live, artifact, row["owner_user_id"])
+        except Exception:
+            logger.warning("monitoring: refresh of artifact %s before a check failed", artifact_id, exc_info=True)
+
+
 def build_inputs(row: dict, principal: Any, proof: dict) -> dict:
     from src.repositories import monitoring_repo
 
@@ -611,7 +706,7 @@ def validate_indicator_source(row: dict, source: dict, user: Any) -> None:
             raise MonitoringRefused("shared_value_unavailable", status=422)
         if source["query_name"] not in _live().manifest(artifact).names:
             raise MonitoringRefused("monitoring_query_not_found", status=404)
-        _artifact_descriptor(source["artifact_id"], principal)
+        _artifact_descriptor(source["artifact_id"], principal, source["query_name"])
     elif source.get("kind") == "usage":
         _usage(source, principal)
     else:

@@ -27,7 +27,7 @@ _NO_QUEUED_REFRESH = "NOT EXISTS (SELECT 1 FROM jobs WHERE kind = :refresh_kind 
 DECISION_REFRESH_DELAY = timedelta(seconds=2)
 
 _F = TypeVar("_F", bound=Callable[..., Any])
-NO_BACKLOG_QUEUES = frozenset({"agent_share_requests", "data_requests"})
+NO_BACKLOG_QUEUES = frozenset({"agent_share_requests", "data_requests", "directory_corrections", "orphaned_agents"})
 
 _QUEUE_NOUNS: dict[str, tuple[str, str]] = {
     "store_submissions": ("store submission", "store submissions"),
@@ -39,6 +39,8 @@ _QUEUE_NOUNS: dict[str, tuple[str, str]] = {
     "semantic_reports": ("wrong-answer report", "wrong-answer reports"),
     "certification_requests": ("certification request", "certification requests"),
     "data_requests": ("data request", "data requests"),
+    "directory_corrections": ("directory correction", "directory corrections"),
+    "orphaned_agents": ("agent without an active owner", "agents without an active owner"),
     "memory_review": ("proposal to review", "proposals to review"),
     "open_questions": ("open question", "open questions"),
     "source_gaps": ("source gap", "source gaps"),
@@ -323,15 +325,42 @@ def _hint_place(row: dict) -> str | None:
 
 
 def _data_request_card(row: dict) -> dict:
-    people = int(row.get("people") or 0)
+    found = int(row.get("found") or 0)
+    people = int(row.get("asked") or 0) if found else int(row.get("people") or 0)
     return {
         "title": _shorten(row.get("what")) or "Data request",
         "body": _join(
             "Data isn't in Agnes",
             f"{people} {'person' if people == 1 else 'people'}" if people else None,
+            f"{found} found by session analysis" if found else None,
             _shorten(_hint_place(row), 100) or None,
         ),
         "url": "/admin/improvement/data-requests",
+    }
+
+
+_CORRECTION_FIELDS = {"manager": "Manager", "unit": "Unit", "title": "Title", "other": "Something else"}
+
+
+def _directory_correction_card(row: dict) -> dict:
+    from src.directory.names import name_for_email
+
+    field = _CORRECTION_FIELDS.get(str(row.get("field") or ""), "Directory")
+    return {
+        "title": name_for_email(row.get("what")) or "Directory correction",
+        "body": _join(
+            f"{field} reported wrong",
+            f"Confirmed by {_person(row.get('confirmed_by'))}" if row.get("confirmed_by") else None,
+        ),
+        "url": "/admin/directory?tab=review",
+    }
+
+
+def _orphaned_agent_card(row: dict) -> dict:
+    return {
+        "title": display_name(row.get("what")) or "Agent",
+        "body": _join("Owner deactivated", _person(row.get("owner"))),
+        "url": "/admin/directory?tab=review",
     }
 
 
@@ -345,6 +374,8 @@ _CARDS: dict[str, Callable[[dict], dict]] = {
     "semantic_reports": _semantic_report_card,
     "certification_requests": _certification_card,
     "data_requests": _data_request_card,
+    "directory_corrections": _directory_correction_card,
+    "orphaned_agents": _orphaned_agent_card,
 }
 
 
@@ -394,6 +425,13 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
         "applied": lambda actor: _by("Added", actor),
         "merged": lambda actor: _by("Marked duplicate", actor),
         "rejected": lambda actor: _by("Declined", actor),
+    },
+    "directory_corrections": {
+        "applied": lambda actor: _by("Applied", actor),
+        "declined": lambda actor: _by("Declined", actor),
+    },
+    "orphaned_agents": {
+        "open": lambda actor: "Has an active owner again",
     },
 }
 
@@ -811,14 +849,6 @@ def request_refresh() -> None:
 def refresh_waiting_counts() -> None:
     invalidate_counts()
     request_refresh()
-
-
-def request_linked_report_refresh() -> None:
-    from app.switches import switch_value
-    from src.repositories import use_pg
-
-    if use_pg() and switch_value("admin_queue_skips_linked_reports"):
-        request_refresh()
 
 
 def refreshes_admin_queue(func: _F) -> _F:

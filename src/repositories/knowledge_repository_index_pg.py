@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -10,18 +9,19 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.ingest.embeddings import builtin_dimension
 from src.knowledge_repository.privacy import scope_text
 from src.knowledge_repository.reader import SHARED, RepositoryReader
+from src.search.words import words
 
 _FTS_CONFIG = "simple"
 _MAX_TERMS = 8
 _CANDIDATE_CAP = 2000
-_EMBED_DIM = 384
 DAILY_ACTION_ITEMS_PATTERN = r"(^|/)action-items(/|-[0-9]{4}-[0-9]{2}-[0-9]{2}[^/]*$)"
 
 
 def _terms(query: str) -> list[str]:
-    return list(dict.fromkeys(re.findall(r"[a-z0-9]+", (query or "").lower())))[:_MAX_TERMS]
+    return list(dict.fromkeys(words(query)))[:_MAX_TERMS]
 
 
 def _like_prefix(prefix: str) -> str:
@@ -80,10 +80,11 @@ class KnowledgeRepositoryIndexPgRepository:
         links: list[tuple[str, str]],
     ) -> None:
         path = file["path"]
+        dim = builtin_dimension()
         for chunk in chunks:
             embedding = chunk.get("embedding")
-            if embedding is not None and len(embedding) != _EMBED_DIM:
-                raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(embedding)}")
+            if embedding is not None and len(embedding) != dim:
+                raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
         with self._engine.begin() as conn:
             self._delete_paths(conn, user_id, [path])
             conn.execute(
@@ -326,6 +327,18 @@ class KnowledgeRepositoryIndexPgRepository:
                 {"v": str(classifier_version), "limit": limit},
             ).all()
         return [row.user_id for row in rows]
+
+    def paths_with_other_embeddings(self, *, reader: RepositoryReader, dimension: int) -> list[str]:
+        user_id = reader.require_indexer()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT path FROM knowledge_repository_chunks WHERE user_id = :u "
+                    "AND embedding IS NOT NULL AND cardinality(embedding) <> :dim ORDER BY path"
+                ),
+                {"u": user_id, "dim": dimension},
+            ).all()
+        return [row.path for row in rows]
 
     def has_stale_labels(self, *, reader: RepositoryReader, classifier_version: int) -> bool:
         user_id = reader.require_indexer()

@@ -278,7 +278,7 @@ def facts_type_map(
 @graph_app.command("facets")
 def facts_facets(
     types: Optional[str] = typer.Option(
-        None, "--types", help="Comma-separated fact types (default: client, industry, service_offering, doc_type)"
+        None, "--types", help="Comma-separated fact types (default: the first types of the instance ontology)"
     ),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="Max values per type"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
@@ -376,11 +376,19 @@ def facts_neighbors(
         lines.append("")
         lines.extend(_edge_table_lines(edges))
     _echo_fenced(lines)
+    _echo_not_tracked(data)
 
     truncated = data.get("truncated") or {}
     hit = [k for k, v in truncated.items() if v]
     if hit:
         typer.echo(f"(truncated: {', '.join(hit)} — narrow --edge-types, lower --depth or --claims)", err=True)
+
+
+def _echo_not_tracked(data: dict) -> None:
+    for entry in data.get("not_tracked") or []:
+        typer.echo(
+            f"{entry.get('label', entry.get('kind'))}: {entry.get('dependents', 'unknown')}. {entry.get('reason', '')}"
+        )
 
 
 def _edge_table_lines(edges: List[dict]) -> List[str]:
@@ -478,6 +486,7 @@ def facts_edges(
     lines.append("")
     lines.extend(_edge_table_lines(edges))
     _echo_fenced(lines)
+    _echo_not_tracked(data)
 
     truncated = data.get("truncated") or {}
     hit = [k for k, v in truncated.items() if v]
