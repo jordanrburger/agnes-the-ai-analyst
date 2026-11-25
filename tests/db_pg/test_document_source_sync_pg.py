@@ -486,8 +486,11 @@ def test_a_mapped_document_that_moves_onto_a_hand_upload_never_loses_its_chunks_
 
 
 def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
-    repos, indexed, pg_engine_at_head, monkeypatch
+    repos, indexed, pg_engine_at_head, monkeypatch, tmp_path
 ):
+    import hashlib
+    import json
+
     with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO users (id, email) VALUES ('first', 'a@example.org'), ('second', 'b@example.org')")
@@ -537,9 +540,56 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
 
     from src.ingest import retrieval
     from src.ingest.embeddings import embedding_dimension
+    from src.search import ontology_map
+    from src.semantic.document_validation import SPEC_VERSION
+
+    state = tmp_path / "state"
+    state.mkdir(exist_ok=True)
+    (state / "instance.yaml").write_text("features:\n  ontology_query_map: true\n", encoding="utf-8")
+    monkeypatch.setenv("STATE_DIR", str(state))
+    monkeypatch.setattr(ontology_map, "_cache", {"at": 0.0, "value": None})
+    ontology = {
+        "semantic_model": [
+            {
+                "name": "reader-vocabulary",
+                "datasets": [{"name": "dissimilar", "source": "ontology_node_type:dissimilar"}],
+                "custom_extensions": [
+                    {
+                        "vendor_name": "AGNES",
+                        "data": {"glossary": [{"term": "dissimilar", "see_also": ["alternate terminology"]}]},
+                    }
+                ],
+            }
+        ]
+    }
+    document = json.dumps(ontology)
+    model = repos.semantic_model_repo().upsert(
+        id="reader-vocabulary",
+        slug="reader-vocabulary",
+        name="Reader vocabulary",
+        description=None,
+        document=document,
+        document_json=ontology,
+        spec_version=SPEC_VERSION,
+        content_hash=hashlib.sha256(document.encode()).hexdigest(),
+        source="manual",
+        source_ref=None,
+        status="valid",
+        validation_errors=None,
+        validated_at=datetime.now(UTC),
+    )
+    group = repos.user_groups_repo().create(name="Vocabulary readers", created_by="first")
+    repos.user_group_members_repo().add_member("first", group["id"], source="test")
+    repos.resource_grants_repo().create(group["id"], "semantic_model", model["id"], assigned_by="first")
 
     vector = [1.0] + [0.0] * (embedding_dimension() - 1)
-    monkeypatch.setattr(retrieval, "embed_query", lambda _: vector)
+    embedding_requests: list[str] = []
+
+    def embed(query: str) -> list[float]:
+        embedding_requests.append(query)
+        return vector
+
+    monkeypatch.setattr(retrieval, "embed_query", embed)
     chunks = repos.corpus_chunks_repo()
     chunks.add_many(
         [
@@ -555,9 +605,11 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
     )
     from src.source_access.principal import with_read_actor
 
-    for user, email, allowed, denied in (
-        ("first", "a@example.org", first_file, second_file),
-        ("second", "b@example.org", second_file, first_file),
+    query = "dissimilar vocabulary"
+    ordinary_query = "common dissimilar"
+    for user, email, allowed, denied, terms in (
+        ("first", "a@example.org", first_file, second_file, ["alternate terminology"]),
+        ("second", "b@example.org", second_file, first_file, []),
     ):
         from dataclasses import replace
 
@@ -568,9 +620,18 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
         assert scope.sp_allows_file(allowed)
         assert not scope.sp_allows_file(denied)
         assert {row["file_id"] for row in chunks.search_candidates(scope, "common", limit=20)} == {allowed}
-        assert retrieval.search_with_meta(scope, "dissimilar vocabulary")["results"] == []
-        hits = retrieval.search_with_meta(scope, "dissimilar vocabulary", document_pilot=True)["results"]
-        assert {hit["file_id"] for hit in hits} == {allowed}
+        assert retrieval.search_with_meta(scope, query)["results"] == []
+        assert embedding_requests == []
+        pilot_search = retrieval.search_with_meta(scope, query, document_pilot=True)
+        assert {hit["file_id"] for hit in pilot_search["results"]} == {allowed}
+        assert pilot_search.get("ontology_terms", []) == terms
+        assert embedding_requests == [" ".join([query, *terms])]
+        embedding_requests.clear()
+        ordinary_search = retrieval.search_with_meta(scope, ordinary_query)
+        assert {hit["file_id"] for hit in ordinary_search["results"]} == {allowed}
+        assert ordinary_search.get("ontology_terms", []) == terms
+        assert embedding_requests == [ordinary_query]
+        embedding_requests.clear()
         managed_only = replace(scope, sp_enforced=False)
         assert files.count_under_folder(CORPUS_ID, "ENG", cap=10, scope=managed_only) == 1
         assert files.count_by_corpus(managed_only) == {CORPUS_ID: 1}

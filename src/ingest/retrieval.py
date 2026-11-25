@@ -967,7 +967,9 @@ def _search_with_meta(
 
     chunks_repo = corpus_chunks_repo()
     pilot = _document_pilot_scope(scope, document_pilot)
-    q_vec = embed_query(query) if pilot else None
+    ontology_terms = active_expansions(query, scope)
+    rank_query = " ".join([query, *ontology_terms]) if ontology_terms else query
+    q_vec = embed_query(rank_query) if pilot else None
     dense: list[dict[str, Any]] = []
     if q_vec is not None and path_prefix is None:
         try:
@@ -975,8 +977,6 @@ def _search_with_meta(
         except sa.exc.OperationalError as exc:
             if not exceeded_statement_bound(exc):
                 raise
-    ontology_terms = active_expansions(query, scope)
-    rank_query = " ".join([query, *ontology_terms]) if ontology_terms else query
     # Two bounds, composed — see the module docstring's "Scale bounds": the
     # P0 SQL-side candidate cap (knowledge.retrieval.max_candidate_chunks,
     # default 5000) is applied FIRST and is what keeps a 10M-row corpus out

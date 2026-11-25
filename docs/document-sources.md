@@ -351,6 +351,13 @@ ingest UID before admitting documents.
 
 ### Comparing with the graph reference
 
+With the existing `features.ontology_query_map` setting enabled, semantic
+search narrowed to managed pilot Collections embeds the question with any
+matching ontology aliases the reader can access. The initial lexical lookup
+and the final reranker use the original question. This works with semantic
+model definitions before any facts are published to the graph. Exact
+calculations still require verified source coverage.
+
 Capture A, B, C and G over the same frozen corpus, questions, principals,
 authorized source revisions and answer protocol. Lock independent answer
 labels before running the evaluation and specify the agreed tolerance for

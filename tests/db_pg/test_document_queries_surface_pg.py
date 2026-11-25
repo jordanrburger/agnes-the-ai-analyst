@@ -1,6 +1,7 @@
 import asyncio
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
@@ -8,11 +9,12 @@ import pytest
 pytestmark = pytest.mark.pg_only
 
 
-def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_both, cli_client_both, monkeypatch):
+def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_both, cli_client_both, monkeypatch, tmp_path):
     import src.repositories as repos
     from app.api.mcp import foundation_tools
     from cli.mcp.server import collections_exhaustive_query
     from mcp.server.mcpserver import MCPServer
+    from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
     from tests.db_pg.test_exhaustive_snapshot_pg import _add
 
     user = "admin1"
@@ -23,6 +25,11 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_b
     access = repos.document_reader_access_repo()
     assert access.reserve_collection("query-source", collection_id)
     file_id, blob = _add(repos, collection_id, "sample")
+    source = tmp_path / "sample.md"
+    source.write_bytes(Path(blob.storage_path).read_bytes())
+    evidence = preparation_with_table_evidence(prepare_document)(source, "text/markdown").table_evidence
+    assert evidence is not None and evidence.source_sha256 == blob.sha256
+    access.set_workbook_evidence("query-source", file_id, blob.sha256, evidence.model_dump_json())
     source_url = "https://drive.google.com/open?id=sample-source"
     repos.corpus_file_sources_repo().upsert(
         corpus_file_id=file_id, corpus_id=collection_id, source_stable_id="example", source_url=source_url

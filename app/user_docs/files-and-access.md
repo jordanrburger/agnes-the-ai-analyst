@@ -361,8 +361,10 @@ can make an answer incomplete. Agnes withholds partial totals. After an
 upgrade, an administrator can refresh the pilot source to rebuild the evidence.
 
 In a web conversation that you own and can keep private, ask Agnes to prepare
-a private document result. Select **Show private result** to check the sources
-under your own account and display the values. Expand **Source rows** to see
-the cited text, line and revision. Only the calculation request is saved in
-the conversation. The values disappear after 30 seconds or when you leave the
-window. Select **Show private result** again for a fresh calculation.
+a private document result. Select **Show private result**. Agnes makes the
+conversation private before checking sources under your account and running
+the calculation. Sharing is blocked even if no result appears. Expand
+**Source rows** to see the cited text, line and revision. Only the calculation
+request is saved in the conversation. The values disappear after 30 seconds or
+when you leave the window. Select **Show private result** again for a fresh
+calculation.

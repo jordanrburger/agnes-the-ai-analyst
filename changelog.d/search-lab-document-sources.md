@@ -3,6 +3,7 @@
 - Pilot Collections can return cited lists, totals and joins from complete sets of authorized tables.
 - Supported connected XLSX workbooks retain exact cell values and cite the original sheet and cells.
 - Supported UTF-8 CSV files and plain HTML tables can supply exact source rows. Complete calculations require verified source coverage for every visible document.
+- Searches scoped to pilot document Collections include readable ontology aliases when embedding the question.
 
 ### Changed
 - SharePoint can use a document preparation profile for an individual scope where the optional Docling runtime is installed.

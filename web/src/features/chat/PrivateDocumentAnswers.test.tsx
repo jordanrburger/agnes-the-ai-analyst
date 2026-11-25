@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
+import { ApiError } from '../../api/errors'
 import type { ToolPart } from './model'
 import { PrivateDocumentAnswers, type ReadPrivateDocumentQuery } from './PrivateDocumentAnswers'
 
@@ -51,8 +52,17 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
   const read = vi.fn<ReadPrivateDocumentQuery>().mockResolvedValueOnce(result)
   render(<PrivateDocumentAnswers chatId="chat" parts={[part]} read={read} />)
   expect(read).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: 'Show private result' }))
+  const status = screen.getByRole('status')
+  const show = screen.getByRole('button', { name: 'Show private result' })
+  show.focus()
+  fireEvent.click(show)
+  expect(show).toHaveFocus()
+  expect(show).toHaveAttribute('aria-disabled', 'true')
+  expect(status).toHaveTextContent('Checking access')
+  fireEvent.click(show)
+  expect(read).toHaveBeenCalledTimes(1)
   expect(await screen.findByText('Protected supplier')).toBeInTheDocument()
+  expect(status).toHaveTextContent('Private result shown.')
   fireEvent.click(screen.getByRole('button', { name: 'Source rows (2)' }))
   expect(screen.getByText('Exact source row')).toBeInTheDocument()
   expect(
@@ -72,10 +82,7 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
   read.mockResolvedValueOnce({ status: 'incomplete', items: [], reason: 'scope_unavailable' })
   fireEvent.click(screen.getByRole('button', { name: 'Refresh result' }))
   expect(screen.queryByText('Protected supplier')).toBeNull()
-  expect(await screen.findByText(/could not verify a complete answer/)).toHaveAttribute(
-    'role',
-    'status',
-  )
+  expect(await screen.findByText(/This result is unavailable/)).toHaveAttribute('role', 'status')
   let resolve: ((answer: typeof result) => void) | undefined
   read.mockImplementationOnce(
     () =>
@@ -90,4 +97,60 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
   })
   expect(screen.queryByText('Exact source row')).toBeNull()
   expect(screen.getByRole('status')).toHaveTextContent('Result hidden')
+})
+
+it('returns focus when a private result is hidden or expires', async () => {
+  vi.useFakeTimers()
+  try {
+    const read = vi.fn<ReadPrivateDocumentQuery>().mockResolvedValue(result)
+    render(<PrivateDocumentAnswers chatId="chat" parts={[part]} read={read} />)
+    const show = screen.getByRole('button', { name: 'Show private result' })
+    await act(async () => {
+      fireEvent.click(show)
+    })
+    const hide = screen.getByRole('button', { name: 'Hide result' })
+    hide.focus()
+    fireEvent.click(hide)
+    expect(show).toHaveFocus()
+    await act(async () => {
+      fireEvent.click(show)
+    })
+    screen.getByRole('button', { name: 'Source rows (2)' }).focus()
+    act(() => {
+      vi.advanceTimersByTime(30_000)
+    })
+    expect(show).toHaveFocus()
+    expect(screen.queryByText('Protected supplier')).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('announces empty, unsupported and unavailable results without exposing server details', async () => {
+  const read = vi
+    .fn<ReadPrivateDocumentQuery>()
+    .mockResolvedValueOnce({ status: 'complete', items: [] })
+    .mockResolvedValueOnce({ status: 'incomplete', items: [], reason: 'unsupported_document' })
+    .mockRejectedValueOnce(new ApiError('Private server detail', 401))
+    .mockRejectedValueOnce(new ApiError('Private server detail', 403))
+    .mockRejectedValueOnce(new ApiError('Private server detail', 404))
+    .mockRejectedValueOnce(new ApiError('Private server detail', 503))
+  render(<PrivateDocumentAnswers chatId="chat" parts={[part]} read={read} />)
+  const status = screen.getByRole('status')
+  for (const message of [
+    'No matching records.',
+    'Some documents cannot support a complete calculation.',
+    'Your session expired.',
+    'This result is unavailable.',
+    'This result is unavailable.',
+    'The result could not be loaded. Try again.',
+  ]) {
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: /^(Show private result|Refresh result)$/ }),
+      )
+    })
+    expect(status).toHaveTextContent(message)
+    expect(status).not.toHaveTextContent('Private server detail')
+  }
 })

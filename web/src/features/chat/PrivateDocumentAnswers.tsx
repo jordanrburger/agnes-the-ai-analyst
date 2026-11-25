@@ -11,6 +11,21 @@ import { unwrapped } from './toolText'
 export type ReadPrivateDocumentQuery = ChatApi['privateDocumentQuery']
 type Answer = components['schemas']['ExhaustiveResult']
 
+const statusText = {
+  closed: '',
+  hidden: 'Result hidden. Select Show private result to view it again.',
+  loading: 'Checking access…',
+  unavailable:
+    'This result is unavailable. Use your own private conversation and check your source access.',
+  expired: 'Your session expired. Sign in again to view the result.',
+  invalid: 'Agnes could not use this calculation. Ask for a new private document result.',
+  unsupported:
+    'Some documents cannot support a complete calculation. Ask for a result from supported tables.',
+  incomplete:
+    'Agnes could not verify a complete answer. Check the selected tables and calculation.',
+  failed: 'The result could not be loaded. Try again.',
+}
+
 const column = z.string().min(1).max(128)
 const recipeSchema = z.object({
   collection_id: z.string().min(1).max(255),
@@ -59,12 +74,18 @@ function PrivateAnswer({
   read: ReadPrivateDocumentQuery
 }) {
   const request = useRef<AbortController | null>(null)
-  const [state, setState] = useState<
-    Answer | 'closed' | 'hidden' | 'loading' | 'incomplete' | 'failed'
-  >('closed')
+  const showButton = useRef<HTMLButtonElement>(null)
+  const hideButton = useRef<HTMLButtonElement>(null)
+  const answer = useRef<HTMLDivElement>(null)
+  const [state, setState] = useState<Answer | keyof typeof statusText>('closed')
 
   const close = useCallback(() => {
     request.current?.abort()
+    request.current = null
+    const focused = document.activeElement
+    if (focused && (focused === hideButton.current || answer.current?.contains(focused))) {
+      showButton.current?.focus({ preventScroll: true })
+    }
     setState((current) =>
       typeof current === 'object' || current === 'loading' ? 'hidden' : current,
     )
@@ -92,7 +113,7 @@ function PrivateAnswer({
   }, [state, close])
 
   const show = async () => {
-    request.current?.abort()
+    if (request.current) return
     const controller = new AbortController()
     request.current = controller
     setState('loading')
@@ -104,14 +125,35 @@ function PrivateAnswer({
         { query, additional_collection_ids },
         controller.signal,
       )
-      if (!controller.signal.aborted) setState(result.status === 'complete' ? result : 'incomplete')
+      if (controller.signal.aborted) return
+      if (result.status === 'complete') setState(result)
+      else if (result.reason === 'scope_unavailable') setState('unavailable')
+      else if (
+        result.reason === 'unsupported_document' ||
+        result.reason === 'unsupported_workbook'
+      ) {
+        setState('unsupported')
+      } else setState('incomplete')
     } catch (error) {
       if (!controller.signal.aborted) {
         const status = errorStatus(error)
-        setState(status >= 400 && status < 500 && status !== 429 ? 'incomplete' : 'failed')
+        if (status === 401) setState('expired')
+        else if (status === 403 || status === 404) setState('unavailable')
+        else if (status === 400 || status === 422) setState('invalid')
+        else setState('failed')
       }
+    } finally {
+      if (request.current === controller) request.current = null
     }
   }
+
+  const result = typeof state === 'object' ? state : null
+  const status =
+    typeof state === 'object'
+      ? state.items.length
+        ? 'Private result shown.'
+        : 'No matching records.'
+      : statusText[state]
 
   return (
     <Card bordered padding="small" className="tw:flex tw:flex-col tw:gap-2">
@@ -121,33 +163,35 @@ function PrivateAnswer({
         {recipe.table} · {recipe.field}
       </p>
       <p className="tw:text-sm tw:text-muted-foreground">
-        Opening keeps this conversation private. Only you see the result, for 30 seconds.
+        Use a conversation you own. Agnes makes it private before calculating, so sharing is blocked
+        even if no result appears. Results are visible for up to 30 seconds.
       </p>
       <div className="tw:flex tw:gap-3">
-        <ButtonInline color="link" onClick={() => void show()} disabled={state === 'loading'}>
-          {state === 'loading'
-            ? 'Checking access…'
-            : typeof state === 'object'
-              ? 'Refresh result'
-              : 'Show private result'}
+        <ButtonInline
+          ref={showButton}
+          color="link"
+          onClick={() => void show()}
+          aria-disabled={state === 'loading'}
+        >
+          {result ? 'Refresh result' : 'Show private result'}
         </ButtonInline>
-        {typeof state === 'object' && <ButtonInline onClick={close}>Hide result</ButtonInline>}
+        {result && (
+          <ButtonInline ref={hideButton} onClick={close}>
+            Hide result
+          </ButtonInline>
+        )}
       </div>
       <div role="status" aria-live="polite" className="tw:text-sm">
-        {state === 'incomplete' &&
-          'Agnes could not verify a complete answer. Check your source access and the selected tables.'}
-        {state === 'failed' && 'The result could not be loaded. Try again.'}
-        {state === 'hidden' && 'Result hidden. Select Show private result to view it again.'}
+        {status}
       </div>
-      {typeof state === 'object' && (
-        <div aria-live="polite" className="tw:flex tw:flex-col tw:gap-2 tw:wrap-anywhere">
-          {state.total != null && (
+      {result && (
+        <div ref={answer} className="tw:flex tw:flex-col tw:gap-2 tw:wrap-anywhere">
+          {result.total != null && (
             <strong>
-              {state.total} {state.unit}
+              {result.total} {result.unit}
             </strong>
           )}
-          {!state.items.length && <p>No matching records.</p>}
-          {state.items.map((item, i) => (
+          {result.items.map((item, i) => (
             <div key={i}>
               <span>{item.values.join(' · ')}</span>
               <Collapsible>
