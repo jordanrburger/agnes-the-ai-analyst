@@ -13951,6 +13951,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Validated against private-IP allowlist on save (SSRF guard)."
                     ),
                 },
+                "remote_max_rows": {
+                    "kind": "int",
+                    "default": 800000,
+                    "hint": (
+                        "A statement on a query_mode='remote' Keboola table with more rows than this (row count "
+                        "from Keboola table metadata) is refused with 400 remote_scan_too_many_rows and a "
+                        "pointer to materialized registration, because a Live table is read in full before the query runs. "
+                        "A plain LIMIT of at most 100000 rows with no WHERE, ORDER BY, join or aggregate is "
+                        "not refused. 0 turns the refusal off. Read on every query."
+                    ),
+                },
                 "local_rows_warning_threshold": {
                     "kind": "int",
                     "default": 5000000,

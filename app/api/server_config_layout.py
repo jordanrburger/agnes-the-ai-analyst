@@ -4856,6 +4856,16 @@ FIELDS: dict[str, _Field] = {
         "https://connection.keboola.com. Checked against internal "
         "addresses when saved.",
     },
+    "data_source.keboola.remote_max_rows": {
+        "label": "Largest Live Keboola table that can be queried",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "A question on a Live (remote) Keboola table with more rows than this is refused with a pointer to "
+        "materialized registration, because Live tables are read in full first and would time out. "
+        "0 turns the refusal off. Default 800,000.",
+    },
     "data_source.keboola.local_rows_warning_threshold": {
         "label": "Warn when a large Keboola table is registered as Direct extract",
         "area": "data",
