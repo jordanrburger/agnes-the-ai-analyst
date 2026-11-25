@@ -20,11 +20,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import Engine, delete, func, select, tuple_
+import sqlalchemy as sa
+from sqlalchemy import Engine, delete, exists, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from src.ingest.embeddings import builtin_dimension
+from src.ingest.embeddings import BUILTIN_MODELS, builtin_dimension
 from src.models.session_facets import SessionFacet
+from src.repositories.session_taxonomy_pg import not_private_sql
+from src.session_analysis.facet_text import EMBEDDING_VERSION
 from src.models.session_topics import SessionFacetEmbedding
 
 
@@ -32,7 +35,7 @@ class SessionFacetEmbeddingsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def get_states(self) -> dict[tuple[str, str], tuple[str, int, str | None]]:
+    def get_states(self, embedding_model: str | None = None) -> dict[tuple[str, str], tuple[str, int, str | None]]:
         """Every stored ``(key -> (sha, version, model))`` — one query, not one per row.
 
         ``model`` (FIX 1, Devin review PR #2746) completes the cache identity
@@ -47,10 +50,12 @@ class SessionFacetEmbeddingsPgRepository:
             SessionFacetEmbedding.embedding_version,
             SessionFacetEmbedding.embedding_model,
         )
+        if embedding_model is not None:
+            stmt = stmt.where(SessionFacetEmbedding.embedding_model == embedding_model)
         with self._engine.connect() as conn:
             return {(r[0], r[1]): (r[2], r[3], r[4]) for r in conn.execute(stmt)}
 
-    def upsert_many(self, rows: list[dict[str, Any]]) -> int:
+    def upsert_many(self, rows: list[dict[str, Any]], keep_other_models: bool = False) -> int:
         """Insert or replace embeddings. A re-embed REPLACES; it never appends.
 
         Validates every row's ``embedding`` length up front, before any
@@ -61,18 +66,64 @@ class SessionFacetEmbeddingsPgRepository:
         """
         if not rows:
             return 0
-        dim = builtin_dimension()
+        dims = {name: dim for name, dim in BUILTIN_MODELS.values()}
         for row in rows:
             embedding = row.get("embedding")
+            dim = dims.get(row.get("embedding_model")) or builtin_dimension()
             if embedding is not None and len(embedding) != dim:
                 raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
         table = SessionFacetEmbedding.__table__
         stmt = pg_insert(table).values(rows)
-        update_cols = {c.name: stmt.excluded[c.name] for c in table.columns if c.name not in ("source", "thread_id")}
-        stmt = stmt.on_conflict_do_update(index_elements=["source", "thread_id"], set_=update_cols)
+        update_cols = {
+            c.name: stmt.excluded[c.name]
+            for c in table.columns
+            if c.name not in ("source", "thread_id", "embedding_model")
+        }
+        stmt = stmt.on_conflict_do_update(index_elements=["source", "thread_id", "embedding_model"], set_=update_cols)
         with self._engine.begin() as conn:
             conn.execute(stmt)
+            if not keep_other_models:
+                for row in rows:
+                    conn.execute(
+                        delete(table).where(
+                            (table.c.source == row["source"])
+                            & (table.c.thread_id == row["thread_id"])
+                            & (table.c.embedding_model != row["embedding_model"])
+                        )
+                    )
         return len(rows)
+
+    def delete_other_models(self, keep: list[str]) -> int:
+        table = SessionFacetEmbedding.__table__
+        with self._engine.begin() as conn:
+            result = conn.execute(delete(table).where(table.c.embedding_model.not_in(keep)))
+        return result.rowcount if result.rowcount is not None else 0
+
+    def stored_models(self) -> set[str]:
+        key_by_name = {name: key for key, (name, _) in BUILTIN_MODELS.items()}
+        with self._engine.connect() as conn:
+            names = conn.execute(select(SessionFacetEmbedding.embedding_model).distinct()).scalars().all()
+        return {key_by_name[n] for n in names if n in key_by_name}
+
+    def has_missing_embeddings(self, model: str) -> bool:
+        name = BUILTIN_MODELS[model][0]
+        has_text = (func.trim(SessionFacet.task_label) != "") | (func.trim(SessionFacet.task_summary) != "")
+        embedded = exists().where(
+            (SessionFacetEmbedding.source == SessionFacet.source)
+            & (SessionFacetEmbedding.thread_id == SessionFacet.thread_id)
+            & (SessionFacetEmbedding.embedding_model == name)
+            & (SessionFacetEmbedding.embedding_version == EMBEDDING_VERSION)
+        )
+        stmt = select(
+            exists().where(
+                SessionFacet.is_probe.is_(False)
+                & has_text
+                & ~embedded
+                & sa.text(not_private_sql(SessionFacet.__tablename__))
+            )
+        )
+        with self._engine.connect() as conn:
+            return bool(conn.execute(stmt).scalar())
 
     def load_for_version(self, embedding_version: int, embedding_model: str) -> list[dict[str, Any]]:
         """Every embedding at the CURRENT version AND model — the fit's input.
@@ -156,7 +207,8 @@ class SessionFacetEmbeddingsPgRepository:
                 SessionFacet.__table__.outerjoin(
                     SessionFacetEmbedding.__table__,
                     (SessionFacet.source == SessionFacetEmbedding.source)
-                    & (SessionFacet.thread_id == SessionFacetEmbedding.thread_id),
+                    & (SessionFacet.thread_id == SessionFacetEmbedding.thread_id)
+                    & (SessionFacetEmbedding.embedding_model == embedding_model),
                 )
             )
             .where(

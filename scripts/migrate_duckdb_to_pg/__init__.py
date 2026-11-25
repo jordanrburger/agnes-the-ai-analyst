@@ -368,7 +368,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_annotations": ["session_file"],
     # Session-analysis clustering (0146_session_topics). Like session_facets
     # above, these are keyed on natural pairs/triples rather than "id".
-    "session_facet_embeddings": ["source", "thread_id"],
+    "session_facet_embeddings": ["source", "thread_id", "embedding_model"],
     "embedding_serving": ["key"],
     "corpus_chunk_vectors": ["chunk_id", "model"],
     "knowledge_repository_chunk_vectors": ["chunk_id", "model"],
