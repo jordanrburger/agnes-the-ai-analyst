@@ -4,8 +4,9 @@
   before the work, a short update only when something worth saying turns up, a plain-words
   description on every step, and a short answer last (about 60 words) with the card, view or chart
   under it. Where a reply is delivered as one message (Slack, Teams, email, `agnes ask`, the agent
-  API) the agent writes only the answer. An instance with its own saved workspace prompt gets the
-  section appended. The web chat always shows each message as a bubble that arrives whole and one
+  API, Tools only runs, team channels) the agent writes only the answer. An instance with its own
+  saved workspace prompt gets the section appended, and a saved prompt that still names the retired
+  switches keeps rendering. The web chat always shows each message as a bubble that arrives whole and one
   status line in the agent's words while it works. An agent's tone can still be set per agent.
 
 ### Removed
