@@ -47,7 +47,9 @@ section of `/admin/users`, then set its *Artifact audience*); an admin can check
 with `admin_artifacts_audience`.
 The artifact cannot be shared wider than that audience: a setting or
 sharing change that would exceed it is refused with `409
-audience_exceeded`, never silently narrowed.
+audience_exceeded`, never silently narrowed. Where live data decided per person
+is on, an admin can instead allow one person the data in **Share**, in the
+browser.
 A data read can be refused with `audience_exceeded` too: with `reason:
 "reader"` only the people behind this call are outside the account's audience
 (the caller; through an agent also its owner) and other readers keep the
