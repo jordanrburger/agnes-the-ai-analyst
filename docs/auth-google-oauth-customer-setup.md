@@ -81,8 +81,9 @@ client, so ask the customer's Google admin for three additions:
 - the scope `https://www.googleapis.com/auth/cloud-platform.read-only`. It
   is sensitive, which an Internal consent screen accepts without Google's
   verification;
-- the app marked **Trusted** under API controls and exempted from Google
-  Cloud session control, otherwise the refresh tokens end at every
+- the app marked **Trusted** under API controls and, where Google Cloud
+  session control requires periodic reauthentication, that policy set to
+  exempt trusted apps, otherwise the refresh tokens end at every
   reauthentication interval.
 
 **When the customer signs in through Entra or another single sign-on**,
@@ -109,7 +110,7 @@ sign-on in a fresh browser session, passes Google's consent screen and
 shows as connected on `/settings/connections`. The break-glass password
 account must be on a domain the single sign-on does not force, since forced
 domains cannot use the password door. A broken client does not break
-sign-in here: with a rotated secret, **Connect** or **Reconnect** on
+sign-in here: once the deployed secret is disabled or deleted, **Connect** or **Reconnect** on
 `/settings/connections` shows the token-exchange error and leaves the
 previous status as it was, and existing connections still show
 **Connected** but fail at their next token renewal, until the new secret is

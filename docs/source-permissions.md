@@ -150,9 +150,9 @@ Prerequisites:
    client and no new secret. On the client, add the redirect URI
    `https://<your-host>/api/source-credentials/callback` (built from the
    instance's public URL, which must be set) and, on a Google
-   Workspace domain, mark the app **Trusted** and exempt it from Google
-   Cloud session control, so reauthentication does not end the refresh
-   tokens. An instance whose people sign in through Entra or another single
+   Workspace domain, mark the app **Trusted** and, where Google Cloud
+   session control requires reauthentication, exempt trusted apps from it,
+   so reauthentication does not end the refresh tokens. An instance whose people sign in through Entra or another single
    sign-on can keep Google off the login page with an explicit provider
    list that leaves `google` out (`auth.providers`, or
    `AGNES_AUTH_PROVIDERS`, which wins when set); an unset or empty list
