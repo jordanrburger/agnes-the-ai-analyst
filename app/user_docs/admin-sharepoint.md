@@ -422,6 +422,8 @@ When **SharePoint with reader access** is enabled for your instance, open **Admi
 and select that source type. Choose an existing SharePoint connection and one of its eligible folders.
 Enter the SharePoint site hostname and the Entra application client ID, then select a separate
 destination collection for the pilot. The ordinary SharePoint connection continues its own crawl.
+When the ordinary SharePoint crawler is disabled, you can still select eligible folders that
+were already confirmed on an existing connection.
 Pick a folder with supported documents within the instance's size limits. If a visible file cannot
 be verified or prepared, the refresh stops before making any files from that run available.
 

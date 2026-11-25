@@ -84,6 +84,14 @@ export function adminDataSourcesApi(api: ApiClient) {
       ),
     connections: (source_type: string): Promise<SourceConnection[]> =>
       unwrap(api.GET('/api/admin/source-connections', { params: { query: { source_type } } })),
+    documentReaderFolders: async (connection_id: string) => {
+      const connection = await unwrap(
+        api.GET('/api/admin/source-connections/{connection_id}', {
+          params: { path: { connection_id }, query: { include_document_reader_folders: true } },
+        }),
+      )
+      return connection.document_reader_folders ?? []
+    },
     documentDestinations: async () => {
       const { items } = await unwrap(api.GET('/api/collections'))
       return items.map(({ id, name }) => ({ value: id, label: name }))

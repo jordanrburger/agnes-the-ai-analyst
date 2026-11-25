@@ -336,6 +336,8 @@ the reader scope through publication and every derived read.
 Enable `sharepoint_documents` in the instance's existing `document_sources.available_types`
 setting to offer **SharePoint with reader access** in **Admin → Data Sources**. Select an existing
 SharePoint connection and a confirmed folder scope, and choose a distinct destination Collection.
+You can select an eligible folder from an existing connection while the ordinary SharePoint
+crawler is disabled.
 The existing connection keeps its own crawler, permissions and schedule. The pilot currently
 offers scopes without anonymization, exclusions, active ACL zones, date cutoffs or an applicable
 Purview sensitivity label filter. Its worker uses the existing SharePoint file-size and format limits.

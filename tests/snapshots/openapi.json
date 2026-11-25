@@ -66293,6 +66293,29 @@
         "title": "DocumentReaderCredential",
         "type": "object"
       },
+      "DocumentReaderFolder": {
+        "properties": {
+          "collection_id": {
+            "title": "Collection Id",
+            "type": "string"
+          },
+          "display_path": {
+            "title": "Display Path",
+            "type": "string"
+          },
+          "source_scope_id": {
+            "title": "Source Scope Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_scope_id",
+          "display_path",
+          "collection_id"
+        ],
+        "title": "DocumentReaderFolder",
+        "type": "object"
+      },
       "DocumentReaderRefreshJob": {
         "properties": {
           "job_id": {
@@ -154962,6 +154985,20 @@
             ],
             "title": "Created By"
           },
+          "document_reader_folders": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DocumentReaderFolder"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Reader Folders"
+          },
           "enforcement_mode": {
             "anyOf": [
               {
@@ -228218,6 +228255,16 @@
             "schema": {
               "title": "Connection Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_document_reader_folders",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Document Reader Folders",
+              "type": "boolean"
             }
           },
           {

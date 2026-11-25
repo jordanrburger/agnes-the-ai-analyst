@@ -37831,6 +37831,11 @@ export interface components {
             };
             subject: string;
         };
+        DocumentReaderFolder: {
+            collection_id: string;
+            display_path: string;
+            source_scope_id: string;
+        };
         DocumentReaderRefreshJob: {
             job_id: string;
         };
@@ -51217,6 +51222,7 @@ export interface components {
             } | string;
             created_at?: string | null;
             created_by?: string | null;
+            document_reader_folders?: components["schemas"]["DocumentReaderFolder"][] | null;
             enforcement_mode?: string | null;
             has_chat_tools: boolean;
             has_master_secret: boolean;
@@ -81889,7 +81895,9 @@ export interface operations {
     };
     get_connection_api_admin_source_connections__connection_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_document_reader_folders?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };

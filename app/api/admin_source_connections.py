@@ -280,6 +280,12 @@ class SecretBody(BaseModel):
     kind: str = "storage"
 
 
+class DocumentReaderFolder(BaseModel):
+    source_scope_id: str
+    display_path: str
+    collection_id: str
+
+
 class SourceConnection(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -298,6 +304,9 @@ class SourceConnection(BaseModel):
     has_chat_tools: bool = False
     chat_tools_source_id: str | None = None
     enforcement_mode: str | None = None
+    document_reader_folders: list[DocumentReaderFolder] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class SourceConnectionTestResult(BaseModel):
@@ -1305,15 +1314,44 @@ def _create_connection_row(
     return mode_audit, projects_before
 
 
+def _document_reader_folders(row: dict[str, Any]) -> list[DocumentReaderFolder]:
+    from src.ingest.sharepoint_document_scope import sharepoint_document_eligible_scope_ids
+
+    config = row.get("config")
+    if not isinstance(config, dict):
+        return []
+    eligible = sharepoint_document_eligible_scope_ids(row)
+    if not eligible:
+        return []
+    folders = []
+    for scope in config["scopes"]:
+        scope_id = scope.get("source_scope_id") if isinstance(scope, dict) else None
+        if not isinstance(scope_id, str) or scope_id not in eligible:
+            continue
+        path = scope.get("display_path")
+        folders.append(
+            DocumentReaderFolder(
+                source_scope_id=scope_id,
+                display_path=path if isinstance(path, str) and path else scope_id,
+                collection_id=scope["collection_id"],
+            )
+        )
+    active = file_corpora_repo().slugs_for_ids([folder.collection_id for folder in folders])
+    return [folder for folder in folders if folder.collection_id in active]
+
+
 @router.get("/{connection_id}", response_model=SourceConnection)
 def get_connection(
     connection_id: str,
+    include_document_reader_folders: bool = False,
     _user: dict = Depends(require_admin),
 ) -> dict[str, Any]:
     """Return a single source connection. 404 if not found."""
     row = source_connections_repo().get(connection_id)
     if row is None:
         raise HTTPException(status_code=404, detail="connection_not_found")
+    if include_document_reader_folders and row["source_type"] == "sharepoint":
+        row["document_reader_folders"] = _document_reader_folders(row)
     return _with_secret_status(row)
 
 

@@ -71,7 +71,7 @@ interface CollectionOption {
 }
 
 interface SharePointFolderOption extends CollectionOption {
-  collectionId?: string | null
+  collectionId: string
 }
 
 export function useSharePointFolders(
@@ -85,22 +85,16 @@ export function useSharePointFolders(
     enabled,
   })
   const scopes = useQuery({
-    queryKey: ['admin-data-sources', 'sp-scopes', connectionId],
-    queryFn: () => client.spScopes(connectionId),
+    queryKey: ['admin-data-sources', 'sp-scopes', connectionId, 'document-reader'],
+    queryFn: () => client.documentReaderFolders(connectionId),
     enabled:
       enabled && connections.isSuccess && connections.data.some((row) => row.id === connectionId),
   })
-  const folders: SharePointFolderOption[] = (scopes.data?.items ?? []).flatMap((scope) =>
-    scope.document_reader_eligible === true && scope.source_scope_id
-      ? [
-          {
-            value: scope.source_scope_id,
-            label: scope.display_path || scope.source_scope_id,
-            collectionId: scope.collection_id,
-          },
-        ]
-      : [],
-  )
+  const folders: SharePointFolderOption[] = (scopes.data ?? []).map((scope) => ({
+    value: scope.source_scope_id,
+    label: scope.display_path,
+    collectionId: scope.collection_id,
+  }))
   return { connections, scopes, folders }
 }
 
@@ -610,11 +604,8 @@ export function DocumentScopeSummary({
     typeof config.sharepoint_connection_id === 'string' ? config.sharepoint_connection_id : ''
   const { connections, scopes, folders } = useSharePointFolders(client, connectionId, sharePoint)
   const sharePointConnection = connections.data?.find((row) => row.id === connectionId)
-  const folder = scopes.data?.items.find(
-    (scope) => scope.source_scope_id === config.source_scope_id,
-  )
-  const folderChanged =
-    scopes.isSuccess && !folders.some((item) => item.value === config.source_scope_id)
+  const folder = folders.find((item) => item.value === config.source_scope_id)
+  const folderChanged = scopes.isSuccess && !folder
   const loadingScope =
     sharePoint && (connections.isPending || (!!sharePointConnection && scopes.isPending))
   const sharePointFacts =
@@ -627,7 +618,7 @@ export function DocumentScopeSummary({
           },
           {
             label: 'Confirmed folder',
-            value: folder?.display_path ?? (scopes.isError ? 'Load failed' : 'Unavailable'),
+            value: folder?.label ?? (scopes.isError ? 'Load failed' : 'Unavailable'),
           },
         ]
       : []

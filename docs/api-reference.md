@@ -2897,6 +2897,11 @@ For a managed document source, list configured readers with the paginated
 to bind the source identity and its delegated credential, and `DELETE` to
 revoke it. A `POST` to the reader's `verification-jobs` creates or returns
 an active verification job. `GET` on the reader returns status and expiry.
+For an existing SharePoint connection on Postgres, request
+`GET …/{connection_id}?include_document_reader_folders=true` to include the
+confirmed folders eligible for SharePoint with reader access. The projection
+requires that document source type to be enabled and is available with the
+ordinary SharePoint crawler disabled.
 
 `PUT/DELETE …/{connection_id}/secret` selects a slot with `kind`: `storage`
 (default, the credential the source authenticates with), `master` (a Keboola

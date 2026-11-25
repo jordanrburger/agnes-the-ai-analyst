@@ -62,6 +62,69 @@ def _doc(stable_id: str, markdown: str, **extra) -> IncomingDocument:
     )
 
 
+def test_sharepoint_reader_picker_stays_available_with_legacy_sharepoint_off(
+    seeded_app_both, state_backend, monkeypatch, tmp_path
+):
+    if state_backend != "pg":
+        pytest.skip("PG-only")
+    from src.repositories import file_corpora_repo, source_connections_repo
+
+    state = tmp_path / "state"
+    monkeypatch.setenv("STATE_DIR", str(state))
+    monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "0")
+    overlay = state / "instance.yaml"
+    overlay.write_text("sharepoint:\n  enabled: false\ndocument_sources:\n  available_types: [sharepoint_documents]\n")
+    corpora = file_corpora_repo()
+    current = corpora.create(name="Original", slug="original", description=None, created_by="admin1")
+    deleted = corpora.create(name="Deleted", slug="deleted", description=None, created_by="admin1")
+    corpora.soft_delete(deleted)
+    connections = source_connections_repo()
+    connections.create(
+        id="sharepoint-parent",
+        name="Original SharePoint",
+        source_type="sharepoint",
+        config={
+            "tenant_id": "abcdef12-3456-4123-9876-123456789abc",
+            "scopes": [
+                {
+                    "source_scope_id": "confirmed-folder",
+                    "display_path": "Documents / Reports",
+                    "drive_id": "drive",
+                    "collection_id": current,
+                },
+                {"source_scope_id": "removed-folder", "drive_id": "drive", "collection_id": deleted},
+                {
+                    "source_scope_id": "excluded-folder",
+                    "drive_id": "drive",
+                    "collection_id": current,
+                    "anonymize": True,
+                },
+            ],
+        },
+    )
+    client = seeded_app_both["client"]
+    admin = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    analyst = {"Authorization": f"Bearer {seeded_app_both['analyst_token']}"}
+    path = "/api/admin/source-connections/sharepoint-parent"
+    legacy_path = "/api/admin/sharepoint/connections/sharepoint-parent/scopes"
+    opt_in = {"include_document_reader_folders": True}
+    assert client.get(legacy_path, headers=admin).status_code == 409
+    assert client.get(path, params=opt_in, headers=analyst).status_code == 403
+    assert client.get(path, params=opt_in).status_code == 401
+    assert "document_reader_folders" not in client.get(path, headers=admin).json()
+    response = client.get(path, params=opt_in, headers=admin)
+    assert response.status_code == 200, response.text
+    folders = [
+        {"source_scope_id": "confirmed-folder", "display_path": "Documents / Reports", "collection_id": current}
+    ]
+    assert response.json()["document_reader_folders"] == folders
+    monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "1")
+    assert client.get(legacy_path, headers=admin).status_code == 200
+    assert client.get(path, params=opt_in, headers=admin).json()["document_reader_folders"] == folders
+    overlay.write_text("sharepoint:\n  enabled: false\ndocument_sources:\n  available_types: []\n")
+    assert client.get(path, params=opt_in, headers=admin).json()["document_reader_folders"] == []
+
+
 def test_delegated_sharepoint_lease_requires_live_parent_scope_and_entra_binding(
     repos, indexed, pg_engine_at_head, monkeypatch
 ):
