@@ -128,9 +128,144 @@ INVOICE_ITEMS = [
 TABLE_HEADER = ["Položka", "Leden", "Únor", "Březen", "Celkem"]
 TABLE_ROWS = ["Mzdové náklady", "Nájemné", "Energie", "Marketing", "Doprava", "Služby IT", "Cestovné", "Ostatní"]
 
+LANG_PROSE = {
+    "sk": (
+        ["Kúpna zmluva", "Zápis z porady vedenia"],
+        [
+            "Dodávateľ sa zaväzuje dodať tovar v dohodnutom množstve a kvalite do desiatich pracovných dní od "
+            "doručenia objednávky. Kupujúci je povinný tovar prevziať a zaplatiť kúpnu cenu na základe faktúry "
+            "splatnej do tridsiatich dní.",
+            "Pri omeškaní s platbou je dodávateľ oprávnený požadovať úrok z omeškania. Spory vyplývajúce z tejto "
+            "zmluvy budú riešené pred príslušným súdom Slovenskej republiky.",
+            "Zamestnávateľ je povinný vytvoriť podmienky na bezpečný výkon práce a oboznámiť zamestnancov s "
+            "predpismi o ochrane zdravia pri práci. Zamestnanec nesmie počas pracovnej doby požívať alkoholické "
+            "nápoje ani iné návykové látky.",
+            "Dňa 3. apríla 2026 došlo v popoludňajších hodinách k výpadku skladového systému, ktorý trval "
+            "približne dvadsať minút. Príčinou bola chybná aktualizácia databázy, ktorú tím prevádzky vrátil späť "
+            "zo zálohy.",
+        ],
+    ),
+    "de": (
+        ["Liefervertrag", "Protokoll der Geschäftsleitung"],
+        [
+            "Der Lieferant verpflichtet sich, die Ware in der vereinbarten Menge und Qualität innerhalb von zehn "
+            "Werktagen nach Eingang der Bestellung zu liefern. Die Rechnung ist innerhalb von dreißig Tagen ohne "
+            "Abzug zu bezahlen.",
+            "Bei Zahlungsverzug ist der Lieferant berechtigt, Verzugszinsen zu verlangen. Streitigkeiten aus diesem "
+            "Vertrag werden vor dem zuständigen Gericht entschieden.",
+            "Der Auftragnehmer haftet für Schäden, die durch vorsätzliches oder grob fahrlässiges Verhalten seiner "
+            "Mitarbeiter entstehen. Die Haftung für leichte Fahrlässigkeit ist auf den vorhersehbaren, "
+            "vertragstypischen Schaden begrenzt.",
+            "Am 12. März 2026 fiel das Bestellsystem für etwa dreißig Minuten aus. Ursache war eine fehlerhafte "
+            "Konfiguration nach der geplanten Wartung; das Team stellte den Dienst aus der Sicherung wieder her und "
+            "informierte die betroffenen Kunden.",
+        ],
+    ),
+    "pl": (
+        ["Umowa dostawy", "Protokół z posiedzenia zarządu"],
+        [
+            "Dostawca zobowiązuje się dostarczyć towar w uzgodnionej ilości i jakości w ciągu dziesięciu dni "
+            "roboczych od otrzymania zamówienia. Kupujący jest obowiązany odebrać towar i zapłacić cenę na "
+            "podstawie faktury płatnej w terminie trzydziestu dni.",
+            "W razie opóźnienia w płatności dostawca może żądać odsetek za opóźnienie. Spory wynikające z "
+            "niniejszej umowy rozstrzyga właściwy sąd.",
+            "Pracodawca jest obowiązany zapewnić pracownikom bezpieczne i higieniczne warunki pracy oraz zapoznać "
+            "ich z przepisami dotyczącymi ochrony zdrowia. Pracownik nie może w czasie pracy spożywać alkoholu ani "
+            "innych środków odurzających.",
+            "W dniu 18 marca 2026 roku w godzinach popołudniowych nastąpiła awaria systemu płatności, która "
+            "trwała czterdzieści pięć minut. Przyczyną był błąd konfiguracji po zaplanowanej konserwacji; zespół "
+            "przywrócił usługę z kopii zapasowej.",
+        ],
+    ),
+}
+LANG_INVOICE = {
+    "sk": {
+        "title": "Faktúra – daňový doklad č. {no}",
+        "labels": ["Dodávateľ", "Odberateľ", "IČO", "IČ DPH", "IBAN", "Dátum vystavenia", "Dátum splatnosti"],
+        "cols": ["Popis", "Množstvo", "Cena za jednotku", "Spolu"],
+        "sums": ["Základ dane", "DPH 20 %", "Celkom na úhradu"],
+        "rate": 0.20,
+        "parties": [
+            "Príklad Obchod s.r.o.",
+            "Vzorová Logistika a.s.",
+            "Testovací Servis s.r.o.",
+            "Ukážkové Riešenia s.r.o.",
+        ],
+        "items": [
+            ("Konzultačné služby", "hod"),
+            ("Softvérová licencia", "ks"),
+            ("Doprava tovaru", "km"),
+            ("Servis servera", "mes"),
+            ("Školenie zamestnancov", "deň"),
+            ("Spracovanie miezd", "mes"),
+        ],
+        "vat_prefix": "SK",
+        "iban": "SK",
+        "iban_digits": 22,
+    },
+    "de": {
+        "title": "Rechnung Nr. {no}",
+        "labels": ["Lieferant", "Kunde", "Steuernummer", "USt-IdNr.", "IBAN", "Rechnungsdatum", "Fälligkeitsdatum"],
+        "cols": ["Beschreibung", "Menge", "Einzelpreis", "Gesamt"],
+        "sums": ["Nettobetrag", "MwSt. 19 %", "Gesamtbetrag"],
+        "rate": 0.19,
+        "parties": ["Beispiel Handel GmbH", "Muster Logistik AG", "Testservice GmbH & Co. KG", "Probe Lösungen GmbH"],
+        "items": [
+            ("Beratungsleistungen", "Std"),
+            ("Softwarelizenz", "Stk"),
+            ("Lieferung der Ware", "km"),
+            ("Wartung des Servers", "Mon"),
+            ("Schulung der Mitarbeiter", "Tag"),
+            ("Lohnabrechnung", "Mon"),
+        ],
+        "vat_prefix": "DE",
+        "iban": "DE",
+        "iban_digits": 20,
+    },
+    "pl": {
+        "title": "Faktura VAT nr {no}",
+        "labels": ["Sprzedawca", "Nabywca", "NIP", "REGON", "IBAN", "Data wystawienia", "Termin płatności"],
+        "cols": ["Opis", "Ilość", "Cena jednostkowa", "Wartość"],
+        "sums": ["Razem netto", "VAT 23 %", "Do zapłaty"],
+        "rate": 0.23,
+        "parties": [
+            "Przykład Handel sp. z o.o.",
+            "Wzorcowa Logistyka S.A.",
+            "Testowy Serwis sp. z o.o.",
+            "Próbne Rozwiązania S.A.",
+        ],
+        "items": [
+            ("Usługi doradcze", "godz"),
+            ("Licencja na oprogramowanie", "szt"),
+            ("Transport towaru", "km"),
+            ("Obsługa serwera", "mies"),
+            ("Szkolenie pracowników", "dzień"),
+            ("Obsługa płacowa", "mies"),
+        ],
+        "vat_prefix": "PL",
+        "iban": "PL",
+        "iban_digits": 26,
+    },
+}
+LANG_KINDS = tuple(f"{lang}_{kind}" for lang in LANG_PROSE for kind in ("prose", "invoice"))
+TESS_LANG = {"cs": "ces+eng", "sk": "slk+eng", "de": "deu+eng", "pl": "pol+eng", "en": "eng"}
+
 
 def money(value: float) -> str:
     return f"{value:,.2f}".replace(",", " ").replace(".", ",") + " Kč"
+
+
+def money_lang(value: float, lang: str) -> str:
+    text = f"{value:,.2f}"
+    if lang == "de":
+        return text.replace(",", "X").replace(".", ",").replace("X", ".") + " €"
+    suffix = " €" if lang == "sk" else " zł"
+    return text.replace(",", " ").replace(".", ",") + suffix
+
+
+def date_lang(rng: random.Random, lang: str) -> str:
+    day, month, year = rng.randint(1, 28), rng.randint(1, 12), rng.choice((2025, 2026, 2027))
+    return f"{day}. {month}. {year}" if lang == "sk" else f"{day:02d}.{month:02d}.{year}"
 
 
 def thousands(value: int) -> str:
@@ -279,6 +414,70 @@ def build_table(rng: random.Random, font: str) -> tuple[str, str, dict]:
     return "cs", "\n".join(page.lines), {"page": page, "cells": cells}
 
 
+def build_lang_prose(rng: random.Random, font: str, lang: str) -> tuple[str, str, dict]:
+    titles, paragraphs = LANG_PROSE[lang]
+    page = Page(font)
+    page.title(rng.choice(titles))
+    for text in rng.sample(paragraphs, 3):
+        page.paragraph(text)
+    return lang, "\n".join(page.lines), {"page": page}
+
+
+def build_lang_invoice(rng: random.Random, font: str, lang: str) -> tuple[str, str, dict]:
+    spec = LANG_INVOICE[lang]
+    supplier_l, customer_l, tax_l, vat_l, iban_l, issued_l, due_l = spec["labels"]
+    page = Page(font)
+    number = f"{rng.randint(2025, 2026)}{rng.randint(1000, 9999)}"
+    supplier, customer = rng.sample(spec["parties"], 2)
+    tax_id = (
+        f"{rng.randint(10_000_000, 99_999_999)}" if lang == "sk" else f"{rng.randint(1_000_000_000, 9_999_999_999)}"
+    )
+    vat_id = spec["vat_prefix"] + (
+        f"{rng.randint(1_000_000_000, 9_999_999_999)}" if lang != "de" else f"{rng.randint(100_000_000, 999_999_999)}"
+    )
+    iban = spec["iban"] + f"{rng.randint(10, 99)}" + "".join(str(rng.randint(0, 9)) for _ in range(spec["iban_digits"]))
+    iban_spaced = " ".join(iban[i : i + 4] for i in range(0, len(iban), 4))
+    issued, due = date_lang(rng, lang), date_lang(rng, lang)
+    page.title(spec["title"].format(no=number))
+    for line in (
+        f"{supplier_l}: {supplier}",
+        f"{tax_l}: {tax_id}",
+        f"{vat_l}: {vat_id}",
+        f"{customer_l}: {customer}",
+        f"{iban_l}: {iban_spaced}",
+        f"{issued_l}: {issued}",
+        f"{due_l}: {due}",
+    ):
+        page.paragraph(line, gap=4)
+    page.y += 30
+    widths = [540, 160, 330, 324]
+    page.row(spec["cols"], widths)
+    base = 0.0
+    cells: list[str] = []
+    for name, unit in rng.sample(spec["items"], 4):
+        quantity = rng.randint(1, 40)
+        price = rng.randint(2, 90) * 50 + rng.choice((0, 0.5))
+        total = quantity * price
+        base += total
+        row = [name, f"{quantity} {unit}", money_lang(price, lang), money_lang(total, lang)]
+        cells.extend(row)
+        page.row(row, widths)
+    vat = round(base * spec["rate"], 2)
+    page.y += 30
+    for label, value in zip(spec["sums"], (base, vat, base + vat)):
+        page.paragraph(f"{label}: {money_lang(value, lang)}", gap=4)
+    fields = {
+        "invoice_no": number,
+        "tax_id": tax_id,
+        "vat_id": vat_id,
+        "iban": iban,
+        "issued": issued,
+        "due": due,
+        "total": money_lang(base + vat, lang),
+    }
+    return lang, "\n".join(page.lines), {"page": page, "fields": fields, "cells": cells}
+
+
 def degrade(image: Image.Image, name: str, rng: random.Random) -> tuple[Image.Image, int]:
     if name == "clean":
         return image, DPI
@@ -365,6 +564,10 @@ def generate(out: Path, seed: int, degradations: list[str], kinds: list[str], re
                 lang, text, extra = build_invoice(rng, font)
             elif kind == "cs_table":
                 lang, text, extra = build_table(rng, font)
+            elif kind in LANG_KINDS:
+                code, _, form = kind.partition("_")
+                build = build_lang_prose if form == "prose" else build_lang_invoice
+                lang, text, extra = build(rng, font, code)
             else:
                 lang, text, extra = build_other(rng, font, counter)
             image, dpi = degrade(extra["page"].image, degradation, rng)
@@ -600,16 +803,46 @@ def engine_instance(corpus: Path, items: list[dict], wait_s: int = 600) -> dict[
     return out
 
 
-def run(corpus: Path, engine: str, out: Path, lang: str) -> int:
+def paddle_reader(code: str):
+    from paddleocr import PaddleOCR
+
+    options = dict(
+        use_doc_orientation_classify=False,
+        use_doc_unwarping=False,
+        use_textline_orientation=False,
+        enable_mkldnn=False,
+        text_detection_model_name="PP-OCRv5_mobile_det",
+        text_det_limit_type="max",
+        text_det_limit_side_len=1600,
+    )
+    try:
+        return PaddleOCR(lang=code, **options)
+    except Exception as exc:
+        print(f"paddleocr: lang {code} unavailable ({type(exc).__name__}), using latin", file=sys.stderr)
+        return PaddleOCR(lang="latin", **options)
+
+
+def run(corpus: Path, engine: str, out: Path, lang: str, match: str) -> int:
     manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
+    manifest["items"] = [i for i in manifest["items"] if re.search(match, i["id"])]
     out.mkdir(parents=True, exist_ok=True)
     if engine == "instance":
         for item_id, text in engine_instance(corpus, manifest["items"]).items():
             (out / f"{item_id}.txt").write_text(text, encoding="utf-8")
         return 0
     started = time.time()
+    readers: dict[str, object] = {}
     for item in manifest["items"]:
-        text = engine_tesseract(corpus, item, lang)
+        if (out / f"{item['id']}.txt").is_file():
+            continue
+        if engine == "paddleocr":
+            code = lang or (item["lang"] if item["lang"] != "?" else "cs")
+            if code not in readers:
+                readers[code] = paddle_reader(code)
+            source = corpus / item.get("file", f"{item['id']}.png")
+            text = "\n".join(t for page in readers[code].predict(str(source)) for t in page["rec_texts"])
+        else:
+            text = engine_tesseract(corpus, item, lang or TESS_LANG.get(item["lang"], "ces+eng"))
         (out / f"{item['id']}.txt").write_text(text, encoding="utf-8")
     print(f"{engine}: {len(manifest['items'])} pages in {time.time() - started:.0f} s", file=sys.stderr)
     return 0
@@ -626,9 +859,10 @@ def main() -> int:
     make.add_argument("--real", type=Path)
     runner = sub.add_parser("run")
     runner.add_argument("--corpus", type=Path, required=True)
-    runner.add_argument("--engine", choices=("tesseract", "instance"), required=True)
+    runner.add_argument("--engine", choices=("tesseract", "instance", "paddleocr"), required=True)
     runner.add_argument("--out", type=Path, required=True)
-    runner.add_argument("--lang", default="ces+eng")
+    runner.add_argument("--lang", default="")
+    runner.add_argument("--match", default="")
     scorer = sub.add_parser("score")
     scorer.add_argument("--corpus", type=Path, required=True)
     scorer.add_argument("--hyp", type=Path, required=True)
@@ -639,7 +873,7 @@ def main() -> int:
         print(f"{len(manifest['items'])} pages in {args.out}")
         return 0
     if args.cmd == "run":
-        return run(args.corpus, args.engine, args.out, args.lang)
+        return run(args.corpus, args.engine, args.out, args.lang, args.match)
     return score(args.corpus, args.hyp, args.json)
 
 
