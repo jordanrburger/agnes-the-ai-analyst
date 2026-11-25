@@ -843,8 +843,8 @@ FULL_SURFACE_ADMIN_MESSAGE = (
     "This endpoint requires an admin credential with the full "
     "('all') data-read surface — a surface='stack' PAT (the "
     "`agnes init` default) is filtered like an analyst here. "
-    "Use a browser session, a regular PAT, or "
-    "`agnes init --as-admin`."
+    "Run `agnes auth elevate` for a short full-surface sign-in, "
+    "or use a browser session or a regular PAT."
 )
 
 

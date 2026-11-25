@@ -189,3 +189,43 @@ In both, the list links to the wrong row. For a namesake alone on the list, the 
 name already draws 27 of 72 namesakes through the name rules. The resolver isn't changed here. CRM seeding (step 2 of TEAG-1871)
 should first know the real collision rate from `core_collisions`, and should decide whether a list row can hold identifying values
 or former names.
+
+**Guards before CRM seeding (25 Nov, TEAG-2877).** The verdict above led to a build card, TEAG-2877, planned with the Knowledge
+Graph Coordinator, which cleared the plan on 24 Nov. It changes no ruling above.
+
+- **Text mentions.** A mention whose legal form differs from its row's is not linked. It goes to the organisation review's existing
+  ambiguous list with the reason "legal form differs".
+  - The check applies only when both names carry a legal form and the forms differ.
+  - A name that differs only by group, holding or holdings counts as a differing form. Today "Acme Yarns Group" links to an
+    "Acme Yarns s.r.o." row.
+  - A bare "Acme Yarns" still links, and so does "Acme Yarns Inc" against a row named plain "Acme Yarns". A one-word name
+    follows the shipped rule: it links when the word has a capital inside it, such as "HubSpot", or when a capitalised legal
+    form follows it, so "Acme Ltd" and "Acme Group" link today.
+- **Merge proposals for extracted organisations** get one of three marks:
+  - "conflict": a row value disagrees with the node's;
+  - "unchecked": the row has no values to compare;
+  - "legal form differs".
+
+  A proposal whose row agrees on every value it holds and on the legal form gets no mark and stays one-click. "conflict" and
+  "legal form differs" lose the one-click apply. "unchecked" keeps it, as every proposal has it today.
+- **One optional setting** names extra columns of the list: `graph.organisation_list_columns`, with `aliases`, `country`, `domain`
+  and `registration_id`. Unset behaves exactly as today. Aliases become extra names of their row, so a reused former name matches
+  two rows and goes to review.
+- **Products stay off lists.**
+- **A rollout switch of its own,** off by default. No migration is expected.
+
+Not in it: automatic attach for extracted nodes (that needs a new ruling), feeding the list into extraction prompts (an LLM change,
+paid to measure), and switching on `graph_record_organisations` anywhere.
+
+**Ruling (Jordan, 25 Nov): the optional setting is accepted.** It is one key, not four, after his 12 Nov objection to another
+setting, and an instance that leaves it unset behaves as before.
+
+**The real collision rate comes first.** Before `graph_record_organisations` goes on for internal, the Knowledge Graph Coordinator
+runs a free, read-only count on an instance with a list configured:
+
+- rows sharing a core (`core_collisions`);
+- proposed merges that differ from their row by legal form or group/holdings;
+- text links whose name differs from the row's, with a hand-checked sample.
+
+Jordan rules on the switch once he has that number. As of 25 Nov no instance with a list and a review the coordinator can read had
+been found; internal gave it no admin read on 21 Nov.

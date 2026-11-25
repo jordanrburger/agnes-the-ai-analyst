@@ -37,7 +37,10 @@ export const liveStatus = (parts: readonly ToolPart[], writing: boolean): LiveSt
   return { label: 'Thinking…', moment: 'thinking' }
 }
 
-export const heldKey = (segments: readonly Segment[]): string | null => {
-  const last = segments.at(-1)
-  return last?.kind === 'text' ? last.key : null
+export const heldKeys = (segments: readonly Segment[]): ReadonlySet<string> => {
+  const lastOther = segments.reduce(
+    (last, segment, index) => (segment.kind === 'text' ? last : index),
+    -1,
+  )
+  return new Set(segments.slice(lastOther + 1).map((segment) => segment.key))
 }

@@ -135,8 +135,8 @@ and it runs as {{ brand }}, so nobody lends it a connection.
 
 These commands need a credential with the full data-read surface. The token
 `agnes auth login` stores is narrower and is filtered like an analyst's, so with
-it {{ brand }} says so instead of showing the workflow; use `agnes init --as-admin`
-or a personal access token you create on your profile page. `validate --instance`
+it {{ brand }} says so instead of showing the workflow; run `agnes auth elevate` first,
+or use a personal access token you create on your profile page. `validate --instance`
 warns when `budget.usd` is missing, because readiness refuses to activate a
 workflow without it.
 

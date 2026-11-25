@@ -5020,6 +5020,22 @@ FIELDS: dict[str, _Field] = {
         "control": "chips",
         "essential": 2,
     },
+    "auth.cli_elevation": {
+        "label": "Admin elevation from the CLI",
+        "area": "access",
+        "group": "Sign-in",
+        "tier": "advanced",
+        "help": "Who confirms when an admin asks the CLI for full admin access for a while "
+        "(`agnes auth elevate`). Browser: the admin approves it on a page in the browser. Self: the CLI "
+        "sign-in is enough, which also allows the 90-day `agnes init --as-admin` token. Off: refused.",
+    },
+    "auth.cli_elevation_max_minutes": {
+        "label": "Longest admin elevation",
+        "area": "access",
+        "group": "Sign-in",
+        "tier": "advanced",
+        "help": "The longest elevation, in minutes (5-1440), that `agnes auth elevate` can get. Default 1440.",
+    },
     "auth.max_rescope_ancestors": {
         "label": "Admin CLI token rescope limit",
         "area": "access",
@@ -8685,6 +8701,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Suggest a domain for every open question and source gap for admins to confirm, sort questions by "
         "how many people asked, offer duplicates for merging, and let admins resolve or dismiss source gaps.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.gap_merge_complete_linkage": {
+        "label": "Merge only source gaps that are all alike",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Suggest merging source gaps only when every gap in a group is worded like every other one, so a "
+        "chain of look-alike pairs does not join unrelated gaps. Needs curator routing on.",
         "control": "toggle",
     },
     "corporate_memory_v2.question_offers": {

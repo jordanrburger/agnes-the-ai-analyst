@@ -75,6 +75,7 @@ from cli.error_render import (
 from cli.lib.upload_name import safe_upload_name
 from cli.query_hints import chat_session_not_found_hint
 from cli.session_handoff import announce_session
+from cli.view_text import view_markdown
 from cli.v2_client import (
     V2ClientError,
     api_delete,
@@ -571,8 +572,15 @@ def _dim(text: str) -> str:
 # ``extractNextActions`` (the CLI ships standalone and never imports
 # ``app.*``): same tolerant opener, same linear ``find``-based close scan,
 # same "an unterminated opener is not a block" rule.
-_NEXT_ACTIONS_OPEN_RE = re.compile(r"```(?:next_actions|run_report)[ \t]*\r?\n", re.IGNORECASE)
+_NEXT_ACTIONS_OPEN_RE = re.compile(r"```(next_actions|run_report|agnes-view)[ \t]*\r?\n", re.IGNORECASE)
 _NEXT_ACTIONS_CLOSE = "```"
+_NEXT_ACTIONS_CLOSE_RE = re.compile(r"^```[ \t]*\r?$", re.MULTILINE)
+
+
+def _close_at(text: str, start: int) -> int:
+    found = _NEXT_ACTIONS_CLOSE_RE.search(text, start)
+    return found.start() if found else -1
+
 
 #: How much buffer tail is worth holding while it could still grow into the
 #: opener (see ``_possible_opener_start``): the opener itself plus slack for
@@ -587,17 +595,25 @@ _OPENER_HOLD_WINDOW = 64
 REPL_HISTORY_MAX = 20
 
 
+def _block_text(match: re.Match[str], body: str) -> str:
+    if match.group(1).lower() != "agnes-view":
+        return ""
+    return view_markdown(body.rstrip("\r\n"), charts=False)
+
+
 def _strip_next_actions(text: str) -> str:
-    """``text`` without its complete ```next_actions blocks (final content)."""
     out = text
+    start = 0
     while True:
-        m = _NEXT_ACTIONS_OPEN_RE.search(out)
+        m = _NEXT_ACTIONS_OPEN_RE.search(out, start)
         if not m:
             return out.rstrip()
-        close = out.find(_NEXT_ACTIONS_CLOSE, m.end())
+        close = _close_at(out, m.end())
         if close == -1:
             return out.rstrip()
-        out = out[: m.start()] + out[close + len(_NEXT_ACTIONS_CLOSE) :]
+        replacement = _block_text(m, out[m.end() : close])
+        out = out[: m.start()] + replacement + out[close + len(_NEXT_ACTIONS_CLOSE) :]
+        start = m.start() + len(replacement)
 
 
 def _is_opener_prefix(s: str) -> bool:
@@ -605,7 +621,7 @@ def _is_opener_prefix(s: str) -> bool:
     characters arrive? (``s`` begins at a backtick; a newline would already
     have completed the opener and matched the regex instead.)"""
     sl = s.lower()
-    for head in ("```next_actions", "```run_report"):
+    for head in ("```next_actions", "```run_report", "```agnes-view"):
         if len(sl) <= len(head):
             if head.startswith(sl):
                 return True
@@ -659,11 +675,12 @@ class _NextActionsStreamGate:
         while True:
             m = _NEXT_ACTIONS_OPEN_RE.search(buf)
             if m:
-                close = buf.find(_NEXT_ACTIONS_CLOSE, m.end())
+                close = _close_at(buf, m.end())
                 if close != -1:
                     # Complete trailer: release what precedes it, drop the
                     # block, keep scanning (another block may follow).
                     out.append(buf[: m.start()])
+                    out.append(_block_text(m, buf[m.end() : close]))
                     buf = buf[close + len(_NEXT_ACTIONS_CLOSE) :]
                     continue
                 if final:

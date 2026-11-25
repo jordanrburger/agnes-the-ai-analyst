@@ -840,7 +840,8 @@ _STACK_SURFACE_MESSAGE = (
     "This action needs an interactive session or your own full-surface personal token. "
     "The token `agnes auth login` stores is stack-surface. Create a full-surface token on your profile's "
     "tokens page in the web UI and load it with `agnes auth import-token`. That makes this CLI credential "
-    "able to control spending: never put it in a sandbox or chat."
+    "able to control spending: never put it in a sandbox or chat. An admin can instead run `agnes auth elevate` "
+    "for one hour of full access."
 )
 
 

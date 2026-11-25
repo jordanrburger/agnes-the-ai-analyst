@@ -1,7 +1,7 @@
 """chat admin changes, outside content marks and outside values
 
-Revision ID: 0657_chat_admin_changes
-Revises: 0656_fast_path_decisions
+Revision ID: 0658_chat_admin_changes
+Revises: 0657_claims_file_corpus_index
 Create Date: 2026-11-19
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0657_chat_admin_changes"
-down_revision: str | Sequence[str] | None = "0656_fast_path_decisions"
+revision: str = "0658_chat_admin_changes"
+down_revision: str | Sequence[str] | None = "0657_claims_file_corpus_index"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

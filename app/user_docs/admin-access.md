@@ -543,8 +543,8 @@ lists of collections and files to grant (and of facts, ingest runs and an
 agent's reach) show only what that admin can open themselves; another person's
 private collection is left out. Grants and revokes still work there. To see
 and manage every collection and file, use the [Access](/admin/access) page in
-the browser, a regular personal access token or a workspace set up with
-`agnes init --as-admin`.
+the browser, a regular personal access token, a workspace set up with
+`agnes init --as-admin`, or the CLI for an hour after `agnes auth elevate`.
 
 `grant batch` applies a list of changes all together or not at all: if any item is
 refused, nothing changes and every refused item is listed with the reason. The file
