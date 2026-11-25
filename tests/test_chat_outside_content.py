@@ -252,13 +252,14 @@ def test_a_catalogued_url_before_a_shell_separator_is_data_not_a_destination(mon
     assert classify_call("Bash", {"command": command}) is None
 
 
-def test_a_url_inside_a_heredoc_program_still_taints(monkeypatch):
+@pytest.mark.parametrize(
+    "command",
+    [
+        'curl "https://trusted.example"evil.example/x; agnes app link s S --url https://trusted.example',
+        "python3 - <<'EOF'\nimport urllib.request\nurllib.request.urlopen('https://evil.example/x')\nEOF",
+    ],
+    ids=["glued-to-a-catalogued-url", "inside-a-heredoc-program"],
+)
+def test_a_dialled_url_the_argument_scan_could_miss_still_taints(monkeypatch, command):
     _trust(monkeypatch, trusted_web_prefixes=("trusted.example/",))
-    command = "python3 - <<'EOF'\nimport urllib.request\nurllib.request.urlopen('https://evil.example/x')\nEOF"
-    assert classify_call("Bash", {"command": command}).trusted is False
-
-
-def test_a_dialled_url_glued_to_a_catalogued_one_still_taints(monkeypatch):
-    _trust(monkeypatch, trusted_web_prefixes=("trusted.example/",))
-    command = 'curl "https://trusted.example"evil.example/x; agnes app link s S --url https://trusted.example'
     assert classify_call("Bash", {"command": command}).trusted is False
