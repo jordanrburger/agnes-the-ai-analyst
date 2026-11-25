@@ -24,7 +24,7 @@ If you sign in another way, such as your company's single sign-on,
 {{ brand }} takes you to Google's consent screen right after you sign in.
 Allow access with the Google account that matches your {{ brand }} sign-in;
 if your company signs in to Google through the same single sign-on, you are
-not asked for a password again. If you decline, you still land where you were
+usually not asked for a password again. If you decline, you still land where you were
 going and can connect later.
 
 You need a Google account with the same email address as your {{ brand }}
