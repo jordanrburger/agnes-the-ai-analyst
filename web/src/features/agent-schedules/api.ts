@@ -54,6 +54,12 @@ export function agentSchedulesApi(api: ApiClient) {
           params: { path: { slug, run_id: runId } },
         }),
       ),
+    unacknowledgeRun: (slug: string, runId: string): Promise<unknown> =>
+      unwrap(
+        api.DELETE('/api/v1/agents/{slug}/runs/{run_id}/acknowledge', {
+          params: { path: { slug, run_id: runId } },
+        }),
+      ),
     acknowledgeAttention: (
       scheduleId?: string,
       options: { keepalive?: boolean } = {},
