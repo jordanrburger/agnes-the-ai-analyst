@@ -496,7 +496,10 @@ const blocksOf = (raws: unknown[], depth: number, walk: Walk, prefix: string): V
       const shell = sectionShell.safeParse(raw)
       if (shell.success) {
         const { blocks, ...rest } = shell.data
+        const before = { dropped: walk.dropped, empty: walk.empty }
         const inner = blocksOf(blocks, depth + 1, walk, `${path}s-`)
+        if (inner.length === 0 && walk.dropped === before.dropped && walk.empty > before.empty)
+          return
         block = inner.length > 0 ? { ...rest, blocks: inner } : null
       }
     } else if (isLeaf(type)) {

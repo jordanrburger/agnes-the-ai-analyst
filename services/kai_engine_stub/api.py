@@ -1708,7 +1708,7 @@ _VX_RENEWALS = [
     )
 ]
 
-_VX_ARR = sum(row["arr"] for row in _VX_RENEWALS)
+_VX_ARR = sum(int(row["arr"]) for row in _VX_RENEWALS)
 _VX_HEALTH = {
     label: sum(1 for row in _VX_RENEWALS if row["health"] == label) for label in ("At risk", "Watch", "Healthy")
 }
@@ -1721,7 +1721,7 @@ _VX_RENEWAL_METRICS = [
     {"label": "Avg ARR", "value": round(_VX_ARR / len(_VX_RENEWALS)), "unit": "EUR", "basis": "calculated"},
     {
         "label": "Churn risk",
-        "value": sum(row["arr"] for row in _VX_RENEWALS if row["health"] == "At risk"),
+        "value": sum(int(row["arr"]) for row in _VX_RENEWALS if row["health"] == "At risk"),
         "unit": "EUR",
         "basis": "estimate",
     },

@@ -74,16 +74,22 @@ describe('answer tables', () => {
       true,
     )
     expect(table && writtenOut(table, 'CZ leads with 1204 sessions.')).toBe(false)
-    const view = JSON.stringify({
-      blocks: [
-        {
-          type: 'table',
-          columns: [{ key: 'country' }, { key: 'sessions', kind: 'number' }],
-          rows: [{ country: 'CZ', sessions: 1204 }],
-        },
-      ],
-    })
-    expect(table && writtenOut(table, `CZ leads.\n\n\`\`\`agnes-view\n${view}\n\`\`\``)).toBe(true)
+    const fence = (viewRows: object[]) =>
+      `CZ leads.\n\n\`\`\`agnes-view\n${JSON.stringify({
+        blocks: [
+          {
+            type: 'table',
+            columns: [{ key: 'country' }, { key: 'sessions', kind: 'number' }],
+            rows: viewRows,
+          },
+        ],
+      })}\n\`\`\``
+    const both = [
+      { country: 'CZ', sessions: 1204 },
+      { country: 'DE, AT', sessions: 998 },
+    ]
+    expect(table && writtenOut(table, fence(both))).toBe(true)
+    expect(table && writtenOut(table, fence(both.slice(0, 1)))).toBe(false)
   })
 
   it('copies as columns and downloads as CSV with raw numbers', () => {

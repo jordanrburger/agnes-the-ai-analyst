@@ -157,34 +157,34 @@ const firstValues = (table: AnswerTable) => {
     : []
 }
 
-const viewRows = (blocks: readonly ViewBlock[]): string[][] =>
+const viewRows = (blocks: readonly ViewBlock[], need: number): string[][] =>
   blocks.flatMap((block): string[][] => {
-    if (block.type === 'tabs') return block.tabs.flatMap((tab) => viewRows(tab.blocks))
-    if (block.type === 'section') return viewRows(block.blocks)
-    if (block.type === 'table')
+    if (block.type === 'tabs') return block.tabs.flatMap((tab) => viewRows(tab.blocks, need))
+    if (block.type === 'section') return viewRows(block.blocks, need)
+    if (block.type === 'table' && block.rows.length >= need)
       return [
         block.columns.map((column) => column.label ?? column.key),
         block.columns.map((column) => column.key),
         ...block.rows.map((row) => block.columns.map((column) => String(row[column.key] ?? ''))),
       ]
-    if (block.type === 'chart') {
+    if (block.type === 'chart' && block.data.length >= need) {
       const keys = [block.x, ...(block.split ? [block.split] : []), ...block.series]
       return [keys, ...block.data.map((row) => keys.map((key) => String(row[key] ?? '')))]
     }
     return []
   })
 
-const answerRows = (answer: string): string[][] => [
+const answerRows = (answer: string, need: number): string[][] => [
   ...[...answer.matchAll(TABLE_ROW)].map((match) => (match[1] ?? '').split('|')),
   ...splitViews(answer).flatMap((piece) =>
-    piece.kind === 'view' ? viewRows(parseView(piece.source)?.view.blocks ?? []) : [],
+    piece.kind === 'view' ? viewRows(parseView(piece.source)?.view.blocks ?? [], need) : [],
   ),
 ]
 
 export const writtenOut = (table: AnswerTable, answer: string) => {
   const heads = table.columns.slice(0, 3).map(words)
   const values = firstValues(table)
-  for (const row of answerRows(answer)) {
+  for (const row of answerRows(answer, table.rows.length)) {
     const cells = row.map(words)
     if (heads.every((head) => cells.includes(head))) return true
     const hits = values.filter((value) => cells.some((cell) => cell.includes(value))).length

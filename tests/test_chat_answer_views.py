@@ -97,6 +97,12 @@ def test_terminal_text_leaves_charts_and_their_empty_tabs_out():
     alone = view_markdown(json.dumps({"blocks": [KPI["blocks"][2]]}), charts=False)
     assert "flint" not in alone
     assert "| month |" in alone
+    many = {
+        "blocks": [
+            {"type": "chart", "kind": "line", "x": "d", "series": ["n"], "data": [{"d": i, "n": i} for i in range(60)]}
+        ]
+    }
+    assert "10 more rows not shown" in view_markdown(json.dumps(many), charts=False)
 
 
 def test_compare_checklist_and_schedule_read_as_text():

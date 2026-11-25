@@ -46,13 +46,16 @@ def _strings(value: Any) -> list[str]:
 
 
 def _table(headers: list[str], rows: Iterable[list[str]]) -> list[str]:
-    body = [row for row in rows][:MAX_ROWS]
+    every = list(rows)
+    body = every[:MAX_ROWS]
     if not headers or not body:
         return []
+    more = len(every) - len(body)
     return [
         "| " + " | ".join(_cell(h) for h in headers) + " |",
         "| " + " | ".join("---" for _ in headers) + " |",
         *("| " + " | ".join(_cell(c) for c in row) + " |" for row in body),
+        *(["", f"_{more} more {'row' if more == 1 else 'rows'} not shown_"] if more > 0 else []),
     ]
 
 
