@@ -1727,6 +1727,19 @@ _VX_RENEWAL_METRICS = [
     },
 ]
 
+_VX_REGION_CONSOLE = "\n".join(
+    [
+        "┏━━━━━━━━┳━━━━━━━━━┓",
+        "┃ region ┃ revenue ┃",
+        "┡━━━━━━━━╇━━━━━━━━━┩",
+        *(
+            f"│ {region:<6} │ {revenue:<7} │"
+            for region, revenue in (("CZ", 471000), ("DE", 318000), ("PL", 90000), ("US", 248000))
+        ),
+        "└────────┴─────────┘",
+    ]
+)
+
 _VIEW_SCENARIOS: dict[str, list[dict]] = {
     "viewweek": [
         _text(
@@ -1984,7 +1997,7 @@ _VIEW_SCENARIOS: dict[str, list[dict]] = {
         ),
         _tool_output(
             "call_vg1",
-            {"columns": ["region", "revenue"], "rows": [["CZ", 471000], ["DE", 318000], ["PL", 90000], ["US", 248000]]},
+            _VX_REGION_CONSOLE,
         ),
         _text("Europe brings in most of October's revenue.\n\n"),
         *_view_fence(
@@ -2027,7 +2040,7 @@ _VIEW_SCENARIOS: dict[str, list[dict]] = {
         ),
         _tool_output(
             "call_vp1",
-            {"columns": ["region", "revenue"], "rows": [["CZ", 471000], ["DE", 318000], ["PL", 90000], ["US", 248000]]},
+            _VX_REGION_CONSOLE,
         ),
         _text("CZ and DE lead October.\n\n"),
         *_view_fence(
