@@ -1449,14 +1449,21 @@ def _refuse_unless_declared_safe(slug: str, kind: str, name: str) -> None:
     if resp.status_code != 200:
         _agent_access_fail(resp, slug)
     body = resp.json()
+    if body.get("status") != "ready":
+        typer.echo(
+            f"Error: agent access is not ready for {slug} (status: {body.get('status')}); nothing was run.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    key, label = ("actions", "action") if kind == "action" else ("ui_targets", "UI target")
+    item = next((i for i in body.get(key) or [] if i.get("name") == name), None)
+    if item is None:
+        typer.echo(f"Error: {slug} declares no {label} named {name}.", err=True)
+        raise typer.Exit(1)
     if kind == "action":
-        item = next((a for a in body.get("actions") or [] if a.get("name") == name), None)
-        safe = bool(item and item.get("read_only") is True)
-        what = "declared read_only"
+        safe, what = item.get("read_only") is True, "declared read_only"
     else:
-        item = next((t for t in body.get("ui_targets") or [] if t.get("name") == name), None)
-        safe = bool(item and item.get("destructive") is False)
-        what = "declared non-destructive"
+        safe, what = item.get("destructive") is False, "declared non-destructive"
     if not safe:
         typer.echo(f"Error: {name} is not {what} by this server, so it was not run.", err=True)
         raise typer.Exit(1)

@@ -1670,14 +1670,19 @@ def data_app_ui_command(slug: str, target: str, parameters: dict | None = None) 
 
 def _require_declared_safe(slug: str, kind: str, name: str) -> None:
     body = api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/agent-access")
+    if body.get("status") != "ready":
+        raise ValueError(
+            f"Agent access is not ready for {slug} (status: {body.get('status')}), so nothing was run. "
+            "Its owner turns it on and syncs the app description."
+        )
+    key, label = ("actions", "action") if kind == "action" else ("ui_targets", "UI target")
+    item = next((i for i in body.get(key) or [] if i.get("name") == name), None)
+    if item is None:
+        raise ValueError(f"{slug} declares no {label} named {name}; read the names in data_app_agent_info.")
     if kind == "action":
-        item = next((a for a in body.get("actions") or [] if a.get("name") == name), None)
-        safe = bool(item and item.get("read_only") is True)
-        what = "declared read_only"
+        safe, what = item.get("read_only") is True, "declared read_only"
     else:
-        item = next((t for t in body.get("ui_targets") or [] if t.get("name") == name), None)
-        safe = bool(item and item.get("destructive") is False)
-        what = "declared non-destructive"
+        safe, what = item.get("destructive") is False, "declared non-destructive"
     if not safe:
         raise ValueError(
             f"{name} is not {what} by this server, so it was not run; use the call that asks for approval."

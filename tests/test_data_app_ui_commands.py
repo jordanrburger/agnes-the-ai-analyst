@@ -125,7 +125,8 @@ def test_a_closed_view_stops_counting_as_present_at_once():
     async def scenario():
         hub = ui_commands.UiCommandHub()
         poll = asyncio.create_task(hub.poll("u1", "app", 5))
-        await asyncio.sleep(0.05)
+        while not hub.viewer_seen("u1", "app"):
+            await asyncio.sleep(0)
         assert hub.viewer_seen("u1", "app")
         poll.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -184,7 +185,8 @@ def test_closing_one_tab_keeps_the_other_tab_present_and_polling():
         hub = ui_commands.UiCommandHub()
         first = asyncio.create_task(hub.poll("u1", "app", 5))
         second = asyncio.create_task(hub.poll("u1", "app", 0.2))
-        await asyncio.sleep(0.05)
+        while len(getattr(hub._slots.get(("u1", "app")), "pollers", ())) < 2:
+            await asyncio.sleep(0)
         first.cancel()
         with pytest.raises(asyncio.CancelledError):
             await first
