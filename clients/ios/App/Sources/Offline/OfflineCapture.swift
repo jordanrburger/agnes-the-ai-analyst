@@ -17,7 +17,6 @@ struct OfflineDevice: Sendable {
   var now: @Sendable () -> Date
   var hasPasscode: @Sendable () -> Bool
   var freeBytes: @Sendable () -> Int64?
-  var uptime: @Sendable () -> TimeInterval = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
 }
 
 typealias OfflineReplay = @MainActor (OfflineContent) async -> OfflineReplayOutcome
@@ -27,6 +26,15 @@ enum OfflineReplayOutcome: Equatable, Sendable {
   case missing(Int)
   case unfinished
   case unsafe
+}
+
+final class OfflineServerClock: @unchecked Sendable {
+  private let lock = NSLock()
+  private var latest: Date?
+
+  var time: Date? { lock.withLock { latest } }
+
+  func note(_ time: Date?) { if let time { lock.withLock { latest = time } } }
 }
 
 final class OfflineFence: @unchecked Sendable {
@@ -60,6 +68,7 @@ struct OfflineCapture {
   var total = OfflineLimits.total
   var read: OfflineRead?
   var fence = OfflineFence()
+  var clock = OfflineServerClock()
   let policy: Int
   let id = UUID().uuidString
 
@@ -94,14 +103,15 @@ struct OfflineCapture {
     throw OfflineRefusal.changed
   }
 
-  static func policy(_ artifactID: String, backend: any OfflineBackend) async throws -> Policy {
+  static func policy(_ artifactID: String, backend: any OfflineBackend, clock: OfflineServerClock) async throws -> Policy {
     let terms = try await backend.offlineFacts(id: artifactID)
+    clock.note(terms.serverTime)
     let list = try await backend.offlinePages(id: artifactID)
     return Policy(facts: terms.facts, offered: terms.offered, homeID: list.homeID, pages: list.pages)
   }
 
   private func attempt() async throws -> OfflineManifest? {
-    let policy = try await Self.policy(artifactID, backend: backend)
+    let policy = try await Self.policy(artifactID, backend: backend, clock: clock)
     guard policy.offered else { throw OfflineRefusal.notOffered }
     if let refusal = policy.facts.refusal(now: device.now()) { throw refusal }
     guard let head = policy.facts.headVersion,
@@ -164,7 +174,7 @@ struct OfflineCapture {
       }
       diagnosed.append(try document.diagnosed(await replay(content)))
     }
-    let confirmed = try await Self.policy(artifactID, backend: backend)
+    let confirmed = try await Self.policy(artifactID, backend: backend, clock: clock)
     guard confirmed.offered else { throw OfflineRefusal.notOffered }
     if let refusal = confirmed.facts.refusal(now: device.now()) { throw refusal }
     guard confirmed == policy else { return nil }

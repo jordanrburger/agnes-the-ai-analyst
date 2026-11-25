@@ -175,7 +175,7 @@ struct OfflineMenuLabel: View {
 struct OfflineRow: View {
   let copy: OfflineCopy
   var activity: OfflineActivity?
-  var keptUntil: Date?
+  var kept: OfflineKept?
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
@@ -187,7 +187,7 @@ struct OfflineRow: View {
         Text(
           metaLine([
             copy.outdated ? OfflineText.updateAvailable : copy.manifest.isPartial ? OfflineText.partlySaved : nil, OfflineText.size(copy.manifest.size),
-            OfflineText.checked(copy.manifest.checkedAt), keptUntil.map { OfflineText.keptUntil($0) },
+            OfflineText.checked(copy.manifest.checkedAt), kept.map(OfflineText.kept),
           ])
         )
         .font(.footnote)

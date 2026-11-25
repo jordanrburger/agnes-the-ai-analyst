@@ -244,7 +244,7 @@ struct ArtifactListView: View {
       path = [.artifact(route)]
     } label: {
       OfflineRow(
-        copy: row.copy, activity: activity, keptUntil: app.offline.keptUntil(row.id, origin: session.origin)
+        copy: row.copy, activity: activity, kept: app.offline.kept(row.id, origin: session.origin)
       )
       .keepsListPlace(row.id)
     }

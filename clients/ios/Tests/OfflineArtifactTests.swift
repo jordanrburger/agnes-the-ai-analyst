@@ -11,6 +11,7 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
   private var storedPages: [(id: String, version: Int)] = []
   private var failure: Error?
   private var storedReads = 0
+  private var storedTime: Date?
   private var storedIDs: [String] = []
   private var hook: (@Sendable (Int) async -> Void)?
 
@@ -38,6 +39,8 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
 
   func fail(_ error: Error?) { lock.withLock { failure = error } }
 
+  func setTime(_ time: Date?) { lock.withLock { storedTime = time } }
+
   func onRead(_ hook: (@Sendable (Int) async -> Void)?) { lock.withLock { self.hook = hook } }
 
   func offlineFacts(id: String) async throws -> OfflineTerms {
@@ -52,7 +55,9 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
       return storedFacts
     }
     row["id"] = .string(id)
-    return try OfflineTerms.decode(.object(row), requested: id)
+    var terms = try OfflineTerms.decode(.object(row), requested: id)
+    terms.serverTime = lock.withLock { storedTime }
+    return terms
   }
 
   func offlinePages(id: String) async throws -> OfflinePageList {

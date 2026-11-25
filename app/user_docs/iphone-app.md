@@ -307,8 +307,9 @@ What cannot be saved by you is not saved by itself either.
   at most 5 MB, and then the interactive parts are not checked, so it is called partly saved. In Low
   Data Mode, in Low Power Mode and while the app is in the background nothing is saved by itself, and a save that is running stops.
 - A recently read artifact is kept for 14 days after you last opened it, with or without a connection;
-  every opening starts the 14 days again, and its row says until when, for example **kept until 9 Dec**. The days are counted by time that really passed, so
-  changing the phone's clock does not shorten or prolong them; a restart of the phone counts as at most 7 days.
+  every opening starts the 14 days again, and its row says until when, for example **kept until 9 Dec**. It is removed at the next connection after 14 days without opening:
+  the days are counted by the server's clock, so a wrong clock on the phone removes nothing early, and without a connection nothing is removed
+  for its age. The date in the row is the phone's estimate.
   For each server and person at most 1 GB is kept: above that, the one you have not opened for the longest
   time goes first. One you are reading from the phone and one you saved are never removed this way.
 - It is checked with the server like any saved copy, so after 7 days without a check it is locked, says so in its row, and opens again after the next check.

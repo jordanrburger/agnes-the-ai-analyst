@@ -146,6 +146,16 @@ struct OfflineFacts: Codable, Equatable, Sendable {
 struct OfflineTerms: Equatable, Sendable {
   let facts: OfflineFacts
   let offered: Bool
+  var serverTime: Date?
+
+  static func time(_ header: String?) -> Date? {
+    guard let header else { return nil }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(secondsFromGMT: 0)
+    formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+    return formatter.date(from: header)
+  }
 
   static func decode(_ value: JSONValue, requested: String) throws -> OfflineTerms {
     let offered = value["offline_copies"]?.boolValue

@@ -11,7 +11,6 @@ final class OfflineAutomaticTests: XCTestCase {
   private var defaults: UserDefaults!
   private var suite = ""
   private var clock = OfflineArtifactTests.TestDate()
-  private var boot = OfflineArtifactTests.TestDate()
   private var backend = FakeOfflineBackend()
   private var fetcher = FakeFetcher()
   private var stores: [OfflineStore] = []
@@ -25,7 +24,6 @@ final class OfflineAutomaticTests: XCTestCase {
     suite = "OfflineAutomaticTests-\(UUID().uuidString)"
     defaults = UserDefaults(suiteName: suite)
     clock = OfflineArtifactTests.TestDate()
-    boot = OfflineArtifactTests.TestDate()
     backend = FakeOfflineBackend()
     fetcher = FakeFetcher()
     serve(nil, version: 3)
@@ -69,10 +67,7 @@ final class OfflineAutomaticTests: XCTestCase {
     fetcher.answer(path, Data("<p>\(page ?? "home") \(version)</p>\(body)".utf8), type: "text/html")
   }
 
-  private func pass(_ seconds: TimeInterval) {
-    clock.advance(seconds)
-    boot.advance(seconds)
-  }
+  private func pass(_ seconds: TimeInterval) { clock.advance(seconds) }
 
   private let day: TimeInterval = 24 * 60 * 60
   private let size = Data("<p>home 3</p>aaaa".utf8).count
@@ -92,12 +87,11 @@ final class OfflineAutomaticTests: XCTestCase {
     let store = OfflineStore(root: root)
     stores.append(store)
     let clock = clock
-    let boot = boot
     let backend = backend
     let fetcher = fetcher
     let lowPower = lowPower
     return OfflineLibrary(
-      store: store, device: OfflineDevice(now: { clock.now }, hasPasscode: { hasPasscode }, freeBytes: { freeBytes }, uptime: { boot.now.timeIntervalSince1970 }),
+      store: store, device: OfflineDevice(now: { clock.now }, hasPasscode: { hasPasscode }, freeBytes: { freeBytes }),
       backend: { _ in backend }, fetcher: { fetcher }, replay: replay ?? { _ in .complete },
       lowPower: { lowPower.value }, limits: limits, defaults: defaults,
       sleep: sleep ?? { try? await Task.sleep(for: .seconds($0)) })
@@ -507,51 +501,125 @@ final class OfflineAutomaticTests: XCTestCase {
     XCTAssertNotNil(again.copy("art_0", origin: origin))
   }
 
-  func testARecentCopyIsKeptFourteenDaysFromItsLastOpeningWhateverTheClockSays() async throws {
+  private func checkAll(_ library: OfflineLibrary, serverTime: Date?) async {
+    backend.setTime(serverTime)
+    for id in recentIDs(library) { _ = await library.verify(id, origin: origin) }
+    await library.verifyDue()
+    await library.waitForCaptures()
+  }
+
+  func testFourteenDaysOfServerTimeRemoveExactlyTheDueRecentCopies() async throws {
     let library = await begun()
-    await read(library)
+    let start = clock.now
+    await read(library, "art_1")
     await read(library, "art_2")
-    let until14 = try XCTUnwrap(library.keptUntil("art_1", origin: origin))
-    XCTAssertEqual(until14.timeIntervalSince(clock.now), 14 * day, accuracy: 1)
-    backend.fail(OfflineFailure.unavailable)
+    XCTAssertEqual(library.kept("art_1", origin: origin), .until(start.addingTimeInterval(14 * day)))
     pass(8 * day)
-    await library.verifyDue()
     XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .unchecked)
-    backend.fail(nil)
-    await library.verifyDue()
+    await checkAll(library, serverTime: nil)
     XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .open)
     library.opened("art_1", origin: origin)
-    for jump in [60 * day, -120 * day, 60 * day] {
-      clock.advance(jump)
-      library.reassess()
-      await library.verifyDue()
-      XCTAssertEqual(Set(recentIDs(library)), ["art_1", "art_2"])
-    }
-    pass(6 * day + 1)
-    await library.verifyDue()
+    pass(6 * day - 1)
+    await checkAll(library, serverTime: clock.now)
+    XCTAssertEqual(Set(recentIDs(library)), ["art_1", "art_2"])
+    pass(1)
+    await checkAll(library, serverTime: clock.now)
     XCTAssertEqual(recentIDs(library), ["art_1"])
     let open = try XCTUnwrap(library.content("art_1", pageID: nil, origin: origin))
     pass(8 * day)
-    await library.verifyDue()
+    XCTAssertEqual(library.kept("art_1", origin: origin), .nextConnection)
+    await checkAll(library, serverTime: clock.now)
     XCTAssertEqual(recentIDs(library), ["art_1"])
     withExtendedLifetime(open) {}
     let again = await relaunched()
-    await again.verifyDue()
+    XCTAssertEqual(recentIDs(again), ["art_1"])
+    await checkAll(again, serverTime: clock.now)
     XCTAssertTrue(again.copies(origin: origin).isEmpty)
   }
 
-  func testAgeFollowsElapsedTimeAndARestartCountsAtMostAWeek() {
-    var dates = OfflineDates()
-    let start = clock.now
-    dates.advance(now: start, uptime: 1000)
-    dates.advance(now: start.addingTimeInterval(100 * day), uptime: 1060)
-    XCTAssertEqual(dates.age, 60)
-    dates.advance(now: start.addingTimeInterval(-100 * day), uptime: 1120)
-    XCTAssertEqual(dates.age, 120)
-    dates.advance(now: start.addingTimeInterval(300 * day), uptime: 10)
-    XCTAssertEqual(dates.age, 120 + OfflineDates.restartGap)
-    dates.advance(now: start, uptime: 5)
-    XCTAssertEqual(dates.age, 125 + OfflineDates.restartGap)
+  func testWithoutServerTimeAClockSetForwardOrBackRemovesNothing() async throws {
+    let library = await begun()
+    await read(library)
+    for jump in [400 * day, -800 * day, 400 * day] {
+      pass(jump)
+      library.reassess()
+      backend.fail(OfflineFailure.unavailable)
+      await library.verifyDue()
+      backend.fail(nil)
+      await checkAll(library, serverTime: nil)
+      XCTAssertEqual(recentIDs(library), ["art_1"])
+    }
+  }
+
+  func testAWrongPhoneClockNeitherRemovesEarlyNorKeepsForever() async throws {
+    for wrong in [-400 * day, 400 * day] {
+      let truth = clock.now
+      let library = await begun()
+      backend.setTime(truth)
+      pass(wrong)
+      await read(library)
+      XCTAssertEqual(recentIDs(library), ["art_1"])
+      await checkAll(library, serverTime: truth)
+      XCTAssertEqual(recentIDs(library), ["art_1"])
+      pass(-wrong)
+      await checkAll(library, serverTime: truth.addingTimeInterval(14 * day - 1))
+      XCTAssertEqual(recentIDs(library), ["art_1"])
+      await checkAll(library, serverTime: truth.addingTimeInterval(14 * day))
+      XCTAssertTrue(recentIDs(library).isEmpty)
+      backend.setTime(nil)
+      library.end(origin: origin)
+    }
+    let future = await begun()
+    await read(future)
+    pass(5 * day)
+    future.opened("art_1", origin: origin)
+    pass(-5 * day)
+    future.reassess()
+    XCTAssertEqual(future.kept("art_1", origin: origin), .undated)
+    await checkAll(future, serverTime: clock.now)
+    XCTAssertEqual(future.kept("art_1", origin: origin), .until(clock.now.addingTimeInterval(14 * day)))
+    let again = await relaunched()
+    XCTAssertEqual(again.kept("art_1", origin: origin), .until(clock.now.addingTimeInterval(14 * day)))
+  }
+
+  func testOnlyAReadableDateHeaderIsServerTime() {
+    XCTAssertEqual(
+      OfflineTerms.time("Sun, 06 Nov 1994 08:49:37 GMT"), Date(timeIntervalSince1970: 784_111_777))
+    for header in [nil, "", "soon", "1994-11-06T08:49:37Z"] as [String?] { XCTAssertNil(OfflineTerms.time(header)) }
+  }
+
+  func testAWaitingReadWakesAfterItsRestUnlessTheAppLeftItOrThePersonDeclined() async throws {
+    let declines: [(String, (OfflineLibrary) -> Void)] = [
+      ("", { _ in }), ("background", { $0.enterBackground() }),
+      ("off", { [origin] in $0.setSavesAutomatically(false, origin: origin) }),
+      ("sign-out", { [origin] in $0.end(origin: origin) }), ("low power", { [lowPower] _ in lowPower.value = true }),
+    ]
+    for (name, decline) in declines {
+      let timer = Latch()
+      let library = await begun(
+        makeLibrary(sleep: { seconds in
+          if seconds <= 60 { await timer.wait() } else { try? await Task.sleep(for: .seconds(seconds)) }
+        }))
+      fetcher.fail("/p/share1/v/3/embed", URLError(.networkConnectionLost))
+      await read(library)
+      try await until { timer.arrivals >= 1 }
+      fetcher.fail("/p/share1/v/3/embed", nil)
+      decline(library)
+      let reads = backend.reads
+      pass(OfflineLibrary.firstBackoff)
+      timer.open()
+      if name.isEmpty {
+        try await until { library.copy("art_1", origin: origin) != nil }
+      } else {
+        for _ in 0..<20 { await Task.yield() }
+        await library.waitForCaptures()
+        XCTAssertEqual(backend.reads, reads, name)
+      }
+      lowPower.value = false
+      library.setSavesAutomatically(true, origin: origin)
+      library.end(origin: origin)
+      defaults.removePersistentDomain(forName: suite)
+    }
   }
 
   func testAnAutomaticRefreshNeverCountsAsAnOpening() async throws {
@@ -560,7 +628,7 @@ final class OfflineAutomaticTests: XCTestCase {
       pass(60)
       await read(library, id)
     }
-    let before = try XCTUnwrap(library.keptUntil("art_1", origin: origin))
+    let before = try XCTUnwrap(library.kept("art_1", origin: origin))
     backend.set("head_version", .number(4))
     serve(nil, version: 4)
     pass(3601)
@@ -569,8 +637,7 @@ final class OfflineAutomaticTests: XCTestCase {
     await library.waitForCaptures()
     XCTAssertEqual(manifest(library)?.document(pageID: nil)?.version, 4)
     XCTAssertEqual(recentIDs(library), ["art_2", "art_1"])
-    let after = try XCTUnwrap(library.keptUntil("art_1", origin: origin))
-    XCTAssertEqual(after.timeIntervalSince(before), 0, accuracy: 1)
+    XCTAssertEqual(library.kept("art_1", origin: origin), before)
   }
 
   func testAPageReadDuringTheSaveOfAnotherIsSavedAfterIt() async throws {
@@ -653,11 +720,11 @@ final class OfflineAutomaticTests: XCTestCase {
     let locked = OfflineStore(root: root, readData: { $0.lastPathComponent == "dates.json" ? nil : try? Data(contentsOf: $0) })
     let lockedScope = locked.scope(for: account().session)
     XCTAssertEqual(try lockedScope.load().complete, false)
-    XCTAssertTrue(lockedScope.evict(OfflineShelfLimits(bytes: 0, keep: 0)).isEmpty)
+    XCTAssertTrue(lockedScope.evict(OfflineShelfLimits(bytes: 0, keep: 0), now: clock.now, serverTime: clock.now).isEmpty)
     try Data("{".utf8).write(to: file)
     let damaged = OfflineStore(root: root).scope(for: account().session)
     XCTAssertEqual(try damaged.load().complete, true)
-    XCTAssertTrue(damaged.evict(OfflineShelfLimits(bytes: 0, keep: 0)).isEmpty)
+    XCTAssertTrue(damaged.evict(OfflineShelfLimits(bytes: 0, keep: 0), now: clock.now, serverTime: clock.now).isEmpty)
     XCTAssertEqual(try damaged.load().manifests.count, 3)
   }
 
@@ -796,6 +863,8 @@ final class OfflineAutomaticTests: XCTestCase {
     await save(fits, "art_3")
     XCTAssertEqual(fits.usage(origin).manual, size)
     XCTAssertEqual(fits.usage(origin).automatic, 0)
+    pass(3601)
+    backend.setTime(clock.now)
     let none = await begun(makeLibrary(limits: OfflineShelfLimits(keep: 0)))
     await none.verifyDue()
     XCTAssertTrue(none.recent(origin).isEmpty)
@@ -811,9 +880,9 @@ final class OfflineAutomaticTests: XCTestCase {
     let none = OfflineShelfLimits(bytes: 0, keep: 0)
     var open = scope.content(saved, pageID: nil)
     XCTAssertNotNil(open)
-    XCTAssertTrue(scope.evict(none).isEmpty)
+    XCTAssertTrue(scope.evict(none, now: clock.now, serverTime: clock.now).isEmpty)
     open = nil
-    XCTAssertEqual(scope.evict(none).map(\.copyID), [saved.copyID])
+    XCTAssertEqual(scope.evict(none, now: clock.now, serverTime: clock.now).map(\.copyID), [saved.copyID])
     XCTAssertNil(scope.content(saved, pageID: nil))
     await save(library)
     XCTAssertEqual(manifest(library)?.kind, .manual)

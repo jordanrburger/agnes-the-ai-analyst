@@ -144,22 +144,8 @@ struct OfflineShelfLimits: Sendable {
 }
 
 struct OfflineDates: Codable, Equatable, Sendable {
-  static let restartGap: TimeInterval = 7 * 24 * 60 * 60
-
-  private(set) var age: TimeInterval = 0
-  private var wall: Date?
-  private var uptime: TimeInterval?
-  var opened: [String: TimeInterval] = [:]
+  var opened: [String: Date] = [:]
   var tried: [String: Date] = [:]
-
-  mutating func advance(now: Date, uptime current: TimeInterval) {
-    if let wall, let uptime {
-      let sameBoot = current >= uptime
-      age += sameBoot ? current - uptime : max(current, min(now.timeIntervalSince(wall), Self.restartGap))
-    }
-    wall = now
-    uptime = current
-  }
 }
 
 struct OfflineShelfFiles: Sendable {
@@ -424,7 +410,9 @@ final class OfflineStore: @unchecked Sendable {
     collect(path)
   }
 
-  fileprivate func evict(_ limits: OfflineShelfLimits, _ path: String) -> [OfflineManifest] {
+  fileprivate func evict(
+    _ limits: OfflineShelfLimits, now: Date, serverTime: Date?, _ path: String
+  ) -> [OfflineManifest] {
     let shelf = loadAll(path)
     guard shelf.complete, readDates(path) else { return [] }
     let restarts = state.withLock { damaged.remove(path) != nil }
@@ -433,7 +421,7 @@ final class OfflineStore: @unchecked Sendable {
     let dates = state.withLock { () -> OfflineDates in
       var current = dates[path] ?? OfflineDates()
       for manifest in automatic where current.opened[manifest.artifactID] == nil {
-        current.opened[manifest.artifactID] = current.age
+        current.opened[manifest.artifactID] = max(now, serverTime ?? now)
       }
       dates[path] = current
       return current
@@ -442,11 +430,14 @@ final class OfflineStore: @unchecked Sendable {
       saveDates(path)
       return []
     }
-    func opened(_ manifest: OfflineManifest) -> TimeInterval { dates.opened[manifest.artifactID] ?? dates.age }
+    func opened(_ manifest: OfflineManifest) -> Date { dates.opened[manifest.artifactID] ?? now }
+    func expired(_ manifest: OfflineManifest) -> Bool {
+      serverTime.map { $0.timeIntervalSince(opened(manifest)) >= limits.keep } ?? false
+    }
     automatic.sort { opened($0) < opened($1) }
     var victims: [OfflineManifest] = []
     for manifest in automatic {
-      guard opened(manifest) + limits.keep <= dates.age || OfflineUsage(kept).automatic > limits.bytes else { break }
+      guard expired(manifest) || OfflineUsage(kept).automatic > limits.bytes else { break }
       let free = state.withLock { () -> Bool in
         guard holds[path]?[manifest.artifactID] == nil else { return false }
         evicted.insert(manifest.copyID)
@@ -654,8 +645,8 @@ struct OfflineScope: Sendable {
     store.later(self) { store.remove(artifacts, kind: .automatic, path) }
   }
 
-  func evict(_ limits: OfflineShelfLimits) -> [OfflineManifest] {
-    (try? store.write(self) { store.evict(limits, path) }) ?? []
+  func evict(_ limits: OfflineShelfLimits, now: Date, serverTime: Date?) -> [OfflineManifest] {
+    (try? store.write(self) { store.evict(limits, now: now, serverTime: serverTime, path) }) ?? []
   }
 
   func isEvicted(_ copyID: String) -> Bool { store.isEvicted(copyID) }

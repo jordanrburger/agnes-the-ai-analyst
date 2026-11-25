@@ -18,6 +18,14 @@ enum OfflineText {
   static let removeMessage = "Nothing changes on the server."
   static let recentSaved = "Recently read, saved on this phone"
 
+  static func kept(_ kept: OfflineKept) -> String {
+    switch kept {
+    case .until(let date): keptUntil(date)
+    case .nextConnection: "kept until the next connection"
+    case .undated: "kept"
+    }
+  }
+
   static func keptUntil(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
     let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
     let style = Date.FormatStyle.dateTime.day().month(.abbreviated)
