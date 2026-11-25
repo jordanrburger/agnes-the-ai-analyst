@@ -206,13 +206,14 @@ BigQuery checks permissions against Google identities, not Entra ones:
 - **A Google OAuth client** (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`)
   with the redirect URI `https://<agnes-host>/api/source-credentials/callback`
   and the scopes `openid`, `email` and `cloud-platform.read-only`. It does not
-  have to be a login method: leave `google` out of `auth.providers` (for
-  example `[sso, password]` where password is already offered, otherwise
-  `[sso]`; `microsoft` instead of `sso` for the native
-  provider) and the login page offers Entra and **Use email and password**,
-  with no Google button. If `AGNES_AUTH_PROVIDERS` is set, it wins over
-  `instance.yaml` and needs the same change, comma-separated
-  (`AGNES_AUTH_PROVIDERS=sso,password`, or `microsoft,password`).
+  have to be a login method: keep every provider `auth.providers` already
+  lists and leave `google` out, for example `[sso]` (`[microsoft]` for the
+  native provider), plus `password` only where it is already offered. The
+  login page then shows Entra, **Use email and password** only with
+  `password`, and no Google button. If `AGNES_AUTH_PROVIDERS` is set, it
+  wins over `instance.yaml` and needs the same change, comma-separated
+  (`AGNES_AUTH_PROVIDERS=sso`, or `sso,password` where password is already
+  offered).
 - **A Google identity for every person who queries a passthrough table**,
   with a verified email
   equal to their Agnes email. The connect step refuses any other account with
