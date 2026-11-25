@@ -65,7 +65,8 @@ _GROUPED_START = (
     r"(?<!\d)(?<!\d[.,'\u2019])"
     rf"(?<!(?<!\w)\d{_GROUP_SPACE})(?<!(?<!\w)\d\d{_GROUP_SPACE})(?<!(?<!\w)\d\d\d{_GROUP_SPACE})"
 )
-_START = rf"{_GROUPED_START}(?<!{_LETTER})"
+_SPACED_LETTER = r"[A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff]"
+_START = rf"{_GROUPED_START}(?<!{_SPACED_LETTER})"
 _PREFIXED_NUMBER = rf"{_GROUPED_START}(?>{NUMBER})"
 _AMOUNT_NUMBER = rf"{_START}(?>{NUMBER})"
 AMOUNT = re.compile(

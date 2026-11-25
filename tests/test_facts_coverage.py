@@ -148,6 +148,7 @@ LOCALE_CASES = {
         "Quarter Q1 100% complete, SKU RC100B ships. USD100 paid.",
         ["100%", "USD100"],
     ),
+    "ja": ("売上が12.5%増加した。", ["12.5%"]),
     "ch": (
         "Er zahlte 1\u2019234 CHF und 1.234,50 % Zinsen.",
         ["1\u2019234 CHF", "1.234,50 %"],

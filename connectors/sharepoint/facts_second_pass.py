@@ -102,7 +102,7 @@ class SpendCap:
 
 
 def _spaced(text: str) -> str:
-    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text).replace("_", " ")
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", text).replace("_", " ")
 
 
 def attribute_holders(models: Sequence[Mapping[str, Any]]) -> dict[str, tuple[str, ...]]:

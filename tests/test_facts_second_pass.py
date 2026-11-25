@@ -207,6 +207,7 @@ def test_an_amount_in_any_currency_is_routed_by_the_attribute_type_not_its_langu
     assert gaps("poznamka", "STRING") == 1
     assert gaps("country", "STRING") == 1
     assert gaps("totalEUR", "NUMBER") == 0
+    assert gaps("EURTotal", "NUMBER") == 0
 
     relationship = {
         "name": "sells",
