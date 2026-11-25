@@ -421,7 +421,7 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.source_surface, r.created_by, "
-                    f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, t.responder_id, "
+                    f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT}, t.responder_id, "
                     "t.responder_kind, h.state AS hold_state, h.answer_by, r.status, r.resolved_by, "
                     "r.external_resolved_by, r.external_key, "
                     "CASE WHEN r.status = 'resolved' THEN (SELECT NULLIF(x.name, '') FROM users x "
@@ -586,7 +586,7 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT e.event_id, e.issue_id, e.occurred_at, r.number, r.title, r.body, r.status, r.page_url, "
-                    f"r.source_surface, r.created_by_email, {_REPORTER_NAME} AS reporter_name "
+                    f"r.source_surface, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT} "
                     "FROM issue_connector_events e JOIN issue_reports r ON r.id = e.issue_id "
                     "LEFT JOIN users u ON u.id = r.created_by "
                     f"WHERE e.connector_id = :c AND e.position IS NOT NULL AND {_LIVE_REQUEST} "
@@ -601,7 +601,7 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT h.issue_id, h.answer_by, r.number, r.title, r.body, r.page_url, r.source_surface, r.created_by, "
-                    f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, "
+                    f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, {_REPORTER_ACCOUNT}, "
                     "t.responder_id, "
                     "t.responder_kind, l.thread_ref FROM issue_answer_holds h "
                     "JOIN issue_reports r ON r.id = h.issue_id LEFT JOIN users u ON u.id = r.created_by "
@@ -729,6 +729,7 @@ _RESOLVING_REPLY = (
     "AND c.created_at BETWEEN r.resolved_at AND h.ended_at ORDER BY c.created_at DESC LIMIT 1) rc ON TRUE"
 )
 _REPORTER_NAME = f"COALESCE({_POSTER_NAME}, NULLIF(u.name, ''), r.created_by_email)"
+_REPORTER_ACCOUNT = "u.email AS reporter_email, u.kind AS reporter_kind"
 _EVENT_MOVE = "LEFT JOIN issue_responder_moves m ON e.kind = 'responder.changed' AND m.id = e.data ->> 'move_id'"
 
 

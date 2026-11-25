@@ -103,8 +103,8 @@ members of their responder groups.
 
 Add `--opens-threads` to have the connector open a thread for each report
 filed in {{ brand }}, and `--shares-people` to tell it the names and email
-addresses of the people in the team that holds each report and the
-reporter's email. With triage on,
+addresses of the people in the team that holds each report and the reporter's
+email. With triage on,
 `agnes admin issue connector update <name> --answers-first` has that connector
 answer each report before it reaches its responder, and
 `--answer-timeout <minutes>` sets how long a report waits for it.

@@ -12,6 +12,7 @@ from src.issue_connectors import (
     SEQUENCE_BATCH,
     withheld_from_connectors,
 )
+from src.service_accounts import is_person
 
 AUTHOR_KINDS = {"reporter": "reporter", "participant": "participant", "admin": "staff", "support": "support"}
 SUPPORT_TRACKER_NAME = "Support tracker"
@@ -84,8 +85,11 @@ class Responders:
         return view
 
     def reporter(self, report: Mapping[str, Any]) -> dict[str, Any]:
-        email = report["created_by_email"] if self._people else None
-        return {"name": report["reporter_name"], **({"email": email} if email else {})}
+        reporter = {"name": report["reporter_name"]}
+        account = {"email": report["reporter_email"], "kind": report["reporter_kind"]}
+        if self._people and account["email"] and is_person(account):
+            reporter["email"] = account["email"]
+        return reporter
 
 
 def _responder_fields(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:

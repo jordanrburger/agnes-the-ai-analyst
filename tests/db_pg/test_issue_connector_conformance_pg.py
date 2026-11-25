@@ -384,6 +384,8 @@ def test_a_connector_that_shares_people_is_told_each_group_responders_people(env
 
 
 def test_a_connector_that_shares_people_is_told_the_reporters_email(env, monkeypatch):
+    from src.repositories import users_repo
+
     _responders_on(env, monkeypatch, answer_first=True)
     client, fake = env["client"], env["fake"]
     in_agnes = _file_in_agnes(env, "Charts blank")
@@ -409,6 +411,8 @@ def test_a_connector_that_shares_people_is_told_the_reporters_email(env, monkeyp
 
     assert served(False) == expected(None)
     assert served(True) == expected("analyst@test.com")
+    users_repo().update("analyst1", email="analyst.new@test.com")
+    assert served(True) == expected("analyst.new@test.com")
 
 
 def test_shared_people_keep_the_reporter_only_when_alone_and_stop_at_twenty(env, monkeypatch):
