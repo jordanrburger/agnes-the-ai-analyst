@@ -319,7 +319,6 @@ def test_a_400_pauses_the_run_after_one_attempt_never_retried(tmp_path, monkeypa
     assert disabled == {"disabled_reason": "http_400", "provider_error": "invalid_request_error: unsupported model"}
 
 
-
 def test_upload_scan_neither_obeys_nor_sets_the_run_pause(tmp_path, monkeypatch):
     refusing = _FakeClient(_ProviderError(400, "invalid_request_error: unsupported model"))
     settings = _enable(monkeypatch, refusing)
@@ -346,6 +345,7 @@ def test_upload_scan_with_blank_pages_returns_no_text(tmp_path, monkeypatch):
     _enable(monkeypatch, _FakeClient(""), triage_enabled=True, preview_pages=1, min_pages=1)
     _fixed_provider(monkeypatch)
     assert scan_ocr.transcribe_upload_scan(_scan_pdf(tmp_path, pages=3)) == ""
+
 
 _CONTENT_FILTER_400 = (
     "Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', "
@@ -713,6 +713,45 @@ def test_leading_failures_abort_the_concurrent_path_within_one_wave(tmp_path, mo
 
     # At most one wave beyond the guard's threshold — never the whole cap.
     assert len(client.calls) <= scan_ocr.ABORT_AFTER_LEADING_FAILURES + settings.concurrency
+
+
+def test_two_documents_never_render_through_pdfium_at_once(monkeypatch):
+    inside = 0
+    peak = 0
+    guard = threading.Lock()
+
+    class _Bitmap:
+        def to_pil(self):
+            return object()
+
+    class _Page:
+        def render(self, scale):
+            nonlocal inside, peak
+            with guard:
+                inside += 1
+                peak = max(peak, inside)
+            time.sleep(0.02)
+            with guard:
+                inside -= 1
+            return _Bitmap()
+
+        def close(self):
+            pass
+
+    class _Pdf:
+        def __getitem__(self, index):
+            return _Page()
+
+    monkeypatch.setattr(scan_ocr, "render_scale_for", lambda page, requested: 1.0)
+    monkeypatch.setattr(scan_ocr, "encode_page_image", lambda image: (b"png", "image/png"))
+    transcriber = ScanTranscriber(ScanOcrSettings(enabled=True, model="claude-haiku-4-5"), client=_FakeClient("x"))
+    workers = [threading.Thread(target=lambda: transcriber._render_page(_Pdf(), 0)) for _ in range(6)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+
+    assert peak == 1
 
 
 # ------------------------------------------------------- model resolution
