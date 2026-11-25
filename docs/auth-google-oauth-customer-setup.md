@@ -87,18 +87,26 @@ client, so ask the customer's Google admin for three additions:
 
 **When the customer signs in through Entra or another single sign-on**,
 they still register this client, because BigQuery checks Google
-identities: every person who queries needs a Google account with the same
+identities: every person who queries a passthrough table needs a Google
+account with the same
 email as their Agnes account, and with the Internal audience above that is
 a Workspace or Cloud Identity user of the organization that owns the
 client's project. Then the client is for BigQuery only: its redirect URI is
 just the `/api/source-credentials/callback` one, its scopes are `openid`,
 `email` and `cloud-platform.read-only`, and `auth.allowed_domain` does not
 gate it. On the operator side, steps 2 and 3 and the sign-in checks under
-*Verify* do not apply: `auth.providers` leaves `google` out (for example
-`[sso, password]`) so the login page shows no Google button, and the check
-is that a person not connected yet signs in through the single sign-on,
-passes Google's consent screen and shows as connected on
-`/settings/connections`. Details:
+*Verify* do not apply: `auth.providers` (and `AGNES_AUTH_PROVIDERS`, if
+set) leaves `google` out while keeping the instance's own sign-in provider,
+for example `[sso, password]`, so the login page shows no Google button and
+`/auth/google/login` answers `404`. The check is that a person not
+connected yet signs in through the single sign-on in a fresh browser
+session, passes Google's consent screen and shows as connected on
+`/settings/connections`. The break-glass password account must then be on
+a domain the single sign-on does not force, since forced domains cannot use
+the password door. A rotated or deleted client does not break sign-in
+here: people land unconnected, and **Connect** on `/settings/connections`
+shows the token-exchange error until the new secret is stored and the app
+restarted. Details:
 [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
 
 ## Operator side

@@ -2506,7 +2506,8 @@ Google credential instead of the service identity. What it changes and every ref
 - **Redirect URI on the existing Google sign-in client.** Passthrough reuses
   `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`; there is no second client or
   secret. Add `https://<your-host>/api/source-credentials/callback` to the
-  client's authorized redirect URIs, next to `/auth/google/callback`. Unlike
+  client's authorized redirect URIs, next to `/auth/google/callback` when the
+  client also serves Google sign-in. Unlike
   sign-in, this URI is not taken from the incoming request: it is built from
   the instance's public URL (`PUBLIC_URL`, then `server.public_url`, then
   `AGNES_BASE_URL` / `SERVER_URL`), and with none of them set the connect flow
@@ -2515,7 +2516,8 @@ Google credential instead of the service identity. What it changes and every ref
   the alias host loses the session cookie at the callback and has to start
   again from the canonical host. A domain migration adds the new host's
   callback before the cutover, like the sign-in one.
-- **A Google identity for every person who queries.** The connect step
+- **A Google identity for every person who queries a passthrough table.**
+  The connect step
   accepts only a Google account whose verified email equals the person's
   Agnes email and refuses any other as `identity_mismatch`: **Connect** on
   `/settings/connections` shows it, the connect offered right after sign-in
@@ -2535,7 +2537,9 @@ Google credential instead of the service identity. What it changes and every ref
 - **Sign-in through single sign-on, Google only for BigQuery.** The connect
   step reads `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` directly and does not
   check `auth.providers`. To keep the Google button off the login page, set
-  `auth.providers` without `google` (for example `[sso, password]`); the
+  `auth.providers` without `google` (for example `[sso, password]`, keeping
+  whichever provider the instance already signs in with), and the
+  `AGNES_AUTH_PROVIDERS` override too if it is set, since it wins; the
   Google sign-in routes then answer `404`, and only
   `/api/source-credentials/callback` is needed on the client, not
   `/auth/google/callback`. With `google` left in (or `auth.providers` unset),
@@ -2543,8 +2547,8 @@ Google credential instead of the service identity. What it changes and every ref
   (the consent screen's audience, `auth.allowed_domain`, any group
   restriction) decide who self-provisions, independent of who the single
   sign-on admits. A single sign-on continues into Google's consent screen
-  while some BigQuery table reads as passthrough and the person has no
-  active connection; a declined offer comes back at a later sign-in, at most
+  while any BigQuery connection or table is passthrough and the person has
+  no active connection; a declined offer comes back at a later sign-in, at most
   once every ten minutes in one browser session.
 - **Consent screen scopes.** The connect flow asks for `openid`, `email` and
   `https://www.googleapis.com/auth/cloud-platform.read-only` with offline

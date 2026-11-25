@@ -207,9 +207,12 @@ BigQuery checks permissions against Google identities, not Entra ones:
   with the redirect URI `https://<agnes-host>/api/source-credentials/callback`
   and the scopes `openid`, `email` and `cloud-platform.read-only`. It does not
   have to be a login method: leave `google` out of `auth.providers` (for
-  example `[sso, password]`) and the login page offers Entra and the password
-  form, with no Google button.
-- **A Google identity for every person who queries**, with a verified email
+  example `[sso, password]`; `microsoft` instead of `sso` for the native
+  provider) and the login page offers Entra and **Use email and password**,
+  with no Google button. If `AGNES_AUTH_PROVIDERS` is set, it wins over
+  `instance.yaml` and needs the same change.
+- **A Google identity for every person who queries a passthrough table**,
+  with a verified email
   equal to their Agnes email. The connect step refuses any other account with
   `identity_mismatch`. With an Internal consent screen they must be users of
   the Google organization that owns the OAuth client's Cloud project. For a
@@ -219,8 +222,9 @@ BigQuery checks permissions against Google identities, not Entra ones:
   separately, on the data and billing projects.
 
 After an Entra sign-in, Agnes sends a person with no active BigQuery
-connection to Google's consent screen while some table reads as
-passthrough; someone who declines is asked again at a later sign-in. The full checklist, including the IAM roles every
+connection to Google's consent screen while any BigQuery connection or
+table is passthrough; someone who declines is asked again at a later
+sign-in, at most once every ten minutes in one browser session. The full checklist, including the IAM roles every
 person needs, is in
 [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials)
 and [`source-permissions.md`](source-permissions.md#turning-passthrough-on).

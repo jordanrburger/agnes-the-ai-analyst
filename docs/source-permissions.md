@@ -156,8 +156,8 @@ Prerequisites:
    sign-on can keep Google off the login page by leaving `google` out of
    `auth.providers`; the connect step does not depend on it. Details:
    [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
-3. **Every person who will query has a Google identity with the same email
-   address as their Agnes account.** The connect step accepts only a Google
+3. **Every person who will query a passthrough table has a Google identity
+   with the same email address as their Agnes account.** The connect step accepts only a Google
    account whose verified email matches the Agnes account's email (an ASCII
    part before the `@` is compared without case, any other exactly), and
    refuses any other with `identity_mismatch`. **Connect** on
