@@ -115,7 +115,9 @@ def test_views_guidance_only_reaches_the_model_with_the_switch_on(monkeypatch):
     md = views_rails()
     assert "## Interactive views" in md
     assert "```agnes-view" in md
-    assert "A direct question with a short answer never gets a view." in md
+    assert "takes precedence" in md
+    assert "Stay in prose only for a definition" in md
+    assert "**Before you send**" in md
     assert "**Only real values.**" in md
     assert "**Buttons do what they say.**" in md
     assert "[Your view of “…”: …]" in md

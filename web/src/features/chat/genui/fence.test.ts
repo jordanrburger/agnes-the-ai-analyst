@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { fencedViewOf, hasOpenView, splitViews, viewKeyOf } from './fence'
+import { fencedViewOf, hasOpenView, hasView, splitViews, viewKeyOf } from './fence'
 import { withPlainViews } from './plain'
 
 const body = '{"blocks":[{"type":"note","text":"Hi"}]}'
 const answer = `Lead.\n\n\`\`\`agnes-view\n${body}\n\`\`\`\n\nAfter.`
 
 describe('view fences', () => {
+  it('knows when an answer carries a sealed view', () => {
+    expect(hasView(answer)).toBe(true)
+    expect(hasView('Lead.\n\n```agnes-view\n{"blocks": [')).toBe(false)
+    expect(hasView('Just prose with a ```flint``` mention.')).toBe(false)
+  })
+
   it('splits text around a view', () => {
     expect(splitViews(answer)).toEqual([
       { kind: 'text', text: 'Lead.\n\n' },

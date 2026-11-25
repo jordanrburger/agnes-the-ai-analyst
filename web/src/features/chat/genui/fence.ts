@@ -37,3 +37,6 @@ export const viewKeyOf = (source: string): string => {
   for (let i = 0; i < source.length; i += 1) hash = ((hash << 5) + hash + source.charCodeAt(i)) | 0
   return (hash >>> 0).toString(36)
 }
+
+export const hasView = (text: string): boolean =>
+  splitViews(text).some((piece) => piece.kind === 'view')
