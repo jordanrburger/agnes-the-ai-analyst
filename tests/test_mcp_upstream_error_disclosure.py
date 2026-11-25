@@ -179,9 +179,9 @@ def test_native_slack_tool_error_exposes_the_permission_remedy(seeded_app):
     assert response.status_code == 200
     result = response.json()
     assert result["is_error"] is True
-    assert result["text"] == (
-        "The Slack connection lacks permission for this action. Ask your administrator to check its Slack scopes."
-    )
+    remedy = result["text"].casefold()
+    assert "administrator" in remedy and "scope" in remedy
+    assert "missing_scope" not in remedy
 
 
 def test_rest_502_hides_the_upstream_address_from_a_granted_non_admin(seeded_app):

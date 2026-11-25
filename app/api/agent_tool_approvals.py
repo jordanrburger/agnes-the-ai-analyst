@@ -46,6 +46,7 @@ from app.chat import slack_post_approval
 from app.chat import tool_approvals as ta
 from src.audit_helpers import log_safe
 from src.repositories import agent_tool_approvals_repo, mcp_sources_repo, tool_registry_repo
+from src.repositories.agent_tool_approvals_pg import AgentToolApprovalsChanged
 
 logger = logging.getLogger(__name__)
 
@@ -163,9 +164,13 @@ def _approval_sources(*, enabled_only: bool = False) -> dict[str, dict[str, Any]
     }
 
 
-def _available(agent: dict[str, Any], engine: bool, sources: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+def _available(
+    agent: dict[str, Any], engine: bool, sources: dict[str, dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
     from src.mcp_catalog import own_display_name
 
+    if sources is None:
+        sources = _approval_sources(enabled_only=True)
     out: list[dict[str, Any]] = []
     for tool in _reachable_passthrough_tools(agent):
         source = sources.get(tool.get("source_id"))
@@ -296,7 +301,10 @@ def put_tool_approvals(
         reason = _validate_new_key(key, agent, reachable_ids, engine, sources=sources)
         if reason is not None:
             raise _err(400, "invalid_grant_key", f"{key!r}: {reason}")
-    stored = repo.replace(agent_id, wanted, actor_id=user["id"])
+    try:
+        stored = repo.replace(agent_id, wanted, actor_id=user["id"], expected_keys=current)
+    except AgentToolApprovalsChanged as exc:
+        raise _err(409, "approvals_changed", "Tool approvals changed while saving. Reload them and try again.") from exc
     removed = sorted(current - set(stored))
     log_safe(
         user_id=user["id"],

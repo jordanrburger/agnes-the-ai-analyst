@@ -164,6 +164,29 @@ class TestRoundTrip:
         assert params["removed"] == ["agnes:report_issue"]
 
     @pytest.mark.pg_only
+    def test_replace_refuses_a_stale_set_after_another_save_revokes_an_approval(self, pg):
+        from src.repositories import agent_tool_approvals_repo
+        from src.repositories.agent_tool_approvals_pg import AgentToolApprovalsChanged
+
+        c, token = pg["client"], pg["analyst_token"]
+        agent_id = _create_agent(c, token)
+        repo = agent_tool_approvals_repo()
+        repo.replace(agent_id, ["agnes:report_issue"], actor_id="analyst1")
+        previously_validated = set(repo.list_keys(agent_id))
+        revoked = c.put(_url(agent_id), json={"approvals": []}, headers=_h(token))
+        assert revoked.status_code == 200 and revoked.json()["approvals"] == []
+
+        with pytest.raises(AgentToolApprovalsChanged):
+            repo.replace(
+                agent_id,
+                ["agnes:report_issue", "agnes:issue_comment"],
+                actor_id="analyst1",
+                expected_keys=previously_validated,
+            )
+
+        assert repo.list_keys(agent_id) == []
+
+    @pytest.mark.pg_only
     def test_duplicates_collapse(self, pg):
         c, token = pg["client"], pg["analyst_token"]
         agent_id = _create_agent(c, token)
