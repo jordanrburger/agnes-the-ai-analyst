@@ -276,10 +276,10 @@ struct OfflineSpaceBanner: View {
       case .running:
         Button(OfflineText.stopSpace) { app.offline.stopSpace(spaceID, origin: origin) }
       case .asking(let question):
-        Button(OfflineText.continueSaving) { app.offline.saveSpace(spaceID, origin: origin, accepting: question) }
+        Button(OfflineText.continueSaving) { app.offline.continueSpace(spaceID, origin: origin, accepting: question) }
         Button(OfflineText.notNow) { app.offline.dismissSpace(spaceID, origin: origin) }
       case .stopped:
-        Button(OfflineText.save) { app.offline.saveSpace(spaceID, origin: origin) }
+        Button(OfflineText.save) { app.offline.continueSpace(spaceID, origin: origin) }
         excluded(save)
         Button(CommentText.done) { app.offline.dismissSpace(spaceID, origin: origin) }
       case .finished:
@@ -439,7 +439,7 @@ extension OfflineLibrary {
     let states = spaceSave(spaceID, origin: origin)?.states ?? [:]
     return index.members.contains { member in
       if member.id == spaceID { return false }
-      if case .refused(let refusal) = states[member.id], !OfflineSpaceSave.ends(refusal) { return false }
+      if case .refused(let refusal) = states[member.id], OfflineSpaceSave.settles(refusal) { return false }
       guard let copy = copy(member.id, origin: origin) else { return true }
       return copy.manifest.kind != .manual || copy.access != .open
     }

@@ -687,6 +687,12 @@ final class OfflineLibrary {
     shelves[origin]?.spaces[spaceID]?.phase = .stopped(nil)
   }
 
+  func continueSpace(_ spaceID: String, origin: String, accepting question: OfflineSpaceQuestion? = nil) {
+    if question == .metered { shelves[origin]?.spaces[spaceID]?.acceptsMetered = true }
+    if question?.isSize == true { shelves[origin]?.spaces[spaceID]?.acceptsSize = true }
+    save(spaceID, origin: origin)
+  }
+
   func saveSpace(_ spaceID: String, origin: String, accepting question: OfflineSpaceQuestion? = nil) {
     guard let shelf = shelves[origin], shelf.loaded, shelf.offered == true, spaceRuns[origin]?[spaceID] == nil else {
       return
@@ -748,9 +754,10 @@ final class OfflineLibrary {
       return .stopped(failure.refusal)
     }
     guard current(shelf), !Task.isCancelled else { return .stopped(nil) }
+    guard space.homeIsIndex else { return .stopped(.changed) }
     let items = space.index.members.filter { $0.id != spaceID }
     shelves[origin]?.spaces[spaceID]?.index = space.index.without(spaceID)
-    if space.homeIsIndex, !holdsList(spaceID, space.index, origin: origin) {
+    if !holdsList(spaceID, space.index, origin: origin) {
       if let question = shelves[origin]?.spaces[spaceID]?.question(sizes: [], list: 0, metered: isMetered) {
         return .asking(question)
       }
@@ -761,14 +768,14 @@ final class OfflineLibrary {
       if refusal == .metered { return .asking(.metered) }
       if let refusal { return .stopped(refusal) }
     }
-    guard !space.homeIsIndex || shelves[origin]?.manifests[spaceID]?.kind == .manual else { return .stopped(nil) }
+    guard shelves[origin]?.manifests[spaceID]?.kind == .manual else { return .stopped(nil) }
     for item in items where isKept(item.id, origin: origin) { setMember(.saved, item.id, spaceID, origin) }
     for item in items where shelves[origin]?.spaces[spaceID]?.states[item.id] != .saved {
       guard current(shelf), !Task.isCancelled, let save = shelves[origin]?.spaces[spaceID] else { return .stopped(nil) }
       let sizes = items.compactMap { member in
         save.states[member.id] == .saved ? shelves[origin]?.manifests[member.id]?.size : nil
       }
-      let list = space.homeIsIndex ? shelves[origin]?.manifests[spaceID]?.size ?? 0 : 0
+      let list = shelves[origin]?.manifests[spaceID]?.size ?? 0
       if let question = save.question(sizes: sizes, list: list, metered: isMetered) { return .asking(question) }
       let left = save.acceptsSize ? nil : max(0, spaceBudget - list - sizes.reduce(0, +))
       setMember(.saving, item.id, spaceID, origin)
@@ -968,6 +975,11 @@ final class OfflineLibrary {
     case .success(let manifest):
       await publish(manifest, job: job, shelf: shelf, ask: ask, isNew: base == nil, policy: capture.policy,
         time: clock.time)
+      if job.asked, !job.ofSpace, !Task.isCancelled, spaceRuns[origin]?[artifactID] == nil,
+        current(shelf), shelves[origin]?.manifests[artifactID]?.copyID == manifest.copyID
+      {
+        shelves[origin]?.spaces[artifactID] = nil
+      }
       finished(job, id: id, origin: origin)
     case .failure(let error):
       if error is OfflineIsSpace {

@@ -86,6 +86,15 @@ struct OfflineSpaceSave: Equatable, Sendable {
     default: false
     }
   }
+
+  static func settles(_ refusal: OfflineRefusal) -> Bool {
+    switch refusal {
+    case .password, .liveData, .sheet, .space, .trashed, .expired, .noVersion, .unknownServer, .credential, .tooLarge,
+      .denied:
+      true
+    default: false
+    }
+  }
 }
 
 extension SpaceIndexItem {

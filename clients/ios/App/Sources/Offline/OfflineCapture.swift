@@ -300,7 +300,7 @@ extension OfflineManifest {
   }
 
   func follows(_ base: OfflineManifest) -> Bool {
-    base.documents.allSatisfy { old in
+    (base.index == nil || index != nil) && base.documents.allSatisfy { old in
       guard let next = document(pageID: old.pageID) else { return false }
       return next.version >= old.version
     }
