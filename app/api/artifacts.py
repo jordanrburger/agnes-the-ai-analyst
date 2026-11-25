@@ -1672,7 +1672,7 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
         "my_tags": my_tags,
         "ai_available": _ai_available(),
         "level": level,
-        "is_admin": admin_reach(user, rolling_out=True),
+        "is_admin": admin_reach(user),
         "owner_name": pub_access.person_label(owner, signed_in=True, fallback=None),
         "ask_url": ask_url,
         "agnes_panel": _viewer_agnes_panel(pub, level, may_chat),

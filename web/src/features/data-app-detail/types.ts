@@ -192,6 +192,7 @@ export interface AgentAccess {
   views: AgentAccessView[]
   tabs: AgentAccessTab[]
   actions?: AgentAccessAction[]
+  ui_targets?: unknown[]
 }
 
 export type AgentAccessSync = Partial<AgentAccess>

@@ -28,6 +28,7 @@ implemented; see ``app/api/mcp_policy.py`` and ``app/api/mcp_user_secrets.py``).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -482,7 +483,9 @@ async def invoke_passthrough_tool(
         raise _rest_refusal(outcome)
     text, data = outcome.text, outcome.data
     if body.for_model and not outcome.is_error:
-        text, data = cap_passthrough_result(text, data, tool_name=outcome.tool["original_name"])
+        text, data = await asyncio.to_thread(
+            cap_passthrough_result, text, data, tool_name=outcome.tool["original_name"]
+        )
         text = with_image_summary(text, outcome.images, tool_name=outcome.tool["original_name"])
     return InvokeResponse(
         is_error=outcome.is_error,

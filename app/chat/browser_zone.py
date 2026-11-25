@@ -14,16 +14,10 @@ def _key(chat_id: str, email: str) -> str:
     return f"chat:browser_tz:{chat_id}:{email.strip().lower()}"
 
 
-def browser_zone_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("chat_schedule_browser_timezone"))
-
-
 def remember_browser_zone(chat_id: str, email: str, value: object) -> None:
     from src.personal_agent.settings import valid_timezone
 
-    if not chat_id or not email or not valid_timezone(value) or not browser_zone_enabled():
+    if not chat_id or not email or not valid_timezone(value):
         return
     try:
         coordination().kv_set(_key(chat_id, email), str(value).strip(), ttl_s=BROWSER_ZONE_TTL_SECONDS)
@@ -34,7 +28,7 @@ def remember_browser_zone(chat_id: str, email: str, value: object) -> None:
 def browser_zone(chat_id: str | None, email: str | None) -> str | None:
     from src.personal_agent.settings import valid_timezone
 
-    if not chat_id or not email or not browser_zone_enabled():
+    if not chat_id or not email:
         return None
     try:
         value = coordination().kv_get(_key(chat_id, email))
@@ -60,4 +54,4 @@ def chat_schedule_zone(requested: str | None, owner_id: str, chat_id: str | None
 
 
 def keeps_own_zone(zone_name: str, shown_name: str) -> bool:
-    return browser_zone_enabled() and zone_name != shown_name
+    return zone_name != shown_name

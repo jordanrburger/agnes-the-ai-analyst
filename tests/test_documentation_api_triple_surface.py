@@ -548,6 +548,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/views/{view}/read": ("app views read", "data_app_view_read"),
     "/api/data-apps/{slug}/signals": ("app signals list", "data_app_signals"),
     "/api/data-apps/{slug}/actions/{action}/call": ("app actions call", "data_app_action_call"),
+    "/api/data-apps/{slug}/ui-commands": ("app ui run", "data_app_ui_command"),
     "/api/data-apps/{slug}/agent-access": ("app agent-info", "data_app_agent_info"),
     # "Add artifacts to My Stack" — Stack membership for personal file
     # Collections (permission = ownership/sharing, not admin-RBAC grants).
@@ -5672,6 +5673,10 @@ _EXEMPT: dict[str, str] = {
     # have no REST path of their own (see FOUNDATION_TOOL_NAMES), so this is
     # the one new REST route the preview loop adds.
     "/api/data-apps/{slug}/preview-grant": _DATA_APPS_PREVIEW_GRANT_REASON,
+    "/api/data-apps/{slug}/ui-commands/{command_id}/result": (
+        "the open viewer page reports what the app did with a command; a browser-only relay of the person's own "
+        "queue, so no CLI or MCP verb"
+    ),
     "/api/broker/data-apps": (
         "broker replay surface for the sandboxed authoring agent; not a "
         "user-facing API — internal sandbox->server route confined to the "

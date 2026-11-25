@@ -381,7 +381,7 @@ async def _forward_with_gates(
         from app.api.mcp_policy import redact_response
 
         text, data = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
-    text, data = cap_passthrough_result(text, data, tool_name=call.original_name)
+    text, data = await asyncio.to_thread(cap_passthrough_result, text, data, tool_name=call.original_name)
     return passthrough_tool_result(with_image_summary(text, images, tool_name=call.original_name), data, images.wire())
 
 

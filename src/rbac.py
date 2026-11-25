@@ -412,7 +412,7 @@ def can_access_table(
     try:
         from app.auth.elevation import admin_reach
 
-        if admin_reach(user, conn, rolling_out=True) and not hidden_from_admin(user_id, [table_id]):
+        if admin_reach(user, conn) and not hidden_from_admin(user_id, [table_id]):
             return True
 
         if retirement_of(table_id) is not None:
@@ -596,7 +596,7 @@ def get_accessible_ids(
         from app.auth.access import _allowed_ids_for_user
         from app.auth.elevation import admin_reach
 
-        if admin_reach(user_id, conn, rolling_out=True):
+        if admin_reach(user_id, conn):
             return None
 
         return _allowed_ids_for_user(user_id, resource_type, conn)
@@ -672,7 +672,7 @@ def get_accessible_tables(
     try:
         from app.auth.elevation import admin_reach
 
-        if admin_reach(user, conn, rolling_out=True):
+        if admin_reach(user, conn):
             return _admin_table_ids(user_id)
 
         from app.services.stack_resolver import StackResolver

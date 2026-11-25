@@ -940,8 +940,7 @@ as received, token included, for their 7 days; no route reads them.
 ## Workspace export policy and live telemetry
 
 `session_content_export: false` in a workspace's
-`.claude/agnes/content-export.json` always governed `agnes push`. With
-`features.telemetry_honours_content_export` on it also reaches telemetry, with no
+`.claude/agnes/content-export.json` always governed `agnes push`. It also reaches telemetry, with no
 server pipeline of its own: the workspace's session-start hook runs the existing
 `agnes mark-private`, and the session is then treated as any private session.
 
@@ -971,9 +970,9 @@ and telemetry alike:
   /api/admin/sessions/{username}/{session_file}/transcript` and its `download`
   answer `403 transcript_private`. The sessions search shows no snippet of a
   marked file, and embeddings (`iter_text_facets`) leave the row out.
-- **How the CLI learns it:** the switch is advertised as the
+- **How the CLI learns it:** the server advertises the
   `telemetry-honours-content-export` token of `X-Agnes-Accepts`, cached by
-  `agnes update`. Without the token (switch off, or an older server) no Claude Code
+  `agnes update`. Without the token (an older server) no Claude Code
   hook is written, the Codex hook does nothing, and `agnes telemetry status` says
   nothing about it. The hook itself reads only the cache and never calls the server
   in the foreground.
@@ -1211,9 +1210,7 @@ leaves `SIGNALS_PROMPT_VERSION` alone, such as a `PERSONAL_SIGNALS_PROMPT_VERSIO
 bump or turning personal capture on or off, re-extracts every conversation and
 captures it again at the same end and version, which replaces the stored signals
 without settling the evidence they backed, so proposals keep evidence whose
-wording no stored signal holds and used lessons come back unused. With
-`memory_keep_unchanged_capture` (`corporate_memory_v2.keep_unchanged_capture`)
-on, a capture of a chat conversation that is not an explicit recapture keeps the
+wording no stored signal holds and used lessons come back unused. A capture of a chat conversation that is not an explicit recapture keeps the
 stored signals of a
 completed capture at the same end and version: nothing is replaced, and the
 signal pass is not called unless personal capture applies to the conversation,

@@ -105,7 +105,10 @@ three kinds of table:
   a copy on a schedule, and analysts can copy it to their laptops with
   `agnes pull`.
 - **Live** (query mode `remote`): every query goes straight to the source
-  and nothing is copied. This suits very large tables. A live Keboola table
+  and nothing is copied. This suits very large tables. On Tables a live
+  table reads "Live" in the Sync column, with no sync time, row count or
+  size, because nothing is stored. If its last sync failed or was skipped,
+  that status shows in place of "Live". A live Keboola table
   is read in full before each query runs, so one with more than the **Largest
   Live Keboola table that can be queried** setting (800,000 rows by default,
   `data_source.keboola.remote_max_rows`, 0 turns it off) is refused with a
@@ -1759,8 +1762,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   (Filter → Action → Resolve conflict, which adds an Items involved column;
   settled ones are under Applied and Rejected), and Loop health and Impact are
   one [Health & impact](/admin/improvement/health) tab with an "Is it running"
-  and an "Is it helping" section under one 7, 14 or 30 day window. With **Honest numbers on Health & impact**
-  on under Corporate memory in [Instance settings](/admin/server-config), "Is it helping" counts the items
+  and an "Is it helping" section under one 7, 14 or 30 day window. "Is it helping" counts the items
   behind the conversations an item reached, so the two numbers agree; a Theme, Category or Topic shows its
   success rates only when both sides have at least 10 conversations, and counts otherwise. Where
   conversations an item reached succeeded at least 15 points less often than ones it didn't, a warning names
@@ -1768,7 +1770,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   must also hold inside its Topics, weighted by the conversations an item reached, so a place isn't flagged
   only because items reach its harder Topics more often. This is not a measure of effect,
   since who an item reaches isn't random, but it is where to look for an item that is wrong or out of date.
-  With **Compare only conversations people started** on, both sides count only conversations a person
+  Both sides count only conversations a person
   started that ran at least one turn. Scheduled, delegated and API runs and notification feeds are left
   out, because they reach different items, or none, and succeed at different rates for reasons unrelated
   to memory. The note under "Is it helping" says so.

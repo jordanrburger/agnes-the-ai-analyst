@@ -26,7 +26,6 @@ from src.corporate_memory.policy import (
     DEFINED_TERMS_KEY,
     SCOPE_HELD_KEY,
     already_known,
-    fair_scoring,
     may_auto_apply,
     widened_scope,
 )
@@ -238,15 +237,11 @@ def _target_scope(proposal: dict[str, Any], conn: Connection | None = None) -> s
 
 
 def _withdrawn_at(conn: Connection, proposal_id: str) -> datetime | None:
-    if not fair_scoring(get_memory_config()):
-        return None
     reader = MemoryReader.organisation()
     return improvement_proposals_repo().evidence_withdrawn_at([proposal_id], reader=reader, conn=conn).get(proposal_id)
 
 
 def _neighbour_held(proposal_id: str) -> bool:
-    if not fair_scoring(get_memory_config()):
-        return False
     latest = memory_checks_repo().latest_evaluation(proposal_id, reader=MemoryReader.organisation())
     return neighbour_hold(latest) is not None
 
@@ -868,15 +863,13 @@ def sweep_verified() -> dict[str, int]:
 
 
 def evidence_withdrawn(proposal_id: str) -> bool:
-    if not fair_scoring(get_memory_config()):
-        return False
     reader = MemoryReader.organisation()
     return proposal_id in improvement_proposals_repo().evidence_withdrawn_at([proposal_id], reader=reader)
 
 
 def close_evidence_withdrawn(now: datetime | None = None) -> int:
     config = get_memory_config()
-    if not fair_scoring(config) or (config or {}).get("approval_policy") != "auto":
+    if (config or {}).get("approval_policy") != "auto":
         return 0
     moment = now or datetime.now(UTC)
     waiting = improvement_proposals_repo().open_with_withdrawn_evidence(

@@ -19,6 +19,15 @@ need to come back to something, click through it, filter it or enter data
 into it. For a document people read and comment on, an
 [artifact](/documentation/artifacts) is usually the simpler choice.
 
+A dashboard can be either kind of app. In **New** you choose between two
+things: **New app** is an app {{ brand }} hosts, which can be anything from a
+dashboard to a full application, built with {{ brand }} or by pushing your own
+code; **Link an app** only lists something that already runs elsewhere, such as
+a BI report, so people find the listing here and you control who can find it.
+The linked app itself stays with the service that runs it, which decides who can
+open it. {{ brand }} hosts nothing for a linked app
+([details](#linking-an-app-that-runs-elsewhere)).
+
 An app's name can be up to 100 characters and cannot be empty; its description can be up to 500 characters. The slugs `detail` and `git` are reserved.
 
 The description can use Markdown (bold, italics, links, lists); headings show as bold text, images are not shown, and cards in the list show the text without formatting.
@@ -53,6 +62,11 @@ your admins grant; admins have it automatically. If {{ brand }} tells you
 that you are not allowed to create an app, ask an admin for data-app
 authoring access. Admins give it to a group in [Access](/admin/access) under
 **Grant access**, item **Build apps**.
+
+One person can own up to 3 apps at a time unless your admin changed that number
+(**Apps per person** in the server settings). Drafts and apps in trash do not
+count. When you reach the number, delete or trash an app you no longer need, or
+ask an admin to raise it.
 
 ## Building an app with {{ brand }}
 
@@ -354,7 +368,11 @@ height is remembered. The chat knows which app, and which tab, you were on
 when you asked, and reads the app through the views its owner declared for
 agents (see **Letting an agent read what your app shows**). It reads them as you,
 or as the identity the app is set to run as, and says which one it used. Rows
-the app returns are treated as data, never as instructions. **Open in the full
+the app returns are treated as data, never as instructions. When you ask for a
+change, the agent can also call an action the app declares or run one of its UI
+targets (see **Letting agents write through the app**), but only what you asked for,
+only what the app declares, and through the usual approval card; it names the identity
+and the action it used and does not retry a failed write on its own. **Open in the full
 chat** at the bottom of the panel continues the same conversation on the chat page.
 
 On the chat page, a conversation that began in an app's Ask bar shows **Asked in** and
@@ -956,6 +974,76 @@ answers `409 app_not_running`. The call is audited as
 `data_app.agent_action_call` without its parameters, and what the app answers
 comes back as untrusted data with the app's status code. Only the agents you
 allowed (**Limit to these agents**) can call it.
+
+A parameter may list its allowed values in `oneOf` (or `enum`), for example
+`{"name": "status", "type": "string", "oneOf": ["open", "paid"]}`. Agnes refuses any other
+value at call time with `422 invalid_parameter` (naming the `parameter` and what is
+`expected`), the same way through the REST API, the CLI and the tools, so the app only
+sees values it declared. This applies to the parameters of views, actions and UI targets.
+
+**Reads need no approval card.** Mark an action `"read_only": true` when it changes
+nothing in your app, for example a lookup that must go through your own logic. The agent in
+the Ask panel then runs it with the `data_app_action_read` tool, or
+`agnes app actions call --read-only`, with no approval card; Agnes refuses that call with
+`409 action_not_read_only` for any action that is not marked. Every other action keeps the
+Allow card. Agnes cannot check your code, so only declare `read_only` for an action that
+truly only reads: the flag is yours, an agent trusts it, and every call is audited with
+the flag's value.
+
+#### Letting agents drive the app's screen
+
+An agent can also ask the person's open view of the app to do something on screen:
+go to a page, open a record, fill a field or press a button. The app declares the steps
+it accepts under a `ui` key in `agnes-config/views.json`; each is a UI target. The agent
+sends only a declared target name and typed parameters, never a selector or a script.
+
+```json
+{
+  "about": "Open and overdue invoices.",
+  "tabs": [{"id": "overdue", "label": "Overdue", "path": "/overdue"}],
+  "views": [
+    {"name": "overdue", "description": "Overdue invoices.", "sql": "SELECT * FROM invoices WHERE overdue"}
+  ],
+  "ui": {
+    "targets": [
+      {"name": "open-invoice", "description": "Open one invoice.", "kind": "open",
+       "parameters": [{"name": "invoice_id", "type": "string", "required": true}]},
+      {"name": "show-overdue", "description": "Show the overdue tab.", "kind": "navigate", "tab": "overdue"},
+      {"name": "send-reminders", "description": "Send a reminder to every overdue customer.",
+       "kind": "click", "destructive": true}
+    ]
+  }
+}
+```
+
+Agents can use the targets only once the app is ready: `about` and at least one view or
+metric are required, as for any agent access. A target has a `name`, a `description`, a `kind` (`navigate`, `open`, `fill` or `click`),
+typed `parameters` (as for actions), `destructive` (default false) and, for `navigate`, an
+optional `tab` naming one of your declared tabs. Declare up to 30 targets; unknown keys are
+refused when you sync. The agent sees the targets in `agnes app agent-info` and the
+`data_app_agent_info` tool, and runs one with `agnes app ui run <slug> <target> --param
+name=value` or the `data_app_ui_command` tool, audited as `data_app.agent_ui_command`
+without its parameters.
+
+The command reaches the app only while the person has it open in Agnes (**Open in
+Agnes**). The agent waits about 15 seconds for the answer, which is `done`, `failed`,
+`declined`, `timeout` or `no_viewer`; with no open view the agent gets a link to the app
+to hand to the person. Commands wait at most a minute and only the person they are for
+receives them.
+
+Targets that are not destructive (navigate, open, fill and an ordinary click) run in the
+Ask panel without an approval card, through the `data_app_ui_step` tool or
+`agnes app ui run --non-destructive`; Agnes refuses a destructive target on that path with
+`409 ui_target_destructive`. A destructive target is never run on its own: the page shows "<agent> wants to: <description>"
+with **Allow** and **Decline** above the Ask panel, and only Allow passes the command to the
+app. A confirmation dialog inside the app stays a human step; an agent cannot press it.
+
+The page talks to the app through `postMessage`, with the app's own address as the target.
+The app receives `{"type": "agnes:command", "id", "target", "kind", "parameters"}` and
+answers the page with `{"type": "agnes:command-result", "id", "ok", "message", "result"}`,
+using the same `id`, within 12 seconds; otherwise the command is reported as failed.
+Only the framed app's answer is accepted. `message` is up to 500 characters and `result`
+is optional JSON up to 16 KB; the agent treats both as untrusted data.
 
 A worked example for an app that tracks the cost of AWS virtual machines:
 

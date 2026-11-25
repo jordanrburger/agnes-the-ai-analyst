@@ -1449,6 +1449,9 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_app_signals": "List Data App Signals",
     "data_app_signals_publish": "Publish Data App Signals",
     "data_app_action_call": "Run A Data App Action",
+    "data_app_ui_command": "Run A Data App Screen Step",
+    "data_app_action_read": "Read Through A Data App Action",
+    "data_app_ui_step": "Run A Safe Data App Screen Step",
     "data_app_agent_info": "Get Data App Agent Info",
     "data_app_secret_unset": "Remove Data App Secret",
     "data_app_readiness": "Check Data App Readiness",
@@ -1771,10 +1774,7 @@ MIN_PASSTHROUGH_MAX_CHARS = 1_000
 
 def passthrough_max_chars() -> int:
     from app.instance_config import get_value
-    from app.switches import switch_value
 
-    if not switch_value("mcp_passthrough_cap"):
-        return 0
     try:
         configured = int(get_value("mcp", "passthrough_max_chars", default=DEFAULT_PASSTHROUGH_MAX_CHARS))
     except (TypeError, ValueError):
