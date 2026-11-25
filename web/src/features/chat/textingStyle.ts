@@ -1,10 +1,7 @@
-import { bootSwitchOn } from './bootSwitch'
 import type { ThinkingMoment } from '../../patterns/motion'
 import type { ToolPart } from './model'
 import type { Segment } from './segments'
 import { progressLine } from './steps'
-
-export const textingStyleOn = (): boolean => bootSwitchOn('texting_style')
 
 const STATUS_MAX = 80
 

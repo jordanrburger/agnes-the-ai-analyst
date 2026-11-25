@@ -361,11 +361,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Agent chat keeps the work in the main column: while the agent works one progress line names the step "
-            "in use and replaces itself, and finished steps collapse into one summary line with no step list or "
-            '"Ran a command". On the Agents page the side panel opens closed, has no Runs tab, and run details '
-            "show in the chat; run history stays on the agent's schedules and in admin. Off: the step group and the "
-            "Runs tab work as before."
+            "Agent work stays in the main chat: on the Agents page the side panel opens closed, has no Runs tab, "
+            "and run details show in the chat; run history stays on the agent's schedules and in admin. Off: the "
+            "Runs tab works as before."
         ),
     ),
     Switch(
@@ -497,46 +495,6 @@ SWITCHES: tuple[Switch, ...] = (
             "declares it in its sources block as kpi, period, compare and filter lines, and the chat returns the "
             "parsed card with the message's sources, which the web chat, Teams and Slack draw as a number tile. "
             "Off: the section is left out and no card is returned."
-        ),
-    ),
-    Switch(
-        name="texting_style",
-        purpose="rollout",
-        issue=7993,
-        introduced="2026-11-22",
-        config_keys=("features", "texting_style"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Agents talk like a colleague texting. The workspace prompt and every agent's instructions gain a "
-            '"How to talk" section: a short line before the work, a short update when something worth saying '
-            "turns up, a plain-words description on every step, and a short answer with a view under it when a "
-            "number or chart helps. In the web chat every message is a bubble that arrives whole, one pulsing "
-            "line in the agent's words says what it is doing while it works, and finished steps are not listed. "
-            "Off: one flat message per turn and the existing step display."
-        ),
-    ),
-    Switch(
-        name="short_answers",
-        purpose="rollout",
-        issue=6725,
-        introduced="2026-11-06",
-        config_keys=("features", "short_answers"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            'The shipped workspace prompt gains a "How to answer" section: the default chat agent leads with the '
-            "answer, stays under about 120 words unless asked for detail, and drops process narration, repeated "
-            "table contents and closing summaries. Agents with their own instructions get the same rule appended. "
-            "Off: neither is added."
         ),
     ),
     Switch(

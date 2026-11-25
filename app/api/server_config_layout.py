@@ -5408,24 +5408,13 @@ FIELDS: dict[str, _Field] = {
         "next group sync. Off by default: a group appears when its first member is synced.",
         "control": "toggle",
     },
-    "features.texting_style": {
-        "label": "Agents talk like a colleague texting",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Agents write short messages instead of one long reply. In the web chat each one is a bubble "
-        "that arrives whole, one pulsing line in the agent's words says what it is doing while it works, and "
-        "finished steps are not listed. Off by default.",
-        "control": "toggle",
-    },
     "features.inline_agent_output": {
         "label": "Agent work in the main chat",
         "area": "chat",
         "group": "Chat",
         "tier": "advanced",
-        "help": "While an agent works, chat shows one progress line that replaces itself, and finished steps "
-        "collapse into one summary line. The Agents page side panel opens closed and has no Runs tab; run history "
-        "stays on the agent's schedules and in admin. Off by default.",
+        "help": "The Agents page side panel opens closed and has no Runs tab, and run details show in the chat; "
+        "run history stays on the agent's schedules and in admin. Off by default.",
         "control": "toggle",
     },
     "features.compact_agent_panel": {
@@ -5501,16 +5490,6 @@ FIELDS: dict[str, _Field] = {
         "help": "A chat answer with one headline number declares the number, its period, what it is compared with "
         "and the filters used, so the chat can show it as a card. An instance with its own saved workspace prompt "
         "keeps it. Off by default.",
-        "control": "toggle",
-    },
-    "features.short_answers": {
-        "label": "Shorter chat answers",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Chat agents, including agents with their own instructions, lead with the answer and keep it under "
-        "about 120 words unless asked for detail. An instance with its own saved workspace prompt keeps it for the "
-        "default agent. Off by default.",
         "control": "toggle",
     },
     "features.monitored_indicators": {
