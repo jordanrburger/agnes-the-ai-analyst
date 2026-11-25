@@ -10,8 +10,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from connectors.sharepoint import facts_coverage as coverage
+from connectors.sharepoint import facts_locale as locale
 from connectors.sharepoint.facts_quotes import fact_identity
 from connectors.sharepoint.facts_quotes import node_key as _node_key
+from src.facts.ontology_attrs import agnes_extension, field_type_label
 
 if TYPE_CHECKING:
     from connectors.sharepoint.facts_extraction import _DocResult, _Report, _Work
@@ -32,12 +34,14 @@ MAX_CALLS = 10
 OUTPUT_BUDGET_SHARE = 0.75
 CHARS_PER_TOKEN = 4
 
-_CURRENCY = re.compile(r"usd|eur|gbp|chf|price|cost|budget|amount|revenue|sales|spend|fee|value|salary|pay", re.I)
-_PERCENT = re.compile(r"percent|share|rate|ratio|margin|%", re.I)
+_CURRENCY = re.compile(
+    r"usd|eur|gbp|chf|price|cost|budget|amount|revenue|sales|spend|fee|value|salary|pay|currency|money|monetary", re.I
+)
+_PERCENT = re.compile(r"percent|percentage|share|rate|ratio|margin|%", re.I)
 _RATIO = re.compile(r"rating|score|out of|grade|rank", re.I)
 _COUNT = re.compile(r"number of|count|headcount|quantity|size|weight|length|duration|hours|days|age", re.I)
 _EDGE_ATTRIBUTES = re.compile(r"\battributes?\b", re.I)
-_CURRENCY_TOKEN = re.compile(r"usd|eur|gbp|chf|[$€£]", re.I)
+_CURRENCY_TOKEN = locale.CURRENCY_TOKEN
 
 NOTE = (
     "\n\nThis is a second look at a document whose facts were already extracted. The text above shows the "
@@ -104,7 +108,10 @@ def attribute_holders(models: Sequence[Mapping[str, Any]]) -> dict[str, tuple[st
                 continue
             fields = [f for f in dataset.get("fields") or [] if isinstance(f, dict) and f.get("name")]
             holders.setdefault(str(dataset.get("name")), []).extend(
-                f"{f['name']} {f.get('description') or ''}".replace("_", " ") for f in fields
+                f"{f['name']} {f.get('description') or ''} {field_type_label(f, agnes_extension(f)) or ''}".replace(
+                    "_", " "
+                )
+                for f in fields
             )
         for relationship in (entry.get("model") or {}).get("relationships") or []:
             if not isinstance(relationship, dict) or not _EDGE_ATTRIBUTES.search(
