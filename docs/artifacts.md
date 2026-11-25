@@ -1633,7 +1633,9 @@ An entry may also carry `"reader_filters": ["country"]` and
   the call, compared after it, and compared with the reader's admission on
   every serve, without calling the tool. Any failed, refused or incomplete
   input leaves no rows, not even earlier ones (unlike a query over fetches),
-  with the refusal kinds of *Live data from MCP tools*; a failed entry is
+  with the refusal kinds of *Live data from MCP tools*. A throttled input fails at
+  once: a refresh never waits for the source, unlike certify, the daily check and a
+  direct run. A failed entry is
   retried after `min_refresh_interval_s`. In an artifact with such entries a
   refresh runs only the groups that are due (catalog entries, queries over
   fetches, and each entry with inputs on its own), so a failing entry never

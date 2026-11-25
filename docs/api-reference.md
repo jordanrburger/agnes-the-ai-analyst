@@ -8713,10 +8713,11 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   decimal string with zero tolerance. An amount sent as a JSON number is exact only up
   to 15 significant digits: a longer one is `input_type_mismatch` when it still shows
   more than 15 digits after parsing, but it can be rounded before Agnes reads it, so
-  longer amounts must arrive as strings. A call the source throttles (Agnes's own per-tool rate limit, or an
+  longer amounts must arrive as strings. In a certify, check or run call, a call the source throttles (Agnes's own per-tool rate limit, or an
   upstream HTTP 429 with `Retry-After`) is repeated after the wait it names, at least one
   second, when that wait ends before the run deadline (a source on the legacy SSE
-  transport does not pass `Retry-After` on, so its 429 is not repeated); otherwise it is `input_throttled` at once. A
+  transport does not pass `Retry-After` on, so its 429 is not repeated); otherwise it is `input_throttled` at once. An artifact refresh
+  never waits. A
   certification stores `input_fingerprints`, per input `{row_count, rows_sha256,
   fetched_at}`, returned in `reference`; each check adds `rows_sha256`, `fetched_at` and
   `changed` to its per-input detail, and `check.inputs_changed` lists the inputs whose

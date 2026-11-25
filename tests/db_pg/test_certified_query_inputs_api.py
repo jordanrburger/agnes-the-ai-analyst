@@ -974,3 +974,13 @@ def test_a_zero_hashes_alike_whatever_its_sign():
     signed = InputRelation(columns=columns, rows=((Decimal("-0.00"), -0.0),))
     other = InputRelation(columns=columns, rows=((Decimal("-0.01"), 0.0),))
     assert rows_sha256(plain) == rows_sha256(signed) != rows_sha256(other)
+
+
+def test_text_with_a_broken_character_has_a_fingerprint():
+    from dataclasses import replace
+
+    from src.query_inputs import InputRelation
+    from src.semantic.certified_query_inputs import rows_sha256
+
+    broken = InputRelation(columns=(("name", "VARCHAR"),), rows=(("caf\ud83d",),))
+    assert rows_sha256(broken) != rows_sha256(replace(broken, rows=(("caf",),)))

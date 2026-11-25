@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.services.passthrough_call import FORBIDDEN, NEEDS_CONNECTION, UPSTREAM_ERROR, PassthroughOutcome
+from app.services.passthrough_call import FORBIDDEN, NEEDS_CONNECTION, THROTTLED, UPSTREAM_ERROR, PassthroughOutcome
 from src.artifacts import certified_input_live
 from src.artifacts.errors import ArtifactError
 from src.semantic import certified_query_inputs as query_inputs
@@ -152,6 +152,15 @@ def test_a_failed_input_drops_the_earlier_rows(live, pub, upstream, cache):
     failed = _refresh(live, pub)
     assert failed["rows"] == [] and failed["error"] and failed["refreshed_at"] is None
     assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
+
+
+def test_a_refresh_does_not_wait_for_a_throttled_input(live, pub, upstream, limits):
+    limits.update(query_timeout_s=30)
+    upstream.answer = PassthroughOutcome(
+        THROTTLED, "upstream_rate_limited", "slow down", retry_after=1.0, source_id="src-gh"
+    )
+    assert _refresh(live, pub)["error"]
+    assert len(upstream.calls) == 1
 
 
 def test_the_switch_off_withholds_rows_and_refuses_publishing(live, pub, svc, repos, switch, upstream):

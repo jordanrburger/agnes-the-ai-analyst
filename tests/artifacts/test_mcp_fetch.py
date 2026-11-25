@@ -1284,6 +1284,20 @@ def test_a_throttled_page_fails_at_once_when_no_wait_fits_before_the_deadline(re
     assert not [wait for wait in waits if wait]
 
 
+def test_a_throttled_page_is_admitted_again_before_it_is_repeated(monkeypatch):
+    import src.artifacts.mcp_fetch as mcp_fetch
+
+    monkeypatch.setattr(mcp_fetch, "MIN_RETRY_WAIT_S", 0.01)
+    upstream = Upstream(_throttled(0.01), _ok({"items": [{"id": 1}]}))
+
+    def admit(fetch):
+        if upstream.calls:
+            raise mcp_fetch.AdmissionRefused("forbidden", "tool_not_read_only", "no longer read only")
+
+    result = _run([_fetch()], upstream, deadline_s=5.0, honour_retry_after=True, admit=admit).fetches["issues"]
+    assert (result.kind, result.reason, len(upstream.calls)) == ("forbidden", "tool_not_read_only", 1)
+
+
 def test_a_result_names_the_declared_columns_whose_path_was_in_any_row():
     rows = [{"id": 1, "user": None}, {"id": 2}]
     result = _run([_fetch()], Upstream(_ok({"items": rows}))).fetches["issues"]

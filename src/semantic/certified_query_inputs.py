@@ -269,7 +269,7 @@ def rows_sha256(relation: InputRelation) -> str:
         _canonical([_canonical_cell(value, column_type) for value, column_type in zip(row, types)])
         for row in relation.rows
     )
-    return hashlib.sha256(("[" + ",".join(rows) + "]").encode("utf-8")).hexdigest()
+    return hashlib.sha256(("[" + ",".join(rows) + "]").encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _fingerprint(relation: InputRelation, fetched_at: datetime) -> dict[str, Any]:
