@@ -62,7 +62,8 @@ def _user(user_id: str) -> dict:
 
 
 def _one(lab, sql: str, **params):
-    return lab.connect().execute(sa.text(sql), params).mappings().all()
+    with lab.connect() as conn:
+        return [dict(r) for r in conn.execute(sa.text(sql), params).mappings().all()]
 
 
 def test_only_decision_rights_make_an_answer_binding(lab, monkeypatch):

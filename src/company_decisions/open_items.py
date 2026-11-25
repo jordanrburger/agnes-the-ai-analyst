@@ -135,11 +135,18 @@ def _support_source(item: Mapping[str, Any], support: int) -> str:
 
 def memory_authors(item: Mapping[str, Any]) -> frozenset[str]:
     from src.corporate_memory.scope import MemoryReader
-    from src.repositories import improvement_proposals_repo
+    from src.repositories import improvement_proposals_repo, memory_items_repo
 
-    people = {str(item["created_by"])} if item.get("created_by") else set()
-    if item.get("proposal_id"):
-        proposal = improvement_proposals_repo().get(str(item["proposal_id"]), reader=MemoryReader.organisation())
+    reader = MemoryReader.organisation()
+    people: set[str] = set()
+    proposal_ids: set[str] = set()
+    for revision in memory_items_repo().list_revisions(str(item["id"]), reader=reader):
+        if revision.get("created_by"):
+            people.add(str(revision["created_by"]))
+        if revision.get("proposal_id"):
+            proposal_ids.add(str(revision["proposal_id"]))
+    for proposal_id in sorted(proposal_ids):
+        proposal = improvement_proposals_repo().get(proposal_id, reader=reader)
         if proposal:
             people |= _proposal_authors(proposal)
     return frozenset(people)
