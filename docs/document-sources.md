@@ -387,14 +387,34 @@ network access. The CPU bundle includes the pinned CPU binary.
 ### First PDF OCR batch
 
 The offline runner can process selected raster pages in 64 PDFs in one
-Docling invocation, up to 200 pages or 200 MiB of inputs. Stage a manifest
-with `version: 1` and items containing `id`, a local PDF basename `file`,
-`sha256` of the original PDF, and zero-based `pages`. The runner has no source
-credentials. Use an isolated runner with an approved private image and the
-pinned Docling binary and model bundle. Run the command inside that runner.
+Docling invocation, up to 200 pages and 200 MiB of PDF originals. Put the
+approved originals directly in an existing staging directory owned by the
+runner UID with mode `0700`. Use
+local `.pdf` basenames that start with a letter or digit and contain only
+letters, digits, periods, hyphens or underscores. Run the planner in the
+approved isolated Linux image with writable access to this directory.
 
 ```bash
-python -m src.ingest.docling_batch --device cuda --manifest /batch/input/manifest.json --output /batch/output/result.json
+python -m src.ingest.docling_batch plan --input-directory /batch/input
+```
+
+The planner selects the same image-only pages as ongoing document
+preparation, preserves each PDF's full selected page set, and includes only
+one copy of each original SHA-256 and page set. It writes `manifest-0001.json`
+and further numbered manifests as needed. Its summary counts PDFs without
+OCR pages, including text-only PDFs, and duplicate originals. A malformed or
+oversized PDF or an existing `manifest-*.json` stops planning before any
+manifest is published. Keep staged originals unchanged and reserve the
+directory for a single planner. If a filesystem write fails during
+publication, retry in a fresh staging directory using the approved originals.
+
+The runner also accepts a hand-authored manifest with `version: 1` and
+items containing `id`, `file` (the local PDF basename), `sha256` of the
+original PDF and zero-based `pages`. The isolated OCR runner uses the
+pinned Docling binary and model bundle and has no source credentials.
+
+```bash
+python -m src.ingest.docling_batch --device cuda --manifest /batch/input/manifest-0001.json --output /batch/output/result.json
 ```
 
 The result is created only when all requested pages have completed. An
@@ -454,11 +474,21 @@ Record the published manifest digest and pull it to the GPU host as
 Agnes model bundle on the host. The GPU driver must support CUDA 13.
 [CUDA runtime requirements](https://github.com/docling-project/docling.rs/blob/v2.86.14/docs/MODELS.md#gpu-execution-providers-optional-off-by-default)
 
-Use the approved private runner digest and a single assigned GPU. The
-input directory contains the manifest and approved PDFs. The output is a
-separate directory. Both directories belong to UID 999 and have mode
-`0700`. Only the two batch directories and the read-only model bundle are
-shared with the runner.
+Use the approved private runner digest. The input and output directories
+belong to UID 999 and have mode `0700`. Prepare manifests with only the
+input directory mounted, without a GPU or model bundle.
+
+```bash
+docker run --rm --pull never \
+  --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --user 999:999 \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m \
+  --mount "type=bind,src=${DOC_SOURCE_GPU_INPUT},dst=/batch/input" \
+  "${AGNES_CUDA_RUNNER_DIGEST}" plan --input-directory /batch/input
+```
+
+For recognition, use a single assigned GPU. Mount the inputs read-only and
+give the runner a separate output directory and the read-only model bundle.
 
 ```bash
 docker run --rm --pull never --gpus "device=${DOC_SOURCE_GPU}" \
@@ -469,7 +499,7 @@ docker run --rm --pull never --gpus "device=${DOC_SOURCE_GPU}" \
   --mount "type=bind,src=${DOC_SOURCE_GPU_OUTPUT},dst=/batch/output" \
   --mount "type=bind,src=${DOCLING_BUNDLE}/models,dst=/opt/agnes/docling/models,readonly" \
   "${AGNES_CUDA_RUNNER_DIGEST}" --device cuda \
-  --manifest /batch/input/manifest.json --output /batch/output/result.json
+  --manifest /batch/input/manifest-0001.json --output /batch/output/result.json
 ```
 
 Run a one-page synthetic batch before admitting pilot files. For the CPU

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import socket
 import stat
 import sys
@@ -29,9 +30,10 @@ STAGED_RESULT_TTL_SECONDS = 15 * 60
 STAGED_RESULT_DIR = "docling-offline"
 STAGED_RESULT_NAME = "result.json"
 STAGED_RESULTS_INDEX = "results"
+PDF_BASENAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,122}\.pdf$"
 
 DocumentId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
-PdfBasename = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,122}\.pdf$")]
+PdfBasename = Annotated[str, StringConstraints(pattern=PDF_BASENAME_PATTERN)]
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 PageIndex = Annotated[int, Field(ge=0, le=2_147_483_646)]
 
@@ -164,13 +166,17 @@ def _unchanged(before: os.stat_result, after: os.stat_result) -> bool:
     )
 
 
+def _require_private_directory(directory: int, modes: tuple[int, ...]) -> None:
+    info = os.fstat(directory)
+    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) not in modes:
+        raise InvalidBatch("Batch staging directory must be private and owned by the runtime user")
+
+
 @contextmanager
 def _private_directory(parent: int, name: str) -> Iterator[int]:
     fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
     try:
-        info = os.fstat(fd)
-        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) not in (0o500, 0o700):
-            raise InvalidBatch("Batch staging directory must be private")
+        _require_private_directory(fd, (0o500, 0o700))
         yield fd
     finally:
         os.close(fd)
@@ -279,7 +285,7 @@ def _linux_offline() -> bool:
         return False
 
 
-def _publish(directory: int, name: str, output: BatchResult) -> None:
+def _publish(directory: int, name: str, output: BatchManifest | BatchResult) -> None:
     temporary = f".docling-{uuid4().hex}"
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
     try:
@@ -291,6 +297,92 @@ def _publish(directory: int, name: str, output: BatchResult) -> None:
         os.link(temporary, name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
     finally:
         os.unlink(temporary, dir_fd=directory)
+
+
+def _planned_pdf(directory: int, name: str, copy: Path) -> tuple[BatchItem | None, int]:
+    from pypdfium2 import PdfiumError  # type: ignore[import-untyped]
+
+    from src.ingest.pdf_structure import reconstruct_pdf
+    from src.pdfium_lock import PDFIUM_LOCK
+
+    if re.fullmatch(PDF_BASENAME_PATTERN, name) is None:
+        raise InvalidBatch("Staged PDF names must be supported local basenames ending in .pdf")
+    try:
+        with _regular_input(directory, name, MAX_STAGED_BYTES) as source, copy.open("wb") as target:
+            before = os.fstat(source.fileno())
+            digest, total = _digest_pdf(source, MAX_STAGED_BYTES, target)
+            if total != before.st_size or not _unchanged(before, os.fstat(source.fileno())):
+                raise InvalidBatch("Staged PDF changed during planning")
+    except (InvalidBatch, OSError) as exc:
+        raise InvalidBatch(f"Staged PDF cannot be read safely within the size limit: {name}") from exc
+    try:
+        with PDFIUM_LOCK:
+            document = reconstruct_pdf(copy)
+    except PdfiumError as exc:
+        raise InvalidBatch(f"Staged file is not a readable PDF: {name}") from exc
+    if not document.stats["pages"]:
+        raise InvalidBatch(f"Staged PDF has no pages: {name}")
+    pages = sorted(document.image_pages)
+    if len(pages) > MAX_PAGES_CEILING:
+        raise InvalidBatch(f"Staged PDF exceeds the selected page limit: {name}")
+    if not pages:
+        return None, total
+    identifier = _indexed_result_name(digest, pages).removesuffix(".json")
+    return BatchItem(id=identifier, file=name, sha256=digest, pages=pages), total
+
+
+def _planning_inputs(directory: int) -> list[str]:
+    names = os.listdir(directory)
+    if any(name.startswith("manifest-") and name.endswith(".json") for name in names):
+        raise FileExistsError
+    return sorted(name for name in names if name.casefold().endswith(".pdf"))
+
+
+def plan_batches(input_path: Path) -> dict[str, int]:
+    if not _linux_offline():
+        raise InvalidBatch("Planning requires an isolated non-root Linux runner without capabilities or network")
+    with _directory(input_path) as source, TemporaryDirectory(prefix="agnes-docling-plan-") as directory:
+        _require_private_directory(source, (0o700,))
+        files = _planning_inputs(source)
+        copy = Path(directory) / "document.pdf"
+        manifests: list[BatchManifest] = []
+        batch: list[BatchItem] = []
+        seen: set[tuple[str, tuple[int, ...]]] = set()
+        batch_pages = batch_bytes = skipped_no_ocr_pages = skipped_duplicates = 0
+        for name in files:
+            item, size = _planned_pdf(source, name, copy)
+            if item is None:
+                skipped_no_ocr_pages += 1
+                continue
+            key = (item.sha256, tuple(item.pages))
+            if key in seen:
+                skipped_duplicates += 1
+                continue
+            seen.add(key)
+            if (
+                len(batch) >= MAX_DOCUMENTS
+                or batch_pages + len(item.pages) > MAX_PAGES_CEILING
+                or batch_bytes + size > MAX_STAGED_BYTES
+            ):
+                manifests.append(BatchManifest(version=1, items=batch))
+                batch, batch_pages, batch_bytes = [], 0, 0
+            batch.append(item)
+            batch_pages += len(item.pages)
+            batch_bytes += size
+        if batch:
+            manifests.append(BatchManifest(version=1, items=batch))
+        if _planning_inputs(source) != files:
+            raise InvalidBatch("Staged PDF names changed during planning")
+        for index, manifest in enumerate(manifests, start=1):
+            _publish(source, f"manifest-{index:04d}.json", manifest)
+        return {
+            "manifests": len(manifests),
+            "input_pdfs": len(files),
+            "planned_pdfs": len(seen),
+            "planned_pages": sum(len(pages) for _, pages in seen),
+            "skipped_no_ocr_pages": skipped_no_ocr_pages,
+            "skipped_duplicates": skipped_duplicates,
+        }
 
 
 def run_batch(
@@ -351,24 +443,38 @@ def run_batch(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Recognize requested PDF pages in an isolated Docling batch.")
-    parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
-    parser.add_argument("--manifest", type=Path, required=True)
-    destination = parser.add_mutually_exclusive_group(required=True)
-    destination.add_argument("--output", type=Path)
-    destination.add_argument("--output-directory", type=Path)
-    parser.add_argument("--runtime", type=Path, default=DOCLING_RUNTIME)
-    args = parser.parse_args(argv)
-    if sys.platform not in ("darwin", "linux"):
-        parser.error("Docling batch requires macOS or Linux network isolation")
-    try:
-        run_batch(
-            args.manifest,
-            args.output_directory or args.output,
-            args.runtime,
-            args.device,
-            separate_results=args.output_directory is not None,
+    arguments = tuple(sys.argv[1:] if argv is None else argv)
+    planning = arguments[:1] == ("plan",)
+    if planning:
+        parser = argparse.ArgumentParser(description="Plan isolated OCR manifests from staged PDFs.")
+        parser.prog += " plan"
+        parser.add_argument("--input-directory", type=Path, required=True)
+        args = parser.parse_args(arguments[1:])
+    else:
+        parser = argparse.ArgumentParser(
+            description="Recognize requested PDF pages in an isolated Docling batch.",
+            epilog="Use plan --input-directory to prepare manifests from staged PDFs.",
         )
+        parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
+        parser.add_argument("--manifest", type=Path, required=True)
+        destination = parser.add_mutually_exclusive_group(required=True)
+        destination.add_argument("--output", type=Path)
+        destination.add_argument("--output-directory", type=Path)
+        parser.add_argument("--runtime", type=Path, default=DOCLING_RUNTIME)
+        args = parser.parse_args(arguments)
+        if sys.platform not in ("darwin", "linux"):
+            parser.error("Docling batch requires macOS or Linux network isolation")
+    try:
+        if planning:
+            print(json.dumps(plan_batches(args.input_directory)))
+        else:
+            run_batch(
+                args.manifest,
+                args.output_directory or args.output,
+                args.runtime,
+                args.device,
+                separate_results=args.output_directory is not None,
+            )
     except (InvalidBatch, ScanOcrUnavailable) as exc:
         parser.exit(1, f"Docling batch failed: {exc}\n")
     except FileExistsError:

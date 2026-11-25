@@ -1,6 +1,8 @@
 import hashlib
+import io
 import json
 import os
+import stat
 import sys
 import time
 from pathlib import Path
@@ -189,6 +191,111 @@ def test_offline_batch_preserves_the_destination_on_rejected_input(tmp_path, run
         assert output.read_text() == "existing verified result"
     else:
         assert not output.exists()
+
+
+@pytest.fixture
+def planning_pdfs(tmp_path, monkeypatch):
+    pdfium = pytest.importorskip("pypdfium2")
+    image_module = pytest.importorskip("PIL.Image")
+    from tests.test_ingest_pdf_structure import build_pdf
+
+    monkeypatch.setattr("src.ingest.docling_batch._linux_offline", lambda: True)
+    stage = tmp_path.resolve() / "input"
+    stage.mkdir(mode=0o700)
+    text = stage / "text.pdf"
+    text.write_bytes(build_pdf([[("Synthetic document text", 72, 700, 12)]]))
+    scan = stage / "a-scan.pdf"
+    with image_module.new("RGB", (100, 100), "blue") as image:
+        image.save(scan)
+    raster = io.BytesIO()
+    with image_module.new("RGB", (100, 100), "green") as image:
+        image.save(raster, format="PDF")
+    mixed = stage / "b-mixed.pdf"
+    with (
+        pdfium.PdfDocument.new() as document,
+        pdfium.PdfDocument(text) as native,
+        pdfium.PdfDocument(raster.getvalue()) as image_only,
+    ):
+        for original in (native, image_only, native, image_only):
+            document.import_pages(original)
+        document.save(mixed)
+    (stage / "z-duplicate.pdf").write_bytes(mixed.read_bytes())
+    return stage, scan, mixed
+
+
+@pytest.mark.parametrize("limit", [None, "documents", "pages", "bytes"])
+def test_docling_plan_preserves_exact_page_sets_in_bounded_manifests(planning_pdfs, monkeypatch, capsys, limit):
+    stage, scan, mixed = planning_pdfs
+    if limit == "documents":
+        monkeypatch.setattr("src.ingest.docling_batch.MAX_DOCUMENTS", 1)
+    elif limit == "pages":
+        monkeypatch.setattr("src.ingest.docling_batch.MAX_PAGES_CEILING", 2)
+    elif limit == "bytes":
+        largest = max(path.stat().st_size for path in stage.glob("*.pdf"))
+        assert scan.stat().st_size + mixed.stat().st_size > largest
+        monkeypatch.setattr("src.ingest.docling_batch.MAX_STAGED_BYTES", largest)
+
+    assert main(["plan", "--input-directory", str(stage)]) == 0
+    outputs = sorted(stage.glob("manifest-*.json"))
+    assert [path.name for path in outputs] == ["manifest-0001.json", "manifest-0002.json"][: 2 if limit else 1]
+    assert json.loads(capsys.readouterr().out) == {
+        "manifests": 2 if limit else 1,
+        "input_pdfs": 4,
+        "planned_pdfs": 2,
+        "planned_pages": 3,
+        "skipped_no_ocr_pages": 1,
+        "skipped_duplicates": 1,
+    }
+    payloads = [json.loads(path.read_text()) for path in outputs]
+    assert all(item["version"] == 1 for item in payloads)
+    assert all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in outputs)
+    entries = [entry for item in payloads for entry in item["items"]]
+    assert [(entry["file"], entry["sha256"], entry["pages"]) for entry in entries] == [
+        (source.name, hashlib.sha256(source.read_bytes()).hexdigest(), pages)
+        for source, pages in ((scan, [0]), (mixed, [1, 3]))
+    ]
+    assert len({entry["id"] for entry in entries}) == 2
+
+
+@pytest.mark.parametrize(
+    ("problem", "message"),
+    [
+        ("invalid_pdf", "not a readable PDF"),
+        ("oversize_pdf", "cannot be read safely within the size limit"),
+        ("oversize_selection", "exceeds the selected page limit"),
+        ("symlink", "cannot be read safely within the size limit"),
+        ("collision", "output already exists"),
+        ("not_isolated", "requires an isolated non-root Linux runner"),
+        ("public_staging", "Batch staging directory must be private"),
+    ],
+)
+def test_docling_plan_refuses_to_publish_any_manifest_for_invalid_input(
+    planning_pdfs, monkeypatch, capsys, problem, message
+):
+    stage, _, mixed = planning_pdfs
+    monkeypatch.setattr("src.ingest.docling_batch.MAX_DOCUMENTS", 1)
+    bad = stage / "zz-invalid.pdf"
+    if problem == "invalid_pdf":
+        bad.write_bytes(b"Not a PDF")
+    elif problem == "oversize_pdf":
+        largest = max(path.stat().st_size for path in stage.glob("*.pdf"))
+        monkeypatch.setattr("src.ingest.docling_batch.MAX_STAGED_BYTES", largest)
+        bad.write_bytes(b"x" * (largest + 1))
+    elif problem == "oversize_selection":
+        monkeypatch.setattr("src.ingest.docling_batch.MAX_PAGES_CEILING", 1)
+    elif problem == "symlink":
+        bad.symlink_to(mixed)
+    elif problem == "collision":
+        (stage / "manifest-0002.json").write_text("existing plan")
+    elif problem == "not_isolated":
+        monkeypatch.setattr("src.ingest.docling_batch._linux_offline", lambda: False)
+    else:
+        stage.chmod(0o755)
+    before = {path.name: path.read_bytes() for path in stage.glob("manifest-*.json")}
+    with pytest.raises(SystemExit) as error:
+        main(["plan", "--input-directory", str(stage)])
+    assert error.value.code == 1 and message in capsys.readouterr().err
+    assert {path.name: path.read_bytes() for path in stage.glob("manifest-*.json")} == before
 
 
 @pytest.fixture

@@ -37,7 +37,7 @@ INSTALL
 
 WORKDIR /opt/agnes
 COPY src/__init__.py src/pdfium_lock.py src/process_group.py ./src/
-COPY src/ingest/__init__.py src/ingest/convert.py src/ingest/docling_batch.py src/ingest/docling_ocr.py src/ingest/document_preparation.py src/ingest/markitdown_import.py src/ingest/scan_ocr.py ./src/ingest/
+COPY src/ingest/__init__.py src/ingest/convert.py src/ingest/docling_batch.py src/ingest/docling_ocr.py src/ingest/document_preparation.py src/ingest/markitdown_import.py src/ingest/pdf_structure.py src/ingest/scan_ocr.py ./src/ingest/
 
 LABEL io.modelcontextprotocol.server.name=""
 USER 999:999
