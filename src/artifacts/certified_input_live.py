@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import certified_entries, fetch_live, provenance, result_records
+from src.artifacts import certified_entries, error_text, fetch_live, provenance, result_records
 from src.artifacts.errors import ArtifactError
 from src.artifacts.fetch_live import (
     BUDGET_EXHAUSTED,
@@ -540,7 +540,7 @@ def _compute(
         refused = input_refusal(getattr(exc, "detail", None))
         message = str(refused.get("message") or refused["error"]) if refused else live._error_text(exc)
         log.warning(
-            "artifacts: certified query %s of %s failed: %s", query.name, run.artifact["id"], live._error_detail(exc)
+            "artifacts: certified query %s of %s failed: %s", query.name, run.artifact["id"], error_text.raw_text(exc)
         )
         return Failure("sql", "query_failed", message, source=refused_connection(exc))
     return entry, lines

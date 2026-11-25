@@ -4,58 +4,65 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from connectors.bigquery.access import SERVICE_USAGE_ROLE, BqAccessError
+from src.source_access.refusals import _DEFAULT_HINT, REASONS, SourceAccessRefusal
+
 MAX_CHARS = 500
 
 _ADMIN = "Ask your Agnes administrator."
 _AUTHOR = "Running the query directly in Agnes shows the source's own reason; ask the artifact's author."
 _UPSTREAM = "The data source could not run this query. Ask the artifact's author or your Agnes administrator."
+_BUSY = "Too many queries are running at once. Try again in a moment."
+_UNREADABLE = f"This data cannot be read this way. {_AUTHOR}"
 _RAW_UPSTREAM = re.compile(r"://|googleapis\.com", re.IGNORECASE)
 
-
-def _bigquery_text(kind: str, detail: Mapping[str, Any]) -> str | None:
-    billing = detail.get("billing_project")
-    data = detail.get("data_project")
-    if kind == "cross_project_forbidden":
-        where = f" in project {billing}" if isinstance(billing, str) and billing else ""
-        return (
-            f"Agnes's BigQuery service account may not run queries{where}: it needs "
-            f"roles/serviceusage.serviceUsageConsumer there. {_ADMIN}"
-        )
-    if kind == "bq_forbidden":
-        where = f" in project {data}" if isinstance(data, str) and data else ""
-        return f"BigQuery refused Agnes access to the data this query reads{where}. {_ADMIN}"
-    return {
-        "auth_failed": f"Agnes could not sign in to BigQuery. {_ADMIN}",
-        "not_configured": f"BigQuery is not set up on this Agnes instance. {_ADMIN}",
-        "bq_lib_missing": f"BigQuery support is not installed on this Agnes instance. {_ADMIN}",
-        "bq_response_too_large": f"This query's result is too large for BigQuery to return. {_AUTHOR}",
-        "bq_bad_request": f"BigQuery rejected this query. {_AUTHOR}",
-        "remote_estimate_failed": f"BigQuery rejected this query while estimating its cost. {_AUTHOR}",
-        "bq_upstream_error": "BigQuery could not run this query right now. Try again later.",
-    }.get(kind)
-
+_KIND_TEXT = {
+    "auth_failed": f"Agnes could not sign in to BigQuery. {_ADMIN}",
+    "not_configured": f"BigQuery is not set up on this Agnes instance. {_ADMIN}",
+    "bq_lib_missing": f"BigQuery support is not installed on this Agnes instance. {_ADMIN}",
+    "bq_response_too_large": f"This query's result is too large for BigQuery to return. {_AUTHOR}",
+    "bq_bad_request": f"BigQuery rejected this query. {_AUTHOR}",
+    "remote_estimate_failed": f"BigQuery rejected this query while estimating its cost. {_AUTHOR}",
+    "bq_upstream_error": "BigQuery could not run this query right now. Try again later.",
+}
 
 _REASON_TEXT = {
     "remote_scan_too_large": f"This query would scan more data than this instance allows. {_AUTHOR}",
-    "concurrent_scans_exceeded": "Too many queries are running at once. Try again in a moment.",
-    "concurrent_slot_exceeded": "Too many queries are running at once. Try again in a moment.",
+    "concurrent_scans_exceeded": _BUSY,
+    "concurrent_slot_exceeded": _BUSY,
     "daily_byte_cap_exceeded": "The daily limit on data scanned has been reached. Try again tomorrow.",
 }
 
 _REFUSAL_TEXT = {
     "credential_missing": "This data is read with your own account. Connect it in Agnes, then reload this page.",
     "credential_expired": "Your connection to this data has expired. Connect it again in Agnes, then reload this page.",
-    "passthrough_path_unsupported": f"This data cannot be read this way. {_AUTHOR}",
-    "local_copy_forbidden": f"This data cannot be read this way. {_AUTHOR}",
+    "passthrough_path_unsupported": _UNREADABLE,
+    "local_copy_forbidden": _UNREADABLE,
 }
+
+
+def _str(detail: Mapping[str, Any], key: str) -> str:
+    value = detail.get(key)
+    return value if isinstance(value, str) else ""
+
+
+def _bigquery_text(kind: str, detail: Mapping[str, Any]) -> str | None:
+    if kind == "cross_project_forbidden":
+        billing = _str(detail, "billing_project")
+        where = f" in project {billing}" if billing else ""
+        return f"Agnes's BigQuery service account may not run queries{where}: it needs {SERVICE_USAGE_ROLE} there. {_ADMIN}"
+    if kind == "bq_forbidden":
+        data = _str(detail, "data_project")
+        where = f" in project {data}" if data else ""
+        return f"BigQuery refused Agnes access to the data this query reads{where}. {_ADMIN}"
+    return _KIND_TEXT.get(kind)
 
 
 def _first_line(text: str) -> str:
     return next((part.strip() for part in text.splitlines() if part.strip()), "")
 
 
-def one_line(text: str) -> str:
-    line = _first_line(text)
+def _clip(line: str) -> str:
     if not line:
         return _UPSTREAM
     if len(line) <= MAX_CHARS:
@@ -64,45 +71,47 @@ def one_line(text: str) -> str:
     return f"{cut}…"
 
 
+def one_line(text: str) -> str:
+    return _clip(_first_line(text))
+
+
 def _untrusted_line(text: str) -> str:
-    return _UPSTREAM if _RAW_UPSTREAM.search(_first_line(text)) else one_line(text)
+    line = _first_line(text)
+    return _UPSTREAM if _RAW_UPSTREAM.search(line) else _clip(line)
 
 
 def _dict_text(detail: Mapping[str, Any]) -> str:
-    kind = detail.get("kind")
-    if isinstance(kind, str):
-        text = _bigquery_text(kind, detail)
-        if text is not None:
-            return text
-    reason = detail.get("reason")
-    if isinstance(reason, str) and reason in _REASON_TEXT:
+    text = _bigquery_text(_str(detail, "kind"), detail)
+    if text is not None:
+        return text
+    reason = _str(detail, "reason")
+    if reason in _REASON_TEXT:
         return _REASON_TEXT[reason]
-    from src.source_access.refusals import REASONS
-
-    hint = detail.get("hint")
-    if reason in REASONS and isinstance(hint, str) and hint:
-        return one_line(hint)
-    message = detail.get("message")
-    if isinstance(message, str) and message:
+    if reason in REASONS:
+        return _refusal_text(reason, _str(detail, "hint"))
+    message = _str(detail, "message")
+    if message:
         return _untrusted_line(message)
     return _UPSTREAM
 
 
-def _refusal_text(refusal: Any) -> str:
-    if not refusal.hint and refusal.reason in _REFUSAL_TEXT:
-        return _REFUSAL_TEXT[refusal.reason]
-    return one_line(refusal.to_detail()["hint"])
+def _refusal_text(reason: str, hint: str | None) -> str:
+    if reason in _REFUSAL_TEXT and hint in (None, "", _DEFAULT_HINT[reason]):
+        return _REFUSAL_TEXT[reason]
+    return one_line(hint or _DEFAULT_HINT[reason])
+
+
+def raw_text(exc: BaseException) -> str:
+    detail = getattr(exc, "detail", None)
+    return str(detail if detail is not None else exc)
 
 
 def reader_text(exc: BaseException) -> str:
-    from connectors.bigquery.access import BqAccessError
-    from src.source_access.refusals import SourceAccessRefusal
-
     if isinstance(exc, SourceAccessRefusal):
-        return _refusal_text(exc)
+        return _refusal_text(exc.reason, exc.hint)
     if isinstance(exc, BqAccessError):
-        return _dict_text({"kind": exc.kind, "message": exc.message, **(exc.details or {})})
+        return _dict_text({"kind": exc.kind, "message": exc.message, **exc.details})
     detail = getattr(exc, "detail", None)
     if isinstance(detail, Mapping):
         return _dict_text(detail)
-    return _untrusted_line(str(detail if detail is not None else exc))
+    return _untrusted_line(raw_text(exc))

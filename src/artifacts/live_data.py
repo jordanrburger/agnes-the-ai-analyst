@@ -65,6 +65,7 @@ from src.access_policy_time import bound_crossed
 from src.artifacts import (
     certified_entries,
     certified_input_live,
+    error_text,
     provenance,
     reader_params,
     result_records,
@@ -836,7 +837,7 @@ class LiveDataService:
                     )
             except Exception as exc:  # one failing query never fails the rest
                 message = self._error_text(exc)
-                log.warning("artifacts: query %s of %s failed: %s", query.name, pid, self._error_detail(exc))
+                log.warning("artifacts: query %s of %s failed: %s", query.name, pid, error_text.raw_text(exc))
                 if _is_authorization_failure(exc):
                     # The account may no longer read what this query reads:
                     # its last rows are exactly what it is no longer allowed
@@ -1273,7 +1274,7 @@ class LiveDataService:
             from src.source_access.refusals import refused_connection
 
             message = self._error_text(exc)
-            log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, self._error_detail(exc))
+            log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, error_text.raw_text(exc))
             carried = None if _is_authorization_failure(exc) else previous.get(query.name)
             if not certified_entries.carryable(query, carried):
                 carried = None
@@ -2931,20 +2932,12 @@ class LiveDataService:
 
     @staticmethod
     def _error_text(exc: BaseException) -> str:
-        """One line a reader may see — never a stack, never a SQL echo."""
-        from src.artifacts import error_text
-
         if isinstance(exc, ArtifactError):
             return error_text.one_line(exc.message)
         reason = _policy_reason(exc)
         if reason is not None:
             return f"an access policy on this query's data could not be applied ({reason}), so no rows are shown"
         return error_text.reader_text(exc)
-
-    @staticmethod
-    def _error_detail(exc: BaseException) -> str:
-        detail = getattr(exc, "detail", None)
-        return str(detail if detail is not None else exc)
 
 
 def _emit_refresh(
