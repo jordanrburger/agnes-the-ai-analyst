@@ -172,6 +172,13 @@ const MESSAGES: Record<string, Message> = {
   admin_required_for_app_size:
     'Only an admin can change the size of an app. Ask an admin to do it.',
   idle_timeout_range: 'Choose an idle time between 1 minute and 48 hours.',
+  idle_timeout_above_limit: (info) => {
+    const minutes = Math.floor(Number(info.max_idle_timeout_s) / 60)
+    return minutes > 0
+      ? `Choose an idle time of ${minutes} minutes or less, or ask an admin to set a longer one.`
+      : 'That idle time is longer than owners can set. Ask an admin to set it.'
+  },
+  admin_required_for_pause: 'Only an admin can set pause mode. Ask an admin to do it.',
   invalid_env_name: `Variable names ${NAME_RULES}.`,
   reserved_env_name: reservedName,
   env_value_too_large: 'That value is too long. A variable value can be at most 2 KiB.',

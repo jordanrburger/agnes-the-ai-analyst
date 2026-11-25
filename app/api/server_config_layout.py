@@ -6136,6 +6136,23 @@ FIELDS: dict[str, _Field] = {
         "help": "How many apps one person may own at once. Drafts and apps in trash do not count, "
         "and admins are not limited.",
     },
+    "data_apps.max_idle_timeout_s": {
+        "label": "Longest idle time an owner can set",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "The longest time an app owner can let an idle app stay awake before it sleeps; 7200 is two "
+        "hours. Admins can set a longer time on any app, and apps already above the limit keep their setting.",
+    },
+    "data_apps.owner_pause_allowed": {
+        "label": "Owners can choose pause mode",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "A paused app wakes instantly but keeps its memory while asleep. Off: only admins set pause "
+        "mode, and apps already paused keep it.",
+    },
     "artifacts.enabled": {
         "label": "Artifacts on",
         "area": "integrations",
