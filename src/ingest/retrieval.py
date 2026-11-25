@@ -816,23 +816,32 @@ def _with_ontology_candidates(
     *,
     cap: int,
     path_prefix: str | None,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], bool]:
     merged = list(body_chunks)
     seen = {ch.get("id") for ch in merged}
+    incomplete = False
     for phrase in phrases[:_ONTOLOGY_CANDIDATE_FETCHES]:
         if len(merged) >= cap:
+            incomplete = True
             break
         try:
             found = chunks_repo.search_candidates(scope, phrase, limit=cap, path_prefix=path_prefix)
         except sa.exc.OperationalError as exc:
             if not exceeded_statement_bound(exc):
                 raise
+            incomplete = True
             break
+        incomplete = incomplete or len(found) >= cap or bool(getattr(found, "partial", False))
+        wanted = set(_tokenize(phrase))
         for ch in found:
-            if ch.get("id") not in seen and len(merged) < cap:
-                seen.add(ch.get("id"))
-                merged.append(ch)
-    return merged
+            if ch.get("id") in seen or not wanted <= set(_tokenize(ch.get("text") or "")):
+                continue
+            if len(merged) >= cap:
+                incomplete = True
+                break
+            seen.add(ch.get("id"))
+            merged.append(ch)
+    return merged, incomplete
 
 
 def _search_with_meta(
@@ -931,9 +940,10 @@ def _search_with_meta(
         body_timed_out = bool(getattr(body_chunks, "partial", False))
     body_capped = len(body_chunks) >= cap or body_timed_out
     if ontology_terms and not body_timed_out:
-        body_chunks = _with_ontology_candidates(
+        body_chunks, widened_incomplete = _with_ontology_candidates(
             chunks_repo, scope, body_chunks, ontology_terms, cap=cap, path_prefix=path_prefix
         )
+        body_capped = body_capped or widened_incomplete
 
     # Filename-match candidates, kept SEPARATE from `body_chunks` (see the
     # docstring above / `search_by_filename`'s own docstring) — gated on the

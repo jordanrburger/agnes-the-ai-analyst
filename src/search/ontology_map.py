@@ -15,7 +15,7 @@ SWITCH = "ontology_query_map"
 NODE_TYPE_SOURCE = "ontology_node_type:"
 AGNES_VENDOR = "AGNES"
 TTL_S = 60.0
-MAX_EXPANSIONS = 6
+MAX_EXPANSIONS = 4
 
 _cache: dict[str, Any] = {"at": 0.0, "value": None}
 
@@ -54,20 +54,22 @@ def terms_from_models(models: Iterable[Mapping[str, Any]]) -> list[Term]:
         model = entry.get("model") if isinstance(entry.get("model"), Mapping) else entry
         if not isinstance(model, Mapping):
             continue
+        node_types: set[str] = set()
         for dataset in model.get("datasets") or []:
             if not isinstance(dataset, Mapping) or not str(dataset.get("source") or "").startswith(NODE_TYPE_SOURCE):
                 continue
             name = str(dataset.get("name") or "")
             if name:
+                node_types.add(name)
                 definitions.setdefault(name, str(dataset.get("description") or ""))
                 synonyms.setdefault(name, [])
         for item in _glossary(model):
             name = str(item.get("term") or "")
-            if not name:
+            if name not in node_types:
                 continue
             if not definitions.get(name):
                 definitions[name] = str(item.get("definition") or "")
-            known = synonyms.setdefault(name, [])
+            known = synonyms[name]
             known.extend(str(s) for s in item.get("see_also") or [] if str(s) and str(s) not in known)
     return [Term(name, definitions.get(name, ""), tuple(synonyms.get(name, ()))) for name in definitions]
 
@@ -89,15 +91,17 @@ def _has_ontology(row: Mapping[str, Any]) -> bool:
     )
 
 
-def _ontology_rows() -> list[dict[str, Any]]:
+def _ontology_state() -> tuple[list[dict[str, Any]], list[Term]]:
     now = time.monotonic()
     cached = _cache["value"]
     if cached is not None and now - _cache["at"] < TTL_S:
         return cached
     from src.repositories import semantic_model_repo
+    from src.repositories.graph_resolution_pg import ontology_models_from_rows
     from src.semantic.effective import effective_rows
 
-    value = [row for row in effective_rows(semantic_model_repo().list_all()) if _has_ontology(row)]
+    rows = [row for row in effective_rows(semantic_model_repo().list_all()) if _has_ontology(row)]
+    value = (rows, terms_from_models(ontology_models_from_rows(rows)))
     _cache.update(at=now, value=value)
     return value
 
@@ -106,12 +110,11 @@ def clear_cache() -> None:
     _cache.update(at=0.0, value=None)
 
 
-def load_terms(principal: Any, conn: Any) -> list[Term]:
+def readable_terms(rows: Iterable[Mapping[str, Any]], principal: Any, conn: Any) -> list[Term]:
     from app.api.semantic_models import _can_read_model
     from src.repositories.graph_resolution_pg import ontology_models_from_rows
 
-    readable = [row for row in _ontology_rows() if _can_read_model(principal, row, conn)]
-    return terms_from_models(ontology_models_from_rows(readable))
+    return terms_from_models(ontology_models_from_rows(row for row in rows if _can_read_model(principal, row, conn)))
 
 
 def _contains(tokens: Sequence[str], name: Sequence[str]) -> bool:
@@ -142,7 +145,10 @@ def active_expansions(query: str, scope: Any) -> list[str]:
     if not switch_value(SWITCH):
         return []
     try:
-        return expansions(query, load_terms(scope.principal, scope.conn))
+        rows, all_terms = _ontology_state()
+        if not expansions(query, all_terms):
+            return []
+        return expansions(query, readable_terms(rows, scope.principal, scope.conn))
     except Exception:
         logger.warning("ontology query map: terms unavailable, searching without them", exc_info=True)
         return []
