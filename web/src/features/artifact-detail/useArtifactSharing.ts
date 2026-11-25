@@ -299,14 +299,15 @@ export function useArtifactSharing({
         left.length > 0
           ? `${approval ? `${allowedText(approval.approve_data.length)} ` : ''}${partialToast(
               left,
-              Boolean(approval) || sharingDirty(
-                draftWithoutSkipped(
+              Boolean(approval) ||
+                sharingDirty(
+                  draftWithoutSkipped(
+                    sharingDraft(baseline ?? actual),
+                    draft,
+                    new Set(left.map((p) => p.key)),
+                  ),
                   sharingDraft(baseline ?? actual),
-                  draft,
-                  new Set(left.map((p) => p.key)),
                 ),
-                sharingDraft(baseline ?? actual),
-              ),
             )}`
           : approval
             ? allowedText(approval.approve_data.length)

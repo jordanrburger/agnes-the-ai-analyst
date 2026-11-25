@@ -613,10 +613,7 @@ export function ShareDialog({
           'warning',
         )
       } else if (approval) {
-        toast(
-          allowedText(approval.approve_data.length),
-          'success',
-        )
+        toast(allowedText(approval.approve_data.length), 'success')
         setSavedAll(true)
       } else {
         toast(
