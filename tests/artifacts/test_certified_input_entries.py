@@ -162,6 +162,17 @@ def test_a_refresh_does_not_wait_for_a_throttled_input(live, pub, upstream):
     assert len(upstream.calls) == 1
 
 
+def test_the_switch_off_stops_the_next_call_of_a_running_fetch(switch):
+    from src.artifacts.mcp_fetch import AdmissionRefused
+
+    declared = query_inputs.normalize_inputs([_input()])
+    admit = query_inputs._run_admission({spec.name: spec for spec in declared}, [], VIEWER)
+    switch["on"] = False
+    with pytest.raises(AdmissionRefused) as refused:
+        admit(declared[0].as_dict())
+    assert refused.value.reason == "feature_disabled"
+
+
 def test_the_switch_off_withholds_rows_and_refuses_publishing(live, pub, svc, repos, switch, upstream):
     _refresh(live, pub)
     switch["on"] = False
