@@ -59,6 +59,7 @@ _CORPUS_CHUNKS_COLLECTION_ONLY = _Methods(
 )
 _CORPUS_FILE_SOURCES_UNSCOPED = _Methods(
     (
+        "anchor_documents",
         "files_for_doc",
         "first_corpus_by_doc_id",
         "get",

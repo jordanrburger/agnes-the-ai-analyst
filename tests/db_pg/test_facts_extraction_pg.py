@@ -606,6 +606,65 @@ def test_a_collection_without_a_connection_counts_its_pending_documents_from_its
     assert collection_document_counts(CORPUS_A, doc_ids=["cf_2"]) == (0, 1)
 
 
+def test_a_pass_over_a_collection_without_a_connection_extracts_an_upload_and_keeps_the_ledger(pg_env):
+    from connectors.sharepoint.facts_extraction import load_state
+    from src.db_pg import get_engine
+    from src.facts.collection_scope import collection_document_counts, ledger_key, run_collection_facts_extraction
+    from src.repositories import corpus_file_sources_repo
+
+    _seed_collection()
+    _seed_ontology()
+    upload_sha, kept_sha = "a" * 16 + "0" * 48, "b" * 16 + "0" * 48
+    with get_engine().begin() as conn:
+        for file_id, sha, text in (
+            ("cf_up", upload_sha, "The Northwind rollout began in March."),
+            ("cf_keep", kept_sha, "The Contoso audit ended in May."),
+        ):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corpus_files (id, corpus_id, filename, sha256, processing_status) "
+                    "VALUES (:id, :corpus_id, :filename, :sha, 'indexed')"
+                ),
+                {"id": file_id, "corpus_id": CORPUS_A, "filename": f"{file_id}.md", "sha": sha},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corpus_chunks (id, corpus_id, file_id, ordinal, text) "
+                    "VALUES (:id, :corpus_id, :file_id, 0, :text)"
+                ),
+                {"id": "ck_" + secrets.token_hex(8), "corpus_id": CORPUS_A, "file_id": file_id, "text": text},
+            )
+    sources = corpus_file_sources_repo()
+    sources.upsert(corpus_file_id="cf_keep", corpus_id=CORPUS_A, source_stable_id="stable-keep")
+    assert collection_document_counts(CORPUS_A) == (2, 0)
+
+    def fact(doc_id: str, name: str, quote: str) -> str:
+        node = {"id": f"engagement:{name}", "type": "engagement", "attrs": {}}
+        return _stream({**node, "evidence": [{"doc_id": doc_id, "quote": quote}]})
+
+    replies = {
+        "Northwind": fact(upload_sha[:16], "northwind", "rollout began in March"),
+        "Contoso": fact(kept_sha[:16], "contoso", "audit ended in May"),
+    }
+    first = run_collection_facts_extraction(CORPUS_A, extractor=StubExtractor(replies), transport="sync")
+    assert first["docs_extracted"] == 2
+
+    with get_engine().connect() as conn:
+        rows = conn.execute(sa.text("SELECT quote, corpus_file_id FROM claims ORDER BY quote")).fetchall()
+        stable = conn.execute(
+            sa.text("SELECT source_stable_id FROM corpus_file_sources WHERE corpus_file_id = 'cf_keep'")
+        ).scalar_one()
+    assert [tuple(r) for r in rows] == [("audit ended in May", "cf_keep"), ("rollout began in March", "cf_up")]
+    assert stable == "stable-keep"
+    assert set(load_state(ledger_key(CORPUS_A))["docs"]) == {"cf_up", "cf_keep"}
+    assert collection_document_counts(CORPUS_A) == (0, 0)
+
+    idle = StubExtractor([])
+    second = run_collection_facts_extraction(CORPUS_A, extractor=idle, transport="sync")
+    assert second["docs_extracted"] == 0
+    assert idle.seen == []
+
+
 # ---------------------------------------------------------------------------
 # Skips and refusals
 # ---------------------------------------------------------------------------

@@ -269,6 +269,32 @@ class CorpusFileSourcesPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def anchor_documents(self, corpus_id: str) -> int:
+        with self._engine.begin() as conn:
+            inserted = conn.execute(
+                sa.text(
+                    "INSERT INTO corpus_file_sources "
+                    "(corpus_file_id, corpus_id, source_stable_id, source_doc_id, source_sha256) "
+                    "SELECT cf.id, cf.corpus_id, 'upload:' || cf.id, LEFT(cf.sha256, 16), cf.sha256 "
+                    "FROM corpus_files cf "
+                    "LEFT JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
+                    "WHERE cf.corpus_id = :corpus_id AND cf.processing_status = 'indexed' "
+                    "AND cfs.corpus_file_id IS NULL AND cf.sha256 <> '' "
+                    "ON CONFLICT (corpus_file_id) DO NOTHING"
+                ),
+                {"corpus_id": corpus_id},
+            ).rowcount
+            updated = conn.execute(
+                sa.text(
+                    "UPDATE corpus_file_sources cfs SET source_doc_id = LEFT(cf.sha256, 16) "
+                    "FROM corpus_files cf "
+                    "WHERE cf.id = cfs.corpus_file_id AND cf.corpus_id = :corpus_id "
+                    "AND cf.processing_status = 'indexed' AND cfs.source_doc_id IS NULL AND cf.sha256 <> ''"
+                ),
+                {"corpus_id": corpus_id},
+            ).rowcount
+        return int(inserted or 0) + int(updated or 0)
+
     def db_now(self) -> datetime:
         with self._engine.connect() as conn:
             return conn.execute(sa.text("SELECT CURRENT_TIMESTAMP")).scalar_one()
