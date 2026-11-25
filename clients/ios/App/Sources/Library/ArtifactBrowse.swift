@@ -77,6 +77,11 @@ struct RecentAnswer: Equatable, Sendable {
   let asked: Date
   let listed: Set<String>
   let reaches: Date?
+  var dates: [String: Date] = [:]
+
+  func acknowledges(_ id: String, openedAt: Date) -> Bool {
+    openedAt < asked && dates[id].map { openedAt.timeIntervalSince($0) <= ContinueList.tie } ?? false
+  }
 
   func covers(_ date: Date) -> Bool { reaches.map { date >= $0 } ?? true }
 }
@@ -113,6 +118,10 @@ final class OpenedHere {
   }
 
   func reconcile(_ origin: String, with answer: RecentAnswer) {
+    for (id, opened) in entries[origin] ?? [:]
+    where opened.reportedAt == nil && answer.acknowledges(id, openedAt: opened.entry.openedAt) {
+      entries[origin]?[id]?.reportedAt = answer.asked
+    }
     entries[origin] = entries[origin]?.filter { id, opened in
       answer.listed.contains(id) || !opened.isSettled(by: answer.asked) || !answer.covers(opened.entry.openedAt)
     }
@@ -291,7 +300,8 @@ final class ArtifactHomeModel {
     recentAsked.map { asked in
       RecentAnswer(
         asked: asked, listed: closed.union(recent.map(\.id)),
-        reaches: recentCursor == nil ? nil : recent.map(\.openedAt).min())
+        reaches: recentCursor == nil ? nil : recent.map(\.openedAt).min(),
+        dates: Dictionary(recent.map { ($0.id, $0.openedAt) }, uniquingKeysWith: max))
     }
   }
 

@@ -181,16 +181,17 @@ struct FacetChoice: Identifiable, Equatable, Sendable {
 }
 
 extension FacetChoice {
-  static let exactLimit = 200
+  static let exactLimit = 40
 
   static func shown(_ all: [FacetChoice], term: String, of kind: ArtifactFilterKind) -> [FacetChoice] {
     let term = term.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !term.isEmpty else { return all }
     let found = all.filter { $0.value.title.localizedStandardContains(term) }
-    guard kind == .tag, term.count <= exactLimit,
-      !all.contains(where: { $0.value.title.compare(term, options: .caseInsensitive) == .orderedSame })
+    let exact = term.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    guard kind == .tag, exact.unicodeScalars.count <= exactLimit,
+      !all.contains(where: { $0.value.title.compare(exact, options: .caseInsensitive) == .orderedSame })
     else { return found }
-    return found + [FacetChoice(value: FilterValue(id: term, title: term), count: nil)]
+    return found + [FacetChoice(value: FilterValue(id: exact, title: exact), count: nil)]
   }
 }
 

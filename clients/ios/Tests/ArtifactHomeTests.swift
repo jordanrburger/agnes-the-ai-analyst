@@ -92,6 +92,20 @@ final class ArtifactHomeTests: XCTestCase {
     XCTAssertFalse(ids(at(400)).contains("kept"))
   }
 
+  @MainActor
+  func testAnAnswerThatListsAnOpeningStandsForItsLostReportButNotForALaterOpening() {
+    func at(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
+    let openings = OpenedHere()
+    openings.note("lost", title: "lost", isSpace: false, online: true, origin: "o", at: at(100))
+    openings.note("later", title: "later", isSpace: false, online: true, origin: "o", at: at(1000))
+    openings.reconcile(
+      "o",
+      with: RecentAnswer(
+        asked: at(1100), listed: ["lost", "later"], reaches: nil, dates: ["lost": at(98), "later": at(500)]))
+    openings.reconcile("o", with: RecentAnswer(asked: at(1200), listed: [], reaches: nil))
+    XCTAssertEqual(openings.list("o").map(\.id), ["later"])
+  }
+
   func testAnEntryReachableOnlyThroughAPublicLinkKeepsItsReaderAddress() throws {
     func page(_ extra: String) throws -> RecentEntry? {
       try RecentPage.decode(
@@ -119,6 +133,10 @@ final class ArtifactHomeTests: XCTestCase {
     XCTAssertEqual(ids("pric"), ["Pricing", "Prices", "pric"])
     XCTAssertEqual(ids("pricing"), ["Pricing"])
     XCTAssertEqual(ids("renewal", .owner), [])
+    XCTAssertEqual(ids("Two   Words"), ["two words"])
+    let longest = String(repeating: "a", count: 40)
+    XCTAssertEqual(ids(longest), [longest])
+    XCTAssertEqual(ids(longest + "a"), [])
   }
 
   func testTheReaderHidesASavedListOnlyWhenTheSidebarShowsIt() {
