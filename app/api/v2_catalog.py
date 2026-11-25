@@ -474,34 +474,16 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
         _stack_package_table_ids(user, conn) if any(r.get("source_type") == "collection" for r in rows) else frozenset()
     )
 
+    from src.access_policy import is_admin_bypass
+
+    bypasses_policy = is_admin_bypass(user)
     parquet_index = LocalParquetIndex()
     visible = []
     for r in rows:
         if not (allowed is None or r["id"] in allowed) or switched_off_table(r["id"]):
             continue
         hint = _hint_for_row(r, bq_cache_index, parquet_index)
-        # Table access policies (§11): `where_examples` / `partition_by` /
-        # `clustered_by` are column-NAME-shaped hints sourced from
-        # `hint["known_columns"]` — the UNFILTERED `bq_metadata_cache`, a
-        # scheduler read of the physical table, independent of any policy
-        # attached later. An EXCLUDE'd column could still surface here (a
-        # WHERE-clause suggestion, a partitioning hint) even though Task 9's
-        # effective_schema already hides it on every other schema surface.
-        #
-        # `allowed is None` mirrors `policied_relation`'s own admin-bypass
-        # check — `get_accessible_tables` applies the SAME
-        # `is_user_admin(...) and _credential_surface(...) == "all"` test
-        # (src/rbac.py) — so this reuses data already computed above rather
-        # than a second `policied_relation` resolve per row. Deliberately
-        # SUPPRESSION, not full effective-schema derivation: this module's
-        # own docstring states its design goal as never calling BQ / staying
-        # cheap per request for the whole (~100+ row) listing, and a live
-        # `policied_relation` + `effective_schema` DESCRIBE per
-        # policied-remote row would break that. Row count / size_bytes /
-        # entity_type stay unfiltered — same §10.1 aggregate-metadata
-        # precedent as the row-count badge (an unfiltered COUNT is
-        # accepted; column-shaped CONTENT is not).
-        policy_restricted = bool(r.get("access_policy_sql")) and allowed is not None
+        policy_restricted = bool(r.get("access_policy_sql")) and not bypasses_policy
         fresh = keboola_freshness_fields(
             r, sync_state_row_for_registry_row(r, state_by_key), kb_sidecar, kb_downloaded_at
         )

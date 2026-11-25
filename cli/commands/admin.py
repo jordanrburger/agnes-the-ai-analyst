@@ -2142,7 +2142,7 @@ def _fail_membership(resp) -> None:
     if resp.status_code == 403 and error_detail_object(resp) == "super_admin_required":
         typer.echo(
             "Refused: only a super admin changes the members of Content admin, Super admin and the groups that "
-            "hold transcript access or audit log access.",
+            "hold transcript access, audit log access or full data access.",
             err=True,
         )
         raise typer.Exit(1)
@@ -2152,7 +2152,7 @@ def _fail_membership(resp) -> None:
 _ACCOUNT_REFUSALS = {
     (403, "super_admin_required"): (
         "Refused: only a super admin changes a super admin's account or the account of someone who holds "
-        "transcript access or audit log access, sets another person's password, or prepares an account for an "
+        "transcript access, audit log access or full data access, sets another person's password, or prepares an account for an "
         "address listed in access.super_admins."
     ),
     (409, "link_needs_super_admin"): (
@@ -2433,7 +2433,7 @@ def group_add_member(
     """Add a user to a group (source='admin' — survives Google sync).
 
     With super admin mode on, only a super admin changes the members of Content admin (the Admin group), Super
-    admin and any group that holds transcript access or audit log access."""
+    admin and any group that holds transcript access, audit log access or full data access."""
     gid = _resolve_group_id(group_ref)
     resp = api_post(f"/api/admin/groups/{gid}/members", json={"email": email}, **_owned_params(force))
     if resp.status_code != 201:
@@ -2450,7 +2450,7 @@ def group_remove_member(
     """Remove a user from a group (only admin-source rows can be removed this way).
 
     With super admin mode on, only a super admin changes the members of Content admin (the Admin group), Super
-    admin and any group that holds transcript access or audit log access."""
+    admin and any group that holds transcript access, audit log access or full data access."""
     gid = _resolve_group_id(group_ref)
     user_id = _resolve_user_id(email)
     resp = api_delete(f"/api/admin/groups/{gid}/members/{user_id}", **_owned_params(force))

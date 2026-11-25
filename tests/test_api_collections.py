@@ -792,7 +792,7 @@ class TestNarrowedAdminCredential:
 
         full = _auth(seeded_app["admin_token"])
         assert cid in {x["id"] for x in c.get("/api/collections", headers=full).json()["items"]}
-        assert c.get(f"/api/collections/{cid}/files/{fid}/raw", headers=full).status_code == 200
+        assert c.get(f"/api/collections/{cid}/files/{fid}/raw", headers=full).status_code == 404
 
     def test_stack_surface_admin_keeps_own_upload(self, seeded_app):
         c = seeded_app["client"]
@@ -870,7 +870,7 @@ class TestNarrowedAdminCredential:
             )
 
         assert listed(_auth(_admin_stack_pat())) == (False, False, False, False)
-        assert listed(_auth(seeded_app["admin_token"])) == (True, True, True, True)
+        assert listed(_auth(seeded_app["admin_token"])) == (True, False, True, False)
 
 
 class TestDeleteFile:

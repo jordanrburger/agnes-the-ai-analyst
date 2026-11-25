@@ -301,7 +301,7 @@ Otherwise, other people can't open your conversations.
 
 Some organizations turn on super admin mode, so that the people who run
 {{ brand }} are not automatically the people who may read what colleagues typed
-into it. The Admin role is then called Content admin, and there are two rights
+into it. The Admin role is then called Content admin, and there are three rights
 that only a **super admin** can hand out:
 
 - **Transcript access** to read other people's conversations and what is
@@ -309,8 +309,13 @@ that only a **super admin** can hand out:
   agent runs, opening {{ brand }} as another person).
 - **Audit log access** to read the audit trail of everyone, except the entries
   recording what went into a person's own memory, which only that person sees.
+- **Full data access** to read every row of a table that has a row policy and
+  every document, whatever the policy or the SharePoint permission says. Nobody
+  holds it without a grant, not even a super admin. A Content admin without it
+  reads rows like anyone else does, filtered by the table's row policy, and
+  documents by their own SharePoint permissions.
 
-A Content admin without them still sees how {{ brand }} is used (sessions,
+A Content admin without the first two still sees how {{ brand }} is used (sessions,
 tokens, cost, tools, adoption), and everyone still reads their own audit
 entries. Your private artifacts, collections, uploaded files, data apps,
 private skills and agents are then opened only by you, the people you share

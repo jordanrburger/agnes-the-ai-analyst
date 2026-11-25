@@ -1350,6 +1350,11 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "The broker refused a write from a run that prepares an answer for another person's agent.",
     ),
+    "broker_outside_text_write_rejected": AuditEvent(
+        "broker_outside_text_write_rejected",
+        "system",
+        "The broker refused a write from a run started by text from outside Agnes (a webhook or an artifact watch).",
+    ),
     "broker_action_mode_path_rejected": AuditEvent(
         "broker_action_mode_path_rejected",
         "system",

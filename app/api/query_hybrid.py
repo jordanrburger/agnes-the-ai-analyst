@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.api.query import _assert_sql_within_length_cap
-from app.auth.access import require_admin_all_surface
+from app.auth.access import require_admin_all_surface, require_full_data_access
 from app.auth.dependencies import _get_db
 from connectors.bigquery.labels import job_labels_for
 from src.audit_helpers import client_kind_from_user
@@ -57,6 +57,20 @@ def _gate_refusal_status(error: RemoteQueryError) -> int:
     return 400
 
 
+def _note_bypassed_tables(sql: str) -> None:
+    from app.api.query import resolve_table_dependencies
+    from src.audit_context import note_admin_bypass
+    from src.repositories import table_registry_repo
+
+    try:
+        ids = resolve_table_dependencies(sql, require_resolved=False)
+    except Exception:
+        logger.warning("query.hybrid: tables of the statement could not be resolved for the audit mark", exc_info=True)
+        return
+    registry = table_registry_repo()
+    note_admin_bypass(tables=[t for t in ids if (registry.get(t) or {}).get("access_policy_sql")])
+
+
 class HybridQueryRequest(BaseModel):
     sql: str
     register_bq: dict[str, str] = {}
@@ -66,6 +80,7 @@ class HybridQueryRequest(BaseModel):
 async def hybrid_query(
     request: HybridQueryRequest,
     user: dict = Depends(require_admin_all_surface),
+    _full_data: dict = Depends(require_full_data_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _assert_sql_within_length_cap(request.sql, *request.register_bq.values())
@@ -74,6 +89,7 @@ async def hybrid_query(
     refuse_passthrough_statement(user, request.sql)
     refuse_unregistered_bigquery_paths(user, request.sql)
     assert_catalog_names_only(user, request.sql, admin=True)
+    _note_bypassed_tables(request.sql)
     t0 = time.monotonic()
     bq_table = next(iter(request.register_bq), None) if request.register_bq else None
     resource = (f"hybrid:{bq_table}" if bq_table else "hybrid:multi" if request.register_bq else "hybrid:local")[:256]

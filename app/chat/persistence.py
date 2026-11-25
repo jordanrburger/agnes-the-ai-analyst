@@ -595,6 +595,11 @@ class ChatRepository:
             return set()
         return self._sessions_pg.repository_touched_ids(chat_ids)
 
+    def private_ids(self, chat_ids: list[str]) -> set[str]:
+        if self._sessions_pg is None:
+            return set()
+        return self._sessions_pg.private_ids(chat_ids)
+
     def may_claim_private(
         self,
         chat_id: str,
