@@ -23,5 +23,8 @@
   conversation, not only from this browser, and "Chosen" follows the latest choice when you change your mind.
 - **A message sent from a view carries what is selected at that moment.** It used to describe the selection from
   before the click, so changing a choice could send "picked" the old option; a choice no longer repeats itself as context.
-- **List rows in a view keep their left padding** (the icon no longer touches the row's edge).
+- **Spacing in views is consistent.** List rows keep their left padding (the icon no longer touches the row's
+  edge), a table's column headers line up with their values, the picked option in a comparison on a phone keeps
+  its content aligned with the others (its marker sits in the gutter), and a one-row table on a phone has no
+  Sort by control.
 - **`agnes chat` prints an interactive view as readable text** (headings, figures, tables) instead of raw JSON, with a chart's numbers as a table and code in a view's text intact.

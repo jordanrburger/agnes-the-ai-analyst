@@ -722,33 +722,35 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
       }))}
       scroll={false}
       cardSort={
-        <ChatViewControl label="Sort by">
-          <Select
-            aria-label="Sort rows by"
-            items={[
-              { value: NO_SORT, label: 'As listed' },
-              ...block.columns.map((column) => ({
-                value: column.key,
-                label: column.label ?? column.key,
-              })),
-            ]}
-            value={sort?.key ?? NO_SORT}
-            onValueChange={(next: string | null) => {
-              setSort(!next || next === NO_SORT ? null : { key: next, dir: sort?.dir ?? 'asc' })
-              setPage(0)
-            }}
-          />
-          {sort && (
-            <Button
-              variant="invisible"
-              size="icon-xs"
-              aria-label={sort.dir === 'asc' ? 'Sort descending' : 'Sort ascending'}
-              onClick={() => setSort({ key: sort.key, dir: sort.dir === 'asc' ? 'desc' : 'asc' })}
-            >
-              {sort.dir === 'asc' ? <ArrowUp aria-hidden /> : <ArrowDown aria-hidden />}
-            </Button>
-          )}
-        </ChatViewControl>
+        block.rows.length < 2 ? undefined : (
+          <ChatViewControl label="Sort by">
+            <Select
+              aria-label="Sort rows by"
+              items={[
+                { value: NO_SORT, label: 'As listed' },
+                ...block.columns.map((column) => ({
+                  value: column.key,
+                  label: column.label ?? column.key,
+                })),
+              ]}
+              value={sort?.key ?? NO_SORT}
+              onValueChange={(next: string | null) => {
+                setSort(!next || next === NO_SORT ? null : { key: next, dir: sort?.dir ?? 'asc' })
+                setPage(0)
+              }}
+            />
+            {sort && (
+              <Button
+                variant="invisible"
+                size="icon-xs"
+                aria-label={sort.dir === 'asc' ? 'Sort descending' : 'Sort ascending'}
+                onClick={() => setSort({ key: sort.key, dir: sort.dir === 'asc' ? 'desc' : 'asc' })}
+              >
+                {sort.dir === 'asc' ? <ArrowUp aria-hidden /> : <ArrowDown aria-hidden />}
+              </Button>
+            )}
+          </ChatViewControl>
+        )
       }
       sort={sort}
       onSort={(key) => {

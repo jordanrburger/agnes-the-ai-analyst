@@ -345,7 +345,7 @@
 }
 
 .chat-view-table__sort {
-  margin: -4px -8px;
+  margin: -4px -13px;
   color: inherit;
   font: inherit;
 }
@@ -1425,9 +1425,23 @@ thead .chat-compare__cell {
 }
 
 .chat-view .chat-compare__card[data-picked] {
+  position: relative;
   border-color: var(--ds-border-light, var(--ds-border));
-  box-shadow: inset 3px 0 0 var(--ds-text-primary);
-  padding-left: 12px;
+}
+
+.chat-view .chat-compare__card[data-picked]::before {
+  content: '';
+  position: absolute;
+  top: 12px;
+  bottom: 8px;
+  left: -7px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--ds-text-primary);
+}
+
+.chat-view .chat-compare__card[data-picked]:first-child::before {
+  top: 0;
 }
 
 .chat-schedule .chat-schedule__days {
