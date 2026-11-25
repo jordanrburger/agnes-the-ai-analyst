@@ -602,9 +602,6 @@ def _sweep_sections(svc: Any, config: EmbeddingsConfig) -> tuple[int, int]:
     return done, errors
 
 
-_sweep_rest_until = 0.0
-
-
 def _sweep_rest(config: EmbeddingsConfig | None, busy_seconds: float) -> float:
     if config is None or not config.builtin:
         return 0.0
@@ -613,8 +610,17 @@ def _sweep_rest(config: EmbeddingsConfig | None, busy_seconds: float) -> float:
     return background_rest_seconds(busy_seconds)
 
 
+def _resting() -> bool:
+    from src.repositories import jobs_repo
+
+    now = datetime.now(UTC)
+    return any(
+        job.get("run_after") and job["run_after"] > now
+        for job in jobs_repo().list(kind="artifacts-index", status="queued", limit=50)
+    )
+
+
 def run_index_job(payload: dict) -> dict:
-    global _sweep_rest_until
     from src.artifacts.service import service
 
     svc = service()
@@ -628,9 +634,8 @@ def run_index_job(payload: dict) -> dict:
         if status == "indexed" and semantic_indexing() is not None:
             enqueue_index()
         return {"status": status}
-    remaining = _sweep_rest_until - time.monotonic()
-    if remaining > 0:
-        return {"status": "resting", "seconds": round(remaining)}
+    if _resting():
+        return {"status": "resting"}
     started = time.monotonic()
     attempted: set[str] = set()
     errors = 0
@@ -662,9 +667,7 @@ def run_index_job(payload: dict) -> dict:
     elif exhausted:
         return {"status": "swept", "artifacts": len(attempted), "errors": errors}
     if indexed:
-        rest = _sweep_rest(semantic_indexing(), time.monotonic() - started)
-        _sweep_rest_until = time.monotonic() + rest
-        enqueue_index(continuation=True, rest_seconds=rest)
+        enqueue_index(continuation=True, rest_seconds=_sweep_rest(semantic_indexing(), time.monotonic() - started))
     return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": bool(indexed)}
 
 

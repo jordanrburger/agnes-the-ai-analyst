@@ -322,7 +322,6 @@ def test_a_sweep_on_the_built_in_model_rests_before_the_next_run_and_a_remote_mo
     monkeypatch.setattr(links, "semantic_indexing", lambda: builtin)
     monkeypatch.setattr(links, "_sweep_sections", lambda svc, config: (2, 0))
     monkeypatch.setattr(links, "_sweep_rest", lambda config, busy: 600.0 if config is builtin else 0.0)
-    monkeypatch.setattr(links, "_sweep_rest_until", 0.0)
 
     def pending() -> list[dict]:
         return jobs_repo().list(kind="artifacts-index", status="queued", limit=50)
