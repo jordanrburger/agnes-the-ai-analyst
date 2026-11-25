@@ -7295,6 +7295,14 @@ FIELDS: dict[str, _Field] = {
         "help": 'With either setting above on, a name of three or more words also matches one that differs only in which word it starts from, such as "Grade-B Ripstop Polyester" and "Ripstop Polyester Grade-B". Never for a type whose ontology marks a person\'s name.',
         "control": "toggle",
     },
+    "features.ontology_query_map": {
+        "label": "Search Collections with the ontology's synonyms",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "A question that names an ontology term or one of its synonyms is also searched with the term's other names, and the answer lists the terms used. Nothing is stored per passage and no document is read again when the ontology changes.",
+        "control": "toggle",
+    },
     "features.session_topic_name_fit_check": {
         "label": "Recheck Conversation Topic names against their conversations",
         "area": "knowledge",

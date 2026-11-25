@@ -6186,6 +6186,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="ontology_query_map",
+        purpose="rollout",
+        issue=8225,
+        introduced="2026-11-25",
+        config_keys=("features", "ontology_query_map"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Uses the saved ontology as a map when a Collection is searched: a question that names an ontology "
+            "term, or one of its synonyms, is also searched with the term's other names, and the answer lists the "
+            "terms it used. Nothing is stored per passage, so changing the ontology changes the next search at no "
+            "cost and no document is read again. Off: Collections search ignores the ontology."
+        ),
+    ),
+    Switch(
         name="agent_git_github_app",
         purpose="rollout",
         issue=2762,

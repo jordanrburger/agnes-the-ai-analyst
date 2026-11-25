@@ -92,6 +92,7 @@ from src.ingest.embeddings import (
     embedding_capability,
 )
 from src.repositories import corpus_chunks_repo, corpus_files_repo
+from src.search.ontology_map import active_expansions
 from src.search.words import words as _tokenize
 from src.source_links import source_urls_for_files
 
@@ -109,6 +110,7 @@ _DEFAULT_MAX_CANDIDATE_CHUNKS = 5000
 # layer — a pathologically long query must not turn into a pathologically
 # long WHERE clause on the filename-fallback candidate path either.
 _MAX_FILENAME_TERMS = 16
+_ONTOLOGY_CANDIDATE_FETCHES = 3
 
 
 def _max_candidate_chunks() -> int:
@@ -806,6 +808,33 @@ def reaches_collections(scope: ReadScope) -> bool:
     return readable is None or bool(readable)
 
 
+def _with_ontology_candidates(
+    chunks_repo: Any,
+    scope: ReadScope,
+    body_chunks: list[dict[str, Any]],
+    phrases: list[str],
+    *,
+    cap: int,
+    path_prefix: str | None,
+) -> list[dict[str, Any]]:
+    merged = list(body_chunks)
+    seen = {ch.get("id") for ch in merged}
+    for phrase in phrases[:_ONTOLOGY_CANDIDATE_FETCHES]:
+        if len(merged) >= cap:
+            break
+        try:
+            found = chunks_repo.search_candidates(scope, phrase, limit=cap, path_prefix=path_prefix)
+        except sa.exc.OperationalError as exc:
+            if not exceeded_statement_bound(exc):
+                raise
+            break
+        for ch in found:
+            if ch.get("id") not in seen and len(merged) < cap:
+                seen.add(ch.get("id"))
+                merged.append(ch)
+    return merged
+
+
 def _search_with_meta(
     scope: ReadScope,
     query: str,
@@ -882,6 +911,8 @@ def _search_with_meta(
         return {"results": [], "truncated": False, "cap": None, "truncated_source": None, "timed_out": False}
 
     chunks_repo = corpus_chunks_repo()
+    ontology_terms = active_expansions(query)
+    rank_query = " ".join([query, *ontology_terms]) if ontology_terms else query
     # Two bounds, composed — see the module docstring's "Scale bounds": the
     # P0 SQL-side candidate cap (knowledge.retrieval.max_candidate_chunks,
     # default 5000) is applied FIRST and is what keeps a 10M-row corpus out
@@ -899,6 +930,10 @@ def _search_with_meta(
     else:
         body_timed_out = bool(getattr(body_chunks, "partial", False))
     body_capped = len(body_chunks) >= cap or body_timed_out
+    if ontology_terms and not body_timed_out:
+        body_chunks = _with_ontology_candidates(
+            chunks_repo, scope, body_chunks, ontology_terms, cap=cap, path_prefix=path_prefix
+        )
 
     # Filename-match candidates, kept SEPARATE from `body_chunks` (see the
     # docstring above / `search_by_filename`'s own docstring) — gated on the
@@ -952,15 +987,15 @@ def _search_with_meta(
             raise _too_broad("capped_no_match")
         return {"results": [], "truncated": False, "cap": None, "truncated_source": None, "timed_out": False}
 
-    q_vec = embed_query(query)  # None when the extra is absent or the encode failed
+    q_vec = embed_query(rank_query)
     if q_vec is not None and body_chunks:
-        shortlist_ids = _lexical_shortlist_ids(body_chunks, query, limit=_VECTOR_SHORTLIST_SIZE)
+        shortlist_ids = _lexical_shortlist_ids(body_chunks, rank_query, limit=_VECTOR_SHORTLIST_SIZE)
         embeddings = chunks_repo.list_embeddings_for_ids(scope, list(shortlist_ids))
         body_chunks = [
             dict(ch, embedding=embeddings.get(ch.get("id"))) for ch in body_chunks if ch.get("id") in shortlist_ids
         ]
 
-    top, confidence = rank_chunks(body_chunks, query, k=k, q_vec=q_vec)
+    top, confidence = rank_chunks(body_chunks, rank_query, k=k, q_vec=q_vec)
 
     # The pool the name pass judges "does any passage explain the whole
     # question" over: the (shortlisted) body candidates plus the filename
@@ -1049,13 +1084,16 @@ def _search_with_meta(
         # cannot tell apart from "no such document exists" — see
         # `SearchQueryTooBroad`.
         raise _too_broad("capped_no_match")
-    return {
+    meta = {
         "results": results,
         "truncated": truncated,
         "cap": cap if truncated else None,
         "truncated_source": truncated_source,
         "timed_out": body_timed_out,
     }
+    if ontology_terms:
+        meta["ontology_terms"] = ontology_terms
+    return meta
 
 
 def search_with_meta(

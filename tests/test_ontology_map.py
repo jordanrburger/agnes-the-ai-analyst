@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from src.search.ontology_map import Term, expansions, terms_from_models
+from tests.helpers.read_scope import collection_scope
+
+MODEL = {
+    "model": {
+        "datasets": [
+            {"name": "service", "source": "ontology_node_type:service", "description": "A running system"},
+            {"name": "runbook", "source": "ontology_node_type:runbook"},
+            {"name": "orders", "source": "table:orders"},
+        ],
+        "custom_extensions": [
+            {
+                "vendor_name": "AGNES",
+                "data": json.dumps(
+                    {"glossary": [{"term": "service", "definition": "", "see_also": ["microservice", "app"]}]}
+                ),
+            },
+            {"vendor_name": "OTHER", "data": "{}"},
+        ],
+    }
+}
+
+
+def test_terms_come_from_node_types_and_glossary_synonyms():
+    terms = {t.name: t for t in terms_from_models([MODEL])}
+    assert set(terms) == {"service", "runbook"}
+    assert terms["service"].definition == "A running system"
+    assert terms["service"].synonyms == ("microservice", "app")
+    assert terms["runbook"].synonyms == ()
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("which service is down", ["microservice", "app"]),
+        ("Microservice outage", ["service", "app"]),
+        ("service app", ["microservice"]),
+        ("runbook for restarts", []),
+        ("weather report", []),
+        ("", []),
+    ],
+)
+def test_expansions_add_the_other_names_of_a_named_term(query, expected):
+    terms = terms_from_models([MODEL])
+    assert expansions(query, terms) == expected
+
+
+def test_expansions_are_capped():
+    term = Term("alpha", "", tuple(f"syn{i}" for i in range(20)))
+    assert len(expansions("alpha", [term])) == 6
+
+
+def test_search_widens_candidates_and_reports_terms(e2e_env, monkeypatch):
+    from src.ingest import retrieval
+    from tests.test_ingest_retrieval import _seed
+
+    cid = _seed(
+        "rs-ontology",
+        [
+            {"ordinal": 0, "text": "restart procedure for the payments app"},
+            {"ordinal": 1, "text": "completely unrelated weather report"},
+        ],
+    )
+    scope = collection_scope([cid])
+
+    monkeypatch.setattr(retrieval, "active_expansions", lambda query: [])
+    plain = retrieval.search_with_meta(scope, "service")
+    assert plain["results"] == []
+    assert "ontology_terms" not in plain
+
+    monkeypatch.setattr(retrieval, "active_expansions", lambda query: ["app"])
+    mapped = retrieval.search_with_meta(scope, "service")
+    assert mapped["ontology_terms"] == ["app"]
+    assert [r["text"] for r in mapped["results"]] == ["restart procedure for the payments app"]
