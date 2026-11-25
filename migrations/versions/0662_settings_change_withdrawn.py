@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0661_settings_change_withdrawn"
-down_revision = "0660_query_input_fingerprints"
+revision = "0662_settings_change_withdrawn"
+down_revision = "0661_agent_task_outside_origin"
 branch_labels = None
 depends_on = None
 

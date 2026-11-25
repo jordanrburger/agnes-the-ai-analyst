@@ -537,10 +537,13 @@ In chat, in a Slack channel bound to the agent, through the agent API and
 when another agent delegates to it, colleagues use the agent with their own
 access, never yours. In a bound Slack channel, each person who mentions the
 agent gets their own conversation with it, and its reply is posted in the
-thread for everyone in the channel to read. The first reply in a new thread
-of a bound channel names the tables with an access policy and the SharePoint
-collections in the agent's data, as a reminder that the answer depends on who
-asked and the whole channel reads it. A scheduled run is the only way
+thread for everyone in the channel to read. A channel answer uses only data
+that the person who mentioned the agent can read, that the agent's data
+includes and that every person on the instance can read. Data limited to
+certain people, such as a table with an access policy, a SharePoint collection
+read by document permission, or a connection that signs in with a person's own
+account, is not used there; the agent offers to answer in a direct message
+instead. The first reply in a new thread of a bound channel says so. A scheduled run is the only way
 the agent runs as you, and only you can schedule or start one. For each person
 it reaches only what you attached **and** that person can see themselves: a
 colleague who cannot open a table you attached gets no answers from it through
@@ -585,6 +588,21 @@ cannot take. It is not refreshed during the run and it does not cover built-in
 tools. A tool or connection your groups may not see at all is counted, not
 named. If the check itself fails, every one of those places says so; that is
 never the same as "everything is available".
+
+A run started by an inbound trigger or by an artifact watch works from text that
+someone else wrote. It can read with your access and report to you, but
+approvals made in advance and approval levels never apply to it: it cannot change
+settings, create schedules or agents, hand work to another agent, write memory,
+use web access or tools of outside servers, or spend from a wallet. If a task it
+opened continues in a later run, that run is held to the same limits. It never
+runs in the agent's computer: it runs in an ordinary sandbox, so it cannot use
+the computer's open internet or its disk shared with later runs, and no web
+search or fetch of the AI provider reaches it. A question it asks you waits for
+you; it is never handed to your backup or up your manager line. A run that was
+not started by outside text cannot take over such a task and does not see the
+text it holds: the task shows only its state. It can still post to your
+conversation, ask one of your contacts and wait. Scheduled runs and **Run now**
+are not limited this way.
 
 In the chat, the general chat and any agent that uses every connection never
 show a warning when a conversation starts: when you ask for something that

@@ -177,6 +177,10 @@ def _require_own_login(fetch: Fetch, source: dict[str, Any], authority: Any) -> 
     from app.api.mcp_policy import sign_in_plan
     from src.agent_credentials import AgentCredentialUnavailable
 
+    if authority.channel_answer:
+        from src.source_access.channel_reach import CHANNEL_DATA_HINT
+
+        raise _refused(INPUT_FORBIDDEN, fetch, CHANNEL_DATA_HINT)
     reader = authority.driver_user_id if authority.driven_by_non_owner else authority.user_id
     try:
         signed_in, _ = sign_in_plan(source, authority)

@@ -55,6 +55,7 @@ def _compact_verification(raw: Any) -> dict[str, Any] | None:
         "status": str(raw["status"]),
         "reason": raw.get("reason"),
         "metric_name": raw.get("metric_name"),
+        "missing_columns": raw.get("missing_columns"),
     }
 
 

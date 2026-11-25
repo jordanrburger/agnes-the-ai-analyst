@@ -1039,8 +1039,14 @@ def _connector_token(mgmt_env, principal="owner"):
 
 
 def _sandbox_token(mgmt_env):
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
     owner = mgmt_env["owner"]
-    return create_access_token(owner["id"], owner["email"], extra_claims={"scope": "chat", "chat_session_id": "sess-1"})
+    session_id = chat_session_repo().create_session(user_email=owner["email"], surface=Surface.WEB).id
+    return create_access_token(
+        owner["id"], owner["email"], extra_claims={"scope": "chat", "chat_session_id": session_id}
+    )
 
 
 @pytest.mark.parametrize("mint", ["stack_pat", "connector"])

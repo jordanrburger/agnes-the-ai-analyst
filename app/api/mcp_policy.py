@@ -179,6 +179,7 @@ class CallerAuthority:
     sign_in_modes: Optional[Tuple[Tuple[str, str], ...]] = ()
     action_mode: bool = False
     session_id: Optional[str] = None
+    channel_answer: bool = False
 
     @property
     def rate_limit_user_id(self) -> Optional[str]:
@@ -214,6 +215,7 @@ def caller_authority(caller: Any) -> CallerAuthority:
                 caller.caller_user_id,
                 action_mode=caller.action_mode,
                 session_id=caller.session_id if caller.action_mode else None,
+                channel_answer=caller.channel_answer,
             )
         return CallerAuthority(user_id=None, restricted=True)
     user_id = caller.get("id") if isinstance(caller, dict) else caller
@@ -228,6 +230,7 @@ def agent_principal_authority(
     *,
     action_mode: bool = False,
     session_id: Optional[str] = None,
+    channel_answer: bool = False,
 ) -> CallerAuthority:
     driven_by_non_owner = not caller_user_id or caller_user_id != owner_user_id
     return CallerAuthority(
@@ -240,6 +243,7 @@ def agent_principal_authority(
         sign_in_modes=_frozen_modes(agent_sign_in_modes(agent_id)) if driven_by_non_owner else (),
         action_mode=action_mode,
         session_id=session_id,
+        channel_answer=channel_answer,
     )
 
 
@@ -542,6 +546,16 @@ def _run_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, inclu
     from app.auth.access import tool_grant_group_ids
 
     tool_id = tool.get("tool_id")
+    if authority.channel_answer:
+        from src.source_access.channel_reach import everyone_tool_ids
+
+        from src.repositories import mcp_sources_repo
+        from src.source_access.channel_reach import CHANNEL_DATA_HINT
+
+        if tool_id not in everyone_tool_ids():
+            raise GrantDenied(f"tool {tool_id!r} is limited to certain people and is not available in a channel")
+        if uses_personal_login(mcp_sources_repo().get(tool.get("source_id")) or {}):
+            raise GrantDenied(CHANNEL_DATA_HINT)
     group_ids: List[str] = []
     if not authority.is_admin:
         group_ids = list(tool_grant_group_ids(authority.user_id)) if authority.user_id else []
@@ -832,6 +846,8 @@ def sign_in_plan(
 ) -> Tuple[Optional[str], bool]:
     from src.repositories.agent_connection_sign_ins_pg import OWNER, OWNER_ONLY
 
+    if authority.channel_answer and uses_personal_login(source):
+        return None, False
     if authority.action_mode:
         if not uses_personal_login(source):
             return None, False

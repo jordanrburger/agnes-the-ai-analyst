@@ -30,7 +30,7 @@ from app.api.agent_settings_fields import (
     VoicePatch,
 )
 from app.api.agent_settings_policy import action_tool_choices, grant_key_name, policy_row
-from app.api.agent_topics import require_posting_session
+from app.api.agent_topics import require_posting_session, require_reporting_session
 from app.auth.access import is_admin_session, require_agent_profiles_enabled
 from app.auth.agent_surface_parity import (
     require_enabled as require_surface_parity,
@@ -1373,7 +1373,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: 
 def current_agent_settings(
     request: Request,
     agent_id: str = "",
-    principal: tuple[str, str, str] = Depends(require_posting_session),
+    principal: tuple[str, str, str] = Depends(require_reporting_session),
     authenticated: Any = Depends(get_current_user),
 ) -> dict:
     """Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the tools and their arguments for `action_policy`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. In a conversation with an agent shared with the person, only `responsibilities` and `capabilities` are returned, so the agent can propose its own list to its owner. `404 agent_not_found`."""

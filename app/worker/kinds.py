@@ -2266,9 +2266,12 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
         raise FolderReindexFailed(ReindexFailure.ACCESS_REVOKED)
     agent_id = payload.get("requested_by_agent")
     if agent_id:
-        allowed = resolve_caller_authority(str(agent_id), payload.get("requested_by_caller")).get(
-            "collection", frozenset()
-        )
+        authority = dict(resolve_caller_authority(str(agent_id), payload.get("requested_by_caller")))
+        if payload.get("requested_in_channel"):
+            from src.source_access.channel_reach import narrow_to_channel
+
+            authority = narrow_to_channel(authority)
+        allowed = authority.get("collection", frozenset())
         return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed, read_scope=scope)
     requester = {"id": str(payload["requested_by"]), "credential_surface": payload.get("credential_surface") or "all"}
     return run_folder_reindex(

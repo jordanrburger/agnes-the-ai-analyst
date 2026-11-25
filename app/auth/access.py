@@ -813,6 +813,28 @@ def require_admin_all_surface(
     return user
 
 
+def require_full_data_right(
+    user=Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    from app.auth.super_admin import FULL_DATA_ACCESS_REQUIRED, holds_full_data_access
+
+    if not isinstance(user, dict) or not user.get("id") or not holds_full_data_access(user["id"], conn):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=FULL_DATA_ACCESS_REQUIRED)
+    return user
+
+
+def require_full_data_access(request: Request, user=Depends(require_full_data_right)):
+    table_id = request.path_params.get("table_id")
+    if table_id:
+        from src.audit_context import note_admin_bypass
+        from src.repositories import table_registry_repo
+
+        if (table_registry_repo().get(str(table_id)) or {}).get("access_policy_sql"):
+            note_admin_bypass(tables=[str(table_id)])
+    return user
+
+
 FULL_SURFACE_ADMIN_MESSAGE = (
     "This endpoint requires an admin credential with the full "
     "('all') data-read surface — a surface='stack' PAT (the "
@@ -1192,6 +1214,10 @@ def can_access_collection(
     resource types.
     """
     admin_sees_all = admin_sees_all and _reaches_private_content(user_id)
+    if admin_sees_all:
+        from app.auth.super_admin import admin_blocked_from_collection
+
+        admin_sees_all = not admin_blocked_from_collection({"id": user_id}, collection_id)
     granted = (
         can_access(user_id, ResourceType.COLLECTION.value, collection_id, conn)
         if admin_sees_all
@@ -1265,7 +1291,7 @@ def can_user_edit_collection(
 _OWNED_COLLECTION_SCAN_LIMIT = 100_000
 
 
-def accessible_collection_ids(user, conn=None, *, admin_sees_all: bool = True):
+def accessible_collection_ids(user, conn=None, *, admin_sees_all: bool = True, withhold_private: bool = True):
     """COLLECTION ids the caller may access — group grants (admin => None,
     meaning "all") unioned with the collections they own. ``None`` means
     every collection (admin). The list-surface counterpart to
@@ -1287,7 +1313,14 @@ def accessible_collection_ids(user, conn=None, *, admin_sees_all: bool = True):
     if granted is None and not admin_sees_all:
         granted = _allowed_ids_for_user(user["id"], ResourceType.COLLECTION.value, conn)
     if granted is None:
-        return None  # admin — sees everything
+        from app.auth.super_admin import withheld_collection_ids
+
+        withheld = withheld_collection_ids(user) if withhold_private else frozenset()
+        if not withheld:
+            return None
+        from src.repositories import file_corpora_repo
+
+        return frozenset(r["id"] for r in file_corpora_repo().list_all()) - withheld
     if isinstance(user, PRINCIPAL_TYPES):
         return granted
     user_id = user.get("id")
@@ -1469,7 +1502,7 @@ def require_collection_edit(path_template: str):
     return dep
 
 
-def mint_session_jwt(user_email: str, chat_id: str, *, ttl_seconds: int = 3600) -> str:
+def mint_session_jwt(user_email: str, chat_id: str, *, ttl_seconds: int = 3600, channel: bool = False) -> str:
     """Mint a short-lived service JWT scoped to one chat session.
 
     Used by ChatManager._spawn_runner to inject AGNES_TOKEN into the
@@ -1505,6 +1538,10 @@ def mint_session_jwt(user_email: str, chat_id: str, *, ttl_seconds: int = 3600) 
         "chat_session_id": chat_id,
         "email": user_email,
     }
+    if channel:
+        from src.source_access.channel_reach import CHANNEL_SESSION_CLAIM
+
+        payload[CHANNEL_SESSION_CLAIM] = True
     return jwt.encode(payload, get_signing_secret(), algorithm=ALGORITHM)
 
 

@@ -40,6 +40,7 @@ export function RevokeApproval({
     },
   })
   const close = () => {
+    if (revoke.isPending) return
     revoke.reset()
     setReason('')
     onClose()

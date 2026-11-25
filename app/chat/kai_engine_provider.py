@@ -127,6 +127,9 @@ from app.chat.config import ChatConfig
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
 from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
+from src.source_access.outside_text import REFUSAL_MESSAGE as OUTSIDE_TEXT_REFUSAL
+from src.source_access.outside_text import may_run_unasked as _outside_text_may_run_unasked
+from src.source_access.outside_text import session_id_is_outside_text
 from app.chat.turn_usage import last_call_prompt_tokens
 from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
@@ -305,6 +308,7 @@ _PLAN_EXIT_TOOL = "ExitPlanMode"
 #: two drift apart the next time one of them changes. A plan over it is
 #: refused, never shown truncated (`_refuse_plan`).
 _PLAN_MAX_CHARS = runner._PLAN_MAX_CHARS
+
 
 _MANDATE_AUTHORIZED_TOOLS = frozenset(
     f"mcp__{KAI_HOST_MCP_SERVER}__{name}"
@@ -660,6 +664,7 @@ class KaiEngineHandle:
         #: which is the same lifetime the native runner's gate gives its own
         #: set: a pause/resume or a respawn starts over, and asks again.
         self._session_approved: set[str] = set()
+        self._outside_text = False
         #: ``(text, turn_id)`` of user messages waiting behind the running
         #: turn; ``turn_id`` is the manager's id for that turn (``None`` when
         #: the frame carries none).
@@ -1775,6 +1780,7 @@ class KaiEngineHandle:
                 self._finish_turn(state)
                 return
             attachments, text = plan.parts, plan.text
+            self._outside_text = await asyncio.to_thread(session_id_is_outside_text, self._chat_id)
             await self._forget_stale_budget_refusal()
             spent = await self._spent_budget()
             if spent is not None:
@@ -2256,10 +2262,16 @@ class KaiEngineHandle:
                 self._raise_question(state, tool_call_id)
                 return
             if state.tool_names.get(tool_call_id, "") == _REMEMBER_TOOL:
+                if self._outside_text:
+                    self._spawn_side_task(self._refuse_plan(tool_call_id, OUTSIDE_TEXT_REFUSAL))
+                    return
                 self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
                 return
             tool_name = state.tool_names.get(tool_call_id, "tool")
             if tool_name in _MANDATE_AUTHORIZED_TOOLS or tool_name in _POSTING_TOOLS:
+                if self._outside_text and not _outside_text_may_run_unasked(tool_name):
+                    self._spawn_side_task(self._refuse_plan(tool_call_id, OUTSIDE_TEXT_REFUSAL))
+                    return
                 self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
                 return
             args = state.tool_args.get(tool_call_id, {})

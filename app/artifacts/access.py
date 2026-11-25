@@ -86,12 +86,14 @@ def at_least(level: str | None, required: str) -> bool:
 
 
 def human_id(user: Any) -> str:
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal, DataAppViewerPrincipal
 
     if isinstance(user, AgentPrincipal):
         return str(user.caller_user_id or user.owner_user_id)
     if isinstance(user, DataAppViewerPrincipal):
         return str(user.viewer_user_id)
+    if isinstance(user, ChannelAnswerPrincipal):
+        return str(user.participant_user_ids[0])
     return str(user["id"])
 
 
@@ -263,6 +265,7 @@ def _principal_level(principal: Any, artifact: dict) -> str | None:
 
     if (
         isinstance(principal, AgentPrincipal)
+        and not principal.channel_answer
         and artifact.get("created_by_agent_id")
         and str(artifact["created_by_agent_id"]) == str(principal.agent_id)
         and artifact["owner_user_id"] == human_id(principal)
