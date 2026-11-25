@@ -3331,6 +3331,21 @@ Structured output matters: the job asks for JSON matching a small schema,
 so pick `strict` when your server supports JSON-schema-guided decoding,
 else `json`/`auto`. See [`llm-routing.md`](llm-routing.md).
 
+## Read aloud: which text is read
+
+The `artifact-read-aloud-render` job speaks the text a reader sees of one live
+version. It gets it from one render in the render service's isolated browser
+(scripts on, the page's own reader-host embed opened with a single-use
+read-aloud grant, no identity and no data token, egress limited to the reader
+host), which returns the visible text blocks and tables; see
+[`architecture.md` → Render service](architecture.md#render-service), *Read
+aloud*. The author's document runs only there, sandboxed and served under
+`CONTENT_CSP` as for any reader (ART-4); the worker never executes it. Without
+the apps runner, or when the render fails or shows no text, the job reads the
+version's HTML with the Python reader instead, which misses visibility decided
+by scripts or compound selectors. Live data is never read: the audio is shared
+by every reader of the version.
+
 ## Cover images and link previews
 
 Every artifact has one **cover image**: 1200x630, or 1200x900 (4:3) when it is
@@ -4208,7 +4223,8 @@ the page loaded, and the iPhone app once per opening of an artifact in its reade
 records only for an interactive browser session or the app's sign-in (an unscoped
 `cli-login` token of a person with the stack surface). `agnes auth login` mints the same
 kind of token, so the CLI must never call it. Recording is
-best-effort: a failure is logged and the response is unchanged.
+best-effort: a failure is logged and the response is unchanged. App versions from before
+saved copies learned from this list do not call the route, so what such a phone opens is missing here until the app is updated.
 
 **Ordering and races.** One upsert per open, under a shared per-person advisory
 lock and a 2 s statement / 1 s lock timeout: a row moves only when the new open is
@@ -6898,7 +6914,9 @@ field.
   `company-strategy`, `product-feature`, `e2e-test-plan` and `decision-report`;
   writing styles: `plain-language`, `plain-language-cs`,
   `simple-technical-english`, `simple-technical-english-strict`,
-  `concise-executive` and `explainer`. Referenced as `agnes/<slug>@<n>` (the first five
+  `concise-executive`, `explainer` and `spoken` (Written to be heard: prose a
+  listener can follow, with spoken bridges between sections).
+  Referenced as `agnes/<slug>@<n>` (the first five
   document types are at v2, the rest at v1; every starter carries a worked example under
   `src/content_systems/starters/examples/<slug>.md`, read through
   `starters.example_markdown`). Their sources are

@@ -10735,6 +10735,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/read-aloud": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_aloud_plan_api_artifacts__artifact_id__read_aloud_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/read-aloud/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_aloud_audio_api_artifacts__artifact_id__read_aloud__index__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/reads": {
         parameters: {
             query?: never;
@@ -15049,6 +15081,22 @@ export interface paths {
         get: operations["read_connector_feed_api_issue_connector_v1_feed_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issue-connector/v1/followups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_connector_followup_api_issue_connector_v1_followups_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -31645,6 +31693,36 @@ export interface components {
             version_number?: number | null;
             window_bucket?: string | null;
         };
+        ArtifactReadAloudLanguage: {
+            code: string;
+            label: string;
+            voices?: components["schemas"]["ArtifactReadAloudVoice"][];
+        };
+        ArtifactReadAloudMark: {
+            at: number;
+            block: boolean;
+            part: number;
+            text: string;
+        };
+        ArtifactReadAloudPlan: {
+            chunks: number;
+            detected_language: string;
+            language: string;
+            languages: components["schemas"]["ArtifactReadAloudLanguage"][];
+            marks?: components["schemas"]["ArtifactReadAloudMark"][];
+            ready?: boolean[];
+            status: "preparing" | "ready" | "failed";
+            texts?: string[];
+            truncated: boolean;
+            version: number;
+            voice?: string | null;
+        };
+        ArtifactReadAloudVoice: {
+            default: boolean;
+            gender: string;
+            id: string;
+            name: string;
+        };
         ArtifactReader: {
             anonymous: boolean;
             email?: string | null;
@@ -32218,6 +32296,7 @@ export interface components {
             metric_governance: boolean;
             origin: string | null;
             public_links: boolean;
+            read_aloud: boolean;
             sheet_engine_version: string;
             sheets: boolean;
             space_reader_enabled: boolean;
@@ -34903,6 +34982,16 @@ export interface components {
             cursor: string;
             events: components["schemas"]["ConnectorEvent"][];
             more: boolean;
+        };
+        ConnectorFollowupAdded: {
+            comment_id: string;
+            replayed: boolean;
+        };
+        ConnectorFollowupCreate: {
+            body: string;
+            message_id: string;
+            report_id?: string | null;
+            thread_ref?: string | null;
         };
         ConnectorLinkEntry: {
             answer?: {
@@ -38670,6 +38759,50 @@ export interface components {
             row: components["schemas"]["FacetRow"];
             state: "faithful";
             transcript: string;
+        };
+        FastPathHealthOut: {
+            catch_by_language?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            catch_by_source?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            catch_rate?: number | null;
+            caught: number;
+            comparison?: {
+                [key: string]: number;
+            };
+            conversations_flagged: number;
+            conversations_scored: number;
+            conversations_with_learning: number;
+            cost_usd: number;
+            early_analyses: number;
+            early_analyses_with_learning: number;
+            enabled: boolean;
+            head_version?: string | null;
+            latency_ms_p50?: number | null;
+            latency_ms_p95?: number | null;
+            median_minutes_to_analysis?: number | null;
+            median_minutes_to_proposal?: number | null;
+            precision?: number | null;
+            proposal_statuses?: {
+                [key: string]: number;
+            };
+            turns_flagged: number;
+            turns_scored: number;
+            turns_skipped?: {
+                [key: string]: number;
+            };
+            what_if?: components["schemas"]["FastPathWhatIfOut"][];
+        };
+        FastPathWhatIfOut: {
+            catch_rate?: number | null;
+            catch_target: number;
+            conversations_analysed_early?: number | null;
         };
         FeatureAvailability: "on" | "off_admin" | "off_operator" | "not_on_this_instance";
         FeatureCapabilitiesBlock: {
@@ -45709,6 +45842,7 @@ export interface components {
             cost: components["schemas"]["CostRowOut"][];
             days: number;
             embeddings: components["schemas"]["EmbeddingsOut"];
+            fast_path?: components["schemas"]["FastPathHealthOut"] | null;
             honest_numbers: boolean;
             judgement: components["schemas"]["JudgementRowOut"][];
             kai: components["schemas"]["KaiOut"];
@@ -92404,6 +92538,100 @@ export interface operations {
             };
         };
     };
+    read_aloud_plan_api_artifacts__artifact_id__read_aloud_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+                lang?: string | null;
+                voice?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactReadAloudPlan"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_aloud_audio_api_artifacts__artifact_id__read_aloud__index__get: {
+        parameters: {
+            query: {
+                version?: number | null;
+                voice: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                index: number;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/mpeg": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_reads_api_artifacts__artifact_id__reads_get: {
         parameters: {
             query?: never;
@@ -106665,6 +106893,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectorFeedPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_connector_followup_api_issue_connector_v1_followups_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorFollowupCreate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorFollowupAdded"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorFollowupAdded"];
                 };
             };
             401: {

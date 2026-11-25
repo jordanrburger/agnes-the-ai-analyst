@@ -39,6 +39,8 @@ struct WaitingComment: Identifiable, Hashable, Sendable {
   let text: String
   var title: String?
   var queuedAt: Date?
+  var version: Int?
+  var isSent = false
   var state: State = .notSent
 
   enum State: Hashable, Sendable {
@@ -65,6 +67,12 @@ struct WaitingComment: Identifiable, Hashable, Sendable {
 
   var id: String { key.name }
 
+  var markID: String { Self.markPrefix + id }
+
+  static let markPrefix = "waiting/"
+
+  var sending: SentComment? { queuedAt.map { SentComment(name: id, queuedAt: $0) } }
+
   var route: CommentRoute {
     if let threadID = place.threadID { return .thread(threadID) }
     return anchor.map { .passage(PassageSelection(anchor: $0)) } ?? .compose
@@ -78,6 +86,8 @@ struct WaitingComment: Identifiable, Hashable, Sendable {
     self.text = text
     title = draft.title
     queuedAt = draft.queueing?.queuedAt
+    version = draft.version
+    isSent = draft.queueing.map { $0.state != .held } ?? false
     if draft.attempt != nil { state = .unconfirmed(draft.queueing?.reason) }
     guard draft.attempt == nil, let queueing = draft.queueing else { return }
     switch queueing.state {
@@ -87,6 +97,11 @@ struct WaitingComment: Identifiable, Hashable, Sendable {
     case .held: state = .notSent
     }
   }
+}
+
+struct SentComment: Hashable, Sendable {
+  let name: String
+  let queuedAt: Date
 }
 
 struct PassageDraft: Codable, Equatable, Sendable {
@@ -216,6 +231,8 @@ final class CommentDraftStore {
 
   fileprivate func draftChanged(_ id: String) { revisions[id, default: 0] += 1 }
 
+  fileprivate func shownChanged() { turn += 1 }
+
   fileprivate func claimChanged(_ id: String) {
     draftChanged(id)
     turn += 1
@@ -292,6 +309,8 @@ struct CommentDraftScope {
   func block(_ on: Bool, _ key: CommentDraftKey) { store.setBlocked(on, id(key)) }
 
   func queued() { store.onQueued() }
+
+  func shownChanged() { store.shownChanged() }
 
   @discardableResult
   func remove(_ key: CommentDraftKey) -> Bool {

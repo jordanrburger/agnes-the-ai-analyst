@@ -562,7 +562,7 @@ One load of an Artifact's document or Page by any reader, recorded with its time
 _Avoid_: Session, pageview, read (for this record)
 
 **Recently opened**:
-A person's own list of the Artifacts they opened in a browser, on the reader page or the Artifact page, or in the Agnes app for iPhone with a connection, newest first. Only that person sees it, through the web, `agnes artifact recent`, the API or their own personal artifact agent; an owner, a manager and an admin never do. Opens through the CLI or an agent do not count. It is kept for the server's limit (90 days by default) or the shorter time the person picks, and an Artifact the person can no longer open stays listed by the title they saw, without a link. Not a Visit and not an open in Access analytics.
+A person's own list of the Artifacts they opened in a browser, on the reader page or the Artifact page, or in the Agnes app for iPhone with a connection, newest first. Only that person sees it, through the web, `agnes artifact recent`, the API or their own personal artifact agent; an owner, a manager and an admin never do. Opens through the CLI or an agent do not count, and an older version of the iPhone app does not record its opens. It is kept for the server's limit (90 days by default) or the shorter time the person picks, and an Artifact the person can no longer open stays listed by the title they saw, without a link. Not a Visit and not an open in Access analytics.
 _Avoid_: History (unqualified), recents, recently viewed
 
 **Live cursors**:
@@ -897,6 +897,10 @@ _Avoid_: Vector search, AI search, smart search
 The moment one way into an Artifact stops granting access: its public link, the Everyone audience, one Group or one person it is shared with. After it the Artifact opens for nobody through that way alone, while any other way (another Group, a direct share, Everyone, the public link) and the owner are unaffected. The share stays listed as ended until its owner removes it or sets a new date. Shown as **Access ends**, and **Ended on** once past. Not the Artifact's Valid until date, which says how long its content stays valid, and not an expiry that removes the share.
 _Avoid_: Valid until, expiry, expiration, revoke date
 
+**Read aloud**:
+Hearing an Artifact version spoken by a voice that runs on the instance, from the speaker button on the Artifact page: the text a reader sees, in the Artifact's detected language or one the reader picks, in the reader's chosen **voice** and speed. It starts at the top, or at a selected sentence through **Read from here** in the selection menu, and moves back and forward a paragraph at a time. The audio is prepared in parts when a version is published, and each part plays as soon as it is ready. The text is never sent to an outside service.
+_Avoid_: Text to speech (in user-facing copy), narration, audio version, listen mode
+
 ## Apps
 
 **App**:
@@ -1042,6 +1046,10 @@ _Avoid_: Knowledge base (alone), shared memory, memory (alone)
 **Memory Signal**:
 A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. A fact a person states in chat and chooses to suggest for everyone is also a Memory Signal (an explicit capture), recorded the moment they choose, and so is the general version of an active Memory Note its owner suggests for everyone; one captured without that choice never counts as support. A note an external knowledge base has already approved (today, Keboola Kai's approved notes) is a Memory Signal too, marked Approved Upstream; deleting or editing the note upstream withdraws the evidence for its old text. Input to Corporate Memory, never delivered to agents on its own.
 _Avoid_: Signal (alone), lesson, insight
+
+**Fast Path**:
+The route that analyses a conversation at once, without the quiet period, when a classifier on the server scores one of the person's messages as a correction or a taught fact. Session analysis still decides whether there is a Memory Signal, and approval is unchanged. Behind the `brain_fast_path` switch.
+_Avoid_: Priority lane, express capture, fast capture
 
 **Approved Upstream**:
 The mark on a Memory Signal or Improvement Proposal whose knowledge an external knowledge base's own reviewers have already approved. By default a person still reviews it; an instance may opt in to trusting it, and then only once memory checks have verified it.
@@ -2833,6 +2841,10 @@ _Avoid_: Escalate (in the web label), hand off, talk to a human
 **Automated answer**:
 The answer-first connector's one answer to a held report, stored as a staff comment named after the connector and marked automated, with a verdict: solved (the report waits on its reporter) or escalate (the report is routed).
 _Avoid_: Bot answer, auto-reply, deflection
+
+**Follow-up answer**:
+A later answer from the answer-first connector to a report it already answered with a body, stored like the automated answer and marked automated; it carries no verdict.
+_Avoid_: Second answer, re-answer, bot reply
 
 ## Issue Triage
 

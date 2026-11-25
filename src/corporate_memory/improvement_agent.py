@@ -884,6 +884,23 @@ class _Run:
         return {**self.stats, "uses_embeddings": self.index.uses_embeddings, "proposal_ids": list(self.touched)}
 
     def _conversation(self, signals_repo, conversation: dict, signals: list[dict]) -> bool:
+        with signals_repo.conversation_claim(source=conversation["source"], thread_id=conversation["thread_id"]) as held:
+            current = (
+                signals_repo.unconsumed_conversation(
+                    source=conversation["source"],
+                    thread_id=conversation["thread_id"],
+                    prompt_version=SIGNALS_PROMPT_VERSION,
+                    reader=MemoryReader.organisation(),
+                )
+                if held
+                else None
+            )
+            if current is None or current["updated_at"] != conversation["updated_at"]:
+                self.stats["claimed_elsewhere"] = self.stats.get("claimed_elsewhere", 0) + 1
+                return False
+            return self._claimed_conversation(signals_repo, conversation, signals)
+
+    def _claimed_conversation(self, signals_repo, conversation: dict, signals: list[dict]) -> bool:
         source, thread_id = conversation["source"], conversation["thread_id"]
         proposal_ids: dict[str, str | None] = {}
         try:
@@ -1002,6 +1019,34 @@ class _Run:
                 budget -= self.stats["signals"] - decided_before
                 if budget <= 0:
                     return
+
+
+def improve_conversation(
+    extractor,
+    *,
+    source: str,
+    thread_id: str,
+    deadline: float,
+    policy: str | None = None,
+    embed=None,
+) -> dict:
+    repo = memory_signals_repo()
+    reader = MemoryReader.organisation()
+    conversation = repo.unconsumed_conversation(
+        source=source, thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION, reader=reader
+    )
+    if conversation is None:
+        return {"conversations": 0, "signals": 0, "proposal_ids": []}
+    signals = repo.signals_for_conversation(
+        source=source, thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION, reader=reader
+    )
+    run = _Run(extractor, deadline=deadline, policy=policy, embed=embed)
+    try:
+        run._conversation(repo, conversation, signals)
+    except _Stop:
+        run.stats["stopped_early"] = True
+    settle_promotions_quietly()
+    return run.snapshot()
 
 
 def run_improvement(

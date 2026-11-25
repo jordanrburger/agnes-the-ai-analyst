@@ -4,6 +4,7 @@ import pytest
 import sqlalchemy as sa
 
 from src.ingest import embeddings as emb
+from src.knowledge_repository.indexer import VectorSource
 from tests.helpers.read_scope import collection_scope
 
 SMALL = [0.1] * 384
@@ -175,3 +176,174 @@ def test_the_package_fingerprint_changes_when_the_serving_model_flips(world):
     assert emb.promote_if_complete() is True
 
     assert corpus_fingerprint("c1") != before
+
+
+@pytest.fixture
+def memory(world, monkeypatch):
+    from src.knowledge_repository.reader import RepositoryReader
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    monkeypatch.setattr(emb, "_source_repos", lambda: [_repos()[0], VectorSource()])
+    with world.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO knowledge_repository_files (user_id, path, blob_sha, commit_sha, visibility) "
+                "VALUES ('u1', 'a.md', 'b', 'c', 'private')"
+            )
+        )
+        for ordinal, vector in enumerate((SMALL, SMALL)):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO knowledge_repository_chunks (user_id, path, ordinal, text, tsv, embedding) "
+                    "VALUES ('u1', 'a.md', :o, 'alpha beta', to_tsvector('simple', 'alpha beta'), :v)"
+                ),
+                {"o": ordinal, "v": vector},
+            )
+    return index, RepositoryReader.indexer("u1"), RepositoryReader.owner("u1")
+
+
+def _memory_vectors(index, owner):
+    return [len(row["embedding"]) for row in index.search_candidates(reader=owner, query="alpha")]
+
+
+def test_memory_queries_keep_the_stored_model_until_every_note_has_the_target_vector(memory):
+    index, indexer, owner = memory
+    assert emb.serving_model_key() == "bge-small"
+    assert _memory_vectors(index, owner) == [384, 384]
+    assert VectorSource().has_missing_embeddings("bge-m3") is True
+
+    rows = index.list_missing_embeddings(reader=indexer, model="bge-m3", limit=10)
+    assert len(rows) == 2
+    assert index.set_missing_embeddings({rows[0]["id"]: LARGE}, reader=indexer, model="bge-m3") == 1
+    assert emb.promote_if_complete() is False
+    assert _memory_vectors(index, owner) == [384, 384]
+    assert index.paths_with_other_embeddings(reader=indexer, dimension=1024, model="bge-m3") == ["a.md"]
+    assert index.set_missing_embeddings({rows[0]["id"]: LARGE}, reader=indexer, model="bge-m3") == 0
+    with pytest.raises(ValueError):
+        index.set_missing_embeddings({rows[1]["id"]: SMALL}, reader=indexer, model="bge-m3")
+
+    assert index.set_missing_embeddings({rows[1]["id"]: LARGE}, reader=indexer, model="bge-m3") == 1
+    assert emb.promote_if_complete() is True
+    assert _memory_vectors(index, owner) == [1024, 1024]
+    assert index.paths_with_other_embeddings(reader=indexer, dimension=1024, model="bge-m3") == []
+    assert VectorSource().stored_models() == {"bge-small", "bge-m3"}
+
+
+def test_the_index_job_fills_the_target_vectors_and_then_switches_the_model(memory, world, monkeypatch):
+    from src.knowledge_repository import indexer
+
+    index, indexer_reader, owner = memory
+    monkeypatch.setattr("src.ingest.embeddings.embed_builtin_texts", lambda texts, model_key=None: [LARGE] * len(texts))
+    assert emb.serving_model_key() == "bge-small"
+
+    assert indexer.fill_target_vectors("u1") is None
+
+    assert emb.serving_model_key() == "bge-m3"
+    assert _memory_vectors(index, owner) == [1024, 1024]
+
+    with world.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO knowledge_repository_chunks (user_id, path, ordinal, text, tsv, embedding) "
+                "VALUES ('u1', 'a.md', 5, 'alpha late', to_tsvector('simple', 'alpha late'), :v)"
+            ),
+            {"v": SMALL},
+        )
+    assert indexer.fill_target_vectors("u1") is None
+    assert VectorSource().has_missing_embeddings("bge-m3") is False
+
+
+def test_an_unavailable_embedder_stores_nothing_and_asks_for_no_continuation(memory, monkeypatch):
+    from src.knowledge_repository import indexer
+
+    monkeypatch.setattr("src.ingest.embeddings.embed_builtin_texts", lambda texts, model_key=None: None)
+
+    assert indexer.fill_target_vectors("u1") is None
+    assert emb.serving_model_key() == "bge-small"
+
+
+def test_a_long_fill_continues_after_a_rest_and_the_sweep_uses_the_same_continuation_key(memory, monkeypatch):
+    from src.knowledge_repository import indexer
+
+    queued = []
+    monkeypatch.setattr(indexer, "FILL_BATCH", 1)
+    monkeypatch.setattr(indexer, "FILL_SECONDS", 0.0)
+    monkeypatch.setattr(indexer, "enqueue", lambda *args, **kwargs: queued.append((args, kwargs)))
+    monkeypatch.setattr("src.knowledge_repository.settings.feature_enabled", lambda: True)
+    monkeypatch.setattr(
+        "src.repositories.knowledge_repository_index_pg.KnowledgeRepositoryIndexPgRepository.owners_with_stale_labels",
+        lambda self, **kwargs: [],
+    )
+
+    rest = indexer.fill_target_vectors("u1")
+    assert rest is not None and rest >= 0
+    indexer.continue_fill({"payload_json": {"user_id": "u1"}}, {"fill_rest_seconds": rest})
+    assert [(args[0], kwargs["follow_up"]) for args, kwargs in queued] == [("u1", "fill")]
+    assert queued[0][1]["run_after"] is not None
+
+    queued.clear()
+    assert indexer.run_relabel_sweep({})["queued"] == 1
+    assert [(args[0], kwargs.get("follow_up")) for args, kwargs in queued] == [("u1", "fill")]
+
+
+def test_note_ranking_follows_the_serving_model_before_and_after_the_flip(memory, world):
+    from src.ingest.retrieval import rank_chunks
+
+    index, indexer_reader, owner = memory
+    with world.begin() as conn:
+        for ordinal, axis in ((0, 0), (1, 1)):
+            conn.execute(
+                sa.text("UPDATE knowledge_repository_chunks SET embedding = :v WHERE user_id = 'u1' AND ordinal = :o"),
+                {"v": _axis(384, axis), "o": ordinal},
+            )
+        ids = dict(
+            conn.execute(sa.text("SELECT ordinal, id FROM knowledge_repository_chunks WHERE user_id = 'u1'")).all()
+        )
+    queries = {"bge-small": _axis(384, 1), "bge-m3": _axis(1024, 0)}
+
+    def first():
+        candidates = index.search_candidates(reader=owner, query="alpha")
+        ranked, _ = rank_chunks(candidates, "alpha", k=2, q_vec=queries[emb.serving_model_key()], builtin_vectors=True)
+        return ranked[0][1]["id"]
+
+    before = first()
+    index.set_missing_embeddings(
+        {ids[0]: _axis(1024, 0), ids[1]: _axis(1024, 1)}, reader=indexer_reader, model="bge-m3"
+    )
+    assert emb.promote_if_complete() is True
+
+    assert (before, first()) == (ids[1], ids[0])
+
+
+def test_a_finished_fill_queues_one_delayed_continuation_in_the_real_job_queue(memory, world, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.worker.runtime import _maybe_continue_note_fill
+    from src.knowledge_repository import indexer
+
+    now = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
+
+    class _Fixed(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(indexer, "datetime", _Fixed)
+    job = {"kind": "knowledge-repository-index", "payload_json": {"user_id": "u1"}}
+    result = {"status": "current", "fill_rest_seconds": 600.0}
+
+    def queued():
+        with world.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT idempotency_key, run_after FROM jobs WHERE kind = 'knowledge-repository-index'")
+            ).all()
+
+    _maybe_continue_note_fill({"kind": "corpus-chunks-embed", "payload_json": {"user_id": "u1"}}, result)
+    assert queued() == []
+
+    _maybe_continue_note_fill(job, result)
+    _maybe_continue_note_fill(job, result)
+
+    rows = queued()
+    assert [(r[0], r[1]) for r in rows] == [("knowledge-repository-index:u1:fill", now + timedelta(seconds=600))]

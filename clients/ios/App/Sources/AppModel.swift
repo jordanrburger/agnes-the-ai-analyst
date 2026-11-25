@@ -73,7 +73,10 @@ final class AppModel {
   private(set) var needsYou = NeedsYouModel()
   private(set) var needsYouListShowing = false
   var sceneActive = false {
-    didSet { if sceneActive { outbox.wake() } }
+    didSet {
+      servers.active = sceneActive
+      if sceneActive { outbox.wake() }
+    }
   }
   var path: [ScreenRoute] = []
   @ObservationIgnored private(set) var drafts = DraftStore()
@@ -86,6 +89,8 @@ final class AppModel {
 
   let push: PushRegistrar
   let commentDrafts: CommentDraftStore
+  let openings = OpenedHere()
+  let servers: ServerWatch
   let outbox: CommentOutbox
   let offline: OfflineLibrary
   let reconciler: NotificationReconciler
@@ -134,8 +139,10 @@ final class AppModel {
     pendingUnregisters: PendingUnregisterStoring? = nil, now: (() -> Date)? = nil,
     deviceCheck: (any DeviceOwnerChecking)? = nil, pushInbox: ((AgnesAPI) -> any PushInboxBackend)? = nil,
     dismissSheets: (@MainActor () -> Void)? = nil, conversationLookup: ((AgnesAPI) -> any ConversationLookup)? = nil,
-    commentDrafts: CommentDraftStore? = nil, offline: OfflineLibrary? = nil, defaults: UserDefaults = .standard
+    commentDrafts: CommentDraftStore? = nil, offline: OfflineLibrary? = nil, defaults: UserDefaults = .standard,
+    servers: ServerWatch? = nil
   ) {
+    self.servers = servers ?? ServerWatch()
     let push = push ?? PushRegistrar.live()
     self.push = push
     let commentDrafts = commentDrafts ?? CommentDraftStore()
@@ -266,7 +273,16 @@ final class AppModel {
   }
 
   var api: AgnesAPI? {
-    selectedAccount.flatMap(Self.api(for:))
+    guard let account = selectedAccount, var api = Self.api(for: account) else { return nil }
+    api.onSignal = { [weak self] signal, started in
+      Task { @MainActor in self?.heard(signal, from: account, started: started) }
+    }
+    return api
+  }
+
+  func heard(_ signal: ServerSignal, from account: Account, started: ContinuousClock.Instant) {
+    guard isCurrent(account) else { return }
+    servers.heard(signal, origin: account.origin, started: started)
   }
 
   static func api(for account: Account) -> AgnesAPI? {
@@ -356,6 +372,7 @@ final class AppModel {
     let replaced = accounts.first { $0.origin == account.origin }
     let replacedBinding = push.bindings[account.origin]
     if replaced?.session.tokenID != account.session.tokenID, let replacedBinding { leave(replacedBinding) }
+    servers.end(account.origin)
     accounts.removeAll { $0.origin == account.origin }
     counts[account.origin] = nil
     readings[account.origin] = nil
@@ -400,6 +417,7 @@ final class AppModel {
     needsYouListShowing = false
     path = []
     drafts = DraftStore()
+    openings.clear()
     tab = .needsYou
     needsYou = NeedsYouModel()
   }
@@ -422,6 +440,7 @@ final class AppModel {
 
   private func removeLocally(_ account: Account) -> PushBinding? {
     offline.end(origin: account.origin)
+    servers.end(account.origin)
     MessageImageCache.shared.reset()
     let binding = push.end(origin: account.origin)
     counts[account.origin] = nil
@@ -480,6 +499,10 @@ final class AppModel {
 
   func expire(rejecting api: AgnesAPI) {
     if let account = account(of: api) { expire(account) }
+  }
+
+  func rejection(of api: AgnesAPI) -> @MainActor () -> Void {
+    { [weak self] in self?.expire(rejecting: api) }
   }
 
   func commentDrafts(for api: AgnesAPI) -> CommentDraftScope? {
@@ -1125,6 +1148,7 @@ final class AppModel {
   nonisolated static func lookupMessage(_ error: Error) -> String {
     switch error {
     case APIError.transport, APIError.rateLimited: (error as? APIError)?.userMessage ?? PhoneText.itemUnavailable
+    case let away as APIError where away.isServerAway: away.userMessage
     case APIError.server(let status, _, _) where status >= 500: APIError.server(status: status, code: nil, message: nil).userMessage
     default: PhoneText.itemUnavailable
     }

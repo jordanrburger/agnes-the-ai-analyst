@@ -1235,6 +1235,35 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Cursor connections on one app process still waiting for their ticket. Above it, new ones are refused.",
     },
+    "artifacts.read_aloud.model_url": {
+        "label": "Read aloud model download address",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Where the voice model is downloaded from once; {revision} and {file} are filled in, and every file is "
+        "checked against its pinned checksum. Point it at an internal mirror on an instance without internet access.",
+    },
+    "artifacts.read_aloud.cpu_threads": {
+        "label": "Read aloud decoder threads",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Threads the voice engine's audio decoder uses while it makes audio in the background. The model itself uses up to 4 cores; everything runs at low priority.",
+    },
+    "artifacts.read_aloud.cache_max_mb": {
+        "label": "Read aloud audio storage (MB)",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Most disk space kept for made audio; the versions heard least recently are removed first.",
+    },
+    "artifacts.read_aloud.download_deadline_s": {
+        "label": "Read aloud model download time limit (s)",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Longest the one-off model download may take; past it the download is retried by the next job.",
+    },
     "artifacts.readable_link.burst": {
         "label": "Readable link lookups before the slowdown",
         "area": "integrations",
@@ -1471,7 +1500,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Ops export",
         "tier": "advanced",
         "unit": "hours",
-        "help": "Hours between runs, 1 to 168.",
+        "help": "Hours between runs, 1 to 168. At 24, 48 or another whole number of days a run starts shortly after midnight UTC.",
     },
     "ops_export.window_days": {
         "label": "Days re-sent each run",
@@ -4837,6 +4866,16 @@ FIELDS: dict[str, _Field] = {
         "https://connection.keboola.com. Checked against internal "
         "addresses when saved.",
     },
+    "data_source.keboola.remote_max_rows": {
+        "label": "Largest Live Keboola table that can be queried",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "A question on a Live (remote) Keboola table with more rows than this is refused with a pointer to "
+        "materialized registration, because Live tables are read in full first and would time out. "
+        "0 turns the refusal off. Default 800,000.",
+    },
     "data_source.keboola.local_rows_warning_threshold": {
         "label": "Warn when a large Keboola table is registered as Direct extract",
         "area": "data",
@@ -5191,6 +5230,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
         "and is offered to the metric's owner as a suggested change. On by default.",
+        "control": "toggle",
+    },
+    "features.brain_fast_path": {
+        "label": "Fast path for corrections",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Scores each new message on the server. When a person corrects Agnes or teaches a fact, the "
+        "conversation is analysed at once instead of after the quiet period, so the fact can reach others in "
+        "minutes. Approval rules do not change. Off by default.",
         "control": "toggle",
     },
     "features.memory_keep_quoted_evidence": {
@@ -7161,6 +7210,16 @@ FIELDS: dict[str, _Field] = {
         "published Sheets stay readable.",
         "control": "toggle",
     },
+    "features.artifact_read_aloud": {
+        "label": "Read aloud",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A speaker button on an artifact page reads it aloud in an open voice that runs on this instance, in the "
+        "document's language or one the reader picks. The text never leaves the instance; each voice is downloaded once. "
+        "Off: the button is hidden.",
+        "control": "toggle",
+    },
     "features.artifact_content_and_design_separation": {
         "label": "Edit operations for HTML artifacts",
         "area": "integrations",
@@ -8940,6 +8999,14 @@ FIELDS: dict[str, _Field] = {
         "stops passing opens a proposal to update the item. 0 re-checks only when one is requested. Between 0 and "
         "365.",
     },
+    "corporate_memory_v2.fast_path_catch_target": {
+        "label": "Share of corrections the fast path catches",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The share of conversations with a correction or a taught fact that should be analysed early. "
+        "0.9 catches about 9 in 10 and analyses about half of all conversations early. Between 0.5 and 0.99.",
+    },
     "corporate_memory_v2.keep_quoted_min_chars": {
         "label": "Shortest quote that keeps evidence",
         "area": "knowledge",
@@ -9102,6 +9169,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},
+    ),
+    (
+        ("corporate_memory_v2.fast_path_catch_target",),
+        {"key": "features.brain_fast_path", "values": [True]},
     ),
     (
         ("corporate_memory_v2.keep_quoted_min_chars",),

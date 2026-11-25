@@ -79,6 +79,15 @@ more), and so do several writing styles (plain language, simple technical
 English, concise executive and others). Colleagues can publish their own to
 the [Library](/library).
 
+The writing style **Written to be heard** is for a document people will listen
+to rather than read. A listener cannot glance back up the page, does not see
+headings and hears a table as a string of numbers, so {{ brand }} writes an
+opening that says what the piece covers and in what order, starts each section
+with a sentence that links it to the one before, keeps sentences short and free
+of parentheses, symbols and "see above", introduces every table in words with
+its key numbers in the text, and ends with a short recap. It works with any
+document type.
+
 A decision report ends in a recommendation: it states each KPI's status against
 its target, the likely cause of each problem, and one action per problem chosen
 only from a closed list of actions that the author or the company declares.

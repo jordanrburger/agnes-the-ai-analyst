@@ -2433,7 +2433,13 @@ def _run_chat_upload_pdf_convert(payload: dict) -> dict:
     return run_chat_upload_pdf_convert(payload)
 
 
-def _run_corporate_memory_improve(payload: dict) -> dict:
+def _run_brain_fast_path(payload: dict) -> dict | Deferred:
+    from app.worker.kinds_brain_fast_path import run_brain_fast_path
+
+    return run_brain_fast_path(payload)
+
+
+def _run_corporate_memory_improve(payload: dict) -> dict | Deferred:
     from app.worker.kinds_corporate_memory import run_corporate_memory_improve
 
     return run_corporate_memory_improve(payload)
@@ -2654,6 +2660,12 @@ def dispatch_job(job: dict) -> Any:
         client_kind="scheduler",
     )
     return result
+
+
+def _run_artifact_read_aloud_render(payload: dict) -> dict:
+    from src.artifacts.read_aloud_render import run_render_job
+
+    return run_render_job(payload)
 
 
 def _run_artifact_mention_deliver(payload: dict) -> None:
@@ -3537,6 +3549,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifact-read-aloud-render",
+            handler=_run_artifact_read_aloud_render,
+            lane=HEAVY_LANE,
+            lease_seconds=1800,
+            retry_in_seconds=600,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifact-mention-deliver",
             handler=_run_artifact_mention_deliver,
             lane=LIGHT_LANE,
@@ -4178,6 +4199,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_PRIVATE_BATCH_PURGE_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="brain-fast-path",
+            handler=_run_brain_fast_path,
+            lane=LIGHT_LANE,
+            lease_seconds=420,
+            retry_in_seconds=120,
         )
     )
     register_kind(

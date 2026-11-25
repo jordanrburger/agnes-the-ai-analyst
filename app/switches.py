@@ -2134,6 +2134,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="brain_fast_path",
+        purpose="rollout",
+        issue=8166,
+        introduced="2026-11-24",
+        config_keys=("features", "brain_fast_path"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Brain fast path. After each web chat turn, and when new Claude Code or Codex telemetry arrives, a "
+            "small classifier on the server scores each new message of the person: did they just correct Agnes or "
+            "teach a fact? It uses the built-in embedding model and makes no model call. A conversation with a "
+            "message above the cutoff for `corporate_memory_v2.fast_path_catch_target` is analysed at once, "
+            "without the quiet period, then its memory signals are proposed and checked at once. Session analysis "
+            "still decides whether there is a fact, and approval rules are unchanged. Every score is kept in "
+            "`fast_path_decisions` and reported in memory loop health. Needs `session_analysis` and "
+            "`corporate_memory_v2` on and a Postgres-backed instance. Off: nothing is scored or queued. Read on "
+            "every turn."
+        ),
+    ),
+    Switch(
         name="memory_keep_quoted_evidence",
         purpose="rollout",
         issue=7601,
@@ -4904,6 +4928,25 @@ SWITCHES: tuple[Switch, ...] = (
             "draft write (apply, import, publish, reset, rebase) answer 404 artifact_sheets_disabled and no draft is "
             "started; an existing draft stays readable and downloadable by its editors, and published Sheets and "
             "their downloads are unaffected."
+        ),
+    ),
+    Switch(
+        name="artifact_read_aloud",
+        purpose="kill",
+        config_keys=("features", "artifact_read_aloud"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Read aloud: a play button on an artifact page reads the document in a voice that runs on the "
+            "instance (ZONOS3-Mini on the CPU), in the document's language or one the reader picks. Audio is "
+            "prepared by a background job when a version is published and kept; the model is fetched once from "
+            "artifacts.read_aloud.model_url. On by default; this is a kill switch for an instance short on CPU or "
+            "without access to the model download. Off: the play button is hidden, no audio is prepared and the "
+            "read-aloud routes answer 404 artifact_read_aloud_disabled."
         ),
     ),
     Switch(

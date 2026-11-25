@@ -24839,6 +24839,182 @@
         "title": "ArtifactRead",
         "type": "object"
       },
+      "ArtifactReadAloudLanguage": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "voices": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReadAloudVoice"
+            },
+            "title": "Voices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "label"
+        ],
+        "title": "ArtifactReadAloudLanguage",
+        "type": "object"
+      },
+      "ArtifactReadAloudMark": {
+        "properties": {
+          "at": {
+            "description": "Where in that part the sentence starts, as a share of its length from 0 to 1.",
+            "title": "At",
+            "type": "number"
+          },
+          "block": {
+            "description": "The sentence starts a paragraph, heading, list item or table row.",
+            "title": "Block",
+            "type": "boolean"
+          },
+          "part": {
+            "description": "The audio part this sentence is in.",
+            "title": "Part",
+            "type": "integer"
+          },
+          "text": {
+            "description": "The sentence as it stands in the document, before it is turned into speech.",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "part",
+          "at",
+          "text",
+          "block"
+        ],
+        "title": "ArtifactReadAloudMark",
+        "type": "object"
+      },
+      "ArtifactReadAloudPlan": {
+        "properties": {
+          "chunks": {
+            "description": "How many audio parts the document is read in; fetch them in order from 0.",
+            "title": "Chunks",
+            "type": "integer"
+          },
+          "detected_language": {
+            "title": "Detected Language",
+            "type": "string"
+          },
+          "language": {
+            "description": "The language the document is read in: the voice's language.",
+            "title": "Language",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReadAloudLanguage"
+            },
+            "title": "Languages",
+            "type": "array"
+          },
+          "marks": {
+            "description": "Where each sentence starts in the audio, in reading order, so a reader can start from any of them.",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReadAloudMark"
+            },
+            "title": "Marks",
+            "type": "array"
+          },
+          "ready": {
+            "description": "For each part, whether its audio is made.",
+            "items": {
+              "type": "boolean"
+            },
+            "title": "Ready",
+            "type": "array"
+          },
+          "status": {
+            "description": "`preparing` while the background job is still making parts; `ready` when every part is made.",
+            "enum": [
+              "preparing",
+              "ready",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "texts": {
+            "description": "The words each part says, after brackets, symbols and abbreviations are turned into speech.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Texts",
+            "type": "array"
+          },
+          "truncated": {
+            "default": false,
+            "description": "The document is longer than read aloud reads; the parts stop before its end.",
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The voice reading it; null until its language is detected.",
+            "title": "Voice"
+          }
+        },
+        "required": [
+          "version",
+          "language",
+          "detected_language",
+          "languages",
+          "status",
+          "chunks"
+        ],
+        "title": "ArtifactReadAloudPlan",
+        "type": "object"
+      },
+      "ArtifactReadAloudVoice": {
+        "properties": {
+          "default": {
+            "title": "Default",
+            "type": "boolean"
+          },
+          "gender": {
+            "title": "Gender",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "gender",
+          "default"
+        ],
+        "title": "ArtifactReadAloudVoice",
+        "type": "object"
+      },
       "ArtifactReader": {
         "properties": {
           "anonymous": {
@@ -29189,6 +29365,11 @@
           },
           "public_links": {
             "title": "Public Links",
+            "type": "boolean"
+          },
+          "read_aloud": {
+            "default": false,
+            "title": "Read Aloud",
             "type": "boolean"
           },
           "sheet_engine_version": {
@@ -46431,7 +46612,7 @@
           },
           "automated": {
             "default": false,
-            "description": "True for the answer-first connector's automated answer.",
+            "description": "True for the answer-first connector's automated or follow-up answer.",
             "title": "Automated",
             "type": "boolean"
           },
@@ -46563,6 +46744,75 @@
           "more"
         ],
         "title": "ConnectorFeedPage",
+        "type": "object"
+      },
+      "ConnectorFollowupAdded": {
+        "properties": {
+          "comment_id": {
+            "title": "Comment Id",
+            "type": "string"
+          },
+          "replayed": {
+            "default": false,
+            "title": "Replayed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "comment_id"
+        ],
+        "title": "ConnectorFollowupAdded",
+        "type": "object"
+      },
+      "ConnectorFollowupCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "description": "The follow-up answer.",
+            "maxLength": 8000,
+            "title": "Body",
+            "type": "string"
+          },
+          "message_id": {
+            "description": "The idempotency key.",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Message Id",
+            "type": "string"
+          },
+          "report_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The report's id, in place of `thread_ref`.",
+            "title": "Report Id"
+          },
+          "thread_ref": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread Ref"
+          }
+        },
+        "required": [
+          "message_id",
+          "body"
+        ],
+        "title": "ConnectorFollowupCreate",
         "type": "object"
       },
       "ConnectorLinkEntry": {
@@ -72813,6 +73063,246 @@
         "title": "FaithfulExtraction",
         "type": "object"
       },
+      "FastPathHealthOut": {
+        "properties": {
+          "catch_by_language": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "description": "The catch numbers per detected language of the person's messages.",
+            "title": "Catch By Language",
+            "type": "object"
+          },
+          "catch_by_source": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "description": "The catch numbers per corpus: chat or analyst (Claude Code, Codex).",
+            "title": "Catch By Source",
+            "type": "object"
+          },
+          "catch_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "caught / conversations_with_learning.",
+            "title": "Catch Rate"
+          },
+          "caught": {
+            "default": 0,
+            "description": "Of those, conversations the fast path flagged.",
+            "title": "Caught",
+            "type": "integer"
+          },
+          "comparison": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Corrections and taught facts found by the early analysis and by the later full analysis of the same conversation: both, fast_only, normal_only; no_later_analysis when no later analysis ran.",
+            "title": "Comparison",
+            "type": "object"
+          },
+          "conversations_flagged": {
+            "default": 0,
+            "description": "Conversations with at least one flagged message.",
+            "title": "Conversations Flagged",
+            "type": "integer"
+          },
+          "conversations_scored": {
+            "default": 0,
+            "description": "Conversations with at least one scored message.",
+            "title": "Conversations Scored",
+            "type": "integer"
+          },
+          "conversations_with_learning": {
+            "default": 0,
+            "description": "Scored conversations where session analysis found a correction or a taught fact.",
+            "title": "Conversations With Learning",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "default": 0.0,
+            "description": "Model cost of the fast path's jobs in the window.",
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "early_analyses": {
+            "default": 0,
+            "description": "Early analyses the fast path ran.",
+            "title": "Early Analyses",
+            "type": "integer"
+          },
+          "early_analyses_with_learning": {
+            "default": 0,
+            "description": "Early analyses that found a correction or taught fact.",
+            "title": "Early Analyses With Learning",
+            "type": "integer"
+          },
+          "enabled": {
+            "description": "Whether `brain_fast_path` is on now.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Version of the classifier weights in use.",
+            "title": "Head Version"
+          },
+          "latency_ms_p50": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Median time to score the new messages of one conversation.",
+            "title": "Latency Ms P50"
+          },
+          "latency_ms_p95": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "95th percentile of that time.",
+            "title": "Latency Ms P95"
+          },
+          "median_minutes_to_analysis": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From the score to the early analysis.",
+            "title": "Median Minutes To Analysis"
+          },
+          "median_minutes_to_proposal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From the score to the proposal.",
+            "title": "Median Minutes To Proposal"
+          },
+          "precision": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "early_analyses_with_learning / early_analyses.",
+            "title": "Precision"
+          },
+          "proposal_statuses": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Proposals the fast path created, by current status.",
+            "title": "Proposal Statuses",
+            "type": "object"
+          },
+          "turns_flagged": {
+            "default": 0,
+            "description": "Scored messages above the cutoff.",
+            "title": "Turns Flagged",
+            "type": "integer"
+          },
+          "turns_scored": {
+            "default": 0,
+            "description": "Messages of a person scored in the window.",
+            "title": "Turns Scored",
+            "type": "integer"
+          },
+          "turns_skipped": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Messages not scored, by reason: no_head, model_mismatch, no_embeddings.",
+            "title": "Turns Skipped",
+            "type": "object"
+          },
+          "what_if": {
+            "description": "What each catch target would have done over the window.",
+            "items": {
+              "$ref": "#/components/schemas/FastPathWhatIfOut"
+            },
+            "title": "What If",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "FastPathHealthOut",
+        "type": "object"
+      },
+      "FastPathWhatIfOut": {
+        "properties": {
+          "catch_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of scored conversations with a correction or taught fact it would have caught.",
+            "title": "Catch Rate"
+          },
+          "catch_target": {
+            "description": "A catch target the classifier has a cutoff for.",
+            "title": "Catch Target",
+            "type": "number"
+          },
+          "conversations_analysed_early": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of scored conversations that cutoff would have sent to an early analysis.",
+            "title": "Conversations Analysed Early"
+          }
+        },
+        "required": [
+          "catch_target"
+        ],
+        "title": "FastPathWhatIfOut",
+        "type": "object"
+      },
       "FeatureAvailability": {
         "enum": [
           "on",
@@ -85340,7 +85830,7 @@
           },
           "automated": {
             "default": false,
-            "description": "True for the answer-first connector's automated answer to the report.",
+            "description": "True for the answer-first connector's automated answer to the report or a follow-up answer.",
             "title": "Automated",
             "type": "boolean"
           },
@@ -119315,6 +119805,17 @@
           },
           "embeddings": {
             "$ref": "#/components/schemas/EmbeddingsOut"
+          },
+          "fast_path": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FastPathHealthOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Brain fast path over the window. Null while `brain_fast_path` is off and nothing was scored."
           },
           "honest_numbers": {
             "default": false,
@@ -245356,6 +245857,223 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/read-aloud": {
+      "get": {
+        "description": "How a version is read aloud: its language, voice and which audio parts are ready.\n\nAudio is made ahead of time by a background job when a version is\npublished, and on first request otherwise; while it is being made the\nstatus is ``preparing`` and ``ready`` lists the parts already playable.\n``lang`` or ``voice`` pick another reading; the head version when\n``version`` is omitted. ``404 artifact_read_aloud_disabled`` when the\nswitch is off, ``409 read_aloud_engine_missing`` without a voice engine.",
+        "operationId": "read_aloud_plan_api_artifacts__artifact_id__read_aloud_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z]{2,3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lang"
+            }
+          },
+          {
+            "in": "query",
+            "name": "voice",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z]{2}-[a-z0-9-]{1,40}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Voice"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactReadAloudPlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Aloud Plan",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/read-aloud/{index}": {
+      "get": {
+        "description": "One part of a version read aloud, as MP3, once the background job has made it.\n\n``404 part_not_ready`` while the part is still being made (the plan says\nwhich are ready), ``404 no_such_part`` past the last part. The response is\nnever cached by the browser, so a reader who loses access cannot replay it.",
+        "operationId": "read_aloud_audio_api_artifacts__artifact_id__read_aloud__index__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "maximum": 10000,
+              "minimum": 0,
+              "title": "Index",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "voice",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]{2}-[a-z0-9-]{1,40}$",
+              "title": "Voice",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "audio/mpeg": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Aloud Audio",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/reads": {
       "get": {
         "description": "Manage-only: recent reads plus the summary counts (spec \u00a73).\n\nNot audited beyond the route's own read posture \u2014 this exposes nothing\nan owner/manager couldn't already infer from the artifact itself.",
@@ -268831,6 +269549,82 @@
           }
         },
         "summary": "Read Connector Feed",
+        "tags": [
+          "issue-connector"
+        ]
+      }
+    },
+    "/api/issue-connector/v1/followups": {
+      "post": {
+        "description": "Add a follow-up answer to a report this answer-first connector has answered with a body. It is stored like\nthe answer, as a staff comment marked `automated`, and a report waiting on its reporter after a `solved` answer\nwaits seven working days from now. The same `message_id` and body again answers 200 with `replayed: true`.\n`404 unknown_thread`, `409 not_answered`, `409 marked_duplicate`, `409 replies_closed`, `409 message_id_taken`,\n`429 rate_limited`.",
+        "operationId": "add_connector_followup_api_issue_connector_v1_followups_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorFollowupCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorFollowupAdded"
+                }
+              }
+            },
+            "description": "A replay of a follow-up already stored."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorFollowupAdded"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Connector Followup",
         "tags": [
           "issue-connector"
         ]

@@ -15,6 +15,8 @@ final class FakeComments: CommentsBackend, @unchecked Sendable {
   var holdsPosts = false
   var people: [CommentPerson] = []
   var takesLater = true
+  var holdsReads = false
+  var heldRead: CheckedContinuation<Void, Never>?
   var laterError: Error?
   private(set) var asked: [String] = []
   private(set) var posted: [(target: CommentTarget, body: String, mentions: [String])] = []
@@ -26,6 +28,9 @@ final class FakeComments: CommentsBackend, @unchecked Sendable {
 
   func comments(artifactID: String, pageID: String?) async throws -> CommentListing {
     reads += 1
+    if holdsReads {
+      await withCheckedContinuation { heldRead = $0 }
+    }
     if let readError { throw readError }
     return listing
   }

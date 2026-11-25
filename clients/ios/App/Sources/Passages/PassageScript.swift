@@ -13,7 +13,7 @@ enum PassageScript {
   static let timeout: TimeInterval = 2
 
   static let read = "return passages.read(token, slot);"
-  static let mark = "return passages.mark(token, offsets);"
+  static let mark = "return passages.mark(token, offsets, waiting);"
   static let reveal = "return passages.reveal(token, start, end);"
   static let hit = "return passages.hit(token, pageX, pageY);"
 
@@ -189,9 +189,10 @@ enum PassageScript {
         const sheet = new CSSStyleSheet();
         sheet.replaceSync(
           '::highlight(' + name + '){background-color:rgba(250,204,21,.3);text-decoration:underline 2px rgba(212,114,6,.9)}' +
+          '::highlight(' + name + 'w){background-color:rgba(250,204,21,.12);text-decoration:underline dashed 2px rgba(212,114,6,.9)}' +
           '::highlight(' + name + 'e){background-color:rgba(250,204,21,.65);text-decoration:underline 3px rgba(212,114,6,1)}');
         sheets.set.call(document, [...sheets.get.call(document), sheet]);
-        look = { name, emphasised: name + 'e' };
+        look = { name, waiting: name + 'w', emphasised: name + 'e' };
         return look;
       };
 
@@ -204,6 +205,12 @@ enum PassageScript {
         const highlight = new Highlight(...copies);
         highlight.priority = priority;
         CSS.highlights.set(name, highlight);
+      };
+
+      const repaint = () => {
+        const places = placed ? placed.places : [];
+        paint(look.name, places.filter((place) => !place.waiting).map((place) => place.range), 0);
+        paint(look.waiting, places.filter((place) => place.waiting).map((place) => place.range), 0);
       };
 
       const deepest = (left, top) => {
@@ -239,7 +246,7 @@ enum PassageScript {
       const drop = (places) => {
         if (!places.length) return;
         for (const place of places) place.range = null;
-        paint(look.name, placed.places.map((place) => place.range), 0);
+        repaint();
       };
 
       let rechecking = 0;
@@ -279,7 +286,7 @@ enum PassageScript {
         pause = RECHECK;
         unchecked = 0;
         cursor = 0;
-        if (look) paint(look.name, [], 0);
+        if (look) repaint();
       };
 
       const on = (node, at, left, top) => {
@@ -314,7 +321,7 @@ enum PassageScript {
             over: flat.over
           };
         },
-        mark(token, offsets) {
+        mark(token, offsets, waiting) {
           const flat = current(token, 1);
           const style = offsets.length ? prepare() : look;
           unmark();
@@ -324,10 +331,10 @@ enum PassageScript {
           for (let index = 0; index + 1 < offsets.length; index += 2) {
             const start = offsets[index];
             const end = offsets[index + 1];
-            places.push({ range: rangeFor(flat, start, end), text: flat.text.slice(start, end) });
+            places.push({ range: rangeFor(flat, start, end), text: flat.text.slice(start, end), waiting: index / 2 < waiting });
           }
-          paint(style.name, places.map((place) => place.range), 0);
           placed = { token, places };
+          repaint();
           changes.observe(document, { subtree: true, childList: true, characterData: true });
           return true;
         },

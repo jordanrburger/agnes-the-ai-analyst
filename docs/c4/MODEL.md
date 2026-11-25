@@ -41,6 +41,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `llmGateway` LLM gateway — Sends chat's model calls with the gateway's own key
   - → `geminiLive` Gemini Live API — Realtime voice sessions
   - → `huggingFaceHub` Hugging Face Hub — Downloads model weights not baked into the image
+  - → `voiceModel` Read-aloud voice model — Downloads the read-aloud voice model once
   - → `objectStore` Object store — Mirrors parquet behind signed URLs; stores artifact blobs
   - → `marketplaceRepos` Marketplace git repositories — Clones registered marketplaces nightly
   - → `gitHosts` Git hosts — Clones semantic models and the workspace template; agents' git
@@ -1367,8 +1368,10 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
   - → `coordination` Coordination backend — Stores single-use render grants [in-process or Redis]
   - → `appsRunner` apps-runner — Takes one artifact preview screenshot at a time and asks for a recycle after a problem [HTTP]
 - Used by:
+  - ← `apiReadAloud` Read aloud — Gets the visible text of a version from one render in the isolated browser, opened with a single-use read-aloud grant [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does [in-process]
+  - ← `apiArtifactsReader` Artifacts reader host — Redeems an identity-less read-aloud grant for one live version; read-aloud-bound asset tokens hold only until the grant's deadline [in-process]
   - ← `apiArtifactsService` Artifacts service — Queues a preview after a live publish or head pin, and cancels previews and deletes Agnes screenshots when a password, viewer data or purge is saved [in-process]
 
 ##### Artifacts API — `apiArtifacts`
@@ -1384,6 +1387,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Queues an admin-triggered GC [job queue]
   - → `otlpCollector` OTLP collector — Usage telemetry test send [HTTPS]
   - → `apiSearchModelClient` Search model client — Embeds a search query and re-ranks the best artifacts the caller may read [in-process]
+  - → `apiReadAloud` Read aloud — Plans a version read aloud and serves its audio parts [in-process]
   - → `apiSheetEngine` Sheet engine — Creates, imports, edits, reads and renders Sheet workbooks in a limited child process per operation [subprocess]
   - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - → `apiArtifactsBlobStore` Artifacts blob store — Uploads design-system bundle versions; probes the store [in-process]
@@ -1442,6 +1446,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
 - Uses:
   - → `apiRender` Render service — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
   - → `apiRender` Render service — Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does [in-process]
+  - → `apiRender` Render service — Redeems an identity-less read-aloud grant for one live version; read-aloud-bound asset tokens hold only until the grant's deadline [in-process]
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Serves live data and queues a refresh [in-process]
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access [in-process]
@@ -1576,6 +1581,18 @@ The spreadsheet engine of Sheets (IronCalc, the same version as the browser edit
   - → `sheetEngineWorker` Sheet engine worker — Starts one per operation; request and workbook in as files in a private working directory, result read back from it [subprocess, files]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Creates, imports, edits, reads and renders Sheet workbooks in a limited child process per operation [subprocess]
+
+##### Read aloud — `apiReadAloud`
+
+*Component · Python*
+
+The artifact viewer's play button behind artifact_read_aloud: reports how a version is read (language, voice, which audio parts are ready), queues the artifact-read-aloud-render job on publish and for a reading with no audio yet, and serves each finished MP3 part from DATA_DIR/read_aloud/audio. The job reads the text a reader sees (the version opened once in the render service's isolated browser with scripts on, or its HTML when the render service is absent or fails), turns it into speakable parts and has the voice engine speak them.
+
+- Uses:
+  - → `worker` role: worker — Queues the read-aloud render job for a published version [job queue]
+  - → `apiRender` Render service — Gets the visible text of a version from one render in the isolated browser, opened with a single-use read-aloud grant [in-process]
+- Used by:
+  - ← `apiArtifacts` Artifacts API — Plans a version read aloud and serves its audio parts [in-process]
 
 ##### Content systems — `apiContentSystems`
 
@@ -2604,10 +2621,13 @@ Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, 
   - → `analytics` Analytics plane — Rebuilds master views under the rebuild mutex [DuckDB]
   - → `coordination` Coordination backend — Singleton leases for some job kinds; publishes notify:{user} [in-process or Redis]
   - → `stateDisk` Instance data disk — Marketplace clones, packaged knowledge, collected sessions [File]
-  - → `appsRunner` apps-runner — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots [HTTP]
+  - → `appsRunner` apps-runner — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots; renders a version once for the text read aloud [HTTP]
+  - → `readAloudEngine` Read-aloud voice engine — Starts one per read-aloud render job; sends each part's text, gets WAV [subprocess, HTTP on 127.0.0.1]
+  - → `voiceModel` Read-aloud voice model — Downloads the read-aloud voice model once [HTTPS]
 - Used by:
   - ← `api` role: api — Queues jobs [job queue]
   - ← `gateway` role: gateway — Queues agent_response and agent_run jobs [job queue]
+  - ← `apiReadAloud` Read aloud — Queues the read-aloud render job for a published version [job queue]
 
 #### Job runtime
 
@@ -3304,7 +3324,7 @@ knowledge-repository-index: after every change of a person's repository HEAD (a 
 
 *Component · Python*
 
-Artifacts background work: draining the two-phase blob-deletion outbox, expiring reserved uploads and reconciling the bucket under one instance-wide lease; LLM summaries and the code review that viewer-mode live data waits on; usage telemetry export; artifact-visits-close, which every minute closes silent visits and queues their engagement webhooks; artifact-thumbs-fill, which writes the WebP card thumbnails of stored covers that have none yet; the search index job, which with better search on also splits each live head and the head of each live, non-trashed Page into heading sections and stores their embeddings, replacing an artifact's sections only when its generation is newer. GC never decides a key is safe to delete, and a head version without a passing review never hands reader rows to author JavaScript., and after a sweep marks as template text every section with a near-identical copy in a configured number of other artifacts, which Nearby artifacts ignores
+Artifacts background work: draining the two-phase blob-deletion outbox, expiring reserved uploads and reconciling the bucket under one instance-wide lease; LLM summaries and the code review that viewer-mode live data waits on; usage telemetry export; artifact-visits-close, which every minute closes silent visits and queues their engagement webhooks; artifact-thumbs-fill, which writes the WebP card thumbnails of stored covers that have none yet; artifact-read-aloud-render (heavy lane), which prepares the read-aloud audio of a published version with the read-aloud voice engine; the search index job, which with better search on also splits each live head and the head of each live, non-trashed Page into heading sections and stores their embeddings, replacing an artifact's sections only when its generation is newer. GC never decides a key is safe to delete, and a head version without a passing review never hands reader rows to author JavaScript., and after a sweep marks as template text every section with a near-identical copy in a configured number of other artifacts, which Nearby artifacts ignores
 
 - Uses:
   - → `apiArtifactsBlobStore` Artifacts blob store — Deletes and lists artifact objects [in-process]
@@ -3427,7 +3447,7 @@ The only container with the Docker socket mounted (host-side tooling such as the
 - Used by:
   - ← `api` role: api — Data-app container control [HTTP]
   - ← `gateway` role: gateway — Creates the docker sandbox; stdin and frame stream [HTTP]
-  - ← `worker` role: worker — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots [HTTP]
+  - ← `worker` role: worker — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots; renders a version once for the text read aloud [HTTP]
   - ← `kaiAgent` kai-agent engine — E2B-compatible sandbox gateway when sandboxes run locally [HTTP]
   - ← `nativeRuntimeHost` Native runtime host operations — Recreates the pinned runner as part of the selected host topology [Docker socket]
   - ← `apiRender` Render service — Builds the render image and runs one render job [HTTP]
@@ -3460,7 +3480,7 @@ A second instance of the egress-proxy image on the data-apps network: any public
 
 *Container · Docker, Chromium*
 
-One disposable container per render job from the Agnes image, which carries Chromium and Playwright, so nothing is built or pulled at render time. Sits alone on an internal network created for the job, with a read-only root, no capabilities, no mounts, CPU, memory, PID and tmpfs limits from render.browser\_\* and a hard lifetime; every navigation, redirect and subresource goes through the job's render egress proxy. Prints screenshots and load findings and exits.
+One disposable container per render job from the Agnes image, which carries Chromium and Playwright, so nothing is built or pulled at render time. Sits alone on an internal network created for the job, with a read-only root, no capabilities, no mounts, CPU, memory, PID and tmpfs limits from render.browser\_\* and a hard lifetime; every navigation, redirect and subresource goes through the job's render egress proxy. Prints screenshots and load findings, or for read aloud the page's visible text blocks, and exits.
 
 - Uses:
   - → `renderEgressProxy` Render egress proxy — Every navigation, redirect and subresource [HTTP proxy, CONNECT]
@@ -3606,6 +3626,15 @@ Short-lived Python child process, one per artifact live-data run over MCP fetche
 
 - Used by:
   - ← `apiArtifactsLiveData` Artifacts live data — Starts it per run over MCP fetches; typed rows and queries in on stdin, results out on stdout [subprocess, stdio]
+
+### Read-aloud voice engine — `readAloudEngine`
+
+*Container · C++, ggml*
+
+zonos3-server, a C++ binary built into the image from Zyphra's ZONOS3 (MIT code, Apache-2.0 model weights): one child process per artifact-read-aloud-render job, at most one per instance (a file lock in DATA_DIR), started by the worker at low CPU priority, listening on 127.0.0.1 only. It loads the ZONOS3-Mini model from DATA_DIR/read_aloud/models, takes each part's text with the voice's reference codes over HTTP, returns WAV, and is stopped when the job ends.
+
+- Used by:
+  - ← `worker` role: worker — Starts one per read-aloud render job; sends each part's text, gets WAV [subprocess, HTTP on 127.0.0.1]
 
 ### Sheet engine worker — `sheetEngineWorker`
 
@@ -4354,6 +4383,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Gravatar** — `gravatar`: secure.gravatar.com: avatar images the browser requests for listed people on the admin People and Adoption pages and in a share request's member list, keyed by a SHA-256 hash of each person's email. Linked to: `agnes`, `spaAdminData`.
 - **Embed providers** — `embedProviders`: YouTube (www.youtube-nocookie.com), Vimeo (player.vimeo.com), Loom (www.loom.com), Figma (embed.figma.com, www.figma.com) and Google Sheets and Docs (docs.google.com): players and documents the reader's browser frames for links an author marks as embeds, only with the artifact_embeds switch on. Linked to: `agnes`.
 - **Hugging Face Hub** — `huggingFaceHub`: Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image. Linked to: `agnes`.
+- **Read-aloud voice model** — `voiceModel`: ZONOS3-Mini on Hugging Face at a pinned revision (or an internal mirror set in artifacts.read_aloud.model_url): two checksum-verified model files, about 1.1 GB, fetched once the first time audio is prepared. Linked to: `agnes`, `worker`.
 - **Python package index** — `packageIndex`: PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools. Linked to: `agnes`, `apiMcpConnector`, `cli`, `cliConverge`, `workstation`.
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.
 - **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`, `wkProductJobs`.

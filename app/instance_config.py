@@ -4631,6 +4631,7 @@ MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
 MEMORY_RECHECK_INTERVAL_BOUNDS = (14, 0, 365)
 MEMORY_STALE_AFTER_BOUNDS = (90, 0, 3650)
 MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS = (20, 1, 500)
+MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS = (0.9, 0.5, 0.99)
 MEMORY_AUTO_AUDIENCE_HINTS = ("org-wide", "team")
 MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT = ("org-wide",)
 
@@ -4643,6 +4644,13 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
     if math.isnan(value) or math.isinf(value):
         return default
     return min(max(value, lo), hi)
+
+
+def memory_fast_path_catch_target() -> float:
+    default, lo, hi = MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS
+    return _clamped_float(
+        get_value("corporate_memory_v2", "fast_path_catch_target", default=default), default=default, lo=lo, hi=hi
+    )
 
 
 def session_analysis_quiet_minutes() -> int:

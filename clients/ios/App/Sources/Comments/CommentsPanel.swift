@@ -193,7 +193,7 @@ final class CommentsColumn {
   }
 
   func claim(_ panel: CommentsPanel, route: ArtifactRoute) {
-    guard place.route == .artifact(route) else {
+    guard place.route?.reader == route else {
       panel.close()
       return
     }

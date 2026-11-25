@@ -2425,6 +2425,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         MEMORY_CHECK_MARGIN_BOUNDS,
         MEMORY_CHECK_PARALLEL_BOUNDS,
         MEMORY_CHECK_RUNS_BOUNDS,
+        MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS,
         MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS,
         MEMORY_MIN_DISTINCT_USERS_BOUNDS,
         MEMORY_RECHECK_INTERVAL_BOUNDS,
@@ -2518,6 +2519,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     for key, (_fdefault, flo, fhi) in (
         ("check_daily_budget_usd", MEMORY_CHECK_BUDGET_BOUNDS),
         ("check_margin", MEMORY_CHECK_MARGIN_BOUNDS),
+        ("fast_path_catch_target", MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS),
     ):
         rules[("corporate_memory_v2", key)] = (float, flo, fhi)
     for key in ("max_members", "max_open_threads", "turn_lease_seconds", "message_max_chars", "max_scope_items"):
@@ -2993,6 +2995,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "engagement",
         "admin_overview",
         "live_cursors",
+        "read_aloud",
         "handover",
         "readable_link",
         "mcp_fetch_tools",
@@ -3031,6 +3034,10 @@ _ARTIFACTS_EDITABLE_ADMIN_OVERVIEW_KEYS: dict[str, tuple[int, int]] = {
     "retry_cap": (1, 5000),
     "cache_seconds": (0, 3600),
 }
+
+_ARTIFACTS_EDITABLE_READ_ALOUD_KEYS: frozenset[str] = frozenset(
+    {"model_url", "cpu_threads", "cache_max_mb", "download_deadline_s"}
+)
 
 _ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS: dict[str, tuple[int, int]] = {
     "max_sockets_per_user": (1, 50),
@@ -3318,6 +3325,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         _validate_artifacts_admin_overview(patch["admin_overview"])
     if "live_cursors" in patch:
         _validate_artifacts_live_cursors(patch["live_cursors"])
+    if "read_aloud" in patch:
+        _validate_artifacts_read_aloud(patch["read_aloud"])
     if "handover" in patch:
         _validate_artifacts_handover(patch["handover"])
     if "readable_link" in patch:
@@ -3446,6 +3455,44 @@ def _validate_artifacts_live_cursors(live_cursors: Any) -> None:
             raise HTTPException(
                 status_code=422, detail=f"artifacts.live_cursors.{key} must be an integer from {low} to {high}"
             )
+
+
+_ARTIFACTS_READ_ALOUD_INT_RANGES: dict[str, tuple[int, int]] = {
+    "cpu_threads": (1, 16),
+    "cache_max_mb": (100, 1_000_000),
+    "download_deadline_s": (60, 7200),
+}
+
+
+def _validate_artifacts_read_aloud(read_aloud: Any) -> None:
+    if not isinstance(read_aloud, dict):
+        raise HTTPException(status_code=422, detail="artifacts.read_aloud must be an object")
+    for key, value in read_aloud.items():
+        if key not in _ARTIFACTS_EDITABLE_READ_ALOUD_KEYS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.read_aloud.{key} cannot be changed here; only "
+                    f"{', '.join(sorted(_ARTIFACTS_EDITABLE_READ_ALOUD_KEYS))} are."
+                ),
+            )
+        if value is None:
+            continue
+        if key == "model_url" and (
+            not isinstance(value, str)
+            or not value.startswith(("https://", "http://"))
+            or "{file}" not in value
+            or len(value) > 500
+        ):
+            raise HTTPException(
+                status_code=422, detail="artifacts.read_aloud.model_url must be an http(s) URL that contains {file}"
+            )
+        if key in _ARTIFACTS_READ_ALOUD_INT_RANGES:
+            low, high = _ARTIFACTS_READ_ALOUD_INT_RANGES[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                raise HTTPException(
+                    status_code=422, detail=f"artifacts.read_aloud.{key} must be an integer from {low} to {high}"
+                )
 
 
 def _validate_artifacts_handover(handover: Any) -> None:
@@ -5607,6 +5654,10 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("engagement", "max_new_visits_per_hour"),
         ("admin_overview", "retry_cap"),
         ("admin_overview", "cache_seconds"),
+        ("read_aloud", "model_url"),
+        ("read_aloud", "cpu_threads"),
+        ("read_aloud", "cache_max_mb"),
+        ("read_aloud", "download_deadline_s"),
         ("live_cursors", "max_sockets_per_user"),
         ("live_cursors", "max_sockets_per_room"),
         ("live_cursors", "max_sockets_per_process"),
@@ -8219,7 +8270,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "interval_hours": {
             "kind": "int",
             "default": 24,
-            "hint": "Hours between runs, 1 to 168. Read on every scheduler tick.",
+            "hint": "Hours between runs, 1 to 168. At 24, 48 or another whole number of days a run starts shortly after midnight UTC. "
+            "Read on every scheduler tick.",
         },
         "window_days": {
             "kind": "int",
@@ -9287,6 +9339,36 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 60,
                     "hint": "Seconds one computed overview section is reused; 0 computes every request.",
+                },
+            },
+        },
+        "read_aloud": {
+            "kind": "object",
+            "hint": (
+                "Read aloud on artifact pages (switch features.artifact_read_aloud): the open ZONOS3-Mini voice "
+                "model runs on this instance and makes the audio in a background job. Read on every job, so a save "
+                "applies to the next one."
+            ),
+            "fields": {
+                "model_url": {
+                    "kind": "string",
+                    "default": "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/{revision}/gguf/{file}",
+                    "hint": "Where the voice model files are downloaded from once, checked against pinned checksums.",
+                },
+                "cpu_threads": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": "CPU cores the voice engine may use while it makes audio, at low priority.",
+                },
+                "cache_max_mb": {
+                    "kind": "int",
+                    "default": 5000,
+                    "hint": "Most disk space kept for made audio; the least recently heard versions go first.",
+                },
+                "download_deadline_s": {
+                    "kind": "int",
+                    "default": 1800,
+                    "hint": "Longest time the one-off model download may take before it is retried later.",
                 },
             },
         },
@@ -10611,6 +10693,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "With memory_keep_quoted_evidence on: the shortest evidence quote, in characters after collapsing "
                 "spaces, that keeps its evidence when a re-read misses the lesson. A shorter quote is withdrawn as "
                 "before. Clamped 1-500. Read on every capture."
+            ),
+        },
+        "fast_path_catch_target": {
+            "kind": "float",
+            "default": 0.9,
+            "hint": (
+                "With brain_fast_path on: the share of conversations with a correction or a taught fact that the "
+                "fast path should catch early. Higher catches more and sends more conversations to an early "
+                "analysis. Clamped 0.5-0.99. Read on every scored turn."
             ),
         },
         "trust_upstream_approval": {
@@ -13021,6 +13112,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "its proposals wait for a person. OFF by default. Takes effect on the next check run."
             ),
         },
+        "brain_fast_path": {
+            "kind": "bool",
+            "default": _flag_default("features", "brain_fast_path", False),
+            "hint": (
+                "Score each new message on the server and analyse a conversation at once when a person corrects "
+                "Agnes or teaches a fact, so the fact can reach others in minutes. OFF by default. Takes effect on "
+                "the next turn."
+            ),
+        },
         "memory_keep_quoted_evidence": {
             "kind": "bool",
             "default": _flag_default("features", "memory_keep_quoted_evidence", False),
@@ -14080,6 +14180,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "e.g. https://connection.keboola.com (instance-specific stack URL). "
                         "Validated against private-IP allowlist on save (SSRF guard)."
+                    ),
+                },
+                "remote_max_rows": {
+                    "kind": "int",
+                    "default": 800000,
+                    "hint": (
+                        "A statement on a query_mode='remote' Keboola table with more rows than this (row count "
+                        "from Keboola table metadata) is refused with 400 remote_scan_too_many_rows and a "
+                        "pointer to materialized registration, because a Live table is read in full before the query runs. "
+                        "A plain LIMIT of at most 100000 rows with no WHERE, ORDER BY, join or aggregate is "
+                        "not refused. 0 turns the refusal off. Read on every query."
                     ),
                 },
                 "local_rows_warning_threshold": {

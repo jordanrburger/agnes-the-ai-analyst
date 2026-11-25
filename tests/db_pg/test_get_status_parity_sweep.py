@@ -574,7 +574,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
     "GET /api/me/admin-changes": (
-        "chat_admin_changes_repo() is PG-only (0654_chat_admin_changes, A3 ratchet); admin changes "
+        "chat_admin_changes_repo() is PG-only (0657_chat_admin_changes, A3 ratchet); admin changes "
         "from a chat require Postgres, so DuckDB answers the typed 501; see "
         "src/repositories/chat_admin_changes_pg.py"
     ),

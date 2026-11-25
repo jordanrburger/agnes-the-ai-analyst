@@ -4392,6 +4392,20 @@ def _preview_grant_context(share_id: str, number: int, token: str) -> ReaderCont
     )
 
 
+def _read_aloud_grant_context(share_id: str, number: int, token: str) -> ReaderContext | str:
+    from app.render.grants import read_aloud_binding, redeem_read_aloud
+
+    granted = redeem_read_aloud(token, share_id=share_id, number=number, host=_host())
+    if isinstance(granted, str):
+        return granted
+    return ReaderContext(
+        artifact=granted.artifact,
+        current_version=granted.artifact.get("head_version"),
+        read_only=True,
+        asset_binding=read_aloud_binding(granted),
+    )
+
+
 def _preview_data_tail(ctx: ReaderContext, number: int) -> bytes | None:
     from app.render.settings import GRANT_SLACK_S, preview_settings
     from src.repositories import artifacts_repo
@@ -4417,10 +4431,12 @@ def _preview_data_tail(ctx: ReaderContext, number: int) -> bytes | None:
 
 def _render_grant_context(share_id: str, number: int, token: str) -> ReaderContext | str:
     from app.artifacts.access import human_id
-    from app.render.grants import is_preview_token, redeem
+    from app.render.grants import is_preview_token, is_read_aloud_token, redeem
 
     if is_preview_token(token):
         return _preview_grant_context(share_id, number, token)
+    if is_read_aloud_token(token):
+        return _read_aloud_grant_context(share_id, number, token)
     granted = redeem(token, share_id=share_id, number=number, host=_host())
     if isinstance(granted, str):
         return granted

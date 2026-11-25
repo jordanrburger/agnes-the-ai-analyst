@@ -26,7 +26,9 @@ final class ArtifactCommentsModel: Identifiable {
 
   private(set) var saved: OfflineCommentPage?
   private(set) var waiting: [WaitingComment] = []
+  private(set) var leaving: [WaitingComment] = []
   private(set) var denied = false
+  private(set) var isStale = false
   private(set) var discardFailed = false
   var disconnected = false
   @ObservationIgnored private let marksShownVersion: Bool
@@ -34,12 +36,15 @@ final class ArtifactCommentsModel: Identifiable {
   @ObservationIgnored private let backend: any CommentsBackend
   @ObservationIgnored private let drafts: CommentDraftScope?
   @ObservationIgnored private let onUnauthorized: () -> Void
+  @ObservationIgnored var wasPosted: (SentComment) -> Bool = { _ in false }
   @ObservationIgnored var onPosted: (PassageAnchor?) -> Void = { _ in }
   @ObservationIgnored var onSent: (PassageAnchor?) -> Void = { _ in }
   var asking: CommentAsk?
   var askNote = ""
   @ObservationIgnored private var composers: [ComposerKey: CommentComposer] = [:]
   @ObservationIgnored private var generation = 0
+  @ObservationIgnored private var pending: Int?
+  @ObservationIgnored private var again: Int?
 
   init(
     target: CommentTarget, backend: any CommentsBackend, drafts: CommentDraftScope?,
@@ -58,15 +63,55 @@ final class ArtifactCommentsModel: Identifiable {
 
   var savesForLater: Bool { isSaved || disconnected }
 
-  var passageMarks: [PassageMark]? {
-    guard marksShownVersion, var shown = listing else { return listing?.passageMarks }
-    shown.threads.removeAll { $0.version != target.version }
-    return shown.passageMarks
+  var passageMarks: [PassageMark] {
+    let sent = waitingMarks
+    guard var shown = listing else { return phase == .unavailable ? [] : sent }
+    if marksShownVersion { shown.threads.removeAll { $0.version != target.version } }
+    return sent + shown.passageMarks
+  }
+
+  private var waitingMarks: [PassageMark] {
+    let gone = leaving.filter { left in !waiting.contains { $0.id == left.id } }
+    return (waiting + gone).compactMap { comment in
+      guard let anchor = comment.anchor, isMarked(comment), !isListed(comment) else { return nil }
+      return PassageMark(id: comment.markID, anchor: anchor, open: true, isWaiting: true)
+    }
+  }
+
+  private func isMarked(_ comment: WaitingComment) -> Bool {
+    comment.isSent && comment.place.threadID == nil && isHere(comment) && comment.version == target.version
+  }
+
+  private func isListed(_ comment: WaitingComment) -> Bool {
+    var about = target
+    about.anchor = comment.anchor
+    return (listing?.threads ?? []).contains {
+      $0.status == .open && about.matches($0) && CommentDelivery.identical($0.body, comment.text)
+    }
+  }
+
+  func waiting(markID: String) -> WaitingComment? { waiting.first { $0.markID == markID && isMarked($0) } }
+
+  func path(markID: String) -> [CommentRoute]? {
+    if let comment = waiting(markID: markID) { return [open(comment)] }
+    return leaving.contains { $0.markID == markID } ? [] : nil
   }
 
   func readWaiting() {
     let found = (drafts?.waiting ?? []).filter { $0.place.artifactID == target.artifactID }
-    if found != waiting { waiting = found }
+    guard found != waiting else { return }
+    leave(waiting.filter { old in
+      !found.contains { $0.id == old.id && $0.queuedAt == old.queuedAt } && old.sending.map(wasPosted) == true
+    })
+    waiting = found
+  }
+
+  private func leave(_ posted: [WaitingComment]) {
+    leaving += posted.filter { comment in isMarked(comment) && !leaving.contains { $0.sending == comment.sending } }
+  }
+
+  private func listed(_ posted: [WaitingComment]) {
+    leaving.removeAll { posted.contains($0) || isListed($0) }
   }
 
   func isHere(_ comment: WaitingComment) -> Bool { comment.place.pageID == target.pageID }
@@ -155,6 +200,7 @@ final class ArtifactCommentsModel: Identifiable {
       later: { [weak self] in self?.savesForLater ?? false },
       onPosted: { [weak self] in
         if threadID == nil {
+          self?.leavePosted(anchor)
           self?.onPosted(anchor)
           if self?.composers[key]?.hasText == false { self?.onSent(anchor) }
         }
@@ -166,6 +212,12 @@ final class ArtifactCommentsModel: Identifiable {
     return composer
   }
 
+  private func leavePosted(_ anchor: PassageAnchor?) {
+    guard let anchor else { return }
+    leave(waiting.filter { $0.anchor == anchor && isHere($0) })
+    waiting.removeAll { $0.anchor == anchor && isHere($0) }
+  }
+
   func flushDrafts() {
     for composer in composers.values { composer.flush() }
   }
@@ -174,20 +226,26 @@ final class ArtifactCommentsModel: Identifiable {
     generation += 1
     let current = generation
     readWaiting()
+    let posted = leaving
     if listing == nil { phase = .loading }
     if let readSaved {
       let found = await readSaved()
       guard current == generation else { return }
       saved = found
       listing = found?.listing ?? CommentListing(threads: [], seesEveryone: true, mayComment: true, mayModerate: false)
+      listed([])
       phase = .loaded
       return
     }
+    pending = current
+    defer { if pending == current { pending = nil } }
     do {
       let fresh = try await backend.comments(artifactID: target.artifactID, pageID: target.pageID)
       guard current == generation else { return }
       listing = fresh
+      listed(posted)
       denied = false
+      isStale = false
       phase = .loaded
     } catch {
       guard current == generation, !Task.isCancelled else { return }
@@ -201,8 +259,23 @@ final class ArtifactCommentsModel: Identifiable {
       case .requiresPostgres:
         listing = nil
         phase = .unavailable
-      default: phase = .failed("\(CommentText.loadFailed) \(failure.userMessage)")
+      default:
+        isStale = true
+        if again == current {
+          again = nil
+          return await reload()
+        }
+        phase = .failed(failure.isServerAway ? failure.userMessage : "\(CommentText.loadFailed) \(failure.userMessage)")
       }
+    }
+  }
+
+  func serverReturned() async {
+    guard !isSaved else { return }
+    if let pending {
+      again = pending
+    } else if isStale {
+      await reload()
     }
   }
 
