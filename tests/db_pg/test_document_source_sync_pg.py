@@ -130,6 +130,36 @@ def test_delegated_sharepoint_lease_requires_live_parent_scope_and_entra_binding
     scoped = read_scope_for_request({"id": "u", "email": "u@example.org"}).narrowed([CORPUS_ID])
     assert scoped.managed_snapshot_complete(CORPUS_ID)
     assert scoped.sp_allows_file(file.file_id)
+    other_group = repos.user_groups_repo().create("Second reader")
+    repos.user_group_members_repo().add_member("other", other_group["id"], source="admin")
+    grants.create(other_group["id"], "collection", CORPUS_ID, assigned_by="u")
+    other_scope = read_scope_for_request({"id": "other", "email": "other@example.org"}).narrowed([CORPUS_ID])
+    assert other_scope.can_read_corpus(CORPUS_ID)
+    assert not other_scope.sp_allows_file(file.file_id)
+    other_subject = "3e1b759b-aa90-42f8-9aca-a15e1dd383c4"
+    links.link(
+        user_id="other",
+        provider_type="entra_oidc",
+        tenant_id=tenant,
+        subject=other_subject,
+        email_at_link="other@example.org",
+    )
+    other_authority = {**authority, "linked_at": links.get_by_user_id("other")["linked_at"].isoformat()}
+    assert access.set_reader("delegated", "other", CORPUS_ID, other_subject, authority=other_authority)
+    other_file = CollectionSink(managed_connection_id="delegated").ingest(CORPUS_ID, _doc("other", "Other table"))
+    other_revision = repos.corpus_files_repo().get(other_file.file_id)["sha256"]
+    other_refresh = access.begin_refresh("delegated", "other", other_subject)
+    assert other_refresh is not None
+    assert access.publish(
+        other_refresh,
+        {other_file.file_id: other_revision},
+        None,
+        verified_at=other_refresh.started_at,
+        lifetime=timedelta(minutes=5),
+    )
+    assert not scoped.sp_allows_file(other_file.file_id)
+    assert other_scope.sp_allows_file(other_file.file_id)
+    assert not other_scope.sp_allows_file(file.file_id)
     source_doc = repos.corpus_file_sources_repo().get(file.file_id)["source_doc_id"]
     with pytest.raises(IngestManagedDocumentScope):
         repos.graph_repo().ingest_batch(documents=[{"corpus_id": CORPUS_ID, "doc_id": source_doc}])

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import sqlalchemy as sa
@@ -11,7 +11,7 @@ class IngestManagedDocumentScope(RuntimeError):
     pass
 
 
-def require_supported_corpora(documents: Iterable[Mapping[str, Any]]) -> None:
+def require_supported_corpora(documents: Sequence[Mapping[str, Any]]) -> None:
     from src.repositories import document_reader_access_repo
 
     supplied = {corpus for doc in documents if isinstance(corpus := doc.get("corpus_id"), str)}
@@ -19,10 +19,10 @@ def require_supported_corpora(documents: Iterable[Mapping[str, Any]]) -> None:
         raise IngestManagedDocumentScope("This graph producer cannot ingest managed document Collections")
 
 
-def resolve_ordinary_document(conn: Connection, doc_id: str, corpora: Sequence[str] = ()) -> Row | None:
-    where = "AND cfs.corpus_id = ANY(:corpus_ids)" if corpora else ""
+def resolve_ordinary_document(conn: Connection, doc_id: str, corpora: Sequence[str] | None = None) -> Row | None:
+    where = "AND cfs.corpus_id = ANY(:corpus_ids)" if corpora is not None else ""
     params: dict[str, Any] = {"doc_id": doc_id}
-    if corpora:
+    if corpora is not None:
         params["corpus_ids"] = list(corpora)
     return conn.execute(
         sa.text(
