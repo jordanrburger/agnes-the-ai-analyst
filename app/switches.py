@@ -1739,6 +1739,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_admin_reads",
+        purpose="rollout",
+        issue=7803,
+        introduced="2026-11-19",
+        config_keys=("features", "chat_admin_reads"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Admin reads in an admin's own web chat: a GET or HEAD request the chat makes with its own "
+            "credential (the agnes CLI in the sandbox and the agent-foundation tools alike) runs with the "
+            "admin rights of the one person behind the conversation, as their own agnes login would, so "
+            "whoami and server_info report the chat as admin and the admin read tools are listed. Changes "
+            "that need admin rights are still refused from a chat, because the approval card is not "
+            "enforced on the server. Co-sessions, channel threads, agent conversations other than the "
+            "person's own unrestricted agent, delegated and workflow conversations, and Slack or Teams "
+            "conversations keep acting without admin rights. Needs chat_broker_admin_reads on. Off: as "
+            "before, the chat reads and writes without admin rights except the read-only admin routes "
+            "chat_broker_admin_reads replays. Read on every request."
+        ),
+    ),
+    Switch(
         name="session_analysis",
         purpose="config",
         config_keys=("session_analysis", "enabled"),
@@ -2056,6 +2081,30 @@ SWITCHES: tuple[Switch, ...] = (
             "members is never checked as everyone: the check ends with `audience_group_unavailable` and the "
             "proposal waits for a person (`group_unavailable`). Off: a group item is checked while its group exists, "
             "as before. Read on every check and recheck."
+        ),
+    ),
+    Switch(
+        name="brain_fast_path",
+        purpose="rollout",
+        issue=8166,
+        introduced="2026-11-24",
+        config_keys=("features", "brain_fast_path"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Brain fast path. After each web chat turn, and when new Claude Code or Codex telemetry arrives, a "
+            "small classifier on the server scores each new message of the person: did they just correct Agnes or "
+            "teach a fact? It uses the built-in embedding model and makes no model call. A conversation with a "
+            "message above the cutoff for `corporate_memory_v2.fast_path_catch_target` is analysed at once, "
+            "without the quiet period, then its memory signals are proposed and checked at once. Session analysis "
+            "still decides whether there is a fact, and approval rules are unchanged. Every score is kept in "
+            "`fast_path_decisions` and reported in memory loop health. Needs `session_analysis` and "
+            "`corporate_memory_v2` on and a Postgres-backed instance. Off: nothing is scored or queued. Read on "
+            "every turn."
         ),
     ),
     Switch(

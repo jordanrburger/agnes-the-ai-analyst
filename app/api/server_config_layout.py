@@ -4529,6 +4529,16 @@ FIELDS: dict[str, _Field] = {
         "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
         "control": "toggle",
     },
+    "features.chat_admin_reads": {
+        "label": "Admin reads in an admin's own chat",
+        "area": "chat",
+        "group": "Chat approvals",
+        "tier": "advanced",
+        "help": "Lets the tools and the CLI of an admin's own web chat read with that admin's rights, so the "
+        "chat can look up admin-only data and reports itself as admin. Changes that need admin rights stay "
+        "refused from a chat. Needs Admin reads inside chat sandbox on. Off by default.",
+        "control": "toggle",
+    },
     "features.data_request_source_hints": {
         "label": "Where the missing data lives, on Data Requests",
         "area": "knowledge",
@@ -4855,6 +4865,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Your Keboola stack address, for example "
         "https://connection.keboola.com. Checked against internal "
         "addresses when saved.",
+    },
+    "data_source.keboola.remote_max_rows": {
+        "label": "Largest Live Keboola table that can be queried",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "A question on a Live (remote) Keboola table with more rows than this is refused with a pointer to "
+        "materialized registration, because Live tables are read in full first and would time out. "
+        "0 turns the refusal off. Default 800,000.",
     },
     "data_source.keboola.local_rows_warning_threshold": {
         "label": "Warn when a large Keboola table is registered as Direct extract",
@@ -5210,6 +5230,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
         "and is offered to the metric's owner as a suggested change. On by default.",
+        "control": "toggle",
+    },
+    "features.brain_fast_path": {
+        "label": "Fast path for corrections",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Scores each new message on the server. When a person corrects Agnes or teaches a fact, the "
+        "conversation is analysed at once instead of after the quiet period, so the fact can reach others in "
+        "minutes. Approval rules do not change. Off by default.",
         "control": "toggle",
     },
     "features.memory_keep_quoted_evidence": {
@@ -8969,6 +8999,14 @@ FIELDS: dict[str, _Field] = {
         "stops passing opens a proposal to update the item. 0 re-checks only when one is requested. Between 0 and "
         "365.",
     },
+    "corporate_memory_v2.fast_path_catch_target": {
+        "label": "Share of corrections the fast path catches",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The share of conversations with a correction or a taught fact that should be analysed early. "
+        "0.9 catches about 9 in 10 and analyses about half of all conversations early. Between 0.5 and 0.99.",
+    },
     "corporate_memory_v2.keep_quoted_min_chars": {
         "label": "Shortest quote that keeps evidence",
         "area": "knowledge",
@@ -9054,6 +9092,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},
+    ),
+    (
+        ("corporate_memory_v2.fast_path_catch_target",),
+        {"key": "features.brain_fast_path", "values": [True]},
     ),
     (
         ("corporate_memory_v2.keep_quoted_min_chars",),

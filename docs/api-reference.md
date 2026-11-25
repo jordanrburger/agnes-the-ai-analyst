@@ -11718,6 +11718,9 @@ for a member, re-mint a deleted token and put a hand-edited setting back);
 CLI treats as "not checked", never as an exemption. It
 composes the caller's identity — account id, display
 name (plus `first_name`, its leading word), email, `is_admin`/`admin_elevated`,
+`person_is_admin` (whether the person behind the credential is an admin; it
+differs from `is_admin` in a chat that acts without that person's admin
+rights, see [`RBAC.md`](RBAC.md#admin-rights-in-a-chat)),
 `is_super_admin` (true only for a super admin while super admin mode is on;
 equal to `is_admin` while it is off) and `credential` kind (`session` | `user_pat` | `stack_pat` | `agent_pat`, from
 `app.auth_context.build_auth_context` — an agent PAT never actually reaches

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from src.corporate_memory.check_budget import CHECK_WORKLOAD, budget_status
+from src.corporate_memory.fast_path_report import fast_path_report
 from src.corporate_memory.check_recovery import recovery_on
 from src.corporate_memory.checks import BUDGET_REASON, check_queue
 from src.corporate_memory.neighbour_checks import HOLD_RECHECK_PENDING, neighbour_hold
@@ -29,7 +30,13 @@ from src.repositories import (
 from src.repositories.improvement_proposals_pg import STATUS_VERIFIED
 from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
 
-STAGE_KINDS = ("session-facets", "corporate-memory-improve", "corporate-memory-check", "corporate-memory-recheck")
+STAGE_KINDS = (
+    "session-facets",
+    "brain-fast-path",
+    "corporate-memory-improve",
+    "corporate-memory-check",
+    "corporate-memory-recheck",
+)
 RECENT_RUNS = 10
 UNBACKED_LISTED = 100
 PERSON = "waiting_on_person"
@@ -243,4 +250,5 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         ),
         "question_offers": question_offer_health(since=since),
         "question_asks": _question_asks(now),
+        "fast_path": fast_path_report(days=days, now=now),
     }

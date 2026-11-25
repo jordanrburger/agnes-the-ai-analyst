@@ -2241,9 +2241,10 @@ def read_aloud_plan(
         and manifest.get("status") == "preparing"
         and time.time() - read_aloud.last_progress(pub["id"], number, chosen.id, manifest) > read_aloud.STALLED_AFTER_S
     )
-    if manifest is None or manifest.get("status") == "failed" or stalled or "marks" not in manifest:
-        enqueue_render(pub["id"], number, chosen.id if chosen else None)
-    view = read_aloud.manifest_view(manifest)
+    current = read_aloud.text_current(manifest)
+    if manifest is None or manifest.get("status") == "failed" or stalled or "marks" not in manifest or not current:
+        enqueue_render(pub["id"], number, chosen.id if chosen and (lang or voice) else None)
+    view = read_aloud.manifest_view(manifest if current else None)
     read_aloud.touch(pub["id"], number)
     language = chosen.language if chosen else pointer.get("language")
     return {
@@ -2290,8 +2291,15 @@ def read_aloud_audio(
     texts = (manifest or {}).get("texts") or []
     if manifest is not None and index >= len(texts):
         raise HTTPException(status_code=404, detail={"error": "no_such_part", "message": "No such part."})
+    ready = (manifest or {}).get("ready") or []
     path = read_aloud.part_path(pub["id"], number, chosen.id, index) if chosen else None
-    if path is None or not path.is_file():
+    if (
+        path is None
+        or not read_aloud.text_current(manifest)
+        or index >= len(ready)
+        or not ready[index]
+        or not path.is_file()
+    ):
         raise HTTPException(
             status_code=404, detail={"error": "part_not_ready", "message": "This part is still being prepared."}
         )

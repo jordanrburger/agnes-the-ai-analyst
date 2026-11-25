@@ -3482,6 +3482,15 @@ def register_foundation_tools(
         answers and a caller reasoning about its own authority must not have
         them collapsed.
 
+        ``is_admin`` is what THIS credential may do as an admin. In a chat it
+        is false unless the instance lets an admin's own web chat read with
+        admin rights, and even then changes that need admin rights are
+        refused. ``person_is_admin`` (from ``GET /api/me``) says whether the
+        person behind the conversation is an admin. When it is true and
+        ``is_admin`` is false, tell the person the chat acts without their
+        admin rights and that they make admin changes themselves in the web
+        app; never tell them they are not an admin.
+
         Deliberately does NOT return your group names or your account email.
         No self-scoped surface exposes either, so there is nothing honest to
         read them from here — the rendered workspace prompt carries the email
@@ -3502,6 +3511,12 @@ def register_foundation_tools(
                 r = await c.get(f"{base_url}/api/me/effective-access", headers=headers_fn(), timeout=10)
                 if r.status_code == 200:
                     result["is_admin"] = bool(r.json().get("is_admin"))
+            except Exception:
+                pass
+            try:
+                r = await c.get(f"{base_url}/api/me", headers=headers_fn(), timeout=10)
+                if r.status_code == 200:
+                    result["person_is_admin"] = bool(r.json().get("person_is_admin"))
             except Exception:
                 pass
             from app.switches import switch_value
@@ -8823,8 +8838,12 @@ def register_foundation_tools(
         authority or which instance it is talking to before acting.
 
         Returns ``{"account_id", "name", "first_name", "email", "is_admin",
-        "admin_elevated", "credential", "features", "brand", "instance",
-        "journey"}``.
+        "person_is_admin", "admin_elevated", "credential", "features",
+        "brand", "instance", "journey"}``. ``is_admin`` is what this
+        credential may do as an admin; ``person_is_admin`` is whether the
+        person behind it is an admin. In a chat the two can differ: the chat
+        then acts without the person's admin rights, and the person makes
+        admin changes in the web app.
         """
         async with _self_call_client() as c:
             r = await c.get(
@@ -24003,7 +24022,7 @@ def register_foundation_tools(
         """Return the full reference documentation (docstring) for one registered MCP tool — arguments, return shape, and usage tips beyond the short description shown in the tool list."""
         from app.api.mcp.tools_generator import current_admin_hidden_tool_names
 
-        hidden_names = current_admin_hidden_tool_names()
+        hidden_names = current_admin_hidden_tool_names(mcp)
         doc = TOOL_DOCS.get(tool_name)
         if doc is None or tool_name in hidden_names:
             known = ", ".join(sorted(set(TOOL_DOCS) - hidden_names))

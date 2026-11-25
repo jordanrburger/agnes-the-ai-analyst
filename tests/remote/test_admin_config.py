@@ -45,6 +45,7 @@ EXCLUDED_FROM_SWEEP = {
         "do not hold; covered by tests/db_pg/test_unit_groups_pg.py"
     ),
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
+    "chat_admin_reads": "only changes what a chat sandbox's own credential may read; the personas hold person tokens, so there is nothing to probe; covered by tests/test_native_foundation_mcp.py",
     "session_sensitivity_http_gzip": (
         "gates no page or route, only how the rating job encodes its request to an HTTP provider; covered by "
         "tests/session_sensitivity/test_http_provider.py and tests/session_analysis/test_sensitivity.py"
@@ -555,6 +556,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_defined_term_guard": SweptFlag(
         ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "brain_fast_path": SweptFlag(
+        ("features", "brain_fast_path"), inert_while_off=("session_analysis", "corporate_memory_v2")
     ),
     "memory_keep_quoted_evidence": SweptFlag(
         ("features", "memory_keep_quoted_evidence"), inert_while_off=("corporate_memory_v2",)

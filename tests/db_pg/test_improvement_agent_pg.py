@@ -1277,3 +1277,13 @@ def test_every_lesson_waits_for_a_person_when_definitions_cannot_be_read(store, 
     assert lesson["payload"]["defined_terms"] == [DEFINITIONS_UNREADABLE]
     config = {"approval_policy": "auto", "min_distinct_users": 1}
     assert policy_decision({**lesson, "status": "verified", "support_distinct_users": 5}, config) == "review"
+
+
+def test_one_improvement_run_at_a_time_holds_a_conversation(store):
+    signals, _proposals, _items = store
+    with signals.conversation_claim(source="chat", thread_id="t1") as first:
+        with signals.conversation_claim(source="chat", thread_id="t1") as second:
+            with signals.conversation_claim(source="chat", thread_id="t2") as other:
+                assert (first, second, other) == (True, False, True)
+    with signals.conversation_claim(source="chat", thread_id="t1") as again:
+        assert again
