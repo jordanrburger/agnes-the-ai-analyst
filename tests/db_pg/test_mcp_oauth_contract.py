@@ -537,7 +537,11 @@ def test_user_token_rejection_and_forced_expiry_respect_newer_sign_ins(user_toke
     before_sign_in = datetime.now(timezone.utc) - timedelta(minutes=5)
     assert user_tokens_repo.mark_rejected("src-1", "user-1", written_before=before_sign_in) is False
     assert user_tokens_repo.mark_expired("src-1", "user-1", written_before=before_sign_in) is False
-    if not user_tokens_repo.mark_expired("src-1", "user-1"):
+    from src.repositories.mcp_user_oauth_tokens_pg import MCPUserOAuthTokenPgRepository
+
+    on_pg = isinstance(user_tokens_repo, MCPUserOAuthTokenPgRepository)
+    assert user_tokens_repo.mark_expired("src-1", "user-1") is on_pg
+    if not on_pg:
         return
     row = user_tokens_repo.get("src-1", "user-1")
     lifetime = (row["expires_at"] - row["updated_at"]).total_seconds()

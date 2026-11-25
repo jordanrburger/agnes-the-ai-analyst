@@ -1073,6 +1073,7 @@ class _Probe:
     http_status: Optional[int] = None
     resolving_credential: bool = False
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    credential_at: Optional[datetime] = None
 
     async def on_response(self, response: httpx2.Response) -> None:
         if response.request.method == "POST" and response.status_code >= 400:
@@ -1113,7 +1114,7 @@ def _reject_stored_oauth_sign_in(
     source: Dict[str, Any],
     caller_user_id: Optional[str],
     caller_agent_id: Optional[str],
-    request_started_at: datetime,
+    credential_resolved_at: datetime,
 ) -> None:
     source_id = source.get("id")
     if not source_id or not caller_user_id or (source.get("auth_method") or "").lower() != "oauth":
@@ -1130,13 +1131,13 @@ def _reject_stored_oauth_sign_in(
         written = row.get("updated_at")
         if written is not None and written.tzinfo is None:
             written = written.replace(tzinfo=timezone.utc)
-        if written is not None and written > request_started_at:
+        if written is not None and written > credential_resolved_at:
             return
-        settled = written is None or request_started_at - written > _REJECT_AFTER_FRESH_TOKEN
+        settled = written is None or credential_resolved_at - written > _REJECT_AFTER_FRESH_TOKEN
         if row.get("refresh_token") and settled:
-            repo.mark_expired(source_id, caller_user_id, written_before=request_started_at)
+            repo.mark_expired(source_id, caller_user_id, written_before=credential_resolved_at)
         else:
-            repo.mark_rejected(source_id, caller_user_id, written_before=request_started_at)
+            repo.mark_rejected(source_id, caller_user_id, written_before=credential_resolved_at)
     except Exception:  # noqa: BLE001
         logger.warning("could not record the rejected sign-in for source=%s", source_id, exc_info=True)
 
@@ -1157,7 +1158,11 @@ async def _observe_failure(
         personal = await asyncio.to_thread(_personal_credential, source, caller_user_id, caller_agent_id)
         if personal and (probe.http_status or mcp_source_health.http_status_of(exc)) == 401:
             await asyncio.to_thread(
-                _reject_stored_oauth_sign_in, source, caller_user_id, caller_agent_id, probe.started_at
+                _reject_stored_oauth_sign_in,
+                source,
+                caller_user_id,
+                caller_agent_id,
+                probe.credential_at or probe.started_at,
             )
     diag = mcp_source_health.diagnose(
         exc,
@@ -1362,6 +1367,7 @@ async def _open_session(
             source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id
         )
         probe.resolving_credential = False
+        probe.credential_at = datetime.now(timezone.utc)
         if reader_credential_only and not headers:
             raise ReaderCredentialRequired(str(source.get("id") or ""))
         probe.remember_headers(headers)
