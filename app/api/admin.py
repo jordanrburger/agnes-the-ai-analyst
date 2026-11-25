@@ -13175,7 +13175,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "artifact_recently_opened", False),
             "hint": (
                 "Keep each person's own Recently opened history of the artifacts they open in a browser "
-                "or in the iPhone app, visible only to them. OFF by default. Takes effect on the next open."
+                "or in an iPhone app version that counts them, visible only to them. OFF by default. "
+                "Takes effect on the next open."
             ),
         },
         "artifact_offline_copies": {

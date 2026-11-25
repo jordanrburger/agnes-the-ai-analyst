@@ -1,13 +1,14 @@
 ---
 title: Finding artifacts you opened recently
-summary: See the artifacts you opened in the browser or in the iPhone app, newest first, remove one or clear the list, and choose how long it is kept.
+summary: See the artifacts you opened in the browser, newest first, remove one or clear the list, and choose how long it is kept.
 section: Building with Agnes
 order: 37
 requires: artifact_recently_opened
 ---
 
 Every artifact you open in the browser, as a reader page or on its details page
-in [Artifacts](/artifacts), or in the Agnes app for iPhone goes into your own Recently opened list. Only you see
+in [Artifacts](/artifacts), goes into your own Recently opened list. So does one you
+open in an iPhone app version that counts them. Only you see
 it: the artifact's owner, its editors and the admins of this instance never do.
 Opening an artifact from the command line or through an agent does not add it.
 
