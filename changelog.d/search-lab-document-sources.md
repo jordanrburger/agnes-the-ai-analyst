@@ -1,5 +1,6 @@
 ### Added
 - Document source pilots can connect Google Drive, Confluence Cloud and Domino to Collections, with each reader's access verified against their source account.
+- Confluence connection settings let administrators manage approved attachment download hostnames.
 - Pilot Collections can return cited lists, totals and joins from complete sets of authorized tables.
 - Exact document calculations can select named subjects and require evidence for every requested value.
 - Pilot administrators can approve exact calculations on reviewed records from original text and Markdown documents with source line citations.
@@ -14,3 +15,4 @@
 - When enabled, SharePoint documents can be indexed in a separate pilot Collection with access verified against each reader's linked Microsoft Entra account.
 - Interrupted Google Drive and Confluence imports can reuse verified preparations on the next refresh.
 - Chat validates a document calculation before offering its private result. Opening the result checks the reader's current access.
+- Access administration excludes reader-specific files from previews and searches for grantable resources.

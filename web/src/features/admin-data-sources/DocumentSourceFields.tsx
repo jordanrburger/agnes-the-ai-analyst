@@ -1,8 +1,19 @@
-import { Combobox, FormGroup, Label, Select, TextInput } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
+import {
+  Button,
+  ButtonInline,
+  Combobox,
+  FormGroup,
+  Label,
+  Select,
+  TextInput,
+} from '@keboola/design'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { humanError } from '../../api/errorMessages'
 import type { AdminDataSourcesClient } from './api'
 import {
   AppLink,
+  DialogShell,
   FactList,
   matchesAllTerms,
   Note,
@@ -10,14 +21,21 @@ import {
   StateView,
   type Fact,
 } from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { configOf } from './SourceActions'
 import {
+  CONFLUENCE_DOWNLOAD_HOSTS,
   DOCUMENT_FIELDS,
   DOCUMENT_SCHEDULES,
+  DOWNLOAD_HOSTS_ERROR,
   LEGACY_GPU_PREPARATION,
   PREPARATION_PROFILES,
   configuredPreparationProfile,
+  confluenceDownloadHostsText,
   isSharePointFolderField,
+  parseConfluenceDownloadHosts,
   preparationProfile,
+  updateConfluenceDownloadHosts,
   type DocumentDraft,
   type DocumentSourceType,
 } from './documentSources'
@@ -240,6 +258,45 @@ function SharePointFolderFields({
   )
 }
 
+function DocumentSourceTextField({
+  id,
+  field,
+  value,
+  onChange,
+  error,
+  readOnly,
+}: {
+  id: string
+  field: (typeof DOCUMENT_FIELDS)[DocumentSourceType][number]
+  value: string
+  onChange: (value: string) => void
+  error?: string
+  readOnly?: boolean
+}) {
+  const describedBy = [error && `${id}-error`, field.hint && `${id}-help`].filter(Boolean).join(' ')
+  return (
+    <FormGroup state={error ? 'error' : 'default'}>
+      <Label htmlFor={id}>
+        {field.label}
+        {field.optional ? ' (optional)' : ''}
+      </Label>
+      <FormGroup.TextInput
+        id={id}
+        required={!field.optional}
+        spellCheck={false}
+        autoComplete="off"
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy || undefined}
+        readOnly={readOnly}
+        value={value}
+        onValueChange={onChange}
+      />
+      {error && <FormGroup.Error id={`${id}-error`}>{error}</FormGroup.Error>}
+      {field.hint && <FormGroup.Help id={`${id}-help`}>{field.hint}</FormGroup.Help>}
+    </FormGroup>
+  )
+}
+
 export function DocumentSourceFields({
   catalog,
   kind,
@@ -291,24 +348,16 @@ export function DocumentSourceFields({
       {DOCUMENT_FIELDS[kind]
         .filter((field) => !isSharePointFolderField(field.key))
         .map((field) => (
-          <FormGroup key={field.key} state={errors[field.key] ? 'error' : 'default'}>
-            <Label htmlFor={`document-source-${field.key}`}>
-              {field.label}
-              {field.optional ? ' (optional)' : ''}
-            </Label>
-            <TextInput
-              id={`document-source-${field.key}`}
-              required={!field.optional}
-              spellCheck={false}
-              autoComplete="off"
-              value={value.fields[field.key] ?? ''}
-              onValueChange={(next) =>
-                onChange({ ...value, fields: { ...value.fields, [field.key]: next } })
-              }
-            />
-            {errors[field.key] && <FormGroup.Error>{errors[field.key]}</FormGroup.Error>}
-            {field.hint && <FormGroup.Help>{field.hint}</FormGroup.Help>}
-          </FormGroup>
+          <DocumentSourceTextField
+            key={field.key}
+            id={`document-source-${field.key}`}
+            field={field}
+            value={value.fields[field.key] ?? ''}
+            onChange={(next) =>
+              onChange({ ...value, fields: { ...value.fields, [field.key]: next } })
+            }
+            error={errors[field.key]}
+          />
         ))}
       {sharePoint && !loading && !failed && destinations.length > 0 ? (
         <ScopePicker
@@ -401,7 +450,7 @@ export function DocumentSourceFields({
 
 function documentScopeFacts(kind: DocumentSourceType, config: Record<string, unknown>): Fact[] {
   return DOCUMENT_FIELDS[kind].flatMap((field) => {
-    if (isSharePointFolderField(field.key)) return []
+    if (isSharePointFolderField(field.key) || field.key === 'download_hosts') return []
     const raw = config[field.key]
     const value = Array.isArray(raw)
       ? raw.filter((item) => typeof item === 'string').join(', ')
@@ -410,12 +459,144 @@ function documentScopeFacts(kind: DocumentSourceType, config: Record<string, unk
   })
 }
 
+function ConfluenceDownloadHosts({
+  sourceId,
+  saved,
+  client,
+}: {
+  sourceId: string
+  saved: string
+  client: AdminDataSourcesClient
+}) {
+  const [editing, setEditing] = useState(false)
+  return (
+    <>
+      {saved || 'None configured'} ·{' '}
+      <ButtonInline onClick={() => setEditing(true)}>Edit hosts</ButtonInline>
+      {editing && (
+        <ConfluenceDownloadHostsDialog
+          client={client}
+          sourceId={sourceId}
+          saved={saved}
+          onClose={() => setEditing(false)}
+        />
+      )}
+    </>
+  )
+}
+
+function ConfluenceDownloadHostsDialog({
+  client,
+  sourceId,
+  saved,
+  onClose,
+}: {
+  client: AdminDataSourcesClient
+  sourceId: string
+  saved: string
+  onClose: () => void
+}) {
+  const queryClient = useQueryClient()
+  const [initial] = useState(saved)
+  const [value, setValue] = useState(initial)
+  const [validate, setValidate] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const hosts = parseConfluenceDownloadHosts(value)
+  const previous = parseConfluenceDownloadHosts(initial) ?? []
+  const unchanged =
+    hosts?.length === previous.length && hosts.every((host) => previous.includes(host))
+  const fieldId = 'edit-confluence-download-hosts'
+  const formId = 'confluence-download-hosts-form'
+
+  async function save() {
+    if (busy || unchanged) return
+    setValidate(true)
+    setError('')
+    if (!hosts) return
+    setBusy(true)
+    const queryKey = ['admin-source-connection', sourceId]
+    try {
+      const current = await client.connection(sourceId)
+      const config = configOf(current)
+      if (confluenceDownloadHostsText(config.download_hosts) !== initial) {
+        queryClient.setQueryData(queryKey, current)
+        setError('The saved hosts changed. Close this dialog and reopen it to review them.')
+        return
+      }
+      const updated = await client.updateConnection(sourceId, {
+        config: updateConfluenceDownloadHosts(config, hosts),
+      })
+      queryClient.setQueryData(queryKey, updated)
+      void queryClient.invalidateQueries({ queryKey: ['document-reader-roster', sourceId] })
+      void queryClient.invalidateQueries({ queryKey: ['document-reader', sourceId] })
+      toast.success(
+        'Hosts saved. In Reader access, re-enter each reader’s credential and verify their access.',
+      )
+      onClose()
+    } catch (err) {
+      setError(humanError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <DialogShell
+      open
+      title="Edit attachment download hosts"
+      body="Clear the field to remove all hosts. Changing the list resets access for existing readers. In Reader access, re-enter each reader’s credential and verify their access to make their documents visible again."
+      initialFocusId={fieldId}
+      dirty={!unchanged}
+      onDismiss={() => {
+        if (!busy) onClose()
+      }}
+      error={error || undefined}
+      actions={
+        <>
+          <Button type="button" variant="invisible" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form={formId}
+            disabled={busy || unchanged}
+            disabledReason={unchanged && !busy ? 'Change the host list before saving.' : undefined}
+          >
+            {busy ? 'Saving…' : 'Save hosts and reset reader access'}
+          </Button>
+        </>
+      }
+    >
+      <form
+        id={formId}
+        aria-busy={busy || undefined}
+        onSubmit={(event) => {
+          event.preventDefault()
+          void save()
+        }}
+      >
+        <DocumentSourceTextField
+          id={fieldId}
+          field={CONFLUENCE_DOWNLOAD_HOSTS}
+          value={value}
+          onChange={setValue}
+          error={validate && !hosts ? DOWNLOAD_HOSTS_ERROR : undefined}
+          readOnly={busy}
+        />
+      </form>
+    </DialogShell>
+  )
+}
+
 export function DocumentScopeSummary({
   kind,
+  sourceId,
   config,
   client,
 }: {
   kind: DocumentSourceType
+  sourceId: string
   config: Record<string, unknown>
   client: AdminDataSourcesClient
 }) {
@@ -459,6 +640,21 @@ export function DocumentScopeSummary({
         facts={[
           ...sharePointFacts,
           ...documentScopeFacts(kind, config),
+          ...(kind === 'confluence'
+            ? [
+                {
+                  label: CONFLUENCE_DOWNLOAD_HOSTS.label,
+                  value: (
+                    <ConfluenceDownloadHosts
+                      key={sourceId}
+                      sourceId={sourceId}
+                      saved={confluenceDownloadHostsText(config.download_hosts)}
+                      client={client}
+                    />
+                  ),
+                },
+              ]
+            : []),
           {
             label: 'Document preparation',
             value:

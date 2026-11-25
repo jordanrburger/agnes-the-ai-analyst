@@ -27,6 +27,13 @@ interface Field {
   optional?: boolean
 }
 
+export const CONFLUENCE_DOWNLOAD_HOSTS = {
+  key: 'download_hosts',
+  label: 'Attachment download hosts',
+  optional: true,
+  hint: 'Enter exact HTTPS hostnames separated by commas or spaces, such as media.example.com. Leave out schemes, paths, ports and wildcards.',
+}
+
 export const DOCUMENT_FIELDS: Record<DocumentSourceType, readonly Field[]> = {
   google_drive: [
     {
@@ -58,6 +65,7 @@ export const DOCUMENT_FIELDS: Record<DocumentSourceType, readonly Field[]> = {
       label: 'Space IDs',
       hint: 'Use each numeric ID from the space details or its space settings URL, separated by commas.',
     },
+    CONFLUENCE_DOWNLOAD_HOSTS,
   ],
   domino: [
     {
@@ -94,6 +102,39 @@ export const DOCUMENT_FIELDS: Record<DocumentSourceType, readonly Field[]> = {
       hint: 'Use the application (client) ID of the Entra app that readers consent to.',
     },
   ],
+}
+
+const EXACT_DOWNLOAD_HOST =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+
+export const DOWNLOAD_HOSTS_ERROR = 'Enter up to 50 exact hostnames separated by commas or spaces.'
+
+export function parseConfluenceDownloadHosts(value: string): string[] | null {
+  if (!value.trim()) return []
+  const hosts = [
+    ...new Set(
+      value
+        .toLowerCase()
+        .split(/[,\s]+/)
+        .filter(Boolean),
+    ),
+  ]
+  return hosts.length === 0 ||
+    hosts.length > 50 ||
+    hosts.some((host) => host.length > 253 || !EXACT_DOWNLOAD_HOST.test(host))
+    ? null
+    : hosts
+}
+
+export function confluenceDownloadHostsText(value: unknown): string {
+  return Array.isArray(value) ? value.filter((host) => typeof host === 'string').join(', ') : ''
+}
+
+export function updateConfluenceDownloadHosts(config: Record<string, unknown>, hosts: string[]) {
+  const updated = { ...config }
+  if (hosts.length) updated.download_hosts = hosts
+  else delete updated.download_hosts
+  return updated
 }
 
 export function isEntraGuid(value: string): boolean {
@@ -172,6 +213,8 @@ export function documentDraftErrors(kind: DocumentSourceType, draft: DocumentDra
       errors.drive_id = 'Enter a shared drive ID.'
     else if (field.key === 'space_ids' && !/^\d{1,32}(?:[\s,]+\d{1,32})*$/.test(value))
       errors.space_ids = 'Enter numeric space IDs separated by commas.'
+    else if (field.key === 'download_hosts' && !parseConfluenceDownloadHosts(value))
+      errors.download_hosts = DOWNLOAD_HOSTS_ERROR
     else if (
       field.key === 'site_url' &&
       !/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net\/?$/.test(value)
@@ -205,6 +248,11 @@ export function draftSettings(kind: DocumentSourceType, draft: DocumentDraft) {
   for (const field of DOCUMENT_FIELDS[kind]) {
     const value = (draft.fields[field.key] || '').trim()
     if (!value) continue
+    if (field.key === 'download_hosts') {
+      const hosts = parseConfluenceDownloadHosts(value)
+      if (hosts?.length) config.download_hosts = hosts
+      continue
+    }
     config[field.key] =
       field.key === 'root_id'
         ? driveFolder(value)

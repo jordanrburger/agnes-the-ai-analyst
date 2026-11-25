@@ -30,6 +30,13 @@ how to decide who can read them. An admin can connect SharePoint by following
   To open documents from the SharePoint pilot, the reader also needs access to the original
   SharePoint collection and a linked Microsoft Entra account.
 
+For Confluence Cloud, fill in **Attachment download hosts** if downloads redirect to
+another host. Enter exact HTTPS hostnames separated by commas or spaces, such as `media.example.com`,
+without schemes, paths, ports or wildcards. Confluence credentials stay with the original site.
+Use **Edit hosts** in the source settings to change the list, or clear the field and save to
+remove it. Saving the change resets access for existing readers. Under **Reader access**,
+re-enter each reader's credential and verify their access to make their documents visible again.
+
 ## Best practices in short
 
 - **Decide who reads what before you upload.** People with access to an

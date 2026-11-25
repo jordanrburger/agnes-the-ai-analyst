@@ -52,7 +52,12 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
   const read = vi.fn<ReadPrivateDocumentQuery>().mockResolvedValueOnce(result)
   const filtered = {
     ...part,
-    args: { ...part.args, where_field: 'supplier', where_values: ['Selected supplier'] },
+    args: {
+      ...part.args,
+      additional_collection_ids: null,
+      where_field: 'supplier',
+      where_values: ['Selected supplier'],
+    },
   }
   render(<PrivateDocumentAnswers chatId="chat" parts={[filtered]} read={read} />)
   expect(read).not.toHaveBeenCalled()
@@ -90,6 +95,7 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
   expect(read.mock.calls[0]?.slice(0, 2)).toEqual(['chat', 'collection'])
   expect(read.mock.calls[0]?.[2]).toMatchObject({
     query: { where_field: 'supplier', where_values: ['Selected supplier'] },
+    additional_collection_ids: undefined,
   })
   read.mockResolvedValueOnce({ status: 'incomplete', items: [], reason: 'scope_unavailable' })
   fireEvent.click(screen.getByRole('button', { name: 'Refresh result' }))

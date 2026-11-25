@@ -295,6 +295,7 @@ class ReadScope:
     extra_corpora: frozenset[str] = frozenset()
     anchors: SourceAnchorGate | None = None
     managed_documents: bool = False
+    _exclude_managed_files: bool = False
 
     @property
     def sp_active(self) -> bool:
@@ -562,6 +563,7 @@ class ReadScope:
             self.sp_enforced,
             bool(self.bypass),
             self.readable_sets.digest if self.sp_active else None,
+            self._exclude_managed_files,
         )
         reads = self._anchor_reads
         return (*key, reads.digest) if reads.exist else key
@@ -570,6 +572,9 @@ class ReadScope:
         wanted = frozenset(corpus_ids)
         narrow = wanted if self.narrow_to is None else self.narrow_to & wanted
         return dataclasses.replace(self, narrow_to=narrow, extra_corpora=self.extra_corpora & narrow)
+
+    def without_managed_files(self) -> ReadScope:
+        return dataclasses.replace(self, _exclude_managed_files=True) if self.managed_documents else self
 
     def widened_by_file_grant(self, corpus_id: str) -> ReadScope:
         if is_anchor_collection(corpus_id):
@@ -820,6 +825,8 @@ class ReadScope:
         if not self.managed_documents:
             return _TRUE
         ordinary = f"NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = {corpus_col})"
+        if self._exclude_managed_files:
+            return Sql(ordinary)
         readers = self._managed_reader_ids()
         if not readers:
             return Sql(ordinary)

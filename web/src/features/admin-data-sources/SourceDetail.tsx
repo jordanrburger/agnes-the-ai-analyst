@@ -334,6 +334,7 @@ export function SourceDetail({
           {connection ? (
             <DocumentScopeSummary
               kind={source.source_type}
+              sourceId={connection.id}
               config={configOf(connection)}
               client={client}
             />

@@ -41,7 +41,7 @@ const quotePairs = [
 const recipeSchema = z
   .object({
     collection_id: z.string().min(1).max(255),
-    additional_collection_ids: z.array(z.string().min(1).max(255)).max(7).optional(),
+    additional_collection_ids: z.array(z.string().min(1).max(255)).max(7).nullish(),
     operation: z.enum(['list', 'sum', 'join']),
     table: column,
     key: column,
@@ -94,7 +94,10 @@ function queryRequest(recipe: Recipe): {
   const { collection_id, ...fields } = recipe
   if ('calculation_id' in fields) return { collectionId: collection_id, body: fields }
   const { additional_collection_ids, ...query } = fields
-  return { collectionId: collection_id, body: { query, additional_collection_ids } }
+  return {
+    collectionId: collection_id,
+    body: { query, additional_collection_ids: additional_collection_ids ?? undefined },
+  }
 }
 
 function PrivateAnswer({

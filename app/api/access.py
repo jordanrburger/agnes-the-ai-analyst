@@ -182,9 +182,7 @@ def _search_corpus_files(q: str, limit: int, scope: ReadScope) -> list[dict]:
     from app.resource_types import _file_meta_line, _owner_emails
     from src.repositories import corpus_files_repo, file_corpora_repo
 
-    files = corpus_files_repo().search_across_corpora(
-        q, limit=limit, scope=None if scope.reads_all_collections else scope
-    )
+    files = corpus_files_repo().search_across_corpora(q, limit=limit, scope=scope.without_managed_files())
     if not files:
         return []
     corpora_repo = file_corpora_repo()
