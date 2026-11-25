@@ -60,9 +60,9 @@ final class ArtifactCommentsModel: Identifiable {
 
   var savesForLater: Bool { isSaved || disconnected }
 
-  var passageMarks: [PassageMark]? {
+  var passageMarks: [PassageMark] {
     let sent = waitingMarks
-    guard var shown = listing else { return sent.isEmpty || phase == .unavailable ? nil : sent }
+    guard var shown = listing else { return phase == .unavailable ? [] : sent }
     if marksShownVersion { shown.threads.removeAll { $0.version != target.version } }
     return sent + shown.passageMarks
   }
@@ -88,6 +88,11 @@ final class ArtifactCommentsModel: Identifiable {
   }
 
   func waiting(markID: String) -> WaitingComment? { waiting.first { $0.markID == markID && isMarked($0) } }
+
+  func path(markID: String) -> [CommentRoute]? {
+    if let comment = waiting(markID: markID) { return [open(comment)] }
+    return leaving.contains { $0.markID == markID } ? [] : nil
+  }
 
   func readWaiting() {
     let found = (drafts?.waiting ?? []).filter { $0.place.artifactID == target.artifactID }

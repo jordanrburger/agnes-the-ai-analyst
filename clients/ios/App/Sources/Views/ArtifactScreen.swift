@@ -236,7 +236,7 @@ struct ArtifactScreen: View {
       offline.reader?.onCommentSelection = may == nil ? nil : commentOnSelection
     }
     .task(id: markKey) {
-      if documentShown, let marks = comments?.passageMarks { await passages.mark(marks) }
+      if documentShown { await passages.mark(comments?.passageMarks ?? []) }
     }
     .sheet(isPresented: sheetShown, onDismiss: sheetClosed) {
       ArtifactCommentsSheet(panel: panel)
@@ -608,7 +608,7 @@ struct ArtifactScreen: View {
   private func openThread(_ id: String) {
     guard panel.mayOpen, !checking, !opener.resolving, let comments else { return }
     if id.hasPrefix(WaitingComment.markPrefix) {
-      if let waiting = comments.waiting(markID: id) { openComments([comments.open(waiting)]) }
+      if let path = comments.path(markID: id) { openComments(path) }
       return
     }
     guard comments.thread(id) != nil else { return }

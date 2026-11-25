@@ -530,7 +530,7 @@ final class CommentOutboxTests: XCTestCase {
     return composer
   }
 
-  private func ids(_ model: ArtifactCommentsModel) -> [String]? { model.passageMarks?.map(\.id) }
+  private func ids(_ model: ArtifactCommentsModel) -> [String]? { model.passageMarks.map(\.id) }
 
   func testOnlyASentPassageCommentOfThisPageVersionAndAccountIsMarked() async {
     let offline = model(shown())
@@ -546,8 +546,8 @@ final class CommentOutboxTests: XCTestCase {
     typed.sendLater()
     XCTAssertGreaterThan(drafts.turn, turn)
     offline.outboxChanged()
-    XCTAssertEqual(offline.passageMarks?.map(\.isWaiting), [true])
-    XCTAssertEqual(offline.passageMarks?.map(\.anchor), [anchor])
+    XCTAssertEqual(offline.passageMarks.map(\.isWaiting), [true])
+    XCTAssertEqual(offline.passageMarks.map(\.anchor), [anchor])
     XCTAssertEqual(ids(offline).flatMap(\.first).flatMap(offline.waiting(markID:))?.text, "Since when?")
     queue("On the document")
     queue("A reply", threadID: "t1")
@@ -595,7 +595,7 @@ final class CommentOutboxTests: XCTestCase {
     await run()
     await live.reload()
     XCTAssertEqual(live.waiting.map(\.state), [.refused(CommentText.closed)])
-    XCTAssertEqual(live.passageMarks?.map(\.isWaiting), [true])
+    XCTAssertEqual(live.passageMarks.map(\.isWaiting), [true])
   }
 
   func testAPostedCommentKeepsItsMarkUntilTheListShowsTheOrdinaryOne() async {
@@ -623,6 +623,46 @@ final class CommentOutboxTests: XCTestCase {
     composer.send()
     await composer.work?.value
     XCTAssertEqual(ids(byHand), ["new2"])
+  }
+
+  func testTheLastWaitingMarkIsClearedWhileTheListWasNeverRead() async {
+    fake.readError = lost
+    let live = model(shown(), offline: false)
+    _ = sendOffline(model(shown()))
+    await live.reload()
+    XCTAssertNil(live.listing)
+    let script = FakePassageScript()
+    script.read = FakePassageScript.snapshot("Intro. Costs fall.")
+    script.answers[PassageScript.mark] = NSNumber(value: true)
+    let reader = PassageReader(markDelays: [.zero])
+    reader.attach(script)
+    await reader.mark(live.passageMarks)
+    XCTAssertEqual(reader.places.count, 1)
+    live.discard(live.waiting[0])
+    XCTAssertEqual(live.passageMarks, [])
+    await reader.mark(live.passageMarks)
+    XCTAssertEqual(script.calls.last?.body, PassageScript.clear)
+  }
+
+  func testAPostedMarkOpensTheCommentsWhileTheListCannotBeRead() async throws {
+    let live = model(shown(), offline: false)
+    await live.reload()
+    _ = sendOffline(model(shown()))
+    live.outboxChanged()
+    let mark = try XCTUnwrap(ids(live)?.first)
+    XCTAssertEqual(live.path(markID: mark), [.passage(PassageSelection(anchor: anchor))])
+    await run()
+    live.outboxChanged()
+    fake.readError = lost
+    await live.reload()
+    guard case .failed = live.phase else { return XCTFail("not failed") }
+    XCTAssertEqual(ids(live), [mark])
+    XCTAssertEqual(live.path(markID: mark), [])
+    XCTAssertNil(live.path(markID: "waiting/other"))
+    fake.readError = nil
+    await live.reload()
+    XCTAssertEqual(ids(live), ["new1"])
+    XCTAssertNil(live.path(markID: mark))
   }
 
   func testTheCommentsButtonSaysWhatWaits() {
