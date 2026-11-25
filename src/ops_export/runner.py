@@ -68,7 +68,7 @@ def due_at(state: dict[str, Any], cfg: dict[str, Any]) -> datetime | None:
         return attempted + timedelta(seconds=min(BACKOFF_MAX_S, BACKOFF_BASE_S * 2 ** (failures - 1)))
     interval_s = cfg["interval_hours"] * 3600
     jitter = jitter_s(cfg["instance_slug"])
-    if interval_s < DAY_S:
+    if interval_s % DAY_S:
         return attempted + timedelta(seconds=max(0, interval_s - 3600) + jitter)
     earliest = attempted + timedelta(seconds=interval_s - DAY_S)
     midnight = earliest.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -97,7 +97,7 @@ def _window_days(table_state: dict[str, Any], now: datetime, cfg: dict[str, Any]
     last = table_state.get("last_success_at")
     catch_up = cfg["window_days"]
     if last:
-        since = (now - datetime.fromisoformat(last)).days + 1
+        since = (_utc(now).astimezone(UTC).date() - _utc(datetime.fromisoformat(last)).astimezone(UTC).date()).days + 1
         catch_up = max(catch_up, min(MAX_WINDOW_DAYS, since))
     return catch_up if override is None else min(MAX_WINDOW_DAYS, max(catch_up, override))
 

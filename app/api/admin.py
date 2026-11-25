@@ -7988,7 +7988,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "interval_hours": {
             "kind": "int",
             "default": 24,
-            "hint": "Hours between runs, 1 to 168. From 24 hours up, a run starts shortly after midnight UTC. "
+            "hint": "Hours between runs, 1 to 168. At 24, 48 or another whole number of days a run starts shortly after midnight UTC. "
             "Read on every scheduler tick.",
         },
         "window_days": {
