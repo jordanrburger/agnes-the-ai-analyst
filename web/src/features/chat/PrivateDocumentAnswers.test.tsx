@@ -68,7 +68,9 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
   fireEvent.click(show)
   expect(read).toHaveBeenCalledTimes(1)
   expect(await screen.findByText('Protected supplier')).toBeInTheDocument()
-  expect(screen.getByText(/Selected values · Selected supplier/)).toBeInTheDocument()
+  expect(screen.getByRole('list', { name: 'Selected values for supplier' })).toHaveTextContent(
+    'Selected supplier',
+  )
   expect(status).toHaveTextContent('Private result shown.')
   fireEvent.click(screen.getByRole('button', { name: 'Source rows (2)' }))
   expect(screen.getByText('Exact source row')).toBeInTheDocument()

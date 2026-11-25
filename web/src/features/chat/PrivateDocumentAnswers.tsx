@@ -27,22 +27,24 @@ const statusText = {
 }
 
 const column = z.string().min(1).max(128)
-const recipeSchema = z.object({
-  collection_id: z.string().min(1).max(255),
-  additional_collection_ids: z.array(z.string().min(1).max(255)).max(7).optional(),
-  operation: z.enum(['list', 'sum', 'join']),
-  table: column,
-  key: column,
-  field: column,
-  unit: column.nullish(),
-  unit_field: column.nullish(),
-  version_field: column.nullish(),
-  join_table: column.nullish(),
-  join_key: column.nullish(),
-  join_field: column.nullish(),
-  where_field: column.nullish(),
-  where_values: z.array(column).min(1).max(32).nullish(),
-})
+const recipeSchema = z
+  .object({
+    collection_id: z.string().min(1).max(255),
+    additional_collection_ids: z.array(z.string().min(1).max(255)).max(7).optional(),
+    operation: z.enum(['list', 'sum', 'join']),
+    table: column,
+    key: column,
+    field: column,
+    unit: column.nullish(),
+    unit_field: column.nullish(),
+    version_field: column.nullish(),
+    join_table: column.nullish(),
+    join_key: column.nullish(),
+    join_field: column.nullish(),
+    where_field: column.nullish(),
+    where_values: z.array(column).min(1).max(32).nullish(),
+  })
+  .refine(({ where_field, where_values }) => (where_field == null) === (where_values == null))
 type Recipe = z.infer<typeof recipeSchema>
 
 function recipeOf(part: ToolPart): Recipe | null {
@@ -189,7 +191,16 @@ function PrivateAnswer({
       </div>
       {result && (
         <div ref={answer} className="tw:flex tw:flex-col tw:gap-2 tw:wrap-anywhere">
-          {recipe.where_values && <p>Selected values · {recipe.where_values.join(' · ')}</p>}
+          {recipe.where_values && (
+            <div>
+              <p>Selected values for {recipe.where_field}</p>
+              <ul aria-label={`Selected values for ${recipe.where_field}`}>
+                {[...new Set(recipe.where_values)].map((value) => (
+                  <li key={value}>{value}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {result.total != null && (
             <strong>
               {result.total} {result.unit}
