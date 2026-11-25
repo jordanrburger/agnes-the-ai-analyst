@@ -1389,3 +1389,15 @@ def test_definition_order_follows_metric_governance(conn, monkeypatch):
     )
     assert "certified_queries_list" in mcp
     assert "agnes certified-query" not in mcp
+
+
+@pytest.mark.parametrize(
+    ("terms", "shown"),
+    [(["service (also: component, application)", "runbook"], True), ([], False)],
+)
+def test_prompt_names_the_ontology_vocabulary_only_when_there_is_one(conn, monkeypatch, terms, shown):
+    monkeypatch.setattr("src.claude_md._ontology_terms", lambda user, conn: terms)
+    out = _collapse_ws(compute_default_claude_md(conn, user=_user(), server_url="https://example.com"))
+    assert (
+        "This instance's vocabulary, from its ontology: service (also: component, application); runbook." in out
+    ) is shown

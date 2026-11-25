@@ -1,0 +1,2 @@
+### Added
+- **The agent prompt names the instance's ontology vocabulary.** With `features.ontology_query_map` on (Instance settings → Knowledge Graph), the workspace prompt lists the ontology types the person can read, each with its other names, so the agent knows that a document may call a "service" a "component" or an "application". A document search adds those names itself, and `glossary_search` resolves one to its term. Off by default.

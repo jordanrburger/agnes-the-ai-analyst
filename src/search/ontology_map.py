@@ -143,6 +143,19 @@ def expansions(query: str, terms: Iterable[Term]) -> list[str]:
     return out[:MAX_EXPANSIONS]
 
 
+def visible_terms(principal: Any, conn: Any) -> list[Term]:
+    from app.switches import switch_value
+
+    if not switch_value(SWITCH):
+        return []
+    try:
+        rows, _ = _ontology_state()
+        return readable_terms(rows, principal, conn)
+    except Exception:
+        logger.warning("ontology query map: terms unavailable for the prompt", exc_info=True)
+        return []
+
+
 def active_expansions(query: str, scope: Any) -> list[str]:
     from app.switches import switch_value
 

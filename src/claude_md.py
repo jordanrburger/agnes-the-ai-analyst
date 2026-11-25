@@ -330,6 +330,20 @@ def _tool_search_enabled() -> bool:
         return False
 
 
+MAX_ONTOLOGY_TERMS = 12
+MAX_ONTOLOGY_SYNONYMS = 4
+
+
+def _ontology_terms(user: dict[str, Any], conn: duckdb.DuckDBPyConnection | None) -> list[str]:
+    from src.search.ontology_map import visible_terms
+
+    out: list[str] = []
+    for term in visible_terms(user, conn)[:MAX_ONTOLOGY_TERMS]:
+        names = term.synonyms[:MAX_ONTOLOGY_SYNONYMS]
+        out.append(f"{term.name} (also: {', '.join(names)})" if names else term.name)
+    return out
+
+
 def _graph_enabled() -> bool:
     """True iff this instance has the `graph` feature switched on.
 
@@ -554,6 +568,7 @@ def build_claude_md_context(
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
+        "ontology": {"terms": _ontology_terms(user, conn)},
         "cant_answer_reports": {"enabled": _cant_answer_reports_available()},
         "metric_governance": {"enabled": _metric_governance_enabled()},
         "short_answers": {"enabled": _short_answers_enabled()},
