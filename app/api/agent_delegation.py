@@ -47,7 +47,7 @@ from pydantic import BaseModel, field_validator
 
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import get_current_user
-from app.auth.session_principal import AgentPrincipal
+from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal
 from app.chat.manager import get_current_chat_manager, is_blank_message
 
 logger = logging.getLogger(__name__)
@@ -115,6 +115,8 @@ def require_delegating_session(request: Request, user=Depends(get_current_user))
                 detail={"code": "delegation_requires_resolved_caller"},
             )
         return user.session_id, user.caller_user_id, user.caller_email
+    if isinstance(user, ChannelAnswerPrincipal):
+        raise HTTPException(status_code=403, detail={"code": "delegation_requires_agent_session"})
     session_id: Optional[str] = getattr(request.state, "chat_session_id", None)
     if not session_id:
         raise HTTPException(status_code=403, detail={"code": "delegation_requires_agent_session"})

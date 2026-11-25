@@ -496,13 +496,13 @@ every one of them:
 
 In `collection` mode all of these behave exactly as before.
 
+An answer in a Slack or Teams channel never uses a collection read in `document` mode, because everyone in the channel reads the answer; people ask in a direct message (in Teams, a 1:1 chat) instead.
+
 **Not everything follows the document permissions yet.** Some features,
 mostly those that build something new from many documents, do not yet follow
 each person's SharePoint permissions in every case:
 
-- an agent's triggers and schedules run with the agent owner's access, and a
-  Slack answer uses the access of the person who asked while everyone in the
-  channel can read it;
+- an agent's triggers and schedules run with the agent owner's access;
 - a chat that continues after a person lost access still has its earlier
   answers;
 - memory review shows curators and admins the text of proposals and items

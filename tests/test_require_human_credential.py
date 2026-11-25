@@ -95,11 +95,18 @@ def test_agent_principal_forbidden(env):
     assert r.json()["detail"]["code"] == "restricted_principal_not_allowed"
 
 
+def _chat_session_id() -> str:
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    return chat_session_repo().create_session(user_email="owner@test.com", surface=Surface.WEB).id
+
+
 def test_chat_scoped_jwt_forbidden(env):
     token = create_access_token(
         user_id="owner1",
         email="owner@test.com",
-        extra_claims={"scope": "chat", "chat_session_id": "sess-1"},
+        extra_claims={"scope": "chat", "chat_session_id": _chat_session_id()},
     )
     r = env["client"].get("/probe", headers=_headers(token))
     assert r.status_code == 403
@@ -115,7 +122,7 @@ def test_no_agent_or_sandbox_refusal_tells_the_caller_to_get_a_stronger_token(en
             create_access_token(
                 user_id="owner1",
                 email="owner@test.com",
-                extra_claims={"scope": "chat", "chat_session_id": "sess-1"},
+                extra_claims={"scope": "chat", "chat_session_id": _chat_session_id()},
             )
         ),
     }

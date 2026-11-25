@@ -340,17 +340,22 @@ def _current_passthrough_caller() -> object | None:
         from app.auth.jwt import verify_token
 
         payload = verify_token(access.token) or {}
-        if payload.get("typ") != "agent_session":
+        if payload.get("typ") != "agent_session" and not payload.get("chat_session_id"):
             sub = payload.get("sub")
             return str(sub) if sub else None
         from app.auth.pat_resolver import resolve_token_to_user
-        from app.auth.session_principal import AgentPrincipal
+        from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
 
         principal, _ = resolve_token_to_user(None, access.token)
     except Exception:
         logger.exception("Streamable MCP: passthrough caller resolution failed")
         return None
-    return principal if isinstance(principal, AgentPrincipal) else None
+    if isinstance(principal, PRINCIPAL_TYPES):
+        return principal
+    if payload.get("typ") == "agent_session":
+        return principal if isinstance(principal, AgentPrincipal) else None
+    sub = payload.get("sub")
+    return str(sub) if principal is not None and sub else None
 
 
 def _caller_may_remember() -> bool:

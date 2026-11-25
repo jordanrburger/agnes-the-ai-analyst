@@ -78,6 +78,9 @@ WORKSPACE_LINK_ENTRIES = (
 )
 
 
+_CHANNEL_WITHHELD_ENTRIES = frozenset({"snapshots", "scripts", "scaffolds", "CLAUDE.local.md"})
+
+
 #: Bundled skills that only make sense when a feature is switched on, keyed by
 #: the flag that governs them. The workspace tree ships every skill it has, and
 #: nothing consults the instance's own configuration — so on an instance with
@@ -609,7 +612,7 @@ class WorkdirManager:
         status = self._get_template_status()
         return bool(status and status.configured and status.synced and self._fetch_template_zip is not None)
 
-    def agent_workspace_prompt_override(self, session, agent_row: dict) -> str | None:
+    def agent_workspace_prompt_override(self, session, agent_row: dict | None) -> str | None:
         if self._template_override_active():
             return None
         from app.chat.agent_profile import graph_enabled_for, with_workspace_rails, workspace_prompt_override
@@ -618,7 +621,12 @@ class WorkdirManager:
 
         resolved, reader = narrowed_reader(session)
         override = None
-        if resolved:
+        if resolved and agent_row is None:
+            rendered = render_sandbox_workspace_prompt(
+                session.user_email, server_url=self._server_url, access_reader=reader
+            )
+            override = with_workspace_rails(rendered) if rendered and rendered.strip() else None
+        elif resolved:
             override = workspace_prompt_override(
                 agent_row,
                 lambda: render_sandbox_workspace_prompt(
@@ -859,9 +867,14 @@ class WorkdirManager:
         # landed in a directory this session could not see.
         (ws / UPLOADS_DIRNAME).mkdir(parents=True, exist_ok=True)
         (ws / ".claude" / "rules" / AGENT_NOTES_FILENAME).unlink(missing_ok=True)
+        from src.source_access.channel_reach import is_channel_session
+
+        channel_session = is_channel_session(session)
         entries = [e for e in WORKSPACE_LINK_ENTRIES if e != "CLAUDE.local.md"]
-        if include_personal_override:
+        if include_personal_override and not channel_session:
             entries.append("CLAUDE.local.md")
+        if channel_session:
+            entries = [e for e in entries if e not in _CHANNEL_WITHHELD_ENTRIES]
         # A profile owns .claude (copied, see below) and CLAUDE.md (persona) —
         # skip symlinking those two so we don't link-through to the workspace.
         profile_owned = {".claude", "CLAUDE.md"} if profile is not None else set()
@@ -922,7 +935,9 @@ class WorkdirManager:
         from app.chat.session_identity import content_principal
         from src.repositories import users_repo
 
-        if not session.agent_id:
+        from src.source_access.channel_reach import is_channel_session
+
+        if not session.agent_id and not is_channel_session(session):
             return session.user_email
         owner = users_repo().get_by_email(session.user_email)
         return content_principal(session, owner)
