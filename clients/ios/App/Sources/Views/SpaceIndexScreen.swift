@@ -89,17 +89,6 @@ struct SpaceIndexScreen: View {
     .scrollContentBackground(.hidden)
     .background(Paper.canvas)
     .refreshable { if stored == nil { await reload() } }
-    .confirmationDialog(
-      OfflineText.removeTitle, isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-      titleVisibility: .visible, presenting: removing
-    ) { id in
-      Button(OfflineText.remove, role: .destructive) {
-        if let origin { app.offline.remove(id, origin: origin) }
-      }
-      Button(PhoneText.cancel, role: .cancel) {}
-    } message: { _ in
-      Text(OfflineText.removeMessage)
-    }
     .task {
       guard stored == nil else { return }
       if loader == nil { loader = CoverLoader(api: api) }
