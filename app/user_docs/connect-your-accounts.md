@@ -103,10 +103,10 @@ administrator to check which Slack permissions the connection has.
 
 A connection is in one of three states:
 
-- **Connected:** {{ brand }} can use it. A connected card carries no mark and
-  no button; click it to open its details.
-- **Sign in needed:** you have not connected it yet. The card's **Connect** or
-  **Set up** button is the way in.
+- **Connected:** {{ brand }} can use it. The card carries a green
+  **Connected** mark and no button; click it to open its details.
+- **Sign in needed:** you have not connected it yet. The card carries no mark;
+  its **Connect** or **Set up** button is the way in.
 - **Sign-in expired:** your connection expired or was withdrawn. The card is
   marked and listed under **Needs you**; click **Reconnect**.
 

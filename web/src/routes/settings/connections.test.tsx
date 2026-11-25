@@ -203,7 +203,7 @@ describe('/settings/connections', () => {
     expect(screen.getByRole('heading', { name: 'US / AWS' })).toBeTruthy()
   })
 
-  it('marks only an expired sign-in on a card and offers its one action', async () => {
+  it('says Connected or Sign-in expired on a card and offers its one action', async () => {
     mount({
       sources: [
         source('jira', { has_secret: true, stored: true }),
@@ -213,15 +213,18 @@ describe('/settings/connections', () => {
       ],
     })
     const jira = await tile('JIRA')
-    expect(jira.queryByText(SIGN_IN_WORDS.connected)).toBeNull()
+    expect(jira.getByText(SIGN_IN_WORDS.connected)).toBeTruthy()
     expect(jira.queryByRole('button')).toBeNull()
 
     const gh = await tile('GH')
     expect(gh.getByText(SIGN_IN_WORDS.expired)).toBeTruthy()
     expect(hrefs(gh)).toContain('/api/mcp/sources/gh/oauth/authorize')
 
+    expect(gh.queryByText(SIGN_IN_WORDS.connected)).toBeNull()
+
     const wiki = await tile('WIKI')
     expect(wiki.queryByText(SIGN_IN_WORDS.needed)).toBeNull()
+    expect(wiki.queryByText(SIGN_IN_WORDS.connected)).toBeNull()
     expect(hrefs(wiki)).toContain('/api/mcp/sources/wiki/oauth/authorize')
 
     const notes = await tile('NOTES')
