@@ -17,6 +17,11 @@ class AgentOwner:
     agent_id: str
 
 
+@dataclass(frozen=True)
+class BrowserReader:
+    user: dict[str, Any]
+
+
 def agent_owners(agent_ids: set[str]) -> frozenset[str]:
     from src.repositories import agents_repo
 

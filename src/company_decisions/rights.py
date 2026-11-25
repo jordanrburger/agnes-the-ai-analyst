@@ -40,7 +40,7 @@ def owns(owned: set[str] | None, domain_id: str | None) -> bool:
 
 
 def user_holds_rights(user_id: str, domain_id: str | None) -> bool:
-    if admin_reach(user_id, rolling_out=True):
+    if admin_reach(user_id):
         return True
     if domain_id is None:
         return False

@@ -49,6 +49,7 @@ class ResourceType(StrEnum):
     MARKETPLACE_PLUGIN = "marketplace_plugin"
     TABLE = "table"
     DATA_PACKAGE = "data_package"
+    DATA_PACKAGE_ACCESS_DECISION = "data_package_access_decision"
     SEMANTIC_MODEL = "semantic_model"
     MEMORY_DOMAIN = "memory_domain"
     MEMORY_ITEM = "memory_item"
@@ -313,6 +314,31 @@ def _table_blocks() -> list[Block]:
 # ---------------------------------------------------------------------------
 # Data package projection
 # ---------------------------------------------------------------------------
+
+
+def _data_package_access_decision_blocks() -> list[Block]:
+    from src.repositories import RequiresPostgresBackend, package_access_requests_repo
+
+    try:
+        package_access_requests_repo()
+    except RequiresPostgresBackend:
+        return []
+    return [
+        {
+            "id": "data_package_access_decision",
+            "name": "Data package access decisions",
+            "items": [
+                {
+                    "resource_id": "data_package_access_decision",
+                    "name": "Report access request decisions",
+                    "description": (
+                        "Report the decision on a data package access request. It only closes the request "
+                        "and never grants access."
+                    ),
+                }
+            ],
+        }
+    ]
 
 
 def _data_package_blocks() -> list[Block]:
@@ -1357,6 +1383,19 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         description="An admin-curated set of data tables.",
         id_format="<package_id>",
         list_blocks=_data_package_blocks,
+        service_account_allowed=True,
+    ),
+    ResourceType.DATA_PACKAGE_ACCESS_DECISION: ResourceTypeSpec(
+        key=ResourceType.DATA_PACKAGE_ACCESS_DECISION,
+        family=ResourceFamily.CAPABILITY,
+        display_name="Data package access decisions",
+        description=(
+            "Report the decision on a data package access request, and nothing else. Lets a service account "
+            "close a request from the operator's own approval process without admin rights; it never "
+            "grants access to anything."
+        ),
+        id_format="data_package_access_decision",
+        list_blocks=_data_package_access_decision_blocks,
         service_account_allowed=True,
     ),
     ResourceType.SEMANTIC_MODEL: ResourceTypeSpec(

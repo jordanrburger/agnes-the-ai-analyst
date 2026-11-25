@@ -34,10 +34,10 @@ import base64
 import logging
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from src.orchestrator_security import is_config_secret_env_allowed
+from src.orchestrator_security import get_allowed_config_secret_envs, is_config_secret_env_allowed
 
 
 logger = logging.getLogger(__name__)
@@ -191,6 +191,19 @@ def _maybe_decode_base64_pem(value: str) -> str:
     except Exception:  # noqa: BLE001 — not base64 (or not text): treat as the literal credential
         return value
     return decoded if "-----BEGIN" in decoded else value
+
+
+def _usable_certificate(value: str) -> bool:
+    from connectors.sharepoint.graph_client import validate_certificate_material
+
+    pem = _maybe_decode_base64_pem(value) if value else ""
+    return bool(pem) and validate_certificate_material(pem, valid_at=datetime.now(timezone.utc)) is None
+
+
+def server_certificate_envs() -> list[str]:
+    names = sorted(name for name in get_allowed_config_secret_envs() if is_config_secret_env_allowed(name))
+    usable = [name for name in names if _usable_certificate(os.environ.get(name) or "")]
+    return sorted(usable, key=lambda name: name != SHAREPOINT_CERT_PRIVATE_KEY_ENV)
 
 
 def resolve_sharepoint_settings(connection: Dict[str, Any]) -> SharePointSettings:

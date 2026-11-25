@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0646_artifact_data_approvals",
+    "0648_ops_llm_account_id",
+    "0649_ops_llm_user_daily_filter"
+  ],
+  "stamp": "0650_artifact_certified_locks"
+}

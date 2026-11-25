@@ -822,7 +822,10 @@ def resolve_token_to_user(
         if payload.get("scope") in ("chat", "mcp-oauth"):
             user["credential_surface"] = "stack"
         if payload.get(ADMIN_GATE_CLOSED_CLAIM) is True:
-            user["admin_gate_closed"] = True
+            from app.auth.admin_gate import chat_admin_reads_open
+
+            if not chat_admin_reads_open(payload, getattr(request, "method", "") if request is not None else ""):
+                user["admin_gate_closed"] = True
         if payload.get("scope") == "mcp-oauth":
             from app.auth.mcp_oauth import issued_access_token
 

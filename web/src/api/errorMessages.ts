@@ -53,6 +53,13 @@ export function audienceExceededMessage({ message, hint }: Info): string {
 }
 
 const MESSAGES: Record<string, Message> = {
+  access_request_delivery_failed: 'The request could not be delivered. Try again in a few minutes.',
+  access_request_destination_invalid:
+    'The request form address is not set up correctly. Ask an admin to fix it.',
+  access_requests_off: 'Requesting access is not turned on for this instance.',
+  reason_too_long: 'The reason is too long. Keep it under 500 characters.',
+  tables_required: 'Pick at least one table to ask access for.',
+  tables_not_restricted: 'One of these tables is no longer restricted for you. Reload the page.',
   computers_disabled: 'Computers are not turned on for this instance. Ask an admin to enable them.',
   computers_runner_unavailable:
     'The host that runs computers is not reachable right now. Try again in a moment.',

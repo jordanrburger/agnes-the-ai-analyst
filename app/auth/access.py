@@ -278,7 +278,7 @@ def _is_super_admin_in_mode(user_id: str) -> bool:
 def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
     from app.auth.elevation import admin_reach
 
-    return isinstance(user, dict) and admin_reach(user, conn, rolling_out=True)
+    return isinstance(user, dict) and admin_reach(user, conn)
 
 
 def unrestricted_admin_reaches(user, owner_id: Optional[str], conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
@@ -712,6 +712,14 @@ def is_admin_session(user) -> bool:
     return not elevation_paused()
 
 
+def _chat_admin_refusal_detail(user) -> str:
+    from app.auth.admin_gate import CHAT_WITHOUT_ADMIN_RIGHTS, person_is_admin
+
+    if isinstance(user, dict) and user.get("admin_gate_closed") and person_is_admin(user.get("id")):
+        return f"Admin access required. {CHAT_WITHOUT_ADMIN_RIGHTS}"
+    return "Admin access required"
+
+
 def require_admin(
     user=Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -736,7 +744,7 @@ def require_admin(
     if isinstance(user, PRINCIPAL_TYPES) or (isinstance(user, dict) and user.get("admin_gate_closed")):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin access required",
+            detail=_chat_admin_refusal_detail(user),
         )
     if not is_user_admin(user["id"], conn):
         raise HTTPException(
@@ -1048,8 +1056,16 @@ def access_denied_detail(resource_type: ResourceType, resource_id: str) -> str:
     # whose id differs from its type name still gets it. (Devin Review on
     # #1263.)
     id_format = (getattr(spec, "id_format", "") or "").strip()
-    if id_format and "<" not in id_format and resource_id in {part.strip() for part in id_format.split("|")}:
-        label = getattr(spec, "display_name", None) or resource_type.value
+    whole_feature = bool(id_format) and "<" not in id_format
+    label = getattr(spec, "display_name", None) or resource_type.value
+    if whole_feature and resource_id not in {part.strip() for part in id_format.split("|")}:
+        whole_feature = False
+    from app.auth.admin_gate import CHAT_WITHOUT_ADMIN_RIGHTS, closed_subject, person_is_admin
+
+    if person_is_admin(closed_subject()):
+        target = label if whole_feature else f"{resource_type.value} {resource_id!r}"
+        return f"Access denied to {target}. {CHAT_WITHOUT_ADMIN_RIGHTS}"
+    if whole_feature:
         return f"Access denied to {label} — it is not enabled for your account."
     return f"Access denied to {resource_type.value} {resource_id!r}"
 

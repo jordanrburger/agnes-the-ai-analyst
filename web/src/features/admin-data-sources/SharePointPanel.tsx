@@ -9,7 +9,7 @@ import {
   Textarea,
 } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AppLink,
   EditableRows,
@@ -29,7 +29,7 @@ import { GroupPicker } from '../linked-apps/GroupPicker'
 import type { AdminDataSourcesClient } from './api'
 import {
   EMPTY_SP_FORM,
-  SP_CREDENTIALS,
+  spCredentials,
   SP_SEARCH_MODES,
   checkSpForm,
   connectSharePoint,
@@ -69,6 +69,7 @@ export interface SharePointPanelProps {
 }
 
 const NEW_CONNECTION = '__new__'
+const NO_SERVER_CERTIFICATE: string[] = []
 
 const detailOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -117,6 +118,9 @@ function ConnectBody({
   needsIdentity,
   chosen,
   onChosen,
+  serverCertificateEnvs,
+  serverCredentialsFailed,
+  onRetryServerCredentials,
 }: {
   form: SpForm
   onForm: (form: SpForm) => void
@@ -124,6 +128,9 @@ function ConnectBody({
   needsIdentity: boolean
   chosen: string
   onChosen: (id: string) => void
+  serverCertificateEnvs: string[]
+  serverCredentialsFailed: boolean
+  onRetryServerCredentials: () => void
 }) {
   const set =
     (key: 'name' | 'tenantId' | 'clientId' | 'pem' | 'envName' | 'secret') => (value: string) =>
@@ -171,13 +178,30 @@ function ConnectBody({
             <Label htmlFor="sp-credential">Credential</Label>
             <Select
               id="sp-credential"
-              items={SP_CREDENTIALS.map((c) => ({ value: c.value, label: c.label }))}
+              items={spCredentials(serverCertificateEnvs.length > 0).map((c) => ({
+                value: c.value,
+                label: c.label,
+              }))}
               value={form.credential}
               onValueChange={(value) =>
-                value && onForm({ ...form, credential: value as SpCredential })
+                value &&
+                onForm({
+                  ...form,
+                  credential: value as SpCredential,
+                  envName:
+                    value === 'env' && !serverCertificateEnvs.includes(form.envName.trim())
+                      ? (serverCertificateEnvs[0] ?? '')
+                      : form.envName,
+                })
               }
             />
           </FormGroup>
+          {serverCredentialsFailed && (
+            <Note tone="warn" actions={[{ label: 'Try again', onClick: onRetryServerCredentials }]}>
+              Could not check whether the server provides a certificate, so Server certificate is
+              not listed.
+            </Note>
+          )}
           {form.credential === 'upload' && (
             <>
               <FormGroup>
@@ -213,17 +237,15 @@ function ConnectBody({
           {form.credential === 'env' && (
             <FormGroup>
               <Label htmlFor="sp-env">Environment variable</Label>
-              <TextInput
+              <Select
                 id="sp-env"
+                items={serverCertificateEnvs.map((name) => ({ value: name, label: name }))}
                 value={form.envName}
-                onValueChange={set('envName')}
-                placeholder="SHAREPOINT_CERT_PRIVATE_KEY (default)"
-                autoComplete="off"
-                spellCheck={false}
+                onValueChange={(value) => value && onForm({ ...form, envName: String(value) })}
               />
               <FormGroup.Help>
-                The server reads the certificate from this variable. A new value only takes effect
-                after the server process is recreated.
+                The server variables that hold a usable certificate. The server reads the
+                certificate from the one you pick.
               </FormGroup.Help>
             </FormGroup>
           )}
@@ -307,6 +329,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
   const [chosen, setChosen] = useState(NEW_CONNECTION)
   const [connectionId, setConnectionId] = useState<string | null>(null)
   const [credentialPending, setCredentialPending] = useState(false)
+  const [pendingCredential, setPendingCredential] = useState<SpCredential | null>(null)
   const [createdId, setCreatedId] = useState<string | null>(null)
   const writes = useRef<Promise<unknown>>(Promise.resolve())
   const drives = useRef(new Map<string, string>())
@@ -331,6 +354,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
       setChosen(NEW_CONNECTION)
       setConnectionId(entry.kind === 'new' ? null : entry.connectionId)
       setCredentialPending(false)
+      setPendingCredential(null)
       setCreatedId(null)
       drives.current = new Map()
       setSiteUrl('')
@@ -352,6 +376,23 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     queryFn: () => client.connections('sharepoint'),
     enabled: open,
   })
+  const serverCredentials = useQuery({
+    queryKey: ['admin-data-sources', 'sharepoint-server-credentials'],
+    queryFn: client.spServerCredentials,
+    enabled: open,
+    refetchOnWindowFocus: false,
+  })
+  const serverCredentialsSettled =
+    serverCredentials.isSuccess && serverCredentials.fetchStatus === 'idle'
+  const serverCertificateEnvs = serverCredentialsSettled
+    ? serverCredentials.data.certificateEnvs
+    : NO_SERVER_CERTIFICATE
+  const envUnavailable =
+    form.credential === 'env' && !serverCertificateEnvs.includes(form.envName.trim())
+  useEffect(() => {
+    if (serverCredentialsSettled && envUnavailable)
+      setForm((f) => ({ ...f, credential: 'upload', envName: '' }))
+  }, [serverCredentialsSettled, envUnavailable])
   const existing = (connections.data ?? []).map((c) => ({ id: c.id, name: c.name }))
   const picked = connections.data?.find((c) => c.id === chosen)
   const needsIdentity = picked !== undefined && !hasSpIdentity(picked)
@@ -392,6 +433,10 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
       setConnectionId(createdId)
       return null
     }
+    if (createdId && pendingCredential && form.credential !== pendingCredential)
+      return 'This connection already exists with a different credential. Use that credential again, or delete the connection under Data sources and connect again.'
+    if (form.credential === 'env' && (!serverCredentialsSettled || envUnavailable))
+      return 'The server certificate is not available right now. Pick it again or use another credential.'
     const invalid = checkSpForm(form)
     if (invalid) return invalid
     try {
@@ -405,6 +450,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         if (error.connectionId) {
           setCreatedId(error.connectionId)
           setCredentialPending(true)
+          setPendingCredential(form.credential)
         }
         return error.message
       }
@@ -700,6 +746,11 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
           setChosen(id)
           setForm((f) => ({ ...f, tenantId: '', clientId: '' }))
         }}
+        serverCertificateEnvs={serverCertificateEnvs}
+        serverCredentialsFailed={
+          serverCredentials.isError && serverCredentials.fetchStatus === 'idle'
+        }
+        onRetryServerCredentials={() => void serverCredentials.refetch({ cancelRefetch: false })}
       />
     ),
     submitLabel: chosen === NEW_CONNECTION ? 'Connect' : 'Continue to scope',

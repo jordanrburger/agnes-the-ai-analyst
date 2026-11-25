@@ -1219,7 +1219,7 @@ with the switch off, or `sharepoint.read_model: document` with
 none can be written. With it on, document mode reads them through the same arm:
 `fact_claim_visible` gains an anchored branch next to the ACL-membership and audience
 branches, names follow `node_alias_file_sources` per anchor file, and unpinned `edges`
-take the type-first plan (`graph_type_first_edges`), which ticket 13 of the company-graph
+take the type-first plan, which ticket 13 of the company-graph
 map timed.
 
 **Record Route (`src/record_route.py`).** The `graph-record-reconcile` job runs hourly on
@@ -1944,9 +1944,26 @@ description: `agnes-config/views.json` read at the app's deployed version (`depl
   and repeated in the assertion's `hdr` claim so the app can verify them. An agent can set none
   of them. Only an app that runs in a container Agnes runs is reachable this way; an app behind
   another platform's proxy needs that proxy to accept a verified person from Agnes first.
-- Surfaces: REST, `agnes app agent-info | agent-access | views | actions`, and the MCP tools
-  `data_app_agent_info`, `data_app_views_list`, `data_app_view_read` and `data_app_action_call`.
-  Every read and call is audited without rows, parameters or answers.
+- **UI commands** drive the person's open view (`POST /api/data-apps/{slug}/ui-commands`): the
+  app declares named UI targets under `ui` in `views.json`, the agent sends a target name and typed
+  parameters, and the command goes into an in-memory queue per process, keyed by (person, app slug)
+  in `src/data_apps/ui_commands.py` (no table, no Redis: the product runs as one process, so a
+  restart drops pending commands, which expire after 60 seconds anyway; a queue holds at most 20).
+  The viewer page long-polls `GET /api/data-apps/{slug}/ui-commands?wait=25` for its own person only
+  and reports `POST .../ui-commands/{id}/result`. The agent's call waits up to about 15 seconds and
+  answers `done`, `failed`, `declined`, `timeout` or, when no viewer polled in the last 40 seconds,
+  `no_viewer` with the page's `open_url`.
+- Frame protocol of `/apps/view/{slug}` (`web/src/features/data-app-view/`): the app posts
+  `agnes:ask` and `agnes:ready` to the page, the page posts `agnes:theme` and
+  `agnes:command` (`{id, target, kind, parameters}`) to the app with the app's origin as target
+  origin. The app answers `agnes:command-result` (`{id, ok, message, result}`); the page accepts it
+  only from the framed window and origin, and reports a frame silent for 12 seconds as failed. A
+  destructive target first shows an Allow / Decline bar; the app's own confirmation dialogs stay a
+  human step.
+- Surfaces: REST, `agnes app agent-info | agent-access | views | actions | ui`, and the MCP tools
+  `data_app_agent_info`, `data_app_views_list`, `data_app_view_read`, `data_app_action_call` and
+  `data_app_ui_command`. Every read and call is audited without rows, parameters or answers. The Ask
+  panel's chat profile (`data-app-ask`) may call actions and UI targets too, behind the usual approval card.
 
 An app opens inside Agnes at `/apps/view/{slug}` (under the `agent_data_app_access` switch, like everything on this page), where an
 Ask bar answers a question from a chat that reads the app through these views, and a person
@@ -2042,7 +2059,7 @@ insert) in the same transaction as the insert, and removed with the app.
 
 ### Owner alerts
 
-Behind the `data_app_owner_alerts` switch, the owner of a hosted app (and only the owner) is told about
+On a Postgres-backed instance with data apps on, the owner of a hosted app (and only the owner) is told about
 production deploys and app errors. `_finish_deployment` (`app/api/data_apps.py`), the single writer of a deployment
 result, calls `src/data_apps/alerts.py::emit_deploy_result`; every error-state write goes through
 `alerts.mark_error`, which sets the state and emits `app_error` unless a recorded deployment already reports the
@@ -2180,6 +2197,36 @@ URLs in the page carry a `render` binding that re-runs the same check and holds
 only while the job runs. Access logs show `g` and `c` on embed URLs as
 `{token}`; the browser redacts token-like query parameters in reported URLs and
 error text.
+
+**Read aloud.** The `artifact-read-aloud-render` job asks the same sidecar
+for one render of the version it is about to speak (`app/render/visible_text.py`,
+`POST /renders/run` with `extract: blocks` and no screenshot), at a 1280x800
+viewport and through the same narrow reader connection, so the voice reads what
+a reader sees: the browser runs the page's scripts, waits for it to settle and
+walks the rendered DOM, skipping elements that are hidden (`hidden`,
+`aria-hidden`, `display`, `visibility`, `checkVisibility()`, so a closed
+`<details>` too), menus and code, and returns text blocks and tables with header
+flags. It is not a render job: no row, no evidence, no caller, and it runs
+whatever `artifact_content_and_design_separation` says, but it counts against
+`render.max_concurrent` in the sidecar (a busy sidecar is retried four times,
+ten seconds apart). The page opens with a **read-aloud grant**
+(`ra.` prefix, minted by the job, single use, alive for the render timeout plus
+30 s): the reader host checks the host, the share, the version number, that the
+artifact is not trashed and that the version is live with the same hash, then
+serves the plain embed with no identity, no data token and no menu; viewer and
+shared data are never fetched, so the audio, shared by all readers of the
+version, holds no one's data. Asset URLs carry a `read_aloud` binding that holds
+only for that live version until the grant's deadline. When the sidecar is
+absent, refuses, times out, or the page shows no text, the job reads the
+version's HTML with the Python reader in `src/artifacts/read_aloud.py`
+(`hidden`, `aria-hidden`, inline styles and simple `<style>` selectors); the
+manifest records which (`source`: `rendered` or `static`). A closed `<details>` contributes its
+summary only, and a page with more than 20,000 blocks is cut there and marked `truncated`.
+The manifest also records `text_revision`; a manifest from an older extraction
+(`read_aloud.TEXT_REVISION`) is read again the next time its reading is asked for. Until then
+the plan answers `preparing` with no parts and the audio route answers `part_not_ready` for
+its old parts. A reading the reader did not pick a voice for detects its language again and
+moves the default voice when it changed; audio parts are kept when the text comes out the same.
 
 **Retrieval.** Results are visible to the caller that asked only (same person
 and same principal), checked on every read; an artifact render also re-checks

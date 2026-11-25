@@ -15,7 +15,7 @@ import pyarrow as pa
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
-from app.api.access_policy_http import assert_no_empty_policy_mapping, policied_remote_surfaces_enabled
+from app.api.access_policy_http import assert_no_empty_policy_mapping
 from app.api.spooled_response import (
     SpooledResponse,
     SpoolSink,
@@ -196,7 +196,7 @@ def _assert_scan_policy_supported(row: dict, table_id: str, user) -> None:
     """
     if not _executes_on_databricks(row):
         return
-    if policied_remote_surfaces_enabled() and _databricks_attach_enabled():
+    if _databricks_attach_enabled():
         return
     try:
         relation = policied_relation(table_id, user)
@@ -231,8 +231,6 @@ def _databricks_attach_enabled() -> bool:
 
 def _policied_remote_relation(row: dict, table_id: str, user, *, use_bq: bool):
     if not (use_bq or _executes_on_databricks(row)) or not row.get("access_policy_sql"):
-        return None
-    if not policied_remote_surfaces_enabled():
         return None
     try:
         relation = policied_relation(table_id, user)
@@ -571,7 +569,7 @@ def _build_bq_sql(
 
 
 def estimate(conn, user, raw_request: dict, *, bq: BqAccess) -> dict:
-    if isinstance(raw_request, dict) and raw_request.get("from_query") and policied_remote_surfaces_enabled():
+    if isinstance(raw_request, dict) and raw_request.get("from_query"):
         return _estimate_from_query(conn, user, raw_request, bq=bq)
     req = _parse_scan_request(raw_request)
     repo = table_registry_repo()

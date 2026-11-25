@@ -14,7 +14,7 @@ struct ReaderLinkGate {
   private var touchedAt: TimeInterval?
   private var touchedPoint = CGPoint.zero
   private var heldAt: TimeInterval?
-  private var confirming = false
+  private(set) var confirming = false
   private var declined = false
 
   init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {

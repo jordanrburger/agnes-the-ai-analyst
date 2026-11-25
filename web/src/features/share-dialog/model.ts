@@ -51,6 +51,7 @@ export interface ShareState {
         name?: string | null
         level?: string | null
         ends_at?: string | null
+        data_approval?: { id: string; state: string } | null
       }[]
     | null
   group_ends?: Record<string, { ends_at: string; ended?: boolean }> | null
@@ -546,13 +547,15 @@ export function groupsDirty(m: Model): boolean {
 export function peopleBody(
   m: Model,
 ): { email: string; level: string; ends_at?: string | null }[] | null {
-  return peopleDirty(m)
-    ? m.people.map((p) => ({
-        email: p.email,
-        level: p.level,
-        ...(personEndChanged(m, p) ? { ends_at: p.endsAt ?? null } : {}),
-      }))
-    : null
+  return peopleDirty(m) ? everyPerson(m) : null
+}
+
+export function everyPerson(m: Model) {
+  return m.people.map((p) => ({
+    email: p.email,
+    level: p.level,
+    ...(personEndChanged(m, p) ? { ends_at: p.endsAt ?? null } : {}),
+  }))
 }
 
 export function addPerson(m: Model, person: SharePerson): Model {
@@ -753,6 +756,17 @@ export function sharingSaveError(status: number, detail: unknown, agent: boolean
     : (peopleSaveError(detail) ?? "Sharing couldn't be saved. Try again.")
 }
 
+const APPROVAL_ERRORS: Record<string, string> = {
+  data_tables_changed:
+    'What this artifact reads changed while you decided, so nothing was saved. Look at the tables again, then allow the data.',
+  data_tables_unknown:
+    'The tables this artifact reads could not be worked out, so nothing was saved. Check that its queries work.',
+  approval_without_access:
+    'The data can be allowed only to a person the artifact is shared with directly. Nothing was saved.',
+  approval_not_needed:
+    'The service account may already serve this person, so there is nothing to allow. Nothing was saved.',
+}
+
 function peopleSaveError(detail: unknown): string | null {
   if (!detail || typeof detail !== 'object') return null
   const { error, email, message, hint } = detail as {
@@ -761,6 +775,7 @@ function peopleSaveError(detail: unknown): string | null {
     message?: unknown
     hint?: unknown
   }
+  if (typeof error === 'string' && APPROVAL_ERRORS[error]) return APPROVAL_ERRORS[error]
   if (error === 'audience_exceeded') return audienceExceededMessage({ message, hint })
   if (typeof error === 'string' && END_ERRORS.includes(error)) return endErrorMessage(error)
   if (error === 'service_app_share_admin_only')

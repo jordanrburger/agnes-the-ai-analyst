@@ -28,6 +28,16 @@ ran. `--remote` and `--local` are shorthands for `--scope server` and
 `--scope local`. Auto fallback runs the query server-side as written, so for a
 large remote table still prefer a filtered snapshot or an explicit aggregate.
 
+When a table an access policy restricts for you is touched, the query response
+lists it under `row_scope.restricted_tables` (a 403 with `restricted_by: source`
+means the data source refused your own permission). Start the answer with that
+it is restricted for the person and give the package page link from
+`request_access_packages` to ask for access. Never state, bold or present its
+empty, zero or masked result as a figure, and never answer "no data". In a
+chat, call `package_access_offer` in the same turn with that package slug and the
+restricted table ids: its card lets the person request access. Say in one
+sentence what the card does and do not repeat its link.
+
 Tables in `agnes catalog` have a `query_mode`:
 
 | Mode | Means | How to query |
@@ -48,7 +58,11 @@ For **remote tables**, you MUST either:
    runs as one BigQuery job with filters and columns pushed down (BigQuery does
    not push a `LIMIT` into a view's body, so filter views explicitly). A scan
    cap (default 5 GiB, set in `/admin/server-config`) refuses expensive
-   statements with `remote_scan_too_large`.
+   statements with `remote_scan_too_large`. A Live Keboola table is read in full
+   first, so one with more than 800,000 rows is refused with
+   `remote_scan_too_many_rows` whatever the filter; a table-id snapshot of a Live Keboola
+   table is refused too, so ask an admin to register it as materialized with a
+   date window, or peek with a plain `LIMIT` of at most 100,000.
 
 ## The `agnes snapshot create` workflow (preferred for remote tables)
 

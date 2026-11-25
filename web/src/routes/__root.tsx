@@ -185,7 +185,7 @@ function PageNotFound() {
 }
 
 function ErrorState({ error }: { error: PageError }) {
-  const { bootstrap } = Route.useRouteContext()
+  const { bootstrap, api } = Route.useRouteContext()
   const instance = bootstrap.instance.name
   useEffect(() => {
     const before = document.title
@@ -195,5 +195,5 @@ function ErrorState({ error }: { error: PageError }) {
       if (document.title === title) document.title = before
     }
   }, [error.code, instance])
-  return <ErrorPage error={error} />
+  return <ErrorPage error={error} api={api} />
 }

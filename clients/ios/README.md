@@ -128,13 +128,36 @@ App/
       LibraryModels.swift           artifact, Page and app rows, decoded tolerantly
       SessionFiles.swift            authenticated download of a file the agent made, for the share sheet
     Library/
+      ArtifactQuery.swift           the views, sorts, filters, facets and the Recently opened rows of the Artifacts tab, Continue and Space order
+      ArtifactBrowse.swift          the navigation of the Artifacts tab across a fold, its list and home models
       ArtifactReading.swift         embed URL, reader-host check, search snippet runs, relative times
       ReaderLinkGate.swift          whether a link activation in the reader may open something: a recent touch, the touched link, or a confirmation
+    Availability/
+      ServerWatch.swift             what the gateway answers while a server restarts, one probe per server
+      ServerViews.swift             its calm placeholder and slim line at the bottom, and the refresh of the visible screen when it is back
     Comments/
       ArtifactCommentModels.swift   threads, permissions and statuses decoded tolerantly, inert Markdown, link and mention rules
       ArtifactCommentsModel.swift   the comments of one shown Page: list, count, status changes
       CommentComposer.swift         one comment or reply being written: draft, send, the check after an unknown outcome
       CommentDrafts.swift           drafts on disk per server, account, artifact, Page and thread
+      CommentOutbox.swift           comments sent without a connection: the one sender, its order, waits, refusals and look-ups
+      CommentsPanel.swift           what the comments show and where: the sheet, or the list column of the two-column layout
+    Offline/
+      OfflinePolicy.swift           the strict decoder of what may be saved, refusals and failures
+      OfflineReferences.swift       stripping tokens, the canonical resources a document may download
+      OfflineFetcher.swift          the reader-host session without credentials, cookies, cache or redirects
+      OfflineCapture.swift          one capture: documents, resources, replay, the policy re-read before the commit
+      OfflineComments.swift         the comments of a copy: what is kept of them, and a backend that never sends
+      OfflineSpaces.swift           the saved list of a Space and the progress of saving its artifacts
+      OfflineStore.swift            files per server and person, manifest written last, purge, sweep, lock rule
+      OfflineLibrary.swift          saved copies of the signed-in accounts: save, save what is read, check, remove
+      OfflineOpening.swift          the state machine of one open: online, saved, locked, closed
+      OfflineFallback.swift         one open of the screen: the 4 s wait, the saved copy, late answers and denials
+      OfflineReader.swift           the locked-down reader: scheme handler, layers, link gate, replay
+    Passages/
+      PassageText.swift             quotes, anchors and their places in the rendered text (the rules of review-helper.js and passage.js)
+      PassageScript.swift           the script in its own content world and the checks of everything it returns
+      PassageReader.swift           selection, marks, taps and Show in text of one loaded document
     Live/
       ChatFrameAdapter.swift        WebSocket chat frames -> AgnesCore AGUIEvent + transport signals
       ChatSocket.swift              URLSessionWebSocketTask wrapper
@@ -177,9 +200,21 @@ you, Agents and Artifacts show their list beside that stack:
 `ListDetailView` keeps one `NavigationStack` with the same path and the same
 pushed screens in both widths and only moves the list between the stack's root
 and its own column, so a fold never recreates an open conversation.
+In the Artifacts tab `BrowsePath` holds two paths: `path`, the one stack of both widths, and `list`, the list column's own stack
+(Recently opened, Spaces, a Space's list). In the compact width `list` is the leading list part of `path`; in the regular width they change
+apart, and a list route inside `path` draws the placeholder, because taking a screen out from under the reader would recreate it (`NavigationStack` keys its screens by
+position). A list changed while reading returns when the reader is closed. A Space is one route in both: its screen in `path`, its list in the column (`spaceBeside`).
+On iOS 27.1 a fold to the closed iPhone Duo can leave the system side bar without the reader's buttons, so `BarAnchor` sets the bar's items again and shows the bar anew after every width change (at once and 0.4 s later), which leaves the screen alone.
+`ColumnsLayout` puts the list first, or below the reader when the hinge is horizontal, without changing the identity of either. `forcedDivision` in the environment stands in for the hinge where there is none.
 The list itself is rebuilt in its other place on a
-fold: `ListPlace` scrolls it back to its top row, and its search text, filter and
-sign-out dialog live on the parent. `NavigationSplitView` is not used: on iOS 27.1 its collapse breaks going back
+fold: `ListPlace` (one per list, in `PlaceBook`) scrolls it back to its top row, and its search text, filter and
+sign-out dialog live on the parent. The comments of an artifact in the detail column are drawn over the list column
+(`CommentsColumn`, offered to the detail through the environment only in a regular width): the list stays mounted
+underneath, hidden from VoiceOver, so **Done** returns it unchanged. `CommentsPanel` holds the open comment, the filter and
+the container; the same `CommentsContent` is the sheet everywhere else. A fold only changes the container, the column waits
+until the sheet is gone, and any change of the detail path closes the panel. The column hides its navigation bar and draws its own header:
+on the iPhone Duo the bar added last takes over the system side bar, and the artifact's own buttons would disappear. An inspector is not used: it opens on the
+trailing side, over the artifact. `NavigationSplitView` is not used: on iOS 27.1 its collapse breaks going back
 from a screen pushed inside the detail column. The column split follows the
 division the system reserves at the hinge (`reservedRegions(kind: .division)`,
 iOS 27.1). The transcript does not use `defaultScrollAnchor(.bottom)` for size changes: on
@@ -191,7 +226,7 @@ or Latest cancels it. Unsent drafts live in `DraftStore`, in memory, per sign-in
 and session. Comment drafts live in `CommentDraftStore`, in files protected until the first unlock after a
 restart (so a draft is also saved while the phone locks), outside
 backups, removed when the comment is posted, on sign-out, when another person signs in to that server, and 30 days
-after the last change; an expired sign-in keeps them for the same person. On
+after the last change unless the person pressed Send on it without a connection; an expired sign-in keeps them for the same person. On
 sign-in it asks `GET /api/artifacts?limit=1` and `GET /api/data-apps?view=mine`
 once; a tab whose answer is `404`, or `403` with a code containing
 `disabled`, is hidden, any other answer shows it (and the tab shows its own
@@ -454,6 +489,16 @@ row is resolved, read or gone (`404 notification_not_found`; any other `404`
 removes nothing). A card that came back during the check stays. iOS may delay or drop silent pushes, so a stale
 notification can stay until the next foreground.
 
+### While a server updates
+
+`ServerSignal` reads every answer of the selected account's client and of `offlineRead`, on the server's own origin, except the routes the chat process serves behind a split deployment (`AgnesAPI.isGateway`: `/api/chat/*` and an agent's `conversation`): the health of one process says nothing about the other. A conversation waits for those by itself (`ServerPatience`: the same steps and five minutes, ended only by a connected chat or a loaded conversation), and a return of the rest of the server only makes it try once at once. A `502`, `503` or `504` with
+`X-Agnes-Maintenance` or `error: server_upgrading` is *updating*; one whose body is not JSON is *maybe*; any other answer, also a JSON `503` of the app itself, is an answer.
+In `APIError` both stay `.server` with the codes `server_upgrading` and `gateway_unavailable` (`isServerAway`), so no rule about `5xx` changes: they are not a `401`, not a
+switched-off feature and not a denial, a comment's `POST` is still of unknown outcome, and a saved copy's check is *unavailable*. `ServerWatch` (in `AppModel`, per server origin) keeps the outage and one probe,
+`GET /api/health` without the token: after `retry_after` (5 to 30 s), then 1.5 times longer up to 30 s, up to a fifth more at random, only in the foreground, at once when the app comes back, and never after the
+account is gone. An answer ends it only if it was asked for after the outage was last seen. `onServerReturn` then reloads the screen on view, hidden ones when they are opened; an open reader reads a failed comments list again, also with the comments closed, and does not reload its document; waiting comments that rest for lack of an answer are taken up again; the Artifacts home's own look for an unreachable server
+stands still meanwhile. Covers that failed and topics that could not be read are loaded again. A failure that arrives after the return is tried once more by its placeholder; only failures of these two kinds (and no connection meanwhile) look calm, a denial stays itself. After 300 s in the foreground, whether the probe is answered or not, the text offers **Try again**. A `502`-`504` of the reader host alone shows the calm text with **Try again** and starts no probe.
+
 ### Needs you
 
 `GET /api/notifications?section=needs_you&limit=100` (then `&before=<next_cursor>`
@@ -531,11 +576,15 @@ REST (bearer personal access token, JSON):
 | `POST /api/v1/agents/{slug}/conversation/read {seq}`, `POST /api/v1/agent-threads/{id}/read {seq}` | read marks, with the newest page's `agent_post_seq`, sent only while the conversation is on screen, the app is active and the newest message has been rendered |
 | `GET /api/chat/sessions/{id}/messages?direction=backward&limit=50&cursor=…` | history (`messages[]` with `parts`, `next_cursor`, `agent_post_seq`); `parts` rebuild each assistant turn in the order it happened, prose and tool steps with their results; rows without `parts` show the steps before the answer; an interrupted or cancelled row (an `interrupted` or `cancelled` entry in `tool_calls`) ends with its stored notice, or the app's own interrupted or Stopped wording when `content` only repeats the streamed text; a `turn_paused` row shows its `content` as the partial answer and the server's paused wording (the same text the live `turn_paused` error carries) |
 | `POST /api/chat/sessions/{id}/ticket` | a single-use, 60-second WebSocket ticket (`ws_url`, `turn_in_flight`) for every connection attempt |
-| `GET /api/artifacts?view=all\|mine\|shared&include_trashed=false&limit=50&offset=…&sort=updated` or `&q=…&sort=relevance` | the Artifacts tab (`data[]`: `id`, `title`, `owner_name`, `effective_updated_at`/`updated_at`, `cover_url`, `is_space`, `search_snippet`, `best_section`; `total`), paged by `offset` |
+| `GET /api/artifacts?view=all\|mine\|shared&include_trashed=false&is_space=false&sort=…&limit=…&offset=…`, with `watching=true`, `space`, `owner`, `status`, `tag` (My label), `keyword` (Tag), `has_live_data`; a search sends `q` and no `is_space` | the list of the Artifacts tab, paged by `offset`. `view=instance` is refused to the app, so it is not offered. **Shared with me** keeps a row as the web's `isSentToMe` does (`shared_directly`, or a group other than `everyone`) on the phone: it asks pages of 200, up to five at a time, until 20 rows are there, and shows no total. A hit whose `best_section.page_id` is set opens that Page. `search_mode: degraded` and `partial` show one line |
+| `GET /api/artifacts?is_space=true&limit=200`, `GET /api/page-data/artifacts` (`space_reader_enabled`) | **Spaces**: read page by page to the end only when `space_reader_enabled` is `true`; `false` or no flag hides the section, a failed read of it is an error with **Try again**. **All** shows a number only when every page arrived |
+| `GET /api/artifacts/facets?…` | the Filters sheet: the same parameters as the list; a value list is asked without its own filter. Counts are left out in **Shared with me** and in a search, where they would not be the shown rows |
+| `GET /api/me/recent-artifacts?limit=100&cursor=…` | **Continue** and **Recently opened**, merged with the openings in this session (`OpenedHere`) and the opening dates of saved copies; the server's date wins within a minute; after an answer a local date counts only when it is later than the request or was never reported, and a reported opening the answer should hold but does not is forgotten, so an entry removed on the web stays away (offline every saved copy counts); an entry with only a `reader_url` (a public link) opens it in Safari; an entry that is not `accessible` is hidden. only a `403` or `404` of the server itself means no list, a malformed or oversized answer is a failure that keeps the old entries; the request is the one client of the sync (`recentAnswer`), allowed on any network |
+| `POST /api/artifacts/{id}/opened` | once per screen, for a loaded document and for a Space shown as its list |
 | `GET /api/artifacts/{id}`, `GET /api/artifacts/{id}/pages` | `head_version` and the reader `url`; the Pages (`kind != home`, their `head_version` and `reader_url`); a failing Pages call means no Pages |
-| `POST /api/artifacts/{id}/embed-codes {versions:[n], purpose:"view", page_id?}` | a one-time code (`codes["n"]`, 120 s); `409 artifact_viewer_disabled` or `422` retries with `purpose:"embed"`. The web view loads `{url}/v/{n}/embed?c=…` (`&view=1` for a view code) or `{url}/pages/{page}/v/{n}/embed?c=…`, top level, in a non-persistent data store with no script bridge; only the reader host stays in it, a link to another artifact opens it in the app, any other `https`, `mailto` or `tel` link opens outside (an `http` link does nothing). WebKit reports a script's `a.click()` as `.linkActivated`, so `ReaderLinkGate` also requires a still, single-finger touch that ended in the web view within the last two seconds; one touch authorises one navigation, in any frame, and in-document fragments need none. An activation without a touch opens nothing, except that while VoiceOver, Switch Control or a hardware keyboard is in use, or once after a long press (its **Open** action), the app asks in a native alert naming the destination host; after Cancel it does not ask again until a real tap or long press or a new document load. A tap anywhere in the artifact authorises one Page or artifact link within those two seconds. Before a touched link leaves the app, `TouchedLink` reads, in the isolated `.defaultClient` content world, the `href` of the link under the touch (open shadow roots included); only the same absolute URL opens directly. Anything else (a button, a link in a frame, a moved element, a failed lookup or one over 300 ms) asks in the same alert, at most once per tap. A Page, version or artifact link tapped inside the reader that cannot be opened in the app also asks in that alert before it opens in Safari. Voice Control has no public state to read, so a link it activates without a touch opens nothing. Try again mints a new code |
-| `GET /api/artifacts/by-share/{share_id}`, `GET /api/artifacts/by-code/{words}`, then `GET /api/artifacts/{id}`, `GET /api/artifacts/{id}/pages`, `GET /api/artifacts/{id}/versions/{n}` or `GET /api/artifacts/{id}/pages/{page}/versions`, `GET /api/artifacts/{id}/space-index?limit=1` | a tapped artifact link (in an agent's answer, a card, or inside an artifact) is resolved and checked before the app pushes its reader onto the current tab, so the reader is pushed only when it can load. Shapes: `https://<any host>/p/{share}[/pages/{page}][/v/{n}][#fragment]` by share id (inside an artifact only on the reader host or the instance), `https://<instance>/a/{words}` by its words, `https://<instance>/artifacts/open?share=…` by share id and `https://<instance>/artifacts/{id}[?page=…][&version=…\|&page_version=…]` by id. A share id or words lookup is always followed by the detail call, because `by-code` also answers a public-link holder whom the detail refuses. The Page, the fragment and the version carry over: the Page must be in the Pages list, a version must be live (`state == "live"` on the home document's `versions/{n}`, a Page's versions list, which lists only live versions), and the embed code is minted for that exact version. A Home Page link to a Space whose `home_mode` is `index` (the generated member list, served only at `/p/{share}`, with no embed route) pushes the reader with the native Space index in place of the web view; only `404 artifact_knowledge_spaces_disabled`, `404 artifact_space_reader_disabled` or `404 not_found` "no such Space" from `space-index` means an ordinary home, any other refusal opens the link in Safari. The same Space opened from the Artifacts tab shows the same native index. A missing artifact, Page or version, or any other failure, opens the original link in Safari (from inside the reader only after the **Open** alert), `401` signs out; a result that arrives after Back, a newer tap or sign-out is dropped. A user-activated link to another artifact inside the artifact's frame opens the reader the same way instead of loading in the frame. Other `/p/{share}/…` routes (`/versions`, `/review`, `/raw`) and a readable link of another instance stay in Safari. Back to a reader lower in the stack keeps its loaded document and reading position; only Try again, a Page switch or a link to another version or section reloads it. A link inside the artifact to its own Page or version sets the pinned version from the link, and a link without one shows the latest; a named version (or a Page missing from the loaded list) is checked first the same way (Pages list, live version), and a failed check keeps the current document and asks before it opens the link in Safari; a link to its own Home Page while `home_mode` is `index`, and Home Page from the menu, show the native index. Share and the Safari button use the reader link of what is on screen, with `/v/{n}` when a version is pinned |
-| `GET /api/artifacts/{id}/comments?origin=comment&page_id=…`, `GET …/comments/{thread}`, `POST …/comments {body, version, page_id?, mentions?}`, `POST …/comments/{thread}/replies`, `PATCH …/comments/{thread} {status, addressed_in_version?, note?}`, `GET …/comments/mentionable?q=…&thread=…` | the comments sheet of the shown Page, all statuses in one read, the open count counted locally; `403` or `404` hides the button. A document comment carries the version on screen when composing started, also when a newer one is shown later. `addressed_in_version` is the head read just before the confirmation. A `POST` whose outcome is unknown (timeout, lost connection, `408`, `5xx`, an unreadable answer) is never repeated by itself: the app reads the list (three times over seven seconds) or the thread and looks for an own comment with the same body, Page and version, or an own reply with the same body (byte for byte: the server stores bodies unchanged), that a read just before the `POST` did not show; **Try again**, and Post after **Edit**, read once more before anything is sent. The attempt must be stored in the draft before the `POST`, else nothing is sent, so the same check runs after the app was killed. Comment text renders without images, diagrams or charts; links open after a native confirmation, `https` and `mailto` only |
+| `POST /api/artifacts/{id}/embed-codes {versions:[n], purpose:"view", page_id?}` | a one-time code (`codes["n"]`, 120 s); `409 artifact_viewer_disabled` or `422` retries with `purpose:"embed"`. The web view loads `{url}/v/{n}/embed?c=…` (`&view=1` for a view code) or `{url}/pages/{page}/v/{n}/embed?c=…`, top level, in a non-persistent data store with no script bridge in the page's own script world (see *Passages in the reader*); only the reader host stays in it, a link to another artifact opens it in the app, any other `https`, `mailto` or `tel` link opens outside (an `http` link does nothing). WebKit reports a script's `a.click()` as `.linkActivated`, so `ReaderLinkGate` also requires a still, single-finger touch that ended in the web view within the last two seconds; one touch authorises one navigation, in any frame, and in-document fragments need none. An activation without a touch opens nothing, except that while VoiceOver, Switch Control or a hardware keyboard is in use, or once after a long press (its **Open** action), the app asks in a native alert naming the destination host; after Cancel it does not ask again until a real tap or long press or a new document load. A tap anywhere in the artifact authorises one Page or artifact link within those two seconds. Before a touched link leaves the app, `TouchedLink` reads, in the isolated `.defaultClient` content world, the `href` of the link under the touch (open shadow roots included); only the same absolute URL opens directly. Anything else (a button, a link in a frame, a moved element, a failed lookup or one over 300 ms) asks in the same alert, at most once per tap. A Page, version or artifact link tapped inside the reader that cannot be opened in the app also asks in that alert before it opens in Safari. Voice Control has no public state to read, so a link it activates without a touch opens nothing. Try again mints a new code |
+| `GET /api/artifacts/by-share/{share_id}`, `GET /api/artifacts/by-code/{words}`, then `GET /api/artifacts/{id}`, `GET /api/artifacts/{id}/pages`, `GET /api/artifacts/{id}/versions/{n}` or `GET /api/artifacts/{id}/pages/{page}/versions`, `GET /api/artifacts/{id}/space-index?limit=1` | a tapped artifact link (in an agent's answer, a card, or inside an artifact) is resolved and checked before the app pushes its reader onto the current tab, so the reader is pushed only when it can load. Shapes: `https://<any host>/p/{share}[/pages/{page}][/v/{n}][#fragment]` by share id (inside an artifact only on the reader host or the instance), `https://<instance>/a/{words}` by its words, `https://<instance>/artifacts/open?share=…` by share id and `https://<instance>/artifacts/{id}[?page=…][&version=…\|&page_version=…]` by id. A share id or words lookup is always followed by the detail call, because `by-code` also answers a public-link holder whom the detail refuses. The Page, the fragment and the version carry over: the Page must be in the Pages list, a version must be live (`state == "live"` on the home document's `versions/{n}`, a Page's versions list, which lists only live versions), and the embed code is minted for that exact version. A Home Page link to a Space whose `home_mode` is `index` (the generated member list, served only at `/p/{share}`, with no embed route) pushes the reader with the native Space index in place of the web view; only `404 artifact_knowledge_spaces_disabled`, `404 artifact_space_reader_disabled` or `404 not_found` "no such Space" from `space-index` means an ordinary home, any other refusal opens the link in Safari. The same Space opened from the Artifacts tab shows the same native index. A Page id that is not in the list is asked once at `GET /api/artifacts/{id}/pages/{ref}`, which resolves aliases and the Home Page's ids; the version and the comment are kept. A comment link whose Page does not exist opens the Home Page, and one whose version is gone opens the latest. Any other missing artifact, Page or version, or any other failure, opens the original link in Safari (from inside the reader only after the **Open** alert), `401` signs out; a result that arrives after Back, a newer tap or sign-out is dropped. A user-activated link to another artifact inside the artifact's frame opens the reader the same way instead of loading in the frame. `/p/{share}[/pages/{page}][/v/{n}]/review[#rv-thread-…\|#rv-reply-…]`, `/p/{share}/review?v={n}` and `/artifacts/{id}?comments=1#rv-thread-…` open the reader at that comment, on the Page it is on now, or at the list when it cannot be found; the comment part never reaches the page as a fragment. Other `/p/{share}/…` routes (`/versions`, `/raw`) and a readable link of another instance stay in Safari. Back to a reader lower in the stack keeps its loaded document and reading position; only Try again, a Page switch or a link to another version or section reloads it. A link inside the artifact to its own Page or version sets the pinned version from the link, and a link without one shows the latest; a named version (or a Page missing from the loaded list) is checked first the same way (Pages list, live version), and a failed check keeps the current document and asks before it opens the link in Safari; a link to its own Home Page while `home_mode` is `index`, and Home Page from the menu, show the native index. Share and Open in Safari (**More** menu) use the reader link of what is on screen, with `/v/{n}` when a version is pinned |
+| `GET /api/artifacts/{id}/comments?origin=comment&page_id=…`, `GET …/comments/{thread}`, `POST …/comments {body, version, page_id?, selector?, mentions?}`, `POST …/comments/{thread}/replies`, `PATCH …/comments/{thread} {status, addressed_in_version?, note?}`, `GET …/comments/mentionable?q=…&thread=…` | the comments sheet of the shown Page, all statuses in one read, the open count counted locally; `403` or `404` hides the button. A document comment carries the version on screen when composing started, also when a newer one is shown later. `addressed_in_version` is the head read just before the confirmation. `GET /api/artifacts/{id}` is read before a comment is sent by itself (see *Comments that send themselves*). A `POST` whose outcome is unknown (timeout, lost connection, `408`, `5xx`, an unreadable answer) is never repeated by itself: the app reads the list (three times over seven seconds) or the thread and looks for an own comment with the same body, Page and version, or an own reply with the same body (byte for byte: the server stores bodies unchanged), that a read just before the `POST` did not show; **Try again**, and Post after **Edit**, read once more before anything is sent. The attempt must be stored in the draft before the `POST`, else nothing is sent, so the same check runs after the app was killed. A link to a reply that is not on the shown Page is looked up once in `?origin=comment&all_pages=true`. Comment text renders without images, diagrams or charts; links open after a native confirmation, `https` and `mailto` only |
 | `GET /api/me` | `account_id`, to recognise an own reply in that check |
 | `GET {cover_url}` | covers, requested only when the image is on the instance's own host (with the bearer token); a cover on another host, such as an app subdomain, shows the kind tile |
 | `GET /api/artifacts/{id}/space-index?limit=50&offset=…&include_locked=true` | the native Space index shown instead of the web view when the home is `index`: `title`, `groups[{label, items[{id, title, summary, cover_url, updated_at, locked, request_access_url}]}]`, `next_offset`. A section per group label (no header for a `null` label), rows look like Artifacts rows; the item's `cover_url` is on the reader host, so an unlocked item with a cover loads `GET /api/artifacts/{id}/cover?w=480` from the instance through the same cover loader instead, and a locked item has none; paging asks for `next_offset` when the last row appears, a later page continues its group and never repeats an item, and a refresh drops a page still in flight. An unlocked item pushes the reader for its `id` onto the same tab, so Back returns to the index; a locked item shows a lock and opens its `https` `request_access_url` in Safari, never the reader. `401` signs out through the same token check as every screen |
@@ -586,7 +635,7 @@ password, a path under `/api/chat/sessions/` and exactly one query parameter,
 | `tool_call` (`tool`, `args`), `tool_result` (`result`) | folded under *Steps* |
 | `approval_request`, `question_request` | a card, deduplicated by `request_id` |
 | `approval_resolved`, `question_resolved` | settles the card, deduplicated by `request_id` |
-| `question_answer_refused` | the card accepts an answer again, with a notice |
+| `question_answer_refused`, `approval_decision_refused` | the card accepts an answer again, with a notice |
 | `done` | the turn ended |
 | `cancelled` | a *Stopped* notice under the transcript; `done` follows |
 | `error` | a turn error (shown under the transcript until the next send, so history reconciliation does not wipe it), a card delivery failure (`request_id` + `card_state`), or the answer to a submit (`client_msg_id`, or `persisted: false`): `persisted: true` keeps the message with a notice and never offers it for resend, `persisted: false` puts the text back in the composer |
@@ -626,9 +675,174 @@ stored binding does not undo a tombstone while a registration does, the
 foreground repair of a lost tombstone, the fallback without the App Group
 container, and sign-out tombstoning the binding before it is removed. Everything else is verified by running the app.
 
+`OfflineArtifactTests` covers saved copies: unknown policy values, tokens and paths, partial and failed captures, a
+policy that changes, sign-out during a capture, accounts and servers apart, a crash before the manifest, an unreadable
+Keychain, the handler, the lock rule, checks and denials, the instance switch, the opening, links, and the layers failing closed.
+
+`OfflineAutomaticTests` covers automatic copies: the 5 seconds, every condition and its end during a save, growth and
+replacement, promotion, the manual save first, the byte limit while downloading, eviction and open readers, two servers, removal, and bounded passes.
+
+`OfflineCommentsTests` covers comments of saved copies and comments written for later: denials, answers after a removal, sign-out
+or revocation, limits, accounts apart, marks of the shown version only, posting a waiting comment by hand, and the reader's own world.
+
+`OfflineSpaceTests` covers Spaces: a refused member, a nested Space, stopping, sign-out and the switch during a member, continuing
+after a lost connection, the questions before metered data and 500 MB, removal, and the checks of the list.
+
+`CommentOutboxTests` covers comments that send themselves: consent, a lost answer, the app killed before the answer, edits and discards
+while sending, sign-out and other accounts, refusals, the switch, waits, a failed write, order and expiry.
+
 `ArtifactCommentsTests` covers comments: rights and scope never widened by an unknown answer, form answers
 left out, inert rendering, the captured version, a lost answer never posted twice, the check after the app was
 killed, refusals keeping the draft, and drafts bound to one account and removed on sign-out.
+
+`PassageTests` covers passages: the anchor the web would make, uncertain places never marked, the shape of every value
+the script returns, a page that changes while it is read, nothing of an earlier document acting on a new one, and, in a
+real web view, no handler or name in the page world and a link winning over a mark.
+
+## Saved copies
+
+A saved copy is a manifest and content-addressed files under `Application
+Support/offline-artifacts/<origin digest>/<owner digest>/` (`blobs/`, `copies/<id>/manifest.json`,
+`tmp/`, `clock.json`, `dates.json`, `removed.json`, `cleared`; the digests are those of `CommentDraftStore`), Data Protection *complete*, excluded
+from backups. Every write goes through `OfflineScope` on one serial queue, off the main actor, and is refused once the account was
+closed; whether it is closed is a separate lock that is never held while writing.
+`AppModel.removeLocally` and a replaced sign-in purge first: the closing generation is raised, the folder
+is renamed into `trash/`, then deleted. Files that cannot be read yet (protected data) are neither an empty shelf nor overwritten, and are read again when
+protected data becomes available. The launch sweep removes `trash`, `tmp`, unreferenced files and
+folders without an account, only when the Keychain answered (`AccountStoring.answered`).
+
+**Capture** is native: `POST …/embed-codes {purpose:"embed"}` just before each document, then a `GET`
+through `ReaderFetcher` (no bearer token, cookies, cache, redirects). It needs `200`, `text/html` and a CSP with
+`sandbox` without `allow-same-origin`. `?t=` asset tokens are stripped and kept in memory for that one asset of this share, only when their claims say
+`artasset`, this artifact and this hash; any other token, a signed token left in any stored bytes, images included, or the
+code refuses the copy. Only `/_static/<name>`, `/_static/fonts/…`,
+`/ds/<ref>/css` and `/p/<this share>/assets/<sha256>` found by the static scan are downloaded, with no query but
+that token. A 404, media, attachment, pinned `/ds/…/css?v=`, absolute reader URL or a replay miss or a reference that cannot be decoded or is built by a script makes the copy
+partial; a 5xx, 429 or lost connection fails it and stores nothing. Assets, and libraries and fonts fetched for this account in the last day, are reused from the store; an artifact is
+at most 200 MB. The replay runs the copy in the locked-down
+reader (8 seconds at most, one at a time) and only reports. `GET /api/artifacts/{id}` and `…/pages` are read again
+before the commit and must be identical.
+
+**The reader** (`OfflineLockdown`) needs all of: the handler's CSP, a rule list blocking everything but
+`agnes-saved:`, `data:` and `blob:`, a default-deny navigation delegate, a non-persistent store behind a dead SOCKS
+proxy without failover, WebRTC and WebTransport removed in the page world, no media capture and no message
+handler in the page world. The proxy stops requests and lookups by host name; iOS does not send IP literals of the loopback and local network through it (measured), so those are stopped by the CSP and the rule list alone.
+Before any author bytes a blank document of the same scheme and configuration proves an opaque origin and that WebRTC, WebTransport and
+bridges are absent; a layer that fails is *unsafe* and refuses the save, a timeout only makes the copy partial. Media is `media-src 'none'`
+and hidden behind a note; there is no Range support. A Page link resolves from the manifest: `home`, the Home Page's canonical id, a saved Page, and the aliases the capture asked the server about (at most 50 ids found in the document).
+A link to a saved Page or artifact is followed natively without a touch; an external one needs a recent touch or an
+assistive technology, always asks, and not again while asking or within 2 seconds of Cancel. After a definitive refusal the screen returns to
+the saved copy by itself once a check clears it. The handler serves one document and its own resources by exact path, two
+blob reads at a time, shared, at most 300 requests outstanding. Leaving the screen (`OfflineOwnerView`) closes the reader and ends the attempt; switching saved Pages does not. An ended sign-in (`expires_at`) locks its copies at once. A displayed copy closes at its deadline, on a clock change and on sign-out.
+
+**Checks** run on foreground, on reconnect, when an unmetered path or normal power returns and hourly while the app stays in the foreground (5 minutes later when more than 25 were due), one after another, a copy at most hourly, and on every open of a saved
+artifact. Opening checks only when the last check is over 5 minutes old. Only a readable answer counts; an unreadable one rests the copy for an hour. A `403` or `404` is a denial only from the instance origin with
+`detail.error` or `detail.code`. A denial, trash, password, live data, a sheet or an expiry remove the
+copy; a changed share or a lower version, or a definitive refusal of the running open, locks it (`suspended`) first; Pages are compared one by one. A capture that comes out partial never replaces a complete copy unless that copy is locked or no longer current: the old one stays, marked outdated, and an automatic retry waits an hour.
+Newer content, and a locked copy whose check confirmed access, is captured in the foreground on an unmetered
+network outside Low Data and Low Power Mode, else the copy is marked outdated.
+The instance switch `artifact_offline_copies` (default off) arrives as `offline_copies` in `GET /api/artifacts/{id}`, so every
+open, check and capture reads it, the capture once more just before its commit. It is kept in memory per server, never on
+disk. Saving needs an explicit `true`. An explicit `false` in a `200` JSON answer for that artifact (`OfflineTerms`) cancels captures, raises
+the account's policy generation so nothing more commits, locks the copies on disk and deletes them. A missing field offers nothing and
+does not refresh the checked time, but deletes nothing. A phone without a connection learns nothing: its copies open until the 14-day lock.
+A pass checks at most 25 due copies of all servers, the one checked or tried longest ago first.
+
+**Automatic copies** (`kind: automatic`): `ArtifactScreen` reports a Page that is loaded, shown and current while the scene is
+active; `OfflineLibrary.stayed` waits 5 seconds and the SwiftUI task is cancelled on leaving, hiding or another load. The save runs
+in the same queue, one at a time; a manual save cancels it and puts it back behind itself. It needs an explicit `offered`, the
+setting (`UserDefaults`, per server and person, default on), a passcode, the foreground, no constrained path, no Low Power Mode, and a base that is not manual (checked when asked,
+when run, and in the store's commit). `OfflineBudget` counts the bytes of the whole save while they arrive: 5 MB on an expensive path, where the
+replay is skipped and the Page is `unchecked`, 200 MB otherwise; its requests never use a constrained path, and an unmetered save never an expensive one.
+The version saved is the current one, also when a newer one was published after the reading. On an unmetered path the artifact read is captured whole (`OfflineReach.whole`, `hasEveryPage` in the manifest); when it is too large or one of its documents cannot be read, only the Page is tried, and whole again after an hour.
+A whole copy is compared with all Pages at a check, so a new Page is downloaded. On an expensive path (`readPage`) the manifest grows by the Page read and keeps the others untouched while sharing is the same and their version is not above the
+server's. A Page with no gaps is replaced only by one with no gaps. A failure sets no activity. A lost connection rests that read 1 minute, then 5, and after three in a row
+the whole account 5 minutes; another refusal rests that read an hour, except a 5 MB refusal once the path is unmetered, which is tried again at once. A read that was
+stopped, or came during another Page's save, waits in memory (20 at most) and is checked and tried again, also by a timer at the end of its rest while the app is in the foreground; turning the setting off, removing it or signing out drops it.
+Kept means a manual save that reuses the complete Pages it has; the automatic copy stays until that commit. A job carries a fence the store checks inside
+the commit, so a cancelled one replaces nothing.
+The size limit (1 GB of files no manual copy uses, with comments, per server and person) is decided inside the commit: copies opened earlier than this one make room, the least recently opened first,
+never one opened later or held; when that is not enough nothing is written and the old copy stays. A save is not started when the copies opened later leave no room, and its download stops at that room; that refusal holds for a day or until a newer opening. Comments are written under the same rule, in one step with the room they need, or not at all until the next hourly read.
+After each commit and around each pass the store also removes in its queue the copies whose last opening is 14 days old, and above the limit the least recently opened, stopping at one that is held.
+Age is measured only with the server's time: the `Date` of the last check or save of this session that carried one.
+Without one nothing is removed for age. `dates.json` holds two values per copy: `opened`, the phone's clock at the last opening, for the order of the list and the size limit, and `since`,
+the server time from which the 14 days count. An opening on the phone clears `since` and the next server time sets it; an opening from the list raises both (`opened` by the offset between the phone's clock and the answer's `Date`), never lowers them, and leaves a `since` that is not set yet alone. A copy without `since` is never removed for age, so one opened without a connection stays up to 14 days after the phone connects again.
+A row without a usable date says **kept**. It also holds the last attempted check of each copy. Automatic copies do not use the 30-day rule. A `dates.json` that cannot be read removes nothing and is read
+again; a damaged one restarts the 14 days and removes nothing at that pass. **Remove all** and turning the switch off first write `cleared`, which empties the
+account at the next read whatever happens to the app. The setting is a preference in `UserDefaults` and stays after sign-out.
+An artifact that is held (an open `OfflineContent`, a running save) is never evicted; taking it and marking the copy evicted share one lock, so a
+reader gets either the whole copy or none. Eviction and removal raise the policy generation before any file goes, and a finished save is
+adopted only from a shelf read after the last raise.
+
+**What was opened on the web** (`readRecent`): `GET /api/me/recent-artifacts?limit=100` (never on an expensive or constrained path), read when the app may save by itself on an unmetered path:
+after the account is loaded, on foreground, when the path or power allows it again, and every 15 minutes by the one foreground timer (`armSchedule`), which also starts the hourly checks. A `403`, `404` or
+unreadable answer means there is no list; it is asked again after an hour, other failures after 5 minutes. Without the answer's `Date` the list is not used. Rows that are not `accessible`, are trashed, have live data or are sheets, and openings older than 14 days
+are skipped; the access itself is decided by the capture. When `offered` is not known yet it is learned from `GET /api/artifacts/{id}` of one listed artifact (at most 5 tries). One listed artifact
+at a time is captured whole through the same queue, the newest opening first, when it has no copy or an automatic one that is not whole; a save asked for by the person goes first. Its result is taken only for the account opening it was asked for.
+`ArtifactScreen` posts `POST …/opened` once per screen and artifact when a Page is loaded online and in view, an older version too (`ArtifactOpenings`); it is not retried or queued, and nothing here or in a saved copy posts it. `OfflineLibrary.reportOpening` owns the request: an artifact removed while it runs stays blocked until it has ended, and its removal time is then set a minute after that.
+An artifact missing from the list removes nothing. `removed.json` holds what the person removed: the server time per artifact, and one for **Remove recently read** and **Remove all** (written into `cleared` first). The time is
+the last server time plus the time since on a clock the person cannot set; without one in this session everything opened before the next server time is blocked. It is read when a listed artifact is queued and again inside the commit, cleared for an artifact by a commit of
+a later opening, a reading in the app or a manual save, survives the switch being turned off, and goes with the account. The server keeps the earlier time of openings within 60 seconds, so a web opening that soon after one before the removal cannot be told from it and does not bring the copy back; the next one does. A damaged file blocks everything opened before the next server time.
+
+**Comments** (their bytes count in the copy's size and the 1 GB limit) of a copy are `copies/<id>/comments.json`, so they go wherever the copy goes; reading them never writes the manifest. One
+`GET …/comments?all_pages=true` per artifact (`AgnesAPI.offlineComments`, the strict reader of the checks) is split by the manifest's
+Pages, one artifact after another, in the foreground, never on a constrained path (an automatic copy neither on an expensive one nor in Low Power Mode), at most 8 MB while it arrives, after a commit, a check (at most hourly) and a live listing. It is written only under the policy
+generation and the copy it was asked for. A denial, also one a live listing got, hides the comments at once, fences a running read and removes the file; an answer limited to the person's own comments first removes a wider
+set, whatever the free space, and a live listing of that kind does the same without another read; an answer over 8 MB leaves only a notice, because its scope is unknown; any other failure keeps it, a new copy takes over the file of the one it replaces when
+sharing is the same. `ArtifactCommentsModel(readSaved:)` shows them; its backend (`OfflineCommentsBackend`) throws on every
+call, so nothing can be sent through it. While a saved document is on screen and the path is up, a live model is tried every 30 seconds and replaces the saved one when it answers. Marks use `WebPassageScript`
+in its own world of the locked-down reader; only offsets enter it. A draft written without a connection is an ordinary
+`CommentDraft` with `place` and `later`; `CommentDraftScope.waiting` lists those, and `WaitingCommentsView` under **More** lists all of an account's.
+
+**Marks of waiting comments.** A passage comment sent without a connection (`queueing`, not `held`) is marked in the saved and the live reader while it is queued, being posted, unconfirmed or refused: a lighter fill and a
+dashed underline, in the same highlights, limits and taps as other marks and first among the 200. Only on its own Page and version, for its own account; what was only typed, or changed since Send, has none. `ArtifactCommentsModel.passageMarks` computes them
+from the drafts, so a relaunch or a reload brings them back; a tap opens the waiting comment. Once the server lists an own open comment with the same passage, version and text, only that one is marked. A posted one keeps
+its mark (`leaving`) until the list is read again, a discarded one loses it at once. The comments button shows that something waits and VoiceOver says how many; like other marks, these are not spoken inside the page.
+
+**Comments that send themselves.** Only **Send** pressed without a connection adds `queueing` to the draft (`queuedAt`, state, reason, next try, tries), and it is announced only after the file is
+written; typing, closing the composer and drafts of older builds have none and are never sent. `CommentOutbox` is the one sender: one comment at a time, each account's oldest `queuedAt` first, only while the
+scene is active, the path is up and the account is current. It runs on activation, reconnection, sign-in, a new **Send** and its own timer, which is not a background task. A claim (`CommentDraftScope.claim`) takes
+exactly the draft that was read, on the main actor; while it lasts composers cannot write the file and Discard is not offered, and each claim raises the revision of the draft, so a composer that read an earlier one
+reads again instead of writing; every save, removal and Discard of a draft raises it too. An edit sets `held` at once, before any typing is saved later, and keeps `queuedAt`. Before the `POST`: `GET /api/artifacts/{id}` must say `offline_copies: true`, the list or thread is
+read for the known ids, the account, the scope and the file are compared again, and the attempt is stored with the state `unconfirmed`. A comment with an attempt is only looked up, never posted, by the sender; a refused look-up (`403`, `404`, trash) keeps the attempt and the reason and ends the looking. A match must have the same mentions where the answer carries them.
+`401` keeps it and ends the sign-in; `429`, and `5xx` before the `POST`, wait (`Retry-After`, at least 1 minute, doubling, at most 1 hour) and hold back the later comments of the same artifact; no connection, and a `POST` whose body never left the phone
+(`SendWitness`), rest the account for 15 seconds, doubling, until the next reconnection; a `5xx`, `408` or lost answer of the `POST` itself is unknown; every other answer is a refusal, kept with its reason and not tried again.
+A failed write rests the account and posts nothing. Sign-out closes the scope, so a late answer writes nothing. Files with `queueing` never expire. There are no replies to unsent comments: a reply needs the id of a thread the server listed.
+
+**Spaces**: a Space whose `home_mode` is `index` is a manual copy with `index` and only its Pages as documents; a check reads `space-index` again and
+replaces the list. An ordinary save that finds such a Space stops before any Page and starts `saveSpace`, which asks on metered data. While the banner of an earlier run is shown, that ordinary save is part of the run (`discovers`): the Space is *running* at once, and Stop or dismissing cancels it, so no member starts. `OfflineLibrary.saveSpace` saves it, then its unlocked members one after another through the ordinary manual save
+(`nested`, so a member that opens on its list is refused as *space*). Its progress (`OfflineSpaceSave`) is in memory per account, so it ends with sign-out, the
+switch or a relaunch; a member with a readable manual copy counts as saved, which is how the rest continues.
+Members are ordinary manual copies and keep no memory of the Space. A run's requests refuse metered paths until the person agreed (`OfflineBudget`); the list itself is the same small request as the live list, and a member is bounded by what is left of 500 MB. A locked row is stored as its title.
+A refusal of one member is kept with its reason; one that would repeat for every member stops the run.
+A list whose members are not all readable manual copies offers **Save for offline** again (`OfflineLibrary.isIncomplete`); a member refused for what it is (password, sheet…) does not count, one that failed for now does; those refusals are kept in the manifest of the list (`settledMembers`) until that member's row changes or a run saves it. The banner continues through the ordinary save (`continueSpace`), which reads the home again; a run that finds a written home stops. A Space with a written home is saved without its members.
+`OfflineFallback.index` shows the stored list. Whether a written home became a list is noticed at the next capture only.
+
+**Row actions**: `OfflineRowAction.available` is the one list of actions for rows, the context menu, VoiceOver and **More**: one save action, **Stop** and **Remove**. `isPartial` is only a rule of replacement and is never shown.
+The swipe to the right (`OfflineSwipe`) is a `UIPanGestureRecognizer` on a view of its own over the row's label, because `swipeActions` has no threshold and leaves a button open. It begins only for a movement to the right that is wider than it is tall and
+starts 24 points or more from the screen's edge, and saves once at the end past 88 points, after it checked the row, the account and the action again. On a row that has nothing to save it only keeps a drag from opening the row, and in a pushed list it leaves the drag to the swipe back. Removing and stopping stay in the system's swipe to the left.
+
+`429` backs off captures too. `401` ends the account as everywhere, which also removes its copies, as does a stored sign-in
+that has expired at launch.
+
+## Passages in the reader
+
+`PassageScript` runs in the content world `agnes-passages`, which the artifact's script cannot reach: it has its own
+globals and built-ins, and DOM getters are taken from the prototypes so a named form field cannot replace them. The
+only script message handler is registered in that world and carries one boolean, whether there is a selection. The
+script reads the rendered text (the nodes `review-helper.js` reads), the selection offsets and, when they have no place
+in it, at most 8,000 characters of the selection; at most 1,000,000 characters, 200,000 nodes and 500 ms. Above that a passage can only be quoted in a document comment.
+`PassageText` decides in Swift where a quote is. Only offsets, how many of them are of waiting comments and a read token go in: no comment text, author or id. A
+mark or **Show in text** is refused when the text is no longer the one that was read, a tap when the marked passage no
+longer reads as its quote (a mark whose text changes is removed shortly after, later on a page that keeps changing), a selection message only makes the
+app ask the current document, and
+`PassageReader.generation` drops every answer that belongs to an earlier document. Marks are CSS Custom Highlights
+(iOS 17.2 or later; without them there are no marks and no taps, the rest works), painted from copies of the ranges, so
+a page that moves or removes them changes only what is painted, never which comment a tap opens. The page can see in
+`CSS.highlights` and `adoptedStyleSheets` that something is highlighted and where, under a random name. A tap opens a
+thread 350 ms later unless another touch, a selection, a link, a control, an element with a click attribute, a tab
+index or a pointer cursor, or a link confirmation intervened; it never
+changes what `ReaderLinkGate` allows.
 
 ## TestFlight
 
