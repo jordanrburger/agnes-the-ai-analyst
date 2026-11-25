@@ -46,6 +46,29 @@ def test_quotes_commas_empty_table_and_distinct_lists():
     assert [item.values for item in result.items] == [("Name, Inc.",)]
 
 
+def test_equal_spreadsheet_rows_with_different_amount_types_are_incomplete():
+    from src.ingest.workbook_evidence import WorkbookCell, WorkbookEvidence, WorkbookRow, WorkbookSheet
+
+    def workbook(file_id, amount_type):
+        row = WorkbookRow(
+            number=2,
+            cells=(
+                WorkbookCell(reference="A2", value="0001", kind="text"),
+                WorkbookCell(reference="B2", value="9", kind=amount_type),
+                WorkbookCell(reference="C2", value="CZK", kind="text"),
+            ),
+        )
+        sheet = WorkbookSheet(name="costs", title="Costs", headers=("key", "cost", "currency"), rows=(row,))
+        evidence = WorkbookEvidence(source_sha256="a" * 64, status="ready", sheets=(sheet,))
+        return EvidenceDocument(file_id, "rev", "# Search text", workbook=evidence)
+
+    query = ExhaustiveQuery("sum", "costs", "key", "cost", "CZK", unit_field="currency")
+    for first, second in (("number", "text"), ("text", "number")):
+        snap = EvidenceSnapshot("fixture", (workbook("one", first), workbook("two", second)), True)
+        result = execute_exhaustive_query(query, snap, lambda _: True)
+        assert result.status == "incomplete" and result.reason == "conflicting_records" and result.total is None
+
+
 @pytest.mark.parametrize(
     "extra",
     [

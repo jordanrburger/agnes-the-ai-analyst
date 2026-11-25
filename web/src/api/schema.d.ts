@@ -38241,10 +38241,14 @@ export interface components {
             url?: string | null;
         };
         EvidenceCitation: {
+            cells: string[];
             file_id: string;
+            filename?: string | null;
             line: number;
             quote: string;
             revision: string;
+            sheet?: string | null;
+            source_sha256?: string | null;
             source_url?: string | null;
         };
         EvidenceItem: {
@@ -38402,6 +38406,7 @@ export interface components {
             operation: "list" | "sum" | "join";
             table: string;
             unit?: string | null;
+            unit_field?: string | null;
             version_field?: string | null;
         };
         ExhaustiveResult: {

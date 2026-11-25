@@ -33,13 +33,17 @@ class ScopeContext:
 
     @property
     def preparation_stamp(self) -> str:
-        recipe = preparation_recipe(self.preparation_profile)
-        return f"{recipe}:{self.preparation_revision}" if self.preparation_revision else recipe
+        return preparation_stamp(self.preparation_profile, self.preparation_revision)
 
     def candidate_collection_ids(self, drive_id: str) -> list[str]:
         ids = [self.collection_id]
         ids.extend(collection_id for _prefix, collection_id in self.zone_routes_by_drive.get(drive_id, ()))
         return ids
+
+
+def preparation_stamp(profile: str, revision: str) -> str:
+    recipe = preparation_recipe(profile)
+    return f"{recipe}:{revision}" if revision else recipe
 
 
 def normalize_preparation_stamp(value: str) -> str:

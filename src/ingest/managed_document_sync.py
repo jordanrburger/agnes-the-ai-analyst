@@ -19,6 +19,7 @@ from src.ingest.document_preparation import (
     DocumentPreparer,
     preparation_recipe,
     preparation_with_docling,
+    preparation_with_workbook_evidence,
     prepare_document,
 )
 from src.ingest.document_source_config import (
@@ -90,11 +91,9 @@ def connection_binding(source_type: str, config: Mapping[str, Any]) -> str:
 
 def _prepare(profile: str) -> DocumentPreparer:
     if profile == "default":
-        return partial(prepare_document, page_ocr=lambda *_: {})
-    if profile == "docling-cpu":
-        return preparation_with_docling("cpu")
-    if profile == "docling-cuda":
-        return preparation_with_docling("cuda")
+        return preparation_with_workbook_evidence(partial(prepare_document, page_ocr=lambda *_: {}))
+    if profile in ("docling-cpu", "docling-cuda"):
+        return preparation_with_workbook_evidence(preparation_with_docling())
     raise ManagedDocumentSyncError("Unknown document preparation profile")
 
 
@@ -148,7 +147,7 @@ def _documents(
     from src.net.ssrf_safe_client import build_client
 
     prepare = _prepare(config.preparation_profile)
-    profile = preparation_recipe(config.preparation_profile)
+    profile = f"{preparation_recipe(config.preparation_profile)}:workbook-evidence-v1"
     known = {stable_id: revision.fingerprint for stable_id, revision in progress.previous.documents.items()}
     if isinstance(config, DriveConfig):
         from connectors.google_drive.document_source import GoogleDriveSource
@@ -306,11 +305,21 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
                 result = sink.ingest(refresh.collection_id, document)
                 current = files.get(result.file_id)
                 if (
-                    current is None
+                    result.outcome == "stale"
+                    or current is None
                     or current["sha256"] != document.content_hash
                     or current["processing_status"] != "indexed"
                 ):
                     raise ManagedDocumentSyncError("The prepared document revision was not indexed")
+                evidence = raw.workbook_evidence
+                if evidence is not None and raw.source_sha256 and evidence.source_sha256 != raw.source_sha256:
+                    raise ManagedDocumentSyncError("The workbook evidence does not match the supplied revision")
+                repo.set_workbook_evidence(
+                    connection_id,
+                    result.file_id,
+                    current["sha256"],
+                    evidence.model_dump_json() if evidence is not None else None,
+                )
                 prepared[raw.stable_id] = (result.file_id, current["sha256"])
             checkpoint = _Checkpoint(cursor=progress.cursor)
             for stable_id, fingerprint in progress.inventory.items():

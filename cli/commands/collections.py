@@ -198,6 +198,7 @@ def exhaustive_query(
     key: str = typer.Option(..., help="Unique record key in that table."),
     field: str = typer.Option(..., help="Value to list, sum, or resolve in the other table."),
     unit: str | None = typer.Option(None, help="Required for sum, e.g. USD."),
+    unit_field: str | None = typer.Option(None, help="Column containing the unit for sum, e.g. currency."),
     join_table: str | None = typer.Option(None),
     join_key: str | None = typer.Option(None),
     join_field: str | None = typer.Option(None),
@@ -212,7 +213,17 @@ def exhaustive_query(
     from src.mcp_tooling import fence_knowledge_text
 
     payload = document_query_payload(
-        operation, table, key, field, unit, join_table, join_key, join_field, version_field, additional_collection_ids
+        operation,
+        table,
+        key,
+        field,
+        unit,
+        join_table,
+        join_key,
+        join_field,
+        version_field,
+        additional_collection_ids,
+        unit_field=unit_field,
     )
     try:
         result = api_post_json(f"/api/collections/{encode_segment(collection_id)}/exhaustive-query", payload)

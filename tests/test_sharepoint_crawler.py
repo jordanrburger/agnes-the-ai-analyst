@@ -574,7 +574,7 @@ class TestDeltaFlow:
 
         monkeypatch.setattr(
             "src.ingest.document_preparation.preparation_with_docling",
-            lambda device: lambda path, mime, *, source_path: ConvertResult(f"# {device} {source_path}"),
+            lambda: lambda path, mime, *, source_path: ConvertResult(f"# cpu {source_path}"),
         )
         seen = _install_graph(monkeypatch, handler)
         assert _run(connection, monkeypatch)["new"] == 2
@@ -583,7 +583,7 @@ class TestDeltaFlow:
         seen.clear()
         _run(connection, monkeypatch)
         (prepared,) = FakeIngestor.instances[-1].ingested
-        assert prepared["collection_id"] == "col1" and prepared["markdown"].startswith("# cuda ")
+        assert prepared["collection_id"] == "col1" and prepared["markdown"].startswith("# cpu ")
         assert prepared["source_sha256"] == source_hash
         assert any("b!other/root/delta?token=saved" in request for request in seen)
         assert not any("b!drive1/root/delta?token=saved" in request for request in seen)
@@ -4651,7 +4651,7 @@ class TestBundledShardCrawlsEachScopeIntoItsOwnCollection:
         )
         monkeypatch.setattr(
             "src.ingest.document_preparation.preparation_with_docling",
-            lambda device: lambda path, mime, *, source_path: ConvertResult(f"prepared on {device}"),
+            lambda: lambda path, mime, *, source_path: ConvertResult("prepared on cpu"),
         )
         connection = _connection([scope_a, scope_b])
         monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
@@ -4685,7 +4685,7 @@ class TestBundledShardCrawlsEachScopeIntoItsOwnCollection:
         landed = {row["stable_id"]: row["collection_id"] for row in FakeIngestor.instances[-1].ingested}
         assert landed == {"graph:itemA": "col1", "graph:itemB": "col2"}
         markdown = {row["stable_id"]: row["markdown"] for row in FakeIngestor.instances[-1].ingested}
-        assert markdown == {"graph:itemA": "# converted", "graph:itemB": "prepared on cuda"}
+        assert markdown == {"graph:itemA": "# converted", "graph:itemB": "prepared on cpu"}
 
 
 class TestKnownTargetTotals:

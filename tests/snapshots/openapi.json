@@ -69283,9 +69283,28 @@
       },
       "EvidenceCitation": {
         "properties": {
+          "cells": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
           "file_id": {
             "title": "File Id",
             "type": "string"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
           },
           "line": {
             "title": "Line",
@@ -69298,6 +69317,28 @@
           "revision": {
             "title": "Revision",
             "type": "string"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet"
+          },
+          "source_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Sha256"
           },
           "source_url": {
             "anyOf": [
@@ -70446,6 +70487,17 @@
               }
             ],
             "title": "Unit"
+          },
+          "unit_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Field"
           },
           "version_field": {
             "anyOf": [

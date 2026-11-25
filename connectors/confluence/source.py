@@ -375,4 +375,5 @@ class ConfluenceDocumentSource:
             modified_at=entry.modified_at,
             image_count=prepared.image_count,
             source_sha256=digest,
+            workbook_evidence=prepared.workbook_evidence,
         )

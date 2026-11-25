@@ -3071,7 +3071,7 @@ Keeps a drive whose permissions have been read current. A change notification or
 
 *Component · Python, HTTPS, PostgreSQL*
 
-Worker jobs reconcile an approved source scope in the identity of one bound reader. A publication points to indexed file revisions, expires after a bounded interval and is withdrawn on credential or connection changes.
+Worker jobs reconcile an approved source scope in the identity of one bound reader. A publication points to indexed file revisions, expires after a bounded interval and is withdrawn on credential or connection changes. Supported workbooks retain separate typed cell evidence bound to the readable revision.
 
 - Uses:
   - → `googleWorkspace` Google Workspace — Reads a delegated reader’s Google Drive inventory, file versions and exports [HTTPS]
@@ -3090,6 +3090,7 @@ Worker jobs reconcile an approved source scope in the identity of one bound read
 The one document-to-markdown converter behind every ingest path: Docling or markitdown for Office, LibreOffice resave for legacy formats, pypdfium2 with heading and table reconstruction for PDF, page-selective offline Docling OCR for selected scopes and vision OCR for legacy scan paths, vision transcription for images. It reports a deterministic error class rather than emitting wrong structure.
 
 - Uses:
+  - → `documentOcrRunner` Optional document OCR runner — Sends authorized PDF bytes and selected page numbers for optional instance-local CPU OCR [Unix socket]
   - → `anthropic` Anthropic API — Scan OCR and image transcription [HTTPS]
   - → `vertex` Google Vertex AI — Scan OCR and image transcription on Vertex [HTTPS]
   - → `wkAnonymize` Anonymization — Builds its LLM client through the anonymization client factory [in-process]
@@ -3099,6 +3100,7 @@ The one document-to-markdown converter behind every ingest path: Docling or mark
   - ← `apiCollectionsIngest` Collections ingestion — Text extraction [in-process]
   - ← `gwFileIntake` File intake and previews — Converts a deck to PDF with LibreOffice [in-process]
   - ← `wkDocumentSources` Document source synchronization — Prepares authorized documents and attachments [in-process]
+  - ← `documentOcrRunner` Optional document OCR runner — Produces digest-bound staged OCR results for offline batches [File]
   - ← `wkCrawler` SharePoint crawler — Converts each file to markdown [in-process]
 
 ##### Anonymization — `wkAnonymize`
@@ -3358,6 +3360,17 @@ Artifacts background work: draining the two-phase blob-deletion outbox, expiring
   - ← `apiArtifacts` Artifacts API — Suggests a summary on request, sends the telemetry test batch, reads and resets review state [in-process]
   - ← `apiArtifactsService` Artifacts service — Queues summarize and the security review for each head version [job queue]
   - ← `wkRuntime` Job runtime — artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing and thumbnail-fill jobs [in-process]
+
+### Optional document OCR runner — `documentOcrRunner`
+
+*Container · Python, Docling.rs, ONNX Runtime*
+
+Isolated Docling CPU service for instance-local OCR requests. The same offline runner can process an operator-staged PDF batch with CUDA when provisioned on a GPU host. It receives PDF bytes and requested pages, and has no source credentials or publication authority.
+
+- Uses:
+  - → `wkConvert` Document conversion — Produces digest-bound staged OCR results for offline batches [File]
+- Used by:
+  - ← `wkConvert` Document conversion — Sends authorized PDF bytes and selected page numbers for optional instance-local CPU OCR [Unix socket]
 
 ### Scheduler — `scheduler`
 

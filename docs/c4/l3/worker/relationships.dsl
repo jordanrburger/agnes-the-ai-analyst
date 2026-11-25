@@ -9,6 +9,8 @@ wkDocumentSources -> domino "Reads a delegated reader’s authorized view, notes
 wkDocumentSources -> wkConvert "Prepares authorized documents and attachments" "in-process"
 wkDocumentSources -> apiCollectionsIngest "Indexes prepared document projections" "in-process"
 wkDocumentSources -> appState "Reads scoped vault secrets and publishes revision-bound reader access" "SQL"
+wkConvert -> documentOcrRunner "Sends authorized PDF bytes and selected page numbers for optional instance-local CPU OCR" "Unix socket"
+documentOcrRunner -> wkConvert "Produces digest-bound staged OCR results for offline batches" "File"
 wkRuntime -> wkCrawler "corpus-extraction, folder reindex, ACL sync" "in-process"
 wkRuntime -> wkFacts "sharepoint-facts-extraction" "in-process"
 wkRuntime -> wkMarketplaceSync "marketplaces-sync" "in-process"

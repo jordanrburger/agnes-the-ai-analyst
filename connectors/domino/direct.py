@@ -284,6 +284,10 @@ class DominoReader:
                         destination.writelines(_chunks(response, remaining))
                     remaining -= filename.stat().st_size
                     mime = response.headers.get("Content-Type", "application/octet-stream")
+                digest = None
+                if extension == ".xlsx":
+                    with filename.open("rb") as original:
+                        digest = hashlib.file_digest(original, "sha256").hexdigest()
                 result = self.prepare(filename, mime, source_path=name)
             markdown = _text(result.markdown, "attachment text")
             yield IncomingDocument(
@@ -294,4 +298,6 @@ class DominoReader:
                 source_url=source_url,
                 modified_at=modified_at,
                 image_count=result.image_count,
+                source_sha256=digest,
+                workbook_evidence=result.workbook_evidence,
             )

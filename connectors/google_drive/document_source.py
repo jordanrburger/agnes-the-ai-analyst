@@ -388,4 +388,5 @@ class GoogleDriveSource:
             modified_at=item.modified_at,
             image_count=converted.image_count,
             source_sha256=digest.hexdigest(),
+            workbook_evidence=converted.workbook_evidence,
         )

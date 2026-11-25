@@ -416,11 +416,17 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
             for file_id in indexed
         ]
     )
-    for user, allowed, denied in (("first", first_file, second_file), ("second", second_file, first_file)):
+    from src.source_access.principal import with_read_actor
+
+    for user, email, allowed, denied in (
+        ("first", "a@example.org", first_file, second_file),
+        ("second", "b@example.org", second_file, first_file),
+    ):
         from dataclasses import replace
 
         scope = replace(
-            read_scope_for_request({"id": user}).narrowed([CORPUS_ID]), known_readable=frozenset({CORPUS_ID})
+            read_scope_for_request({"id": user, "email": email}).narrowed([CORPUS_ID]),
+            known_readable=frozenset({CORPUS_ID}),
         )
         assert scope.sp_allows_file(allowed)
         assert not scope.sp_allows_file(denied)
@@ -428,6 +434,16 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
         assert retrieval.search_with_meta(scope, "dissimilar vocabulary")["results"] == []
         hits = retrieval.search_with_meta(scope, "dissimilar vocabulary", document_pilot=True)["results"]
         assert {hit["file_id"] for hit in hits} == {allowed}
+        managed_only = replace(scope, sp_enforced=False)
+        assert files.count_under_folder(CORPUS_ID, "ENG", cap=10, scope=managed_only) == 1
+        assert files.count_by_corpus(managed_only) == {CORPUS_ID: 1}
+        assert {row["id"] for row in files.match_filenames(managed_only, [".md"], extra_file_ids=[denied])} == {allowed}
+        impersonating = replace(
+            managed_only, principal=with_read_actor({"id": user, "email": email}, actor_user_id="admin", via="view_as")
+        )
+        assert not impersonating.sp_allows_file(allowed)
+        assert files.count_by_corpus(impersonating) == {}
+        assert files.match_filenames(impersonating, [".md"], extra_file_ids=[allowed]) == []
 
     def revoked_while_ranking(query, ranked, k):
         readers.revoke("source", "second")
@@ -453,9 +469,10 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
 
     with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("UPDATE file_corpora SET created_by = 'first' WHERE id = :id"), {"id": CORPUS_ID})
-    assert _readable_file_or_404(CORPUS_ID, first_file, {"id": "first"})["id"] == first_file
+    first_reader = {"id": "first", "email": "a@example.org"}
+    assert _readable_file_or_404(CORPUS_ID, first_file, first_reader)["id"] == first_file
     with pytest.raises(HTTPException, match="file_not_found"):
-        _readable_file_or_404(CORPUS_ID, second_file, {"id": "first"})
+        _readable_file_or_404(CORPUS_ID, second_file, first_reader)
 
     first = readers.begin_refresh("source", "first", "subject-one")
     assert first.cursor == "cursor"
@@ -541,7 +558,7 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
     for user in ("u", "other"):
         assert managed_document_sync.run_document_reader_refresh("managed", user) == {"status": "ready", "indexed": 1}
     my_file, other_file = indexed
-    mine = read_scope_for_request({"id": "u"})
+    mine = read_scope_for_request({"id": "u", "email": "u@example.org"})
     assert mine.managed_snapshot_complete(CORPUS_ID)
     assert mine.sp_allows_file(my_file)
     assert not mine.sp_allows_file(other_file)
@@ -575,13 +592,143 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
     assert repo.visible_file_ids("managed", "other") == {other_file}
 
 
+def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation(repos, indexed, monkeypatch):
+    import hashlib
+    import io
+    import json
+
+    import httpx
+    from cryptography.fernet import Fernet
+
+    from src.ingest import managed_document_sync as sync
+    from src.ingest.exhaustive import ExhaustiveQuery
+    from src.ingest.exhaustive_snapshot import run_exhaustive_for_collections
+    from tests.test_google_drive_document_source import DriveFixture, item
+
+    openpyxl = pytest.importorskip("openpyxl")
+    native_sheet = "application/vnd.google-apps.spreadsheet"
+
+    def workbook(title, rows):
+        xlsx = openpyxl.Workbook()
+        xlsx.active.title = title
+        for row in rows:
+            xlsx.active.append(row)
+        output = io.BytesIO()
+        xlsx.save(output)
+        return output.getvalue()
+
+    invoices = workbook(
+        "Faktury 2026",
+        [
+            ("Invoice ID", "Invoice Amount", "Currency", "Client ID", "Revision"),
+            ("00047", 10.1, "CZK", "00007", 1),
+            ("00047", 10.2, "CZK", "00007", 2),
+            ("00048", 0.03, "CZK", "00007", 1),
+        ],
+    )
+    clients = workbook("Client list", [("Client ID", "Name", "Revision"), ("00007", "Synthetic Client", 1)])
+
+    class Sheets(DriveFixture):
+        def __init__(self):
+            super().__init__()
+            self.child = item("doc", "Invoices", native_sheet, parents=("source-root",))
+            self.refused = item("clients", "Clients", native_sheet, parents=("source-root",))
+
+        def __call__(self, request):
+            path = request.url.path
+            if path.endswith("/changes") and request.url.params["pageToken"] == "last":
+                return httpx.Response(200, json={"changes": [], "newStartPageToken": "last"})
+            if path.endswith("/export"):
+                assert request.url.params["mimeType"].endswith("spreadsheetml.sheet")
+                body = invoices if path.endswith("/doc/export") else clients
+                return httpx.Response(self.export_status, content=body)
+            if path.endswith("/files/clients"):
+                return httpx.Response(200, json=self.refused)
+            return super().__call__(request)
+
+    async def token(*args):
+        return "synthetic-access"
+
+    endpoint = Sheets()
+    monkeypatch.setattr(
+        "src.net.ssrf_safe_client.build_client", lambda **_: httpx.Client(transport=httpx.MockTransport(endpoint))
+    )
+    monkeypatch.setattr(sync, "_google_token", token)
+    monkeypatch.setattr(sync, "available_document_source_types", lambda: ["google_drive"])
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    config = {"collection_id": CORPUS_ID, "client_id": "client", "root_id": "source-root"}
+    repos.source_connections_repo().create(id="workbooks", name="Sheets", source_type="google_drive", config=config)
+    repos.users_repo().create("u", "u@example.com", "Reader")
+    access = repos.document_reader_access_repo()
+    assert access.reserve_collection("workbooks", CORPUS_ID)
+    assert access.set_reader("workbooks", "u", CORPUS_ID, "alice")
+    repos.system_secrets_repo().upsert(
+        sync.reader_secret_name("workbooks", "u"),
+        json.dumps(
+            {
+                "subject": "alice",
+                "binding": sync.connection_binding("google_drive", config),
+                "credential": {"client_secret": "synthetic", "refresh_token": "synthetic"},
+            }
+        ),
+    )
+
+    reader = {"id": "u", "email": "u@example.com"}
+    amount = ExhaustiveQuery(
+        "sum", "faktury_2026", "invoice_id", "invoice_amount", "CZK", version_field="revision", unit_field="currency"
+    )
+    relation = ExhaustiveQuery(
+        "join",
+        "faktury_2026",
+        "invoice_id",
+        "client_id",
+        join_table="client_list",
+        join_key="client_id",
+        join_field="name",
+        version_field="revision",
+    )
+
+    assert sync.run_document_reader_refresh("workbooks", "u") == {"status": "ready", "indexed": 2}
+    assert sync.run_document_reader_refresh("workbooks", "u") == {"status": "ready", "indexed": 2}
+    assert len(indexed) == 2
+    total = run_exhaustive_for_collections(reader, [CORPUS_ID], amount, managed_only=True)
+    assert total.total == "10.23" and total.status == "complete"
+    assert [x.values[0] for x in total.items] == ["00047", "00048"]
+    citation = total.items[0].citations[0]
+    assert citation.sheet == "Faktury 2026" and citation.cells == ("A3", "B3", "C3", "D3", "E3")
+    assert citation.source_sha256 == hashlib.sha256(invoices).hexdigest()
+    joined = run_exhaustive_for_collections(reader, [CORPUS_ID], relation, managed_only=True)
+    assert joined.status == "complete" and joined.items[0].values == ("00047", "Synthetic Client")
+    assert [citation.sheet for citation in joined.items[0].citations] == ["Faktury 2026", "Client list"]
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE document_reader_access SET evidence_verified_until = NULL WHERE user_id = 'u'"))
+    assert access.visible_file_ids("workbooks", "u") == set(indexed)
+    assert run_exhaustive_for_collections(reader, [CORPUS_ID], amount, managed_only=True).status == "incomplete"
+    assert sync.run_document_reader_refresh("workbooks", "u") == {"status": "ready", "indexed": 2}
+    assert run_exhaustive_for_collections(reader, [CORPUS_ID], amount, managed_only=True) == total
+
+    access.revoke("workbooks", "u")
+    withheld = run_exhaustive_for_collections(reader, [CORPUS_ID], amount, managed_only=True)
+    assert withheld.status == "incomplete" and withheld.items == () and withheld.total is None
+
+    endpoint.child.update(version="2", modifiedTime="2026-11-23T11:30:00Z")
+    with pytest.raises(sync.ManagedDocumentSyncError, match="could not be verified"):
+        sync.run_document_reader_refresh("workbooks", "u")
+    assert run_exhaustive_for_collections(reader, [CORPUS_ID], amount, managed_only=True) == withheld
+
+
 def test_managed_collection_retirement_waits_for_projection_writers_and_drains_legacy_index(
     repos, indexed, monkeypatch, pg_engine_at_head
 ):
+    from alembic import command
     from fastapi import HTTPException
 
     from app.api import collections
     from app.worker.kinds import _run_collections_purge
+    from tests.db_pg.test_alembic_roundtrip import _alembic_config
 
     repos.users_repo().create("u", "owner@example.org", "Owner")
     repos.source_connections_repo().create(id="managed", name="Managed", source_type="google_drive", config={})
@@ -599,6 +746,10 @@ def test_managed_collection_retirement_waits_for_projection_writers_and_drains_l
     assert access.publish(
         refresh, {file_id: file["sha256"]}, None, verified_at=datetime.now(UTC), lifetime=timedelta(minutes=5)
     )
+    cfg = _alembic_config(str(pg_engine_at_head.url))
+    with pytest.raises(RuntimeError, match="Retire managed document Collections"):
+        command.downgrade(cfg, "0654_issue_comment_automated")
+    assert access.visible_file_ids("managed", "u") == {file_id}
 
     def drain(collection_id, mode="all"):
         _run_collections_purge({"corpus_id": collection_id, "purge_content": mode})
@@ -619,3 +770,70 @@ def test_managed_collection_retirement_waits_for_projection_writers_and_drains_l
     assert chunks.list_for_corpus(CORPUS_ID) == []
     with pg_engine_at_head.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM corpus_file_sources")).scalar_one() == 0
+    command.downgrade(cfg, "0654_issue_comment_automated")
+    with pg_engine_at_head.connect() as conn:
+        assert not sa.inspect(conn).has_table("document_source_collections")
+
+
+def test_admin_repoint_after_retirement_and_empty_reservation_reuse(repos, indexed, monkeypatch):
+    from cryptography.fernet import Fernet
+    from fastapi import BackgroundTasks, HTTPException, Response
+
+    from app.api import admin_source_connections as admin, collections
+    from app.worker.kinds import _run_collections_purge
+    from src.ingest.managed_document_sync import reader_secret_name
+
+    sources = repos.source_connections_repo()
+    access = repos.document_reader_access_repo()
+    corpora = repos.file_corpora_repo()
+    original = {"collection_id": CORPUS_ID, "client_id": "sample-client", "root_id": "first"}
+    target = corpora.create(name="Replacement", slug="replacement", description=None, created_by="u")
+    config = {**original, "collection_id": target}
+    sources.create(id="managed-source", name="Documents", source_type="google_drive", config=original)
+    assert access.reserve_collection("managed-source", CORPUS_ID)
+    wiki = Wiki()
+    wiki.edit(_doc("p1", "Original source evidence"))
+    assert sync_documents(wiki, CORPUS_ID, sink=CollectionSink(managed_connection_id="managed-source")).failed == {}
+    file_id = indexed[0]
+    repos.corpus_chunks_repo().add_many(
+        [{"corpus_id": CORPUS_ID, "file_id": file_id, "ordinal": 0, "text": "Original source evidence"}]
+    )
+    monkeypatch.setattr(admin, "available_document_source_types", lambda: {"google_drive"})
+    monkeypatch.setattr(collections, "_schedule_derived_purge", lambda *_: None)
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    vault = repos.system_secrets_repo()
+    secret = reader_secret_name("managed-source", "u")
+    vault.upsert(secret, "synthetic credential")
+    corpora.soft_delete(CORPUS_ID)
+    update = admin.UpdateConnectionBody(config=config)
+    with access.connection_lock("managed-source", shared=True) as enrollment:
+        assert enrollment
+        with pytest.raises(HTTPException, match="document_source_connection_busy"):
+            admin.update_connection("managed-source", update, BackgroundTasks(), {"id": "u"})
+    with pytest.raises(HTTPException, match="document_source_collection_already_bound"):
+        admin.update_connection("managed-source", update, BackgroundTasks(), {"id": "u"})
+    assert access.reservation_for(CORPUS_ID) == "managed-source"
+    assert vault.has(secret)
+
+    _run_collections_purge({"corpus_id": CORPUS_ID, "purge_content": "all"})
+    changed = admin.update_connection("managed-source", update, BackgroundTasks(), {"id": "u"})
+    assert changed["config"] == config
+    assert access.reservation_for(CORPUS_ID) is None
+    assert not vault.has(secret)
+    assert access.reserve_collection("managed-source", target)
+    admin.delete_connection("managed-source", Response(), BackgroundTasks(), _user={"id": "u"})
+    assert access.reservation_for(target) is None
+
+    sources.create(id="abandoned", name="Abandoned", source_type="google_drive", config=config)
+    assert access.reserve_collection("abandoned", target)
+    sources.delete("abandoned")
+    sources.create(id="replacement", name="Replacement", source_type="google_drive", config=config)
+    assert access.reserve_collection("replacement", target)
+    assert access.reservation_for(target) == "replacement"
+
+    assert sync_documents(wiki, target, sink=CollectionSink(managed_connection_id="replacement")).failed == {}
+    admin.delete_connection("replacement", Response(), BackgroundTasks(), _user={"id": "u"})
+    assert access.reservation_for(target) == "replacement"
+    sources.create(id="next-source", name="Next source", source_type="google_drive", config=config)
+    assert not access.reserve_collection("next-source", target)
+    assert repos.corpus_files_repo().get(indexed[-1])["corpus_id"] == target

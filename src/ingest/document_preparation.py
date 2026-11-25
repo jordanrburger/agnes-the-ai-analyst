@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -34,16 +35,34 @@ def prepare_document(
     return convert_to_markdown(path, mime, source_path=source_path, page_ocr=page_ocr)
 
 
-def preparation_with_docling(device: OCRDevice) -> DocumentPreparer:
-    from src.ingest.docling_ocr import DoclingOcr
+def preparation_with_docling() -> DocumentPreparer:
+    def cpu_pages(path: Path, pages: tuple[int, ...], _source_path: str | None) -> dict[int, str]:
+        from app.utils import get_data_dir
+        from src.ingest.docling_batch import STAGED_RESULT_DIR, staged_batch_pages
+        from src.ingest.docling_cpu_worker import request_cpu_ocr
+        from src.ingest.scan_ocr import ScanOcrUnavailable
 
-    ocr = DoclingOcr(
-        binary=DOCLING_RUNTIME / "docling-rs",
-        models=DOCLING_RUNTIME / "models",
-        device=device,
-    )
+        staged = staged_batch_pages(path, pages)
+        if staged is not None:
+            return staged
+        local = request_cpu_ocr(get_data_dir() / STAGED_RESULT_DIR, path, pages)
+        if local is None:
+            raise ScanOcrUnavailable("The isolated CPU OCR worker is unavailable")
+        return local
 
     def prepare(path: Path, mime: str, *, source_path: str | None = None) -> ConvertResult:
-        return prepare_document(path, mime, source_path=source_path, page_ocr=ocr)
+        return prepare_document(path, mime, source_path=source_path, page_ocr=cpu_pages)
+
+    return prepare
+
+
+def preparation_with_workbook_evidence(preparer: DocumentPreparer) -> DocumentPreparer:
+    def prepare(path: Path, mime: str, *, source_path: str | None = None) -> ConvertResult:
+        converted = preparer(path, mime, source_path=source_path)
+        if path.suffix.lower() != ".xlsx":
+            return converted
+        from src.ingest.workbook_evidence import read_workbook_evidence
+
+        return replace(converted, workbook_evidence=read_workbook_evidence(path))
 
     return prepare

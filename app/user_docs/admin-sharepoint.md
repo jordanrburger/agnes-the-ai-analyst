@@ -62,9 +62,18 @@ HTTPS address. Without them, changes arrive only with the crawl schedule
 
 ## Choose what to connect
 
-Each scope has a document preparation profile. **Default** uses the existing converter. **Docling on CPU** and **Docling on GPU** use the instance's local OCR runtime to prepare scanned PDF pages. The GPU option requires a CUDA device and the matching Docling models on the worker. Anonymized scopes still anonymize the prepared text before it reaches the collection.
+Each scope has a document preparation profile. **Default** keeps the existing
+converter. **Docling on CPU** adds offline OCR for pages that lack usable text.
+It uses the same text extraction for other PDF pages. The instance operator
+installs the isolated CPU OCR worker. Without it or a matching staged result,
+scanned pages that need OCR cause the file to report a conversion failure.
+Anonymized scopes still anonymize the prepared text before indexing.
 
-For an initial backfill, select Docling on GPU. Switch to Docling on CPU for subsequent updates. The next crawl resumes from its saved position and processes new or changed files on the CPU. Switching between Default and either Docling profile changes how documents are prepared, so the next crawl revisits all documents in that scope.
+Changing between Default and Docling causes the next crawl to revisit the
+connected scope. Later crawls prepare new or changed files. A previously
+saved GPU choice now uses the CPU worker. The instance operator can use
+separate GPU processing for the first batch and stage its results for that
+crawl. The crawl verifies the staged results against the current files.
 
 Connect the folders that hold finished documents people rely on: policies, a
 project library, a knowledge base, contract templates. Avoid connecting a
@@ -105,7 +114,7 @@ answers worse, and the crawl takes longer.
 - **Slow files.** One file may take 5 minutes plus 20 seconds per MB to
   convert, up to 30 minutes, and then counts as failed. Change the base in
   **Per-file conversion time** (`extraction.crawler.item_timeout_s`).
-- **Scans.** A scanned PDF has no text unless scan OCR is on
+- **Scans with Default preparation.** A scanned PDF has no text unless scan OCR is on
   (`extraction.scan_ocr.enabled`, off by default because it sends each page
   to the AI model).
 

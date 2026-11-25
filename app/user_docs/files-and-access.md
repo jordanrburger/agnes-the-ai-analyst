@@ -129,6 +129,18 @@ crawl's own rules; see
   shows **Needs review** with the reason. Otherwise the file is rejected: run
   it through OCR first (most scanners and PDF tools can add a text layer).
 
+### Prepare scanned PDFs
+
+For a connected pilot source, **Docling on CPU** reads scanned PDF pages
+with the instance's isolated OCR worker. Pages with usable text keep their
+regular extraction. Ask the instance operator to provision the OCR worker
+before selecting this profile. A scan that needs OCR fails preparation when
+the worker is unavailable and there is no matching preprocessed result.
+Changing the preparation profile causes the next sync to revisit the scope.
+Later syncs prepare new or changed files. The operator can use a separate
+GPU batch for the initial import and stage its results for verification
+by the connector.
+
 ## What indexing costs
 
 Reading the text of a document, splitting it and searching it run on the
@@ -335,6 +347,8 @@ For pilot Collections with a verified source inventory, use
 `agnes collections exhaustive-query` or the MCP tool `collections_exhaustive_query`
 with your own account. It can list distinct values, sum amounts in one unit
 or join related records and cites the source lines and revisions.
+For supported connected XLSX workbooks, citations show the original worksheet
+and cells. Use the normalized header name to choose a unit column for a sum.
 Mixed units, unprocessed files, free-form prose or a change in access can
 produce an incomplete answer. A partial total is withheld in that case.
 

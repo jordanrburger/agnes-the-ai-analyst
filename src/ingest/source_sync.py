@@ -5,9 +5,12 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from src.source_links import is_older_revision, safe_source_url, sync_source_url
+
+if TYPE_CHECKING:
+    from src.ingest.workbook_evidence import WorkbookEvidence
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +31,7 @@ class IncomingDocument:
     modified_at: datetime | None = None
     image_count: int = 0
     source_sha256: str | None = None
+    workbook_evidence: WorkbookEvidence | None = None
 
     @property
     def content_hash(self) -> str:

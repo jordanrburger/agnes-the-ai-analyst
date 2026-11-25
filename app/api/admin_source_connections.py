@@ -103,6 +103,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Iterator
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
@@ -142,6 +143,7 @@ from src.keboola_chat_tools import (
 from src.repositories import (
     connection_secrets_repo,
     document_reader_access_repo,
+    file_corpora_repo,
     jobs_repo,
     mcp_sources_repo,
     per_user_secrets_repo,
@@ -1382,7 +1384,8 @@ def update_connection(
     is carried forward the same hand-maintained way, for the same reason.
     """
     peeked = source_connections_repo().get(connection_id)
-    with _enforcement_write_lease(peeked.get("source_type") if peeked else None):
+    source_type = peeked.get("source_type") if peeked else None
+    with _enforcement_write_lease(source_type), _document_source_write_lease(source_type, connection_id):
         return _update_connection_under_lease(connection_id, body, background, _user)
 
 
@@ -1611,8 +1614,12 @@ def _update_connection_under_lease(
         if connection_binding(source_type, config) != connection_binding(source_type, old):
             access = document_reader_access_repo()
             old_id = old.get("collection_id")
-            if old_id and old_id != config.get("collection_id") and access.reservation_for(old_id) == connection_id:
-                raise HTTPException(status_code=409, detail="document_source_collection_already_bound")
+            if old_id and old_id != config.get("collection_id"):
+                access.release_closed_collection(connection_id, old_id)
+                if access.reservation_for(old_id) == connection_id:
+                    raise HTTPException(status_code=409, detail="document_source_collection_already_bound")
+                vault = system_secrets_repo()
+                vault.delete_many(vault.list_names_with_prefix(f"document_sources/{connection_id}/"))
             access.revoke_connection(connection_id)
     repo.update(
         connection_id,
@@ -1664,6 +1671,17 @@ def _enforcement_write_lease(source_type: object) -> contextlib.AbstractContextM
     from src.source_access.modes import enforcement_write_lease
 
     return enforcement_write_lease()
+
+
+@contextlib.contextmanager
+def _document_source_write_lease(source_type: object, connection_id: str, *, shared: bool = False) -> Iterator[None]:
+    if source_type not in DOCUMENT_SOURCE_CONFIGS or not use_pg():
+        yield
+        return
+    with document_reader_access_repo().connection_lock(connection_id, shared=shared) as acquired:
+        if not acquired:
+            raise HTTPException(status_code=409, detail="document_source_connection_busy")
+        yield
 
 
 def _resync_derived_chat_tools(connection_id: str) -> None:
@@ -1834,7 +1852,13 @@ def delete_connection(
     # reload. Running first makes the failure honest and the operation
     # repeatable — nothing has been removed yet, so "retry" is the right
     # advice. (Devin Review on this PR.)
-    with _enforcement_write_lease(row.get("source_type")):
+    source_type = row.get("source_type")
+    managed_documents = source_type in DOCUMENT_SOURCE_CONFIGS and use_pg()
+    with _enforcement_write_lease(source_type), _document_source_write_lease(source_type, connection_id):
+        if managed_documents:
+            row = repo.get(connection_id)
+            if row is None:
+                raise HTTPException(status_code=404, detail="connection_not_found")
         projects_before = _bigquery_projects_now(row.get("source_type"))
         if row.get("source_type") == "bigquery":
             from src.source_access.modes import gate_connection_delete
@@ -1845,11 +1869,18 @@ def delete_connection(
             from src.sharepoint_access.connection_removal import remove_connection_state
 
             mode_audit.update(remove_connection_state(row))
-        if row.get("source_type") in DOCUMENT_SOURCE_CONFIGS and use_pg():
+        if managed_documents:
             document_reader_access_repo().revoke_connection(connection_id)
             vault = system_secrets_repo()
             vault.delete_many(vault.list_names_with_prefix(f"document_sources/{connection_id}/"))
         repo.delete(connection_id)
+        if managed_documents:
+            collection_id = (row.get("config") or {}).get("collection_id")
+            if collection_id:
+                try:
+                    document_reader_access_repo().release_closed_collection(connection_id, collection_id)
+                except Exception:
+                    logger.warning("Could not release an empty reservation for source %s", connection_id, exc_info=True)
     _rebuild_bigquery_extract_after(background, projects_before)
     log_safe(
         user_id=_user.get("id"),
@@ -3545,7 +3576,10 @@ def set_document_reader(
         raise HTTPException(status_code=409, detail="vault_unavailable")
     access = document_reader_access_repo()
     vault = system_secrets_repo()
-    with access.refresh_lock(connection_id, user_id) as acquired:
+    with (
+        _document_source_write_lease(source_type, connection_id, shared=True),
+        access.refresh_lock(connection_id, user_id) as acquired,
+    ):
         if not acquired:
             raise HTTPException(status_code=409, detail="document_reader_refresh_in_progress")
         row, _ = _reader_context(connection_id, user_id, admitting=True)
@@ -3557,17 +3591,20 @@ def set_document_reader(
                 and access.reservation_for(collection_id) != connection_id
             ):
                 raise HTTPException(status_code=409, detail="document_source_requires_dedicated_empty_collection")
-        access.revoke(connection_id, user_id)
-        access.remove_reader(connection_id, user_id)
-        envelope = {
-            "subject": body.subject.strip(),
-            "binding": connection_binding(source_type, row["config"]),
-            "credential": values,
-        }
-        vault.upsert(name, json.dumps(envelope))
-        if not access.set_reader(connection_id, user_id, collection_id, envelope["subject"]):
-            vault.delete(name)
-            raise HTTPException(status_code=409, detail="document_reader_binding_changed")
+        with access.collection_lock(collection_id, shared=True) as collection_acquired:
+            if not collection_acquired or file_corpora_repo().get(collection_id) is None:
+                raise HTTPException(status_code=409, detail="document_reader_binding_changed")
+            access.revoke(connection_id, user_id)
+            access.remove_reader(connection_id, user_id)
+            envelope = {
+                "subject": body.subject.strip(),
+                "binding": connection_binding(source_type, row["config"]),
+                "credential": values,
+            }
+            vault.upsert(name, json.dumps(envelope))
+            if not access.set_reader(connection_id, user_id, collection_id, envelope["subject"]):
+                vault.delete(name)
+                raise HTTPException(status_code=409, detail="document_reader_binding_changed")
     log_safe(
         user_id=_user.get("id"),
         action="source_connection.document_reader.set",

@@ -755,13 +755,16 @@ class ReadScope:
 
     def _managed_reader_ids(self) -> tuple[str, ...]:
         from src.sharepoint_access.turn_marks import chat_bound
+        from src.source_access.principal import is_view_as, resolve_passthrough_human
+        from src.source_access.refusals import SourceAccessRefusal
 
-        if chat_bound() or isinstance(self.principal, AgentPrincipal):
+        if chat_bound() or isinstance(self.principal, AgentPrincipal) or is_view_as(self.principal):
             return ()
         if isinstance(self.principal, DataAppViewerPrincipal) and self.principal.chat_session_id:
             return ()
-        caller = resolve_human_caller(self.principal)
-        if caller is None:
+        try:
+            caller = resolve_passthrough_human(self.principal)
+        except SourceAccessRefusal:
             return ()
         readers = {caller.user_id}
         if isinstance(self.principal, DataAppViewerPrincipal):
@@ -782,6 +785,7 @@ class ReadScope:
             WHERE dra.collection_id = :rs_managed_collection
               AND dra.user_id = ANY(:rs_managed_readers)
               AND dra.verified_until > statement_timestamp()
+              AND dra.evidence_verified_until = dra.verified_until
               AND (dra.credential_name IS NULL OR EXISTS (
                   SELECT 1 FROM system_secrets ds WHERE ds.name = dra.credential_name
                     AND ds.updated_at = dra.credential_updated_at

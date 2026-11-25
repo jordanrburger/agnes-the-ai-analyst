@@ -60,6 +60,19 @@ For **remote tables**, you MUST either:
    cap (default 5 GiB, set in `/admin/server-config`) refuses expensive
    statements with `remote_scan_too_large`.
 
+### Exact answers from connected document tables
+
+For a complete list, a total or a relationship based on tables in a managed
+document Collection, use `collections_exhaustive_query` with the selected
+Collections and the named table and columns. Give the business key and, for
+a total, the unit. Clarify any unknown table or key before computing. In the
+web chat, request `private_card=true` and tell the person to open the result
+in the card. From an interactive CLI with the reader's own credentials, use
+`agnes collections exhaustive-query`. Present a complete answer only for a
+verified result. If verification fails, report that the complete answer is
+unavailable. Ranked search results cannot establish the completeness of a
+list, total or join.
+
 ## The `agnes snapshot create` workflow (preferred for remote tables)
 
 ### 1. Estimate first

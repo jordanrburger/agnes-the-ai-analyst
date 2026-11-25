@@ -1,9 +1,14 @@
+import hashlib
+import json
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from src.ingest.docling_ocr import MODEL_FILES, DoclingOcr
+from src.ingest.docling_batch import STAGED_RESULT_DIR, STAGED_RESULT_NAME, STAGED_RESULT_TTL_SECONDS, main
 from src.ingest.scan_ocr import ScanOcrUnavailable
 
 
@@ -26,10 +31,15 @@ assert os.environ.get('AGNES_TEST_UNRELATED_ENV') is None
 output_offset = sys.argv.index('--output')
 output = Path(sys.argv[output_offset+1])
 sources = [Path(arg) for arg in sys.argv[output_offset+2:] if not arg.startswith('--')]
-assert [source.name for source in sources] == ['page-1.pdf', 'page-3.pdf']
 assert all(source.read_bytes().startswith(b'%PDF') for source in sources)
-(output / 'page-1.md').write_text('Recognized second PDF page')
-(output / 'page-3.md').write_text('Recognized fourth PDF page')
+if [source.name for source in sources] == ['page-1.pdf', 'page-3.pdf']:
+    (output / 'page-1.md').write_text('Recognized second PDF page')
+    (output / 'page-3.md').write_text('Recognized fourth PDF page')
+else:
+    assert [source.name for source in sources] == ['document-0000-page-3.pdf', 'document-0001-page-0.pdf']
+    Path(sys.argv[0]).with_name('batch-runs').open('x').close()
+    for source in sources:
+        (output / (source.stem + '.md')).write_text(source.stem)
 """,
         encoding="utf-8",
     )
@@ -76,4 +86,172 @@ def test_offline_preparation_keeps_a_blank_pdf_off_the_vision_provider(tmp_path,
         pytest.fail("Offline preparation fell through to the vision provider")
 
     monkeypatch.setattr(scan_ocr, "scan_ocr_enabled", unexpected_provider_call)
-    assert not preparation_with_docling("cpu")(path, "application/pdf").markdown.strip()
+    assert not preparation_with_docling()(path, "application/pdf").markdown.strip()
+
+
+def _manifest(tmp_path, *, documents: tuple[tuple[str, int], ...]):
+    pdfium = pytest.importorskip("pypdfium2")
+    entries = []
+    for name, page in documents:
+        path = tmp_path / f"{name}.pdf"
+        with pdfium.PdfDocument.new() as pdf:
+            for _ in range(page + 1):
+                pdf.new_page(612, 792).close()
+            pdf.save(path)
+        entries.append(
+            {"id": name, "file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "pages": [page]}
+        )
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"version": 1, "items": entries}))
+    return manifest, entries
+
+
+def test_offline_batch_publishes_two_verified_pdf_results_with_one_ocr_call(tmp_path, runtime, monkeypatch):
+    monkeypatch.setattr("src.ingest.docling_ocr._network_sandbox", lambda: ())
+    tmp_path = tmp_path.resolve()
+    manifest, entries = _manifest(tmp_path, documents=(("first", 3), ("second", 0)))
+    output = tmp_path / "result.json"
+    assert (
+        main(
+            [
+                "--device",
+                "cpu",
+                "--manifest",
+                str(manifest),
+                "--output",
+                str(output),
+                "--runtime",
+                str(runtime[0].parent),
+            ]
+        )
+        == 0
+    )
+    assert (runtime[0].parent / "batch-runs").exists()
+    assert json.loads(output.read_text()) == {
+        "version": 1,
+        "device": "cpu",
+        "docling_version": "2.86.14",
+        "items": [
+            {
+                "id": entry["id"],
+                "sha256": entry["sha256"],
+                "pages": [{"page": page, "markdown": f"document-{index:04d}-page-{page}"} for page in entry["pages"]],
+            }
+            for index, entry in enumerate(entries)
+        ],
+    }
+
+
+@pytest.mark.parametrize("invalid", ["different_bytes", "symlink", "duplicate_pages", "output_exists"])
+def test_offline_batch_preserves_the_destination_on_rejected_input(tmp_path, runtime, invalid):
+    tmp_path = tmp_path.resolve()
+    manifest, entries = _manifest(tmp_path, documents=(("first", 3),))
+    output = tmp_path / "result.json"
+    path = tmp_path / "first.pdf"
+    if invalid == "different_bytes":
+        path.write_bytes(b"%PDF-different")
+    elif invalid == "symlink":
+        moved = path.rename(tmp_path / "other.pdf")
+        path.symlink_to(moved)
+    elif invalid == "duplicate_pages":
+        entries[0]["pages"] = [3, 3]
+        manifest.write_text(json.dumps({"version": 1, "items": entries}))
+    else:
+        output.write_text("existing verified result")
+    with pytest.raises(SystemExit) as error:
+        main(
+            [
+                "--device",
+                "cpu",
+                "--manifest",
+                str(manifest),
+                "--output",
+                str(output),
+                "--runtime",
+                str(runtime[0].parent),
+            ]
+        )
+    assert error.value.code == 1
+    if invalid == "output_exists":
+        assert output.read_text() == "existing verified result"
+    else:
+        assert not output.exists()
+
+
+@pytest.fixture
+def staged_pdfs(tmp_path, monkeypatch):
+    image_module = pytest.importorskip("PIL.Image")
+    pytest.importorskip("pypdfium2")
+    data_dir = tmp_path.resolve()
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    stage = data_dir / STAGED_RESULT_DIR
+    stage.mkdir(mode=0o700)
+    payload = {"version": 1, "device": "cuda", "docling_version": "2.86.14", "items": []}
+    documents = []
+    for name, color in (("blue", "blue"), ("green", "green")):
+        path = data_dir / f"{name}.pdf"
+        with image_module.new("RGB", (300, 300), color) as image:
+            image.save(path)
+        documents.append(path)
+        payload["items"].append(
+            {
+                "id": name,
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "pages": [{"page": 0, "markdown": f"Prepared {name} page"}],
+            }
+        )
+    filename = stage / STAGED_RESULT_NAME
+    filename.write_text(json.dumps(payload))
+    filename.chmod(0o600)
+    return documents, filename, payload
+
+
+def test_cpu_preparation_reuses_batch_pages_for_both_originals(staged_pdfs, monkeypatch):
+    from src.ingest.document_preparation import preparation_with_docling
+
+    def unexpected_cpu_call(*args):
+        pytest.fail("A valid staged result triggered CPU OCR")
+
+    monkeypatch.setattr("src.ingest.docling_cpu_worker.request_cpu_ocr", unexpected_cpu_call)
+    documents, _, _ = staged_pdfs
+    converter = preparation_with_docling()
+    assert [converter(path, "application/pdf").markdown for path in documents] == [
+        "Prepared blue page",
+        "Prepared green page",
+    ]
+
+
+@pytest.mark.parametrize(
+    "problem", ["missing", "different_sha", "different_pages", "different_version", "expired", "link", "public"]
+)
+@pytest.mark.parametrize("profile", ["docling-cpu", "docling-cuda"])
+def test_cpu_preparation_falls_back_if_the_batch_result_cannot_be_reused(staged_pdfs, monkeypatch, problem, profile):
+    from connectors.sharepoint.crawler import _convert_with_profile
+
+    documents, staged, payload = staged_pdfs
+    if problem == "missing":
+        staged.unlink()
+    elif problem == "different_sha":
+        payload["items"][0]["sha256"] = "0" * 64
+        staged.write_text(json.dumps(payload))
+    elif problem == "different_pages":
+        payload["items"][0]["pages"][0]["page"] = 1
+        staged.write_text(json.dumps(payload))
+    elif problem == "different_version":
+        payload["docling_version"] = "2.86.13"
+        staged.write_text(json.dumps(payload))
+    elif problem == "expired":
+        expired = time.time() - STAGED_RESULT_TTL_SECONDS - 1
+        os.utime(staged, (expired, expired))
+    elif problem == "link":
+        other = staged.rename(staged.with_name("other.json"))
+        staged.symlink_to(other)
+    else:
+        staged.chmod(0o644)
+
+    def cpu_ocr(directory, path, pages):
+        assert directory == staged.parent and path == documents[0] and pages == (0,)
+        return {0: "Recognized by CPU"}
+
+    monkeypatch.setattr("src.ingest.docling_cpu_worker.request_cpu_ocr", cpu_ocr)
+    assert _convert_with_profile(documents[0], "application/pdf", None, profile).markdown == "Recognized by CPU"

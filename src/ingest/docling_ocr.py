@@ -106,42 +106,74 @@ class DoclingOcr:
             with TemporaryDirectory(prefix="agnes-docling-") as directory:
                 root = Path(directory)
                 inputs = _stage_pages(path, requested, root)
-                output = root / "output"
-                output.mkdir()
-                _run(
-                    (
-                        *command,
-                        "--force-full-page-ocr",
-                        "--ocr-engine",
-                        "ppocr",
-                        "--to",
-                        "md",
-                        "--output",
-                        str(output),
-                        "--abort-on-error",
-                        *(str(file) for file in inputs),
-                    ),
-                    cwd=root,
-                    env=env,
-                    timeout=self.timeout_seconds,
-                )
-                result: dict[int, str] = {}
-                budget = MAX_MARKDOWN_BYTES
-                for page in requested:
-                    with (output / f"page-{page}.md").open("rb") as file:
-                        text = file.read(budget + 1)
-                    if len(text) > budget:
-                        raise ScanOcrUnavailable("Docling Markdown exceeds the document output limit")
-                    budget -= len(text)
-                    markdown = text.decode("utf-8").strip()
-                    if markdown:
-                        result[page] = markdown
-                return result
+                markdown = self._recognize(root, inputs, command, env)
+                return {page: markdown[file] for page, file in zip(requested, inputs, strict=True) if markdown[file]}
         except (OSError, UnicodeError) as exc:
             raise ScanOcrUnavailable("Docling could not read or write its offline conversion files") from exc
 
+    def recognize_batch(self, documents: tuple[tuple[Path, tuple[int, ...]], ...]) -> tuple[dict[int, str], ...]:
+        total_pages = sum(len(pages) for _, pages in documents)
+        if not 0 < total_pages <= self.max_pages:
+            raise ValueError("Docling batch page limit exceeded")
+        if any(not pages or min(pages) < 0 or len(set(pages)) != len(pages) for _, pages in documents):
+            raise ValueError("Docling batch requires distinct nonnegative page indices")
+        command = self._command
+        try:
+            env = self._environment()
+            with TemporaryDirectory(prefix="agnes-docling-") as directory:
+                root = Path(directory)
+                prepared = []
+                remaining = MAX_STAGED_BYTES
+                for index, (path, pages) in enumerate(documents):
+                    ordered = sorted(pages)
+                    files = _stage_pages(path, ordered, root, stem=f"document-{index:04d}-page", max_bytes=remaining)
+                    remaining -= sum(file.stat().st_size for file in files)
+                    prepared.append(dict(zip(ordered, files, strict=True)))
+                inputs = [file for item in prepared for file in item.values()]
+                markdown = self._recognize(root, inputs, command, env)
+                if not all(markdown.values()):
+                    raise ScanOcrUnavailable("Docling batch did not recognize every requested page")
+                return tuple({page: markdown[file] for page, file in item.items()} for item in prepared)
+        except (OSError, UnicodeError) as exc:
+            raise ScanOcrUnavailable("Docling could not read or write its offline conversion files") from exc
 
-def _stage_pages(path: Path, pages: list[int], root: Path) -> list[Path]:
+    def _recognize(
+        self, root: Path, inputs: list[Path], command: tuple[str, ...], env: dict[str, str]
+    ) -> dict[Path, str]:
+        output = root / "output"
+        output.mkdir()
+        _run(
+            (
+                *command,
+                "--force-full-page-ocr",
+                "--ocr-engine",
+                "ppocr",
+                "--to",
+                "md",
+                "--output",
+                str(output),
+                "--abort-on-error",
+                *(str(file) for file in inputs),
+            ),
+            cwd=root,
+            env=env,
+            timeout=self.timeout_seconds,
+        )
+        result: dict[Path, str] = {}
+        budget = MAX_MARKDOWN_BYTES
+        for path in inputs:
+            with (output / f"{path.stem}.md").open("rb") as file:
+                text = file.read(budget + 1)
+            if len(text) > budget:
+                raise ScanOcrUnavailable("Docling Markdown exceeds the document output limit")
+            budget -= len(text)
+            result[path] = text.decode("utf-8").strip()
+        return result
+
+
+def _stage_pages(
+    path: Path, pages: list[int], root: Path, *, stem: str = "page", max_bytes: int = MAX_STAGED_BYTES
+) -> list[Path]:
     import pypdfium2 as pdfium
 
     try:
@@ -149,9 +181,9 @@ def _stage_pages(path: Path, pages: list[int], root: Path) -> list[Path]:
             if pages[-1] >= len(source):
                 raise ScanOcrUnavailable("Docling OCR page selection exceeds the PDF page count")
             inputs: list[Path] = []
-            remaining = MAX_STAGED_BYTES
+            remaining = max_bytes
             for page in pages:
-                dest = root / f"page-{page}.pdf"
+                dest = root / f"{stem}-{page}.pdf"
                 with pdfium.PdfDocument.new() as isolated:
                     isolated.import_pages(source, [page])
                     isolated.save(dest)

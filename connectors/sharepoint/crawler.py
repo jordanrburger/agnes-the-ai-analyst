@@ -2997,13 +2997,9 @@ def _convert_with_profile(path: Path, mime: str, source_path: str | None, profil
         return convert_to_markdown(path, mime, source_path=source_path)
     from src.ingest.document_preparation import preparation_with_docling
 
-    if profile == "docling-cpu":
-        prepare = preparation_with_docling("cpu")
-    elif profile == "docling-cuda":
-        prepare = preparation_with_docling("cuda")
-    else:
-        raise CrawlError("Unknown SharePoint document preparation profile")
-    return prepare(path, mime, source_path=source_path)
+    if profile in ("docling-cpu", "docling-cuda"):
+        return preparation_with_docling()(path, mime, source_path=source_path)
+    raise CrawlError("Unknown SharePoint document preparation profile")
 
 
 def anonymize_markdown(text: str, *, key: bytes, detector: Any = None) -> Any:

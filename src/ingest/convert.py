@@ -148,9 +148,13 @@ import zipfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 from xml.etree import ElementTree
 
 from src.ingest.markitdown_import import import_markitdown
+
+if TYPE_CHECKING:
+    from src.ingest.workbook_evidence import WorkbookEvidence
 
 logger = logging.getLogger(__name__)
 
@@ -624,6 +628,7 @@ class ConvertResult:
     engine: str
     rescue: str = ""
     image_count: int = 0
+    workbook_evidence: WorkbookEvidence | None = None
 
 
 def docling_capability() -> bool:

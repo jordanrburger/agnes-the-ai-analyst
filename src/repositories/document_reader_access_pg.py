@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
 
 
 _READER_STATE = """
@@ -72,6 +76,35 @@ class DocumentReaderAccessPgRepository:
     def collection_lock(self, collection_id: str, *, shared: bool):
         return self._advisory_lock(f"document-reader-collection:{collection_id}", shared=shared)
 
+    def connection_lock(self, connection_id: str, *, shared: bool):
+        return self._advisory_lock(f"document-reader-connection:{connection_id}", shared=shared)
+
+    @staticmethod
+    def _release_empty_reservation(conn: Connection, collection_id: str, connection_id: str | None) -> None:
+        conn.execute(
+            sa.text(
+                """
+                DELETE FROM document_source_collections AS binding
+                USING file_corpora AS collection
+                WHERE binding.collection_id = :collection AND collection.id = binding.collection_id
+                  AND binding.connection_id = COALESCE(:connection, binding.connection_id)
+                  AND (collection.deleted_at IS NOT NULL OR NOT EXISTS (
+                      SELECT 1 FROM source_connections sc WHERE sc.id = binding.connection_id
+                  ))
+                  AND NOT EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = collection.id)
+                  AND NOT EXISTS (SELECT 1 FROM corpus_file_sources s WHERE s.corpus_id = collection.id)
+                  AND NOT EXISTS (SELECT 1 FROM corpus_chunks ch WHERE ch.corpus_id = collection.id)
+                """
+            ),
+            {"collection": collection_id, "connection": connection_id},
+        )
+
+    def release_closed_collection(self, connection_id: str, collection_id: str) -> None:
+        with self.collection_lock(collection_id, shared=False) as acquired:
+            if acquired:
+                with self._engine.begin() as conn:
+                    self._release_empty_reservation(conn, collection_id, connection_id)
+
     def reserve_collection(self, connection_id: str, collection_id: str) -> bool:
         from src.collection_sources import connections_for_collection
 
@@ -80,6 +113,7 @@ class DocumentReaderAccessPgRepository:
             if not acquired or connections_for_collection(collection_id):
                 return False
             with self._engine.begin() as conn:
+                self._release_empty_reservation(conn, collection_id, None)
                 return (
                     conn.execute(
                         sa.text(
@@ -325,7 +359,8 @@ class DocumentReaderAccessPgRepository:
                     sa.text(
                         """
                     UPDATE document_reader_access
-                    SET refresh_id = NULL, verified_until = :until, verified_count = :verified_count, cursor = :cursor
+                    SET refresh_id = NULL, verified_until = :until, evidence_verified_until = :until,
+                        verified_count = :verified_count, cursor = :cursor
                     WHERE connection_id = :connection AND user_id = :user
                       AND subject = :subject AND collection_id = :collection AND refresh_id = :refresh_id
                       AND statement_timestamp() BETWEEN :verified_at AND :until
@@ -384,6 +419,48 @@ class DocumentReaderAccessPgRepository:
                 {"ids": ids},
             )
             return [(row[0], row[1]) for row in rows]
+
+    def set_workbook_evidence(
+        self, connection_id: str, file_id: str, prepared_sha256: str, payload: str | None
+    ) -> None:
+        params = {"connection_id": connection_id, "file_id": file_id, "prepared_sha256": prepared_sha256}
+        current_file = (
+            "FROM corpus_files f JOIN document_source_collections dsc ON dsc.collection_id = f.corpus_id "
+            "WHERE f.id = :file_id AND f.sha256 = :prepared_sha256 AND f.processing_status = 'indexed' "
+            "AND dsc.connection_id = :connection_id"
+        )
+        with self._engine.begin() as conn:
+            if payload is None:
+                conn.execute(
+                    sa.text(f"DELETE FROM document_reader_workbooks WHERE file_id IN (SELECT f.id {current_file})"),
+                    params,
+                )
+                return
+            written = conn.execute(
+                sa.text(
+                    "INSERT INTO document_reader_workbooks (file_id, prepared_sha256, evidence_sha256, payload) "
+                    f"SELECT f.id, f.sha256, :evidence_sha256, :payload {current_file} "
+                    "ON CONFLICT (file_id) DO UPDATE SET prepared_sha256 = EXCLUDED.prepared_sha256, "
+                    "evidence_sha256 = EXCLUDED.evidence_sha256, payload = EXCLUDED.payload"
+                ),
+                {**params, "evidence_sha256": hashlib.sha256(payload.encode()).hexdigest(), "payload": payload},
+            ).rowcount
+            if written != 1:
+                raise ValueError("The prepared workbook revision is no longer available")
+
+    def workbook_evidence(
+        self, scope: ReadScope, file_id: str, prepared_sha256: str, evidence_sha256: str
+    ) -> str | None:
+        files = scope.readable_files("f")
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    f"SELECT w.payload FROM {files.text} JOIN document_reader_workbooks w "
+                    "ON w.file_id = f.id AND w.prepared_sha256 = f.sha256 "
+                    "WHERE f.id = :w_file AND f.sha256 = :w_revision AND w.evidence_sha256 = :w_digest"
+                ),
+                {**files.params, "w_file": file_id, "w_revision": prepared_sha256, "w_digest": evidence_sha256},
+            ).scalar_one_or_none()
 
     def visible_file_ids(self, connection_id: str, user_id: str) -> frozenset[str]:
         with self._engine.connect() as conn:

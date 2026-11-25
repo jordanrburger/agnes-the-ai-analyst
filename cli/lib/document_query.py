@@ -12,6 +12,8 @@ def document_query_payload(
     join_field: str | None,
     version_field: str | None,
     additional_collection_ids: list[str] | None,
+    *,
+    unit_field: str | None = None,
 ) -> dict:
     query = {
         "operation": operation,
@@ -23,6 +25,7 @@ def document_query_payload(
         "join_key": join_key,
         "join_field": join_field,
         "version_field": version_field,
+        "unit_field": unit_field,
     }
     return {
         "query": {k: v for k, v in query.items() if v is not None},
@@ -45,7 +48,15 @@ def protect_document_query_result(result: dict) -> dict:
     items = [
         {
             "values": [fence_untrusted(value) for value in item["values"]],
-            "citations": [{**citation, "quote": fence_untrusted(citation["quote"])} for citation in item["citations"]],
+            "citations": [
+                {
+                    **citation,
+                    "quote": fence_untrusted(citation["quote"]),
+                    **({"filename": fence_untrusted(citation["filename"])} if citation.get("filename") else {}),
+                    **({"sheet": fence_untrusted(citation["sheet"])} if citation.get("sheet") else {}),
+                }
+                for citation in item["citations"]
+            ],
         }
         for item in result["items"]
     ]

@@ -259,6 +259,7 @@ class DocumentReaderAccess(Base):
     refresh_id: Mapped[UUID | None] = mapped_column(sa.Uuid(), nullable=True)
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     verified_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    evidence_verified_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     connection_config: Mapped[str | None] = mapped_column(sa.Text(), nullable=True)
     credential_name: Mapped[str | None] = mapped_column(String, nullable=True)
     credential_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -281,3 +282,15 @@ class DocumentReaderFile(Base):
     user_id: Mapped[str] = mapped_column(String, primary_key=True)
     file_id: Mapped[str] = mapped_column(ForeignKey("corpus_files.id", ondelete="CASCADE"), primary_key=True)
     file_sha256: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class DocumentReaderWorkbook(Base):
+    __tablename__ = "document_reader_workbooks"
+    __table_args__ = (
+        sa.CheckConstraint("octet_length(payload) BETWEEN 1 AND 1048576", name="ck_document_reader_workbook_size"),
+    )
+
+    file_id: Mapped[str] = mapped_column(ForeignKey("corpus_files.id", ondelete="CASCADE"), primary_key=True)
+    prepared_sha256: Mapped[str] = mapped_column(String, nullable=False)
+    evidence_sha256: Mapped[str] = mapped_column(String, nullable=False)
+    payload: Mapped[str] = mapped_column(sa.Text(), nullable=False)

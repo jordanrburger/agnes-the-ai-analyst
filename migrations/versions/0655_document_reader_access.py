@@ -60,6 +60,18 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    conn = op.get_bind()
+    conn.execute(sa.text("LOCK TABLE document_source_collections IN ACCESS EXCLUSIVE MODE"))
+    protected = conn.execute(
+        sa.text(
+            "SELECT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE "
+            "EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = dsc.collection_id) OR "
+            "EXISTS (SELECT 1 FROM corpus_chunks c WHERE c.corpus_id = dsc.collection_id) OR "
+            "EXISTS (SELECT 1 FROM corpus_file_sources s WHERE s.corpus_id = dsc.collection_id))"
+        )
+    ).scalar_one()
+    if protected:
+        raise RuntimeError("Retire managed document Collections and purge their indexed content before downgrading.")
     op.drop_table("document_reader_files")
     op.drop_table("document_reader_access")
     op.drop_table("document_source_collections")

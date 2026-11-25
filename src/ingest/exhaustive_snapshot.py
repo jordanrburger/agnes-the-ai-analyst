@@ -6,9 +6,10 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import astuple, dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import sqlalchemy as sa
+from pydantic import ValidationError
 
 from src.db_pg import bounded_statements
 from src.ingest.exhaustive import (
@@ -22,6 +23,9 @@ from src.ingest.exhaustive import (
     execute_exhaustive_query,
 )
 from src.source_links import safe_source_url
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
 
 MAX_COLLECTIONS = 8
 _QUERY_BUDGET_MS = 12_000
@@ -39,6 +43,9 @@ class _Entry:
     size: int
     storage_path: str
     source_url: str | None
+    workbook_sha256: str | None
+    workbook_bytes: int
+    filename: str | None
     source_revision: tuple[str | None, ...]
 
 
@@ -70,9 +77,11 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
     sources = scope.readable_file_sources("s")
     statement = sa.text(
         "SELECT c.id, f.id, f.sha256, f.processing_status, f.file_type, f.size_bytes, f.storage_path, "
-        "s.source_url, f.path, f.filename, s.source_stable_id, s.source_doc_id, s.source_sha256, s.source_modified_at::text "
+        "s.source_url, w.evidence_sha256, COALESCE(octet_length(w.payload), 0), "
+        "f.filename, f.path, s.source_stable_id, s.source_doc_id, s.source_sha256, s.source_modified_at::text "
         f"FROM file_corpora c LEFT JOIN {readable.text} ON f.corpus_id = c.id "
         f"LEFT JOIN {sources.text} ON s.corpus_file_id = f.id AND s.corpus_id = c.id "
+        "LEFT JOIN document_reader_workbooks w ON w.file_id = f.id AND w.prepared_sha256 = f.sha256 "
         "WHERE c.id = ANY(:ex_ids) AND c.deleted_at IS NULL ORDER BY c.id, f.id LIMIT :ex_limit"
     )
     with get_engine().connect() as conn:
@@ -93,7 +102,10 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
             r[5] if r[5] is not None else -1,
             r[6] or "",
             safe_source_url(r[7]),
-            tuple(r[8:]),
+            r[8],
+            r[9],
+            r[10],
+            tuple(r[11:]),
         )
         for r in records
         if r[1] is not None
@@ -108,12 +120,13 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
             for entry in entries
         )
         or sum(entry.size for entry in entries) > MAX_SNAPSHOT_CHARS * 4
+        or sum(entry.workbook_bytes for entry in entries) > MAX_SNAPSHOT_CHARS
     ):
         raise _Unavailable
     return entries
 
 
-def _read(entry: _Entry) -> EvidenceDocument:
+def _read(entry: _Entry, scope: ReadScope | None) -> EvidenceDocument:
     from src.db import _get_data_dir
 
     root = (_get_data_dir() / "file_corpora").resolve()
@@ -129,15 +142,34 @@ def _read(entry: _Entry) -> EvidenceDocument:
     text = data.decode("utf-8-sig")
     if len(text) > MAX_DOCUMENT_CHARS:
         raise _Unavailable
-    return EvidenceDocument(entry.file_id, entry.sha256, text, source_url=entry.source_url)
+    if not entry.workbook_sha256:
+        return EvidenceDocument(entry.file_id, entry.sha256, text, source_url=entry.source_url, filename=entry.filename)
+    from src.ingest.workbook_evidence import WorkbookEvidence
+    from src.repositories import document_reader_access_repo
+
+    if scope is None:
+        raise _Unavailable
+    payload = document_reader_access_repo().workbook_evidence(scope, entry.file_id, entry.sha256, entry.workbook_sha256)
+    if payload is None:
+        raise _Unavailable
+    encoded = payload.encode("utf-8")
+    if len(encoded) != entry.workbook_bytes or hashlib.sha256(encoded).hexdigest() != entry.workbook_sha256:
+        raise _Unavailable
+    workbook = WorkbookEvidence.model_validate_json(payload)
+    return EvidenceDocument(
+        entry.file_id, entry.sha256, text, source_url=entry.source_url, workbook=workbook, filename=entry.filename
+    )
 
 
 def _load(principal: Any, ids: tuple[str, ...], managed_only: bool) -> EvidenceSnapshot:
+    from src.sharepoint_access.scope import read_scope_for_request
+
     entries = _manifest(principal, ids, managed_only)
+    workbook_scope = read_scope_for_request(principal) if any(entry.workbook_sha256 for entry in entries) else None
     documents = []
     chars = 0
     for entry in entries:
-        doc = _read(entry)
+        doc = _read(entry, workbook_scope)
         chars += len(doc.text)
         if chars > MAX_SNAPSHOT_CHARS:
             raise _Unavailable
@@ -172,7 +204,7 @@ def run_exhaustive_for_collections(
     with bounded_statements(_QUERY_BUDGET_MS):
         try:
             snapshot = _load(principal, ids, managed_only)
-        except (_Unavailable, OSError, UnicodeError, sa.exc.SQLAlchemyError):
+        except (_Unavailable, OSError, UnicodeError, ValidationError, sa.exc.SQLAlchemyError):
             return ExhaustiveResult("incomplete", "scope_unavailable")
         result = execute_exhaustive_query(query, snapshot, current)
         if result.reason != "scope_unavailable" and note_file_revisions is not None:

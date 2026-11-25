@@ -129,6 +129,7 @@ from src.models.collections import (
     CorpusFileSource,
     DocumentReaderAccess,
     DocumentReaderFile,
+    DocumentReaderWorkbook,
     DocumentSourceCollection,
     FileCorpus,
 )
@@ -616,6 +617,7 @@ __all__ = [
     "CorpusFileSource",
     "DocumentReaderAccess",
     "DocumentReaderFile",
+    "DocumentReaderWorkbook",
     "DocumentSourceCollection",
     "Correction",
     "DataApp",

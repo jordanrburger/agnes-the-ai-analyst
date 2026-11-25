@@ -5,7 +5,10 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from src.ingest.workbook_evidence import CellKind, WorkbookEvidence
 
 MAX_DOCUMENTS = 256
 MAX_DOCUMENT_CHARS = 1_000_000
@@ -19,7 +22,7 @@ _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _FENCE = re.compile(r"```agnes-evidence-v1 ([a-z][a-z0-9_]{0,63})")
 _HEADING = re.compile(r"#{1,6} ([a-z][a-z0-9_]{0,63})")
 _SEPARATOR = re.compile(r":?-{3,}:?")
-_AMOUNT = re.compile(r"-?(?:0|[1-9][0-9]{0,23})(?:\.[0-9]{1,12})?")
+_AMOUNT = re.compile(r"-?(?:0|[1-9][0-9]{0,23})(?:\.[0-9]{1,24})?")
 _VERSION = re.compile(r"0|[1-9][0-9]{0,17}")
 
 
@@ -30,6 +33,8 @@ class EvidenceDocument:
     text: str
     indexed: bool = True
     source_url: str | None = None
+    workbook: WorkbookEvidence | None = None
+    filename: str | None = None
 
 
 @dataclass(frozen=True)
@@ -50,6 +55,7 @@ class ExhaustiveQuery:
     join_key: str | None = None
     join_field: str | None = None
     version_field: str | None = None
+    unit_field: str | None = None
 
 
 @dataclass(frozen=True)
@@ -59,6 +65,10 @@ class EvidenceCitation:
     line: int
     quote: str
     source_url: str | None = None
+    source_sha256: str | None = None
+    sheet: str | None = None
+    cells: tuple[str, ...] = ()
+    filename: str | None = None
 
 
 @dataclass(frozen=True)
@@ -84,6 +94,10 @@ class _Incomplete(Exception):
 class _Row:
     values: dict[str, str]
     citation: EvidenceCitation
+    kinds: dict[str, CellKind] | None = None
+
+    def kind(self, field: str) -> CellKind:
+        return self.kinds.get(field, "empty") if self.kinds is not None else "text"
 
 
 def _validate(query: ExhaustiveQuery) -> None:
@@ -94,14 +108,14 @@ def _validate(query: ExhaustiveQuery) -> None:
         raise ValueError("join requires join_table, join_key and join_field")
     if query.operation != "join" and any(part is not None for part in join_parts):
         raise ValueError("unexpected join parameters")
-    for name in (query.table, query.key, query.field, *join_parts, query.version_field):
+    for name in (query.table, query.key, query.field, *join_parts, query.version_field, query.unit_field):
         if name is not None and not _NAME.fullmatch(name):
             raise ValueError("invalid evidence table or column name")
     if query.operation == "sum":
         if not query.unit or len(query.unit) > 32 or query.unit != query.unit.strip():
             raise ValueError("sum requires an explicit unit")
-    elif query.unit is not None:
-        raise ValueError("unexpected unit")
+    elif query.unit is not None or query.unit_field is not None:
+        raise ValueError("unexpected unit or unit column")
 
 
 def _cells(line: str) -> list[str]:
@@ -140,6 +154,9 @@ def _pipe_cells(line: str) -> list[str]:
 
 
 def _tables(doc: EvidenceDocument) -> Iterator[tuple[str, list[str], _Row | None]]:
+    if doc.workbook is not None:
+        yield from _workbook_tables(doc, doc.workbook)
+        return
     lines = doc.text.replace("\r\n", "\n").split("\n")
     pos = 0
     found = False
@@ -180,7 +197,9 @@ def _tables(doc: EvidenceDocument) -> Iterator[tuple[str, list[str], _Row | None
             pos += 1
             if len(cells) != len(header):
                 raise _Incomplete("invalid_evidence_table")
-            citation = EvidenceCitation(doc.file_id, doc.revision, pos, raw, source_url=doc.source_url)
+            citation = EvidenceCitation(
+                doc.file_id, doc.revision, pos, raw, source_url=doc.source_url, filename=doc.filename
+            )
             yield table, header, _Row(dict(zip(header, cells, strict=True)), citation)
         else:
             if fence:
@@ -189,10 +208,57 @@ def _tables(doc: EvidenceDocument) -> Iterator[tuple[str, list[str], _Row | None
         raise _Incomplete("unsupported_document")
 
 
+def _workbook_tables(doc: EvidenceDocument, workbook: WorkbookEvidence) -> Iterator[tuple[str, list[str], _Row | None]]:
+    if workbook.status != "ready" or not workbook.sheets:
+        raise _Incomplete("unsupported_workbook")
+    for sheet in workbook.sheets:
+        header = list(sheet.headers)
+        yield sheet.name, header, None
+        for row in sheet.rows:
+            if len(row.cells) != len(header):
+                raise _Incomplete("invalid_evidence_table")
+            quote = " | ".join(f"{cell.reference}: {cell.value}" for cell in row.cells)
+            if len(quote) > MAX_CITATION_CHARS:
+                raise _Incomplete("budget_exceeded")
+            citation = EvidenceCitation(
+                doc.file_id,
+                doc.revision,
+                row.number,
+                quote,
+                source_url=doc.source_url,
+                source_sha256=workbook.source_sha256,
+                sheet=sheet.title,
+                cells=tuple(cell.reference for cell in row.cells),
+                filename=doc.filename,
+            )
+            pairs = list(zip(header, row.cells, strict=True))
+            yield (
+                sheet.name,
+                header,
+                _Row(
+                    {key: cell.value for key, cell in pairs},
+                    citation,
+                    {key: cell.kind for key, cell in pairs},
+                ),
+            )
+
+
+def _identity(row: _Row, field: str, reason: str) -> str:
+    value = row.values.get(field, "")
+    kind = row.kind(field)
+    if not value.strip() or value != value.strip() or kind not in ("number", "text"):
+        raise _Incomplete(reason)
+    if kind == "number":
+        if "." in value:
+            value = value.rstrip("0").rstrip(".")
+        return "0" if value == "-0" else value
+    return value
+
+
 def _rank(row: _Row, version_field: str | None) -> int:
     if version_field is None:
         return 0
-    value = row.values.get(version_field, "")
+    value = _identity(row, version_field, "invalid_record_version")
     if not _VERSION.fullmatch(value):
         raise _Incomplete("invalid_record_version")
     return int(value)
@@ -218,15 +284,17 @@ def _collect(
                 raise _Incomplete("missing_evidence_column")
             if row is None:
                 continue
-            identity = row.values[key]
-            if not identity.strip() or identity != identity.strip():
-                raise _Incomplete("invalid_record_key")
+            identity = _identity(row, key, "invalid_record_key")
             version = _rank(row, version_field)
             previous = winners.get(identity)
+            if previous is not None and row.kind(key) != previous.kind(key):
+                raise _Incomplete("conflicting_records")
             if previous is None or version > _rank(previous, version_field):
                 winners[identity] = row
                 conflicts.discard(identity)
-            elif version == _rank(previous, version_field) and row.values != previous.values:
+            elif version == _rank(previous, version_field) and (
+                row.values != previous.values or row.kinds != previous.kinds
+            ):
                 conflicts.add(identity)
     if not found_table:
         raise _Incomplete("missing_evidence_table")
@@ -237,7 +305,7 @@ def _collect(
 
 def _execute(query: ExhaustiveQuery, snapshot: EvidenceSnapshot) -> ExhaustiveResult:
     required = {query.key, query.field}
-    unit_column = f"{query.field}_unit"
+    unit_column = query.unit_field or f"{query.field}_unit"
     if query.operation == "sum":
         required.add(unit_column)
     rows = _collect(snapshot, query.table, query.key, required, query.version_field)
@@ -252,10 +320,10 @@ def _execute(query: ExhaustiveQuery, snapshot: EvidenceSnapshot) -> ExhaustiveRe
     response_chars = 0
     total = Decimal(0)
     with localcontext() as context:
-        context.prec = 48
+        context.prec = 60
         for identity, row in sorted(rows.items()):
             value = row.values[query.field]
-            if not value.strip():
+            if not value.strip() or row.kind(query.field) not in ("text", "number"):
                 raise _Incomplete("missing_evidence_value")
             values: tuple[str, ...]
             citations: tuple[EvidenceCitation, ...] = (row.citation,)
@@ -265,19 +333,37 @@ def _execute(query: ExhaustiveQuery, snapshot: EvidenceSnapshot) -> ExhaustiveRe
                 seen.add(value)
                 values = (value,)
             elif query.operation == "sum":
-                if row.values[unit_column] != query.unit or not _AMOUNT.fullmatch(value):
+                if (
+                    row.values[unit_column] != query.unit
+                    or not _AMOUNT.fullmatch(value)
+                    or row.kind(unit_column) != "text"
+                    or (row.kinds is not None and row.kind(query.field) != "number")
+                ):
                     raise _Incomplete("invalid_amount_or_unit")
                 total += Decimal(value)
                 values = (identity, value)
             else:
-                assert query.join_field
-                target = right.get(value)
-                if target is None or not target.values[query.join_field].strip():
+                assert query.join_field and query.join_key
+                target = right.get(_identity(row, query.field, "unresolved_relationship"))
+                if (
+                    target is None
+                    or row.kind(query.field) != target.kind(query.join_key)
+                    or target.kind(query.join_field) not in ("text", "number")
+                    or not target.values[query.join_field].strip()
+                ):
                     raise _Incomplete("unresolved_relationship")
                 values = (identity, target.values[query.join_field])
                 citations = (row.citation, target.citation)
             response_chars += sum(len(s) for s in values) + sum(
-                len(c.quote) + len(c.file_id) + len(c.revision) + len(c.source_url or "") for c in citations
+                len(c.quote)
+                + len(c.file_id)
+                + len(c.revision)
+                + len(c.source_url or "")
+                + len(c.source_sha256 or "")
+                + len(c.sheet or "")
+                + len(c.filename or "")
+                + sum(map(len, c.cells))
+                for c in citations
             )
             if len(items) >= MAX_RESULT_ITEMS or response_chars > MAX_RESPONSE_CHARS:
                 raise _Incomplete("budget_exceeded")

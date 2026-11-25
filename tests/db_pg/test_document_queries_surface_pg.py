@@ -42,6 +42,7 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_b
     expected = canonical.json()
     assert expected["status"] == "complete" and expected["items"][0]["values"] == ["sample"]
     assert expected["items"][0]["citations"][0]["file_id"] == file_id
+    assert expected["items"][0]["citations"][0]["filename"] == "sample.md"
     assert expected["items"][0]["citations"][0]["source_url"] == source_url
 
     invoked = cli_client_both["invoke"](
@@ -75,6 +76,7 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_b
         assert item["values"][0].splitlines()[1:-1] == ["sample"]
         (citation,) = item["citations"]
         assert citation["file_id"] == file_id and citation["revision"] == blob.sha256
+        assert citation["filename"].splitlines()[1:-1] == ["sample.md"]
         assert citation["quote"].splitlines()[1:-1] == [expected["items"][0]["citations"][0]["quote"]]
 
     from app.auth.access import mint_session_jwt
@@ -84,6 +86,7 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_b
     from src.sharepoint_access import dependencies, turn_marks
     from src.sharepoint_access.manifest import manifest_readable
     from src.sharepoint_access.scope import read_scope_for_user
+    from src.source_access.principal import with_read_actor
     from src.source_access.session_audience import hidden_ids_under_view_as
     from tests.db_pg.test_sharepoint_turn_marks_pg import _open_turn
 
@@ -137,6 +140,8 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_b
     transcript = f"/api/chat/sessions/{protected.id}/messages"
     assert client.get(transcript, headers=headers).status_code == 200
     assert not hidden_ids_under_view_as([protected, ordinary], person)
+    impersonating = with_read_actor(person, actor_user_id="operator", via="view_as")
+    assert hidden_ids_under_view_as([protected], impersonating) == {protected.id}
     access.revoke("query-source", user)
     assert client.get(transcript, headers=headers).status_code == 404
     assert client.get(f"/api/chat/sessions/{ordinary.id}/messages", headers=headers).status_code == 200

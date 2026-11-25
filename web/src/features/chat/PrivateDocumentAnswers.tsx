@@ -20,6 +20,7 @@ const recipeSchema = z.object({
   key: column,
   field: column,
   unit: column.nullish(),
+  unit_field: column.nullish(),
   version_field: column.nullish(),
   join_table: column.nullish(),
   join_key: column.nullish(),
@@ -158,11 +159,26 @@ function PrivateAnswer({
                     {item.citations.map((citation, n) => (
                       <li key={n}>
                         <span>
-                          {citation.file_id} · line {citation.line} · revision {citation.revision}
+                          {citation.filename || citation.file_id}
+                          {citation.sheet && ` · Sheet ${citation.sheet}`}
+                          {citation.cells?.length
+                            ? ` · cells ${citation.cells.join(', ')}`
+                            : citation.line != null && ` · line ${citation.line}`}
+                          {` · revision ${citation.revision}`}
                         </span>
+                        {citation.source_sha256 && (
+                          <Collapsible>
+                            <Collapsible.Trigger asChild>
+                              <ButtonInline color="link">File checksum (SHA-256)</ButtonInline>
+                            </Collapsible.Trigger>
+                            <Collapsible.Content>{citation.source_sha256}</Collapsible.Content>
+                          </Collapsible>
+                        )}
                         {citation.source_url && (
                           <AppLink href={citation.source_url} external>
-                            Open source document
+                            Open {citation.filename || citation.file_id}
+                            {citation.sheet && ` · ${citation.sheet}`}
+                            {citation.line != null && ` · row ${citation.line}`}
                           </AppLink>
                         )}
                         <blockquote>{citation.quote}</blockquote>

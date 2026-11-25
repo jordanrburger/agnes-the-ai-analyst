@@ -167,6 +167,7 @@ flowchart TB
     e_api["role: api<br/>[Container: Python, FastAPI, Uvicorn]"]
     e_gateway["role: gateway<br/>[Container: Python, FastAPI, Uvicorn]"]
     e_worker["role: worker<br/>[Container: Python, FastAPI, Uvicorn]"]
+    e_documentOcrRunner["Optional document OCR runner<br/>[Container: Python, Docling.rs, ONNX Runtime]"]
     e_scheduler["Scheduler<br/>[Container: Python]"]
     e_migrate["Schema migrator<br/>[Container: Alembic]"]
     e_stateApplier["DB backend state applier<br/>[Container: bash, systemd]"]
@@ -318,7 +319,7 @@ flowchart TB
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex,e_grokBot container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
   class e_renderBrowser,e_renderEgressProxy,e_stepEgressProxy,e_computer,e_sandbox,e_sandboxMetadataGuard,e_fetchSqlRunner,e_readAloudEngine,e_sheetEngineWorker,e_dataApp ephemeral
-  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_previewBrowser,e_previewEgressProxy,e_computersRunner,e_computersHost,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
+  class e_caddy,e_documentOcrRunner,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_previewBrowser,e_previewEgressProxy,e_computersRunner,e_computersHost,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
   class e_businessUser,e_administrator person
 ```
 
@@ -3467,6 +3468,7 @@ flowchart LR
   e_wkSessionAnalysis["Session facet analysis<br/>[Component in role: worker: Python, LLM]"]
   e_wkKnowledgePackaging["Knowledge packaging and digests<br/>[Component in role: worker: Python]"]
   e_wkArtifactsJobs["Artifacts maintenance jobs<br/>[Component in role: worker: Python]"]
+  e_documentOcrRunner["Optional document OCR runner<br/>[Container in Agnes: Python, Docling.rs, ONNX Runtime]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: in-process #124; Redis]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
   e_stateDisk[("Instance data disk<br/>[Container in Agnes: Filesystem]")]
@@ -3507,6 +3509,8 @@ flowchart LR
   e_wkDocumentSources -->|"Prepares authorized documents and attachments [in-process]"| e_wkConvert
   e_wkDocumentSources -->|"Indexes prepared document projections [in-process]"| e_apiCollectionsIngest
   e_wkDocumentSources -->|"Reads scoped vault secrets and publishes revision-bound reader access [SQL]"| e_appState
+  e_wkConvert -->|"Sends authorized PDF bytes and selected page numbers for optional…"| e_documentOcrRunner
+  e_documentOcrRunner -->|"Produces digest-bound staged OCR results for offline batches [File]"| e_wkConvert
   e_wkRuntime -->|"corpus-extraction, folder reindex, ACL sync [in-process]"| e_wkCrawler
   e_wkRuntime -->|"sharepoint-facts-extraction [in-process]"| e_wkFacts
   e_wkProductJobs -->|"Voice-call summary [in-process]"| e_wkLlmClient
@@ -3573,7 +3577,7 @@ flowchart LR
   class e_apiEgressSafety,e_apiAudit,e_apiGrants,e_apiPolicies,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiBuilders,e_apiArtifacts,e_apiArtifactsService,e_apiStore,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiWalletPayments,e_gwGuardRailGate,e_gwFileIntake,e_wkRuntime,e_wkProductJobs,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkDocumentSources,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_cliAdminData component
   class e_appState,e_stateDisk datastore
   class e_sharepoint,e_entra,e_googleWorkspace,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_confluenceCloud,e_domino external
-  class e_coordination infra
+  class e_documentOcrRunner,e_coordination infra
 ```
 
 ### role: worker › Content and analytics

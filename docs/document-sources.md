@@ -108,6 +108,16 @@ values. `join` uses the field as a foreign key into `--join-table` on
 `--join-key` and returns `--join-field`, citing both source rows.
 Use `--also COL2` to include another published pilot Collection.
 
+Managed XLSX exports and attachments keep a separate evidence projection
+of their original cells. A visible worksheet can provide one contiguous
+table. Query names use the normalized sheet and header names, so `Invoice
+Amount` is `invoice_amount`. Use `--unit-field currency` when `Currency`
+holds the unit. Workbook evidence cites the original sheet, cell addresses,
+and file digest. A workbook with formulas, a hidden area, merged cells,
+ambiguous names or an unsupported layout cannot produce a complete result.
+After an upgrade, existing managed documents can still be searched during
+the wait for the first verification with the new evidence format.
+
 The MCP tool `collections_exhaustive_query` and
 `POST /api/collections/{collection_id}/exhaustive-query` use the same reader
 scope. POST a JSON object with a `query` object (operation, table, key,
@@ -146,17 +156,95 @@ revision before reusing an unchanged document. Changed files are prepared and
 indexed before the new checkpoint is committed. Domino performs a new delegated
 read for each run. A scope change revokes the stored checkpoint and requires
 new reader authorization. A schedule edit keeps the credential. Switching
-between Docling CPU and CUDA keeps the prepared recipe, while switching from
-standard preparation to Docling reprocesses the documents.
+from standard preparation to Docling reprocesses the documents. A saved
+`docling-cuda` setting uses the same preparation recipe and ongoing CPU
+companion as `docling-cpu`.
 
 The access lease is five minutes. A longer cadence or a slow refresh can
 leave an interval in which the reader sees no current publication.
 Selecting a more frequent schedule does not extend the access lease.
 
-Docling profiles require the pinned native binary and models under
-`/opt/agnes/docling` in the worker runtime. The CUDA profile also requires
-GPU access and a CUDA-enabled binary. PDF OCR is executed without network
-access. Check worker availability before selecting the profile.
+The Docling profile requires the isolated CPU companion described below.
+The separate first-batch runner can use a CUDA-enabled binary and a GPU.
+Both OCR runtimes use the pinned native binary and model bundle without
+network access.
+
+### First PDF OCR batch
+
+The offline runner can process selected raster pages in 64 PDFs in one
+Docling invocation, up to 200 pages or 200 MiB of inputs. Stage a manifest
+with `version: 1` and items containing `id`, a local PDF basename `file`,
+`sha256` of the original PDF, and zero-based `pages`. The runner has no source
+credentials. Use an isolated runner with an approved private image and the
+pinned Docling binary and model bundle. Run the command inside that runner.
+
+```bash
+python -m src.ingest.docling_batch --device cuda --manifest /batch/input/manifest.json --output /batch/output/result.json
+```
+
+The result is created only when all requested pages have completed. An
+operator can install it at `$DATA_DIR/docling-offline/result.json` with an
+atomic rename. The directory and file belong to the ingest runtime UID and
+use modes `0700` and `0600`. The result expires 15 minutes after installation.
+The `docling-cpu` profile uses its output only for the pinned version and an
+exact match of original file digest and requested page set. A miss uses
+CPU OCR. The connector still reads and verifies the current source revision
+and publishes through the same reader or SharePoint path. Retire the staged
+originals and the result when the batch finishes or expires.
+
+### Ongoing CPU OCR in an instance
+
+An instance can give the worker an isolated CPU companion for PDFs that
+miss the staged batch. Start `python -m src.ingest.docling_cpu_worker
+--directory /ocr-share --runtime /opt/agnes/docling` inside a separate Linux
+container using the pinned image. Mount only the instance's private
+`docling-offline` directory at `/ocr-share` and provide local scratch space.
+Run as the same non-root UID as the ingest worker, without networking,
+with all capabilities dropped and no new privileges. Do not mount service
+credentials, the application data directory or the Docker socket.
+
+The `docling-cpu` profile uses `cpu-ocr.sock` in that shared directory for
+bounded requests. Only the original PDF bytes and selected pages cross
+the socket. An unavailable OCR runtime leaves the document incomplete and
+prevents a managed reader from publishing a new inventory. For the search-lab
+fleet deployment, configure the companion only on the lab instance. Provision
+the approved native bundle read-only and use the matching private Agnes image
+at an immutable digest. A SharePoint crawl also requires the extraction lane.
+
+Once the host has the image and the bundle, the companion can run from the
+same application build. Here `AGNES_IMAGE_DIGEST` names the private application
+image by digest, `DOC_SOURCE_SHARE` is the instance's `docling-offline`
+directory and `DOCLING_BUNDLE` contains `docling-rs` and `models/`.
+
+```bash
+docker run -d --name agnes-docling-cpu --restart unless-stopped --pull never \
+  --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --user 999:999 \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m \
+  --mount "type=bind,src=${DOC_SOURCE_SHARE},dst=/ocr-share" \
+  --mount "type=bind,src=${DOCLING_BUNDLE},dst=/opt/agnes/docling,readonly" \
+  --entrypoint python "${AGNES_IMAGE_DIGEST}" \
+  -m src.ingest.docling_cpu_worker --directory /ocr-share
+```
+
+### Comparing with the graph reference
+
+Capture A, B, C and G over the same frozen corpus, questions, principals,
+authorized source revisions and answer protocol. Lock independent answer
+labels before running the evaluation and specify the agreed tolerance for
+the selected graph-free variant. Run `python -m scripts.eval.search_pilot_parity
+--help` for the file contract. The scorer checks paired correctness and
+confidence bounds by question class. An observed unauthorized reference
+blocks the gate. Exact answers require complete record sets, exact sums or
+joined records with evidence from both sides.
+
+### Replacing a managed Collection
+
+To change the destination of a bound source, delete the old Collection and
+wait for its content purge before saving a new destination. The source then
+needs new reader credentials for the new scope. Deleting a source revokes
+its reader access immediately. An empty Collection can be reused, and a
+Collection with indexed documents keeps its reservation until retirement.
 
 ### Retiring a pilot before an image rollback
 
@@ -173,9 +261,11 @@ expiring the access lease on its own is insufficient because an older image
 does not recognize document-reader leases. The upstream source remains the
 authority for a subsequent rebuild of those Collections.
 
-A pre-pilot binary expects its own Alembic revision. Rehearse the rollback on
-a disposable copy first. For an image at revision `0654_issue_comment_automated`
-and a candidate at `0655_document_reader_access`, use the candidate's migrator
-to downgrade the retired copy to `0654_issue_comment_automated`, then start the
-older image. Check health and access to a preserved legacy Collection before
-using the same procedure in the fleet environment.
+A pre-pilot binary refuses to start against an unknown Alembic revision. The
+candidate's downgrade also refuses to remove document-reader enforcement while
+protected file, source or chunk rows remain. Rehearse on a disposable copy and
+leave the revision check enabled. For an image at `0654_issue_comment_automated`
+and a candidate at `0656_document_reader_workbooks`, use the candidate's
+migrator to downgrade the drained copy to `0654_issue_comment_automated` before
+starting the older image. Check health and access to a preserved legacy
+Collection before using the same procedure in the fleet environment.

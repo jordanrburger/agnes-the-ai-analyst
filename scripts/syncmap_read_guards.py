@@ -108,7 +108,9 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             *_pairs(
                 "src/repositories/document_reader_access_pg.py",
                 "DocumentReaderAccessPgRepository.reserve_collection",
+                "DocumentReaderAccessPgRepository._release_empty_reservation",
                 "DocumentReaderAccessPgRepository.publish",
+                "DocumentReaderAccessPgRepository.set_workbook_evidence",
                 "DocumentReaderAccessPgRepository.visible_file_ids",
                 "DocumentReaderAccessPgRepository.file_hashes",
             ),
