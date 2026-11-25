@@ -1614,7 +1614,7 @@ def _share_outcomes(
     allowed: dict[str, tuple[str | None, datetime | None]] = {}
     if data_approvals_enabled():
         for uid, row in approved_people(artifact).items():
-            allowed[uid] = (row["decided_by_name"] or row["decided_by_email"], row["ends_at"])
+            allowed[uid] = (row["decided_by_name"] or row["decided_by_email"] or "a former admin", row["ends_at"])
     for uid, until in share.approving.items():
         allowed[uid] = (user.get("name") or user.get("email"), until)
     plans = {p.user_id: p for p in share.plan.people} if share.plan is not None else {}

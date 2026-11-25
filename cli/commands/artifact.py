@@ -2599,7 +2599,7 @@ _BLOCKER_WORDS = {
     "public_link": "the public link",
 }
 _APPROVAL_STEP = (
-    "An admin can allow them the data in Share on the open artifact, where that is turned on, "
+    "An admin can allow them the data in Share, where that is turned on, "
     "or add them to a group the live-data service account may serve. Or switch live data to per-reader (viewer) mode."
 )
 
