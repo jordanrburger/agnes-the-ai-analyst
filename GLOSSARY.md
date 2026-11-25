@@ -153,6 +153,10 @@ Ontology is stored as a semantic model.
 The shared definition of which Entity Types and Relationship Types exist, and which Attributes and evidence each is expected to have. Claim Extraction may not go beyond it: information that fits no type or Attribute is dropped, and the Ontology changes only by a human decision.
 _Avoid_: Schema (only as loose shorthand), taxonomy
 
+**Ontology Map**:
+The saved Ontology read when a question is asked: the other names of an Entity Type are added to the search, the search answer lists the terms used, and the workspace prompt names the vocabulary. Nothing is stored per passage, so changing the Ontology costs no re-embedding and no re-read of a document.
+_Avoid_: Ontology index, ontology layer
+
 **Entity Type**:
 A kind of Entity the Ontology defines, such as Company or Person. Every Node has exactly one.
 _Avoid_: Node type, fact type, class

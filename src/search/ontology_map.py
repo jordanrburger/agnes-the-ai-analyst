@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 SWITCH = "ontology_query_map"
 NODE_TYPE_SOURCE = "ontology_node_type:"
 AGNES_VENDOR = "AGNES"
-TTL_S = 60.0
+TTL_S = 10.0
 MAX_EXPANSIONS = 8
 
 _cache: dict[str, Any] = {"at": 0.0, "value": None}
