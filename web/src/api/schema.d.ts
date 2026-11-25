@@ -4463,6 +4463,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/ontology/drafts/{draft_id}/propose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_ontology_api_admin_ontology_drafts__draft_id__propose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/ontology/drafts/{draft_id}/save": {
         parameters: {
             query?: never;
@@ -44412,6 +44428,11 @@ export interface components {
         OntologyImportRequest: {
             text: string;
         };
+        OntologyProposeRequest: {
+            collection_id: string;
+            replace: boolean;
+            sample_size: number;
+        };
         OntologySaveOut: {
             model: {
                 [key: string]: unknown;
@@ -70547,6 +70568,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OntologyImportOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_ontology_api_admin_ontology_drafts__draft_id__propose_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OntologyProposeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OntologyDraftOut"];
                 };
             };
             401: {

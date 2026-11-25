@@ -4433,6 +4433,7 @@ materializes it — conversation and import never apply on their own.
 - /api/admin/ontology/drafts
 - /api/admin/ontology/drafts/{draft_id}
 - /api/admin/ontology/drafts/{draft_id}/import
+- /api/admin/ontology/drafts/{draft_id}/propose
 - /api/admin/ontology/drafts/{draft_id}/save
 - /api/admin/ontology/dry-run
 
@@ -4442,7 +4443,7 @@ ontology (the producer's YAML) into the draft, reporting the leftovers the
 translator could not place structurally (mirrors the allowlisted
 `/api/admin/metrics/import`). `POST …/save` validates the frozen draft against
 the vendored Ossie schema and materializes it into a semantic model through
-the same path `agnes admin semantic import` uses. `POST /dry-run` runs
+the same path `agnes admin semantic import` uses. `POST …/propose` (`collection_id`, `sample_size` 1 to 12, `replace`) sends a diverse sample of the collection's indexed documents to the server-side LLM in one call and fills an empty draft with a wide ontology: at most 16 entity and 16 relationship types, each type with the other names the documents use. It answers `409 draft_not_empty` for a draft that already has types (unless `replace` is true), `422 no_readable_documents` or `empty_proposal`, and a typed `501` when no LLM provider is configured. `POST /dry-run` runs
 the draft's current types over one selected document through the server-side
 LLM and returns proposed facts/edges plus a **not-captured** block; it is a
 typed `501` when no LLM provider is configured. Admin-only authoring with no

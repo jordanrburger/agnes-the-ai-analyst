@@ -44,6 +44,18 @@ from app.auth.access import require_admin, require_graph_enabled
 from app.auth.read_scope import get_read_scope
 from scripts.ontology.import_ontology import translate_ontology
 from src.facts.ontology_attrs import format_attribute, resolve_vocabulary_refs
+from src.ontology_proposal import (
+    DOCUMENT_CHARS,
+    PROPOSE_SCHEMA,
+    SAMPLE_CANDIDATES,
+    SAMPLE_DEFAULT,
+    SAMPLE_MAX,
+    SYSTEM_PROMPT,
+    UNTRUSTED_NOTICE,
+    pick_sample,
+    proposal_to_ontology,
+    safe_filename,
+)
 from src.repositories import ontology_drafts_repo
 from src.semantic.document_validation import validate_document
 from src.sharepoint_access.scope import ReadScope
@@ -87,6 +99,12 @@ class OntologyDryRunRequest(BaseModel):
     edge_types: Dict[str, Any] = Field(default_factory=dict)
     collection_id: str
     file_id: str
+
+
+class OntologyProposeRequest(BaseModel):
+    collection_id: str
+    sample_size: int = Field(default=SAMPLE_DEFAULT, ge=1, le=SAMPLE_MAX)
+    replace: bool = False
 
 
 class OntologyDraftOut(BaseModel):
@@ -295,6 +313,88 @@ async def save_draft(draft_id: str, user: dict = Depends(require_admin)):
     return {"model": model, "report": report.render(), "reread_notice": model.get("reread_notice")}
 
 
+@router.post("/drafts/{draft_id}/propose", response_model=OntologyDraftOut)
+def propose_ontology(
+    draft_id: str,
+    body: OntologyProposeRequest,
+    user: dict = Depends(require_admin),
+    scope: ReadScope = Depends(get_read_scope),
+):
+    """One model call over a diverse sample of a collection fills an EMPTY draft
+    with a wide ontology (a few broad entity and relationship types, with the
+    other names the documents use). Nothing is saved and nothing is read again:
+    the admin reviews the draft in the builder, tests it with the dry run and
+    saves it like any imported one."""
+    row = ontology_drafts_repo().get(draft_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="draft_not_found")
+    if (row.get("node_types") or row.get("edge_types")) and not body.replace:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "draft_not_empty", "message": "Propose into an empty draft, or send replace true"},
+        )
+
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    if not file_corpora_repo().get(body.collection_id):
+        raise HTTPException(status_code=404, detail="collection_not_found")
+    candidates = corpus_files_repo().list_for_corpus(
+        body.collection_id, limit=SAMPLE_CANDIDATES, status="indexed", order="newest", scope=scope
+    )
+    sampled: List[Dict[str, str]] = []
+    documents: List[str] = []
+    sentinel = secrets.token_hex(8)
+    for file_row in pick_sample(candidates, body.sample_size):
+        text = _resolve_document_text(body.collection_id, file_row["id"], user, scope).strip()
+        if text:
+            filename = safe_filename(file_row.get("filename"))
+            sampled.append({"collection_id": body.collection_id, "file_id": file_row["id"], "name": filename})
+            documents.append(_fence(sentinel, f"File name: {filename}\n\n{text[:DOCUMENT_CHARS]}"))
+    if not documents:
+        raise HTTPException(status_code=422, detail={"error": "no_readable_documents"})
+    prompt = UNTRUSTED_NOTICE + "\n\n" + "\n\n".join(documents)
+
+    try:
+        extractor = _make_extractor()
+    except ValueError as exc:
+        raise HTTPException(status_code=501, detail={"error": "llm_not_configured", "message": str(exc)}) from exc
+
+    from connectors.llm.exceptions import LLMError
+    from src.observability.llm_context import llm_context
+
+    try:
+        with llm_context(workload="semantic_layer", purpose="ontology_draft", user_id=user["id"], subject_id=draft_id):
+            result = extractor.extract_json(
+                prompt,
+                max_tokens=6000,
+                json_schema=PROPOSE_SCHEMA,
+                schema_name="ontology_proposal",
+                system=SYSTEM_PROMPT,
+                timeout_s=90,
+                max_attempts=2,
+            )
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail={"error": "llm_extraction_failed", "message": str(exc)}) from exc
+
+    ontology = proposal_to_ontology(result or {}, fallback_name=row["name"])
+    if not ontology["node_types"]:
+        raise HTTPException(status_code=422, detail={"error": "empty_proposal"})
+    try:
+        _, report = translate_ontology(ontology)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=422, detail={"error": "translation_failed", "message": str(exc)}) from exc
+
+    note = f"Drafted by the model from {len(sampled)} sampled documents; review every type before saving.\n\n"
+    return ontology_drafts_repo().update(
+        draft_id,
+        name=row["name"],
+        node_types=ontology["node_types"],
+        edge_types=ontology["edge_types"],
+        document_sample=sampled,
+        leftover_report=note + report.render(),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Dry-run — one document, the draft's CURRENT (possibly unsaved) types
 # ---------------------------------------------------------------------------
@@ -326,8 +426,7 @@ def _resolve_document_text(collection_id: str, file_id: str, user: dict, scope: 
     if not scope.sp_allows_file(file_id):
         raise HTTPException(status_code=404, detail="file_not_found")
 
-    chunks = corpus_chunks_repo().list_for_file(file_id)
-    parts = [(c.get("text") or "").strip() for c in chunks]
+    parts = [t.strip() for t in corpus_chunks_repo().list_text_for_file(file_id)]
     return "\n\n".join(p for p in parts if p)
 
 
@@ -405,6 +504,11 @@ _UNTRUSTED_DATA_NOTICE = (
 )
 _FENCE_BEGIN = "<<<UNTRUSTED_SOURCE_DATA"
 _FENCE_END = "<<<END_UNTRUSTED_SOURCE_DATA"
+
+
+def _fence(sentinel: str, text: str) -> str:
+    return f"{_FENCE_BEGIN} {sentinel}>>>\n{text}\n{_FENCE_END} {sentinel}>>>"
+
 
 _DRY_RUN_JSON_SCHEMA = {
     "type": "object",
@@ -485,7 +589,7 @@ async def ontology_dry_run(
         body.node_types, body.edge_types, attribute_detail=attribute_detail_enabled()
     )
     sentinel = secrets.token_hex(8)
-    fenced = f"{_FENCE_BEGIN} {sentinel}>>>\n{text}\n{_FENCE_END} {sentinel}>>>"
+    fenced = _fence(sentinel, text)
     prompt = f"{_UNTRUSTED_DATA_NOTICE}\n\n{fenced}"
 
     try:

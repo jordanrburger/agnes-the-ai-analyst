@@ -31,6 +31,7 @@ See also: surfaced as the "Agent Workspace Prompt" admin editor at
 from __future__ import annotations
 
 import logging
+import unicodedata
 import posixpath
 from datetime import UTC, datetime
 from pathlib import Path
@@ -336,7 +337,8 @@ _ONTOLOGY_NAME_CHARS = 60
 
 
 def _ontology_name(name: str) -> str:
-    return " ".join(str(name).replace(";", ",").split())[:_ONTOLOGY_NAME_CHARS]
+    visible = "".join(ch for ch in str(name) if unicodedata.category(ch) not in ("Cc", "Cf") or ch.isspace())
+    return " ".join(visible.replace(";", ",").split())[:_ONTOLOGY_NAME_CHARS]
 
 
 def _ontology_terms(reader: Any, conn: duckdb.DuckDBPyConnection | None) -> list[str]:

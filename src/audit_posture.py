@@ -1122,6 +1122,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/ontology/drafts/{draft_id}": "ontology_draft.delete",
     "POST /api/admin/ontology/drafts": "ontology_draft.create",
     "POST /api/admin/ontology/drafts/{draft_id}/import": "ontology_draft.import",
+    "POST /api/admin/ontology/drafts/{draft_id}/propose": "ontology_draft.propose",
     "POST /api/admin/ontology/drafts/{draft_id}/save": "ontology_draft.save",
     "POST /api/admin/ontology/dry-run": "ontology_draft.dry_run",
     "PUT /api/admin/ontology/drafts/{draft_id}": "ontology_draft.update",
