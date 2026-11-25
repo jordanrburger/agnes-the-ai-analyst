@@ -89,6 +89,13 @@ Safari.
 If you used the app before this version, you stay signed in to your server
 and keep its notifications after the update.
 
+## When the server is updating
+
+While a server restarts for an update, the app says **{{ brand }} is updating. This usually takes about a minute.** and waits. What you
+see stays on the screen with a short line at the bottom; a screen that had nothing yet shows only that message. The app checks by itself and refreshes
+the screen when the server is back. You stay signed in. Artifacts that are saved on the phone open meanwhile, and a message or comment you are writing
+is kept. After about five minutes the app says that it is taking longer than usual and offers **Try again**.
+
 ## Notifications
 
 After your first sign-in the app explains what notifications are for and then

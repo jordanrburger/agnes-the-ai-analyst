@@ -569,18 +569,28 @@ struct ReadOnlyNotice: View {
 }
 
 struct ConnectionBanner: View {
+  @Environment(AppModel.self) private var app
   let model: ConversationModel
 
   var body: some View {
     if let content {
       HStack(spacing: 8) {
+        if away, app.servers.isAway(app.session?.origin), !content.retry {
+          ProgressView().controlSize(.small).accessibilityHidden(true)
+        }
         Text(content.text)
           .font(.footnote)
           .foregroundStyle(content.ink)
           .frame(maxWidth: .infinity, alignment: .leading)
         if content.retry {
-          Button(PhoneText.retry) { model.retry() }
-            .font(.footnote.weight(.semibold))
+          Button(PhoneText.retry) {
+            if let origin = app.session?.origin, app.servers.isAway(origin) {
+              app.servers.tryAgain(origin)
+            } else {
+              model.retry()
+            }
+          }
+          .font(.footnote.weight(.semibold))
         }
       }
       .readableWidth()
@@ -591,13 +601,27 @@ struct ConnectionBanner: View {
     }
   }
 
+  private var away: Bool {
+    switch model.connection {
+    case .connected, .closed: false
+    case .idle, .connecting, .reconnecting, .offline: true
+    }
+  }
+
   private var content: (text: String, ink: Color, background: Color, retry: Bool)? {
+    if let outage = app.servers.outage(app.session?.origin), away {
+      return (ServerText.text(outage), Paper.textSecondary, Paper.surfaceSunken, outage.slow)
+    }
     switch model.connection {
     case .reconnecting: return (PhoneText.reconnecting, Paper.warnInk, Paper.warnBackground, false)
     case .offline: return (PhoneText.offline, Paper.warnInk, Paper.warnBackground, true)
     case .closed(let message): return (message, Paper.dangerInk, Paper.dangerBackground, true)
     default:
-      if let error = model.loadError { return (error, Paper.dangerInk, Paper.dangerBackground, true) }
+      if let error = model.loadError {
+        return ServerText.isCalm(error)
+          ? (error, Paper.textSecondary, Paper.surfaceSunken, true)
+          : (error, Paper.dangerInk, Paper.dangerBackground, true)
+      }
       return nil
     }
   }

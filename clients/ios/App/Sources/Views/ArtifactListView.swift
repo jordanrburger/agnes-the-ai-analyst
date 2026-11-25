@@ -101,7 +101,9 @@ struct ArtifactListView: View {
       text: $query, placement: sizeClass == .regular ? .automatic : .navigationBarDrawer(displayMode: .always),
       prompt: offline || effectiveView == .phone ? PhoneText.searchOnPhone : PhoneText.searchArtifacts
     )
+    .serverBanner(shown: !offline && (model.phase == .loaded || effectiveView == .phone))
     .refreshable { await refresh() }
+    .onServerReturn(visible: app.tab == .artifacts) { Task { await refresh() } }
     .onAppear(perform: readWaiting)
     .onChange(of: browse.hasReader) { _, reading in
       readWaiting()
@@ -130,7 +132,7 @@ struct ArtifactListView: View {
     .onChange(of: app.offline.network.reachable) { _, reachable in
       if reachable { Task { await refresh() } }
     }
-    .task(id: RecoveryKey(waiting: model.unreachable, active: app.sceneActive)) { await waitForServer() }
+    .task(id: RecoveryKey(waiting: model.unreachable && !away, active: app.sceneActive)) { await waitForServer() }
     .toolbar {
       AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
     }
@@ -205,8 +207,12 @@ struct ArtifactListView: View {
   private var searching: Bool { !term.isEmpty }
 
   private var offline: Bool {
-    ArtifactHomeModel.isOffline(app.offline.network, unreachable: model.unreachable)
+    ArtifactHomeModel.isOffline(
+      app.offline.network, unreachable: model.unreachable, away: away, loaded: model.phase == .loaded,
+      saved: !app.offline.copies(origin: session.origin).isEmpty)
   }
+
+  private var away: Bool { app.servers.isAway(session.origin) }
 
   private var listsSaved: Bool { app.offline.listsSaved(session.origin) }
 
@@ -294,7 +300,7 @@ struct ArtifactListView: View {
   }
 
   private func waitForServer() async {
-    guard app.sceneActive, model.unreachable else { return }
+    guard app.sceneActive, model.unreachable, !away else { return }
     while !Task.isCancelled, let api = app.api {
       try? await Task.sleep(for: .seconds(30))
       guard !Task.isCancelled else { return }
@@ -320,7 +326,8 @@ struct ArtifactListView: View {
 
   private var offlineNotice: some View {
     Text(
-      app.offline.copies(origin: session.origin).isEmpty ? OfflineText.noConnection : OfflineText.offlineList
+      away ? "\(app.servers.outage(session.origin).map(ServerText.text) ?? ServerText.updating) \(ServerText.saved)"
+        : app.offline.copies(origin: session.origin).isEmpty ? OfflineText.noConnection : OfflineText.offlineList
     )
       .font(.footnote)
       .foregroundStyle(Paper.infoInk)
@@ -330,7 +337,7 @@ struct ArtifactListView: View {
   @ViewBuilder
   private var continueSection: some View {
     let entries = continued
-    let failed = home.recentFailure != nil && !offline
+    let failed = home.recentFailure != nil && !offline && !away
     if !entries.isEmpty {
       Section {
         ForEach(entries) { continueRow($0, key: "continue", brief: sizeClass != .regular).id("continue:" + $0.id) }
@@ -387,7 +394,7 @@ struct ArtifactListView: View {
       } header: {
         Text(PhoneText.spacesTitle).foregroundStyle(Paper.textMuted).textCase(nil)
       }
-    } else if home.spacesAt == nil, home.spacesFailure != nil, !offline, !model.unreachable {
+    } else if home.spacesAt == nil, home.spacesFailure != nil, !offline, !away, !model.unreachable {
       Section {
         ListNote(text: PhoneText.loadFailed, actionTitle: PhoneText.tryAgain) {
           if let api = app.api { Task { await home.loadSpaces(api: api, onUnauthorized: expire(api)) } }
@@ -593,13 +600,10 @@ struct ArtifactListView: View {
         SkeletonRow().listRowBackground(Paper.surface)
       }
     case .failed(let message):
-      ListMessage(
-        title: nil, message: "\(PhoneText.loadFailed) \(message)", tone: Paper.dangerInk,
-        actionTitle: PhoneText.tryAgain
-      ) { Task { await refresh() } }
+      LoadFailure(message: message) { Task { await refresh() } }
       .listRowBackground(Color.clear)
     case .loaded:
-      if let failure = model.refreshFailure {
+      if let failure = model.refreshFailure, !away {
         ListNote(text: "\(PhoneText.refreshFailed) \(failure)", actionTitle: PhoneText.tryAgain) {
           Task { await reloadList() }
         }
@@ -617,11 +621,11 @@ struct ArtifactListView: View {
       ForEach(rows) { row in
         artifactRow(row).opacity(model.refreshing ? 0.5 : 1)
       }
-      if let failure = model.moreFailure {
+      if let failure = model.moreFailure, !away {
         ListNote(text: "\(PhoneText.moreFailed) \(failure)", actionTitle: PhoneText.tryAgain) {
           Task { await loadMore() }
         }
-      } else if model.hasMore, !model.refreshing {
+      } else if model.hasMore, !model.refreshing, !away {
         SkeletonRow()
           .listRowBackground(Paper.surface)
           .task(id: model.place) { await loadMore() }

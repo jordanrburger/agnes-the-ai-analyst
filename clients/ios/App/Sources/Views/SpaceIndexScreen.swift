@@ -43,6 +43,8 @@ final class SpaceIndexModel {
       let apiError = error as? APIError ?? .transport(error.localizedDescription)
       if apiError == .unauthorized {
         onUnauthorized()
+      } else if apiError.isServerAway, phase == .loaded {
+        return
       } else {
         phase = .failed(apiError.userMessage)
       }
@@ -131,7 +133,9 @@ struct SpaceIndexScreen: View {
     }
     .scrollContentBackground(.hidden)
     .background(Paper.canvas)
+    .serverBanner(shown: stored == nil && model.phase == .loaded && opensBeside == nil)
     .refreshable { if stored == nil { await reload() } }
+    .onServerReturn { if stored == nil { Task { await reload() } } }
     .task(id: stored == nil) {
       guard stored == nil else { return }
       if loader == nil { loader = CoverLoader(api: api) }
@@ -171,10 +175,7 @@ struct SpaceIndexScreen: View {
         SkeletonRow().listRowBackground(Paper.surface)
       }
     case .failed(let message):
-      ListMessage(
-        title: nil, message: "\(PhoneText.loadFailed) \(message)", tone: Paper.dangerInk,
-        actionTitle: PhoneText.tryAgain
-      ) { Task { await reload() } }
+      LoadFailure(message: message) { Task { await reload() } }
       .listRowBackground(Color.clear)
     case .loaded:
       if model.refreshing {

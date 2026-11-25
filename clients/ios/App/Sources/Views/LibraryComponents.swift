@@ -13,6 +13,8 @@ final class CoverLoader {
     cache.countLimit = 200
   }
 
+  func forgetFailures() { failed = [] }
+
   func cached(_ raw: String) -> UIImage? {
     cache.object(forKey: raw as NSString)
   }

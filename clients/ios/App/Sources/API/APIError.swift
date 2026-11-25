@@ -18,6 +18,11 @@ enum APIError: Error, Equatable {
 
   static func normalize(status: Int, body: Data, retryAfter: String?) -> APIError {
     let json = try? JSONDecoder().decode(JSONValue.self, from: body)
+    switch ServerSignal.of(status: status, body: body, maintenance: nil, retryAfter: nil) {
+    case .answered: break
+    case .updating: return .server(status: status, code: ServerSignal.code, message: nil)
+    case .maybe: return .server(status: status, code: ServerSignal.gatewayCode, message: nil)
+    }
     let detail = json?["detail"]
     let code =
       detail?["code"]?.stringValue
@@ -46,6 +51,17 @@ enum APIError: Error, Equatable {
     }
   }
 
+  var isServerAway: Bool { awayText != nil }
+
+  private var awayText: String? {
+    guard case .server(let status, let code, _) = self, ServerSignal.statuses.contains(status) else { return nil }
+    switch code {
+    case ServerSignal.code: return ServerText.updating
+    case ServerSignal.gatewayCode: return ServerText.maybe
+    default: return nil
+    }
+  }
+
   var isFeatureOff: Bool {
     guard case .server(let status, let code, _) = self else { return false }
     if status == 404 { return true }
@@ -69,7 +85,7 @@ enum APIError: Error, Equatable {
       limit.map { "You already have \($0) open topics with this agent. Close one on the web first." }
         ?? "You already have the most open topics allowed with this agent."
     case .server(let status, _, let message):
-      message.map { "\($0) (\(status))" } ?? "The server answered \(status)."
+      awayText ?? message.map { "\($0) (\(status))" } ?? "The server answered \(status)."
     case .transport: "Could not reach the instance."
     case .invalidResponse: "The server sent an answer this app does not understand."
     }

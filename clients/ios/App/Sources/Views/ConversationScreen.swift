@@ -26,6 +26,9 @@ struct ConversationScreen: View {
           onFocusMissing: { app.sayCardUnavailable() })
           .id(model.sessionID)
           .environment(\.chat, ChatEnvironment(api: api, sessionID: model.sessionID))
+      } else if let error, ServerText.isCalm(error) {
+        LoadFailure(message: error) { Task { await load() } }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if let error {
         VStack(spacing: 12) {
           Text(error)
@@ -60,6 +63,9 @@ struct ConversationScreen: View {
       Button("OK", role: .cancel) {}
     }
     .task { await load() }
+    .onServerReturn {
+      if let model { model.serverReturned() } else if error != nil { Task { await load() } }
+    }
   }
 
   private var wayForward: ReadOnlyWayForward {
@@ -202,7 +208,7 @@ struct ConversationScreen: View {
         }
       },
       onVisibilityChange: { session, visible in setVisible(session, visible) },
-      drafts: drafts)
+      drafts: drafts, serverAway: { [app] in app.servers.isAway(app.session?.origin) })
   }
 
   private func createTopic() async {

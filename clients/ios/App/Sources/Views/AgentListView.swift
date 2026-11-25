@@ -90,7 +90,11 @@ struct AgentListView: View {
       emptySymbol: "bubble.left.and.bubble.right"
     ) {
       List {
-        if let error = model.error {
+        if let error = model.error, ServerText.isCalm(error) {
+          if model.rows.isEmpty {
+            LoadFailure(message: error) { Task { await reload() } }.listRowBackground(Color.clear)
+          }
+        } else if let error = model.error {
           Section {
             Text(error)
               .foregroundStyle(Paper.dangerInk)
@@ -119,7 +123,9 @@ struct AgentListView: View {
         if model.loading, model.rows.isEmpty { ProgressView() }
       }
       .navigationTitle(PhoneText.agentsTitle)
+      .serverBanner(shown: !model.rows.isEmpty)
       .refreshable { await reload() }
+      .onServerReturn(visible: app.tab == .agents) { Task { await reload() } }
       .task { await reload() }
       .toolbar {
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)

@@ -90,6 +90,7 @@ struct ArtifactFilterSheet: View {
     .tint(Paper.action)
     .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
     .presentationDragIndicator(.visible)
+    .onServerReturn { attempt += 1 }
     .task(id: FacetKey(query: draft, attempt: attempt)) { await load() }
   }
 

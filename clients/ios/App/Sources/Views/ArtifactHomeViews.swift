@@ -149,6 +149,7 @@ extension View {
 }
 
 struct SpacesScreen: View {
+  @Environment(AppModel.self) private var app
   let spaces: [ArtifactSummary]
   @Binding var name: String
   let model: ArtifactHomeModel
@@ -173,7 +174,7 @@ struct SpacesScreen: View {
             .listRowBackground(Color.clear)
           }
           ForEach(found) { row($0) }
-          if model.spacesFailure != nil, !offline {
+          if model.spacesFailure != nil, !offline, !app.servers.isAway(app.session?.origin) {
             ListNote(
               text: model.spacesComplete ? PhoneText.refreshFailed : PhoneText.moreFailed, actionTitle: PhoneText.tryAgain
             ) { Task { await onRefresh() } }
@@ -189,7 +190,9 @@ struct SpacesScreen: View {
       .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
+      .serverBanner(shown: !offline)
       .refreshable { await onRefresh() }
+      .onServerReturn { Task { await onRefresh() } }
     }
     .navigationTitle(PhoneText.spacesTitle)
     .navigationBarTitleDisplayMode(.inline)
@@ -198,6 +201,7 @@ struct SpacesScreen: View {
 }
 
 struct RecentScreen: View {
+  @Environment(AppModel.self) private var app
   let entries: [RecentEntry]
   let model: ArtifactHomeModel
   let offline: Bool
@@ -218,7 +222,7 @@ struct RecentScreen: View {
             Text(day.title()).foregroundStyle(Paper.textMuted).textCase(nil)
           }
         }
-        if model.recentFailure != nil, !offline {
+        if model.recentFailure != nil, !offline, !app.servers.isAway(app.session?.origin) {
           ListNote(text: PhoneText.refreshFailed, actionTitle: PhoneText.tryAgain) { Task { await onRefresh() } }
         }
         if model.recentMoreFailure != nil, !offline {
@@ -236,7 +240,9 @@ struct RecentScreen: View {
       .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
+      .serverBanner(shown: !offline)
       .refreshable { await onRefresh() }
+      .onServerReturn { Task { await onRefresh() } }
     }
     .navigationTitle(PhoneText.recentTitle)
     .navigationBarTitleDisplayMode(.inline)

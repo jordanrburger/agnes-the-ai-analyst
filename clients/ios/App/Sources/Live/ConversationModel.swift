@@ -50,6 +50,7 @@ final class ConversationModel {
   @ObservationIgnored private let onRead: (String, Int) -> Void
   @ObservationIgnored private let onVisibilityChange: (String, Bool) -> Void
   @ObservationIgnored private let drafts: DraftStore?
+  @ObservationIgnored private let serverAway: @MainActor () -> Bool
   @ObservationIgnored private var draftOwner = 0
   @ObservationIgnored private var reducer = TranscriptReducer()
   @ObservationIgnored private var adapter = ChatFrameAdapter()
@@ -60,6 +61,7 @@ final class ConversationModel {
   @ObservationIgnored private var flushTask: Task<Void, Never>?
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var failedAttempts = 0
+  @ObservationIgnored private var waitsForServer = false
   @ObservationIgnored private var active = false
   @ObservationIgnored private var reconcileOnIdleReady = false
   @ObservationIgnored private var turnOpID: String?
@@ -72,8 +74,10 @@ final class ConversationModel {
   init(
     sessionID: String, readTarget: AgentThreadTarget, api: any ConversationBackend,
     onUnauthorized: @escaping () -> Void, onRead: @escaping (String, Int) -> Void,
-    onVisibilityChange: @escaping (String, Bool) -> Void = { _, _ in }, drafts: DraftStore? = nil
+    onVisibilityChange: @escaping (String, Bool) -> Void = { _, _ in }, drafts: DraftStore? = nil,
+    serverAway: @escaping @MainActor () -> Bool = { false }
   ) {
+    self.serverAway = serverAway
     self.sessionID = sessionID
     self.readTarget = readTarget
     self.api = api
@@ -661,8 +665,21 @@ final class ConversationModel {
     reconnectTask = Task {
       if delay > 0 { try? await Task.sleep(nanoseconds: delay * 1_000_000_000) }
       guard !Task.isCancelled, current == generation, active else { return }
+      guard !serverAway() else {
+        waitsForServer = true
+        return
+      }
       await recover()
     }
+  }
+
+  func serverReturned() {
+    guard active, !halted, waitsForServer || connection != .connected else { return }
+    waitsForServer = false
+    reconnectTask?.cancel()
+    reconnectTask = nil
+    failedAttempts = 1
+    Task { await recover() }
   }
 
   private func closeSocket() {

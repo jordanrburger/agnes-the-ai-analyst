@@ -107,9 +107,7 @@ struct ArtifactScreen: View {
           SpaceIndexScreen(spaceID: route.id, api: api)
         }
       } else if let failure {
-        ListMessage(title: nil, message: failure, tone: Paper.dangerInk, actionTitle: PhoneText.tryAgain) {
-          attempt += 1
-        }
+        LoadFailure(message: failure, prefix: nil) { attempt += 1 }
       } else if !webLoaded {
         ReaderSkeleton()
       }
@@ -140,6 +138,8 @@ struct ArtifactScreen: View {
         WaitingCommentsBanner(count: comments.waiting.count) { openComments() }
       }
     }
+    .serverBanner(shown: showsLive && webLoaded)
+    .onServerReturn { if ServerText.isCalm(failure) { attempt += 1 } }
     .onDisappear { stopPendingTaps() }
     .navigationTitle(info?.title ?? route.title)
     .navigationBarTitleDisplayMode(.inline)
@@ -748,7 +748,7 @@ struct ArtifactScreen: View {
     } else if status == 401 || (status == 403 && info?.passwordActive == true) {
       protected = true
     } else {
-      failure = PhoneText.artifactFailed
+      failure = ServerSignal.statuses.contains(status) ? ServerText.maybe : PhoneText.artifactFailed
     }
   }
 
@@ -947,6 +947,10 @@ struct ArtifactScreen: View {
       if offline.failed(running, error) { return true }
       if OfflineFailure.of(error) == .unavailable, let savedCopy, !savedCopy.manifest.shows(pageID: pageID) {
         failure = OfflineText.pageNotSaved
+        return false
+      }
+      if let away = error as? APIError, away.isServerAway {
+        failure = away.userMessage
         return false
       }
       let message = (error as? APIError)?.userMessage

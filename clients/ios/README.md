@@ -132,6 +132,9 @@ App/
       ArtifactBrowse.swift          the navigation of the Artifacts tab across a fold, its list and home models
       ArtifactReading.swift         embed URL, reader-host check, search snippet runs, relative times
       ReaderLinkGate.swift          whether a link activation in the reader may open something: a recent touch, the touched link, or a confirmation
+    Server/
+      ServerWatch.swift             what the gateway answers while a server restarts, one probe per server
+      ServerViews.swift             its calm placeholder and slim line at the bottom, and the refresh of the visible screen when it is back
     Comments/
       ArtifactCommentModels.swift   threads, permissions and statuses decoded tolerantly, inert Markdown, link and mention rules
       ArtifactCommentsModel.swift   the comments of one shown Page: list, count, status changes
@@ -485,6 +488,16 @@ same way (up to ten rows) with `GET /api/notifications/{id}` and removed when th
 row is resolved, read or gone (`404 notification_not_found`; any other `404`
 removes nothing). A card that came back during the check stays. iOS may delay or drop silent pushes, so a stale
 notification can stay until the next foreground.
+
+### While a server updates
+
+`ServerSignal` reads every answer of the selected account's client and of `offlineRead`, on the server's own origin. A `502`, `503` or `504` with
+`X-Agnes-Maintenance` or `error: server_upgrading` is *updating*; one whose body is not JSON is *maybe*; any other answer, also a JSON `503` of the app itself, is an answer.
+In `APIError` both stay `.server` with the codes `server_upgrading` and `gateway_unavailable` (`isServerAway`), so no rule about `5xx` changes: they are not a `401`, not a
+switched-off feature and not a denial, a comment's `POST` is still of unknown outcome, and a saved copy's check is *unavailable*. `ServerWatch` (in `AppModel`, per server origin) keeps the outage and one probe,
+`GET /api/health` without the token: after `retry_after` (5 to 30 s), then 1.5 times longer up to 30 s, up to a fifth more at random, only in the foreground, at once when the app comes back, and never after the
+account is gone. An answer ends it only if it was asked for after the outage was last seen. `onServerReturn` then reloads the screen on view, hidden ones when they are opened; the Artifacts home's own look for an unreachable server
+and the reconnects of a conversation stand still meanwhile. After 300 s of waiting the text offers **Try again**. A `502`-`504` of the reader host alone shows the calm text with **Try again** and starts no probe.
 
 ### Needs you
 
