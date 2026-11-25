@@ -208,7 +208,11 @@ change travels, and what hides a document, is in
    on the source card only after that). Wait until every library is *ready*,
    then switch the setting. See [SharePoint document permissions](#sharepoint-document-permissions)
    and [SharePoint read model](#sharepoint-read-model) below.
-8. **Optional: facts for the knowledge graph.** **Extract facts from
+8. **Optional and deprecated: facts for the knowledge graph.** The ontology no
+   longer takes part in a crawl: documents are converted, chunked and embedded
+   without it, and the ontology helps search at question time instead (see
+   [How the ontology helps search](/documentation/ontology-search-map)). This
+   step stays only until that replaces it. **Extract facts from
    documents** in [Instance settings](/admin/server-config) (off by default,
    and it also needs the node graph turned on) reads every document with an
    AI model and records the entities it mentions. It is the one step that
