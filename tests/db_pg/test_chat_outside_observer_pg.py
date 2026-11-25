@@ -170,3 +170,15 @@ def test_the_seen_cache_is_keyed_by_session_and_call(world):
     ob.observe_completion(session_id="sess-a", wire="anthropic", body=body)
     ob.observe_completion(session_id="sess-b", wire="anthropic", body=body)
     assert world.repo.is_tainted("sess-a") is True and world.repo.is_tainted("sess-b") is True
+
+
+def test_a_repeat_read_of_the_same_source_refreshes_the_banner(world):
+    ob.observe_completion(
+        session_id=SESSION, wire="anthropic", body=_anthropic("WebFetch", "x", "c1", url="https://example.com")
+    )
+    ob._observed.clear()
+    ob.observe_completion(
+        session_id=SESSION, wire="anthropic", body=_anthropic("WebFetch", "y", "c2", url="https://example.com")
+    )
+    assert len(world.repo.uncleared(SESSION)) == 1
+    assert world.published == [SESSION, SESSION]

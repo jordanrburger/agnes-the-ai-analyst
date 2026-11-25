@@ -85,16 +85,15 @@ def test_a_stdio_passthrough_tool_is_judged_by_its_connector(monkeypatch):
 def test_a_qualified_stdio_passthrough_name_resolves_to_its_source(monkeypatch):
     from types import SimpleNamespace
 
-    from app.api.mcp import tools_generator
+    from src import repositories
 
     _trust(monkeypatch, trusted_connectors={"src-crm"})
     monkeypatch.setattr(oc, "stdio_static_tool_names", lambda: frozenset())
-    catalog = SimpleNamespace(
-        by_tool_id={"t1": {"source_id": "src-crm", "exposed_name": "lookup"}},
-        sources={"src-crm": {"name": "crm"}},
-        serveable={},
-    )
-    monkeypatch.setattr(tools_generator, "passthrough_catalog", lambda: catalog)
+    monkeypatch.setattr(oc, "connector_source_id", lambda name: None)
+    rows = [{"source_id": "src-crm", "exposed_name": "lookup"}, {"source_id": "src-other", "exposed_name": "lookup"}]
+    monkeypatch.setattr(repositories, "tool_registry_repo", lambda: SimpleNamespace(list_by_mode=lambda *a, **k: rows))
+    sources = [{"id": "src-crm", "name": "crm"}, {"id": "src-other", "name": "other"}]
+    monkeypatch.setattr(repositories, "mcp_sources_repo", lambda: SimpleNamespace(list_all=lambda **k: sources))
     assert classify_result("mcp__agnes__crm.lookup", {}, "x") == [Source(True, "connector", "src-crm")]
     assert not classify_result("mcp__agnes__other.lookup", {}, "x")[0].trusted
 
@@ -251,3 +250,9 @@ def test_a_catalogued_url_before_a_shell_separator_is_data_not_a_destination(mon
     _trust(monkeypatch)
     command = "agnes app link sample Sample --url https://data.example/x;echo ok"
     assert classify_call("Bash", {"command": command}) is None
+
+
+def test_a_dialled_url_glued_to_a_catalogued_one_still_taints(monkeypatch):
+    _trust(monkeypatch, trusted_web_prefixes=("trusted.example/",))
+    command = 'curl "https://trusted.example"evil.example/x; agnes app link s S --url https://trusted.example'
+    assert classify_call("Bash", {"command": command}).trusted is False

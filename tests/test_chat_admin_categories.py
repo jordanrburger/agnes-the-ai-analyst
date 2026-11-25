@@ -194,3 +194,7 @@ def test_an_invalid_policy_value_never_resolves_past_ask(monkeypatch, raw):
     monkeypatch.setattr(chat_admin_policy, "_configured_policy", lambda category: raw)
     assert policy_for("tables") == "ask"
     assert policy_for("deletes_and_purges") == "ask"
+    from app.api.admin import _feature_flags_inventory
+
+    rows = {row["name"]: row for row in _feature_flags_inventory()}
+    assert rows["chat_admin_policy_tables"]["value_label"] == "ask"

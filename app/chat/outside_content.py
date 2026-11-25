@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import collections
 import functools
 import importlib.util
 import json
@@ -123,16 +124,20 @@ def _bash_targets(command: str) -> dict[str, list[str]]:
     if hook is None:
         return {UNPARSED_HOST: [UNPARSED_HOST]}
     try:
-        text = command
-        for data_url, times in hook._catalogued_urls(command).items():
-            text = re.sub(re.escape(data_url) + r"(?=[\s'\"`;&|()<>]|$)", "", text, count=times)
+        data_urls = collections.Counter(hook._catalogued_urls(command))
         targets: dict[str, list[str]] = {}
-        for match in re.finditer(r"https?://[^\s'\"]+", text):
-            url = match.group(0)
-            host = _host_of(url.split("://", 1)[1].split("/", 1)[0])
-            targets.setdefault(host, []).append(url)
         for seg in hook._split_segments(command):
-            toks = hook._strip_agnes_profile(hook._unwrap(hook._tokens(seg)))
+            raw = list(hook._tokens(seg))
+            for tok in raw:
+                value = tok[len("--url=") :] if tok.startswith("--url=") else tok
+                if data_urls[value] > 0:
+                    data_urls[value] -= 1
+                    continue
+                for match in re.finditer(r"https?://[^\s'\"]+", tok):
+                    url = match.group(0)
+                    host = _host_of(url.split("://", 1)[1].split("/", 1)[0])
+                    targets.setdefault(host, []).append(url)
+            toks = hook._strip_agnes_profile(hook._unwrap(list(raw)))
             for host in hook._bare_hosts(toks):
                 targets.setdefault(host.lower(), []).append(host.lower())
     except Exception:
@@ -287,13 +292,15 @@ def stdio_connector_source_id(name: str) -> str | None:
     if bare is not None:
         return bare
     try:
-        from app.api.mcp.tools_generator import passthrough_catalog
+        from src.repositories import mcp_sources_repo, tool_registry_repo
+        from src.repositories.tool_registry import PASSTHROUGH
 
-        catalog = passthrough_catalog()
+        sources = {s["id"]: s for s in mcp_sources_repo().list_all(enabled_only=True)}
+        rows = tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=True)
     except Exception:
         return None
-    for row in catalog.by_tool_id.values():
-        source = catalog.sources.get(row.get("source_id"))
+    for row in rows:
+        source = sources.get(row.get("source_id"))
         source_name = str((source or {}).get("name") or "")
         exposed = str(row.get("exposed_name") or "")
         if source_name and exposed and name in (f"{source_name}.{exposed}", f"{source_name}_{exposed}"):

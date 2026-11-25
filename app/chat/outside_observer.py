@@ -163,15 +163,14 @@ def record_call_taint(session_id: str, turn_id: str | None, source: Source) -> N
         turn_id=turn_id,
         now=datetime.now(UTC),
     )
-    if not created:
-        return
-    log_safe(
-        user_id=_owner_id(session_id),
-        action="chat.outside_content.taint",
-        params={"session_id": session_id, "source_kind": source.kind, "source_label": source.label},
-        result="success",
-        client_kind="broker",
-    )
+    if created:
+        log_safe(
+            user_id=_owner_id(session_id),
+            action="chat.outside_content.taint",
+            params={"session_id": session_id, "source_kind": source.kind, "source_label": source.label},
+            result="success",
+            client_kind="broker",
+        )
     _publish(session_id)
 
 

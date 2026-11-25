@@ -15529,6 +15529,11 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
                 # the boolean chat flags use below.
                 value_raw, source = _chat_flag_runtime_view(flag)
                 value = str(value_raw)
+            elif flag.name.startswith("chat_admin_policy_"):
+                from src.chat_admin_policy import policy_for
+
+                value = policy_for(flag.name[len("chat_admin_policy_") :])
+                source = _flag_source(flag) or "default"
             else:
                 from app.switches import switch_value
 
