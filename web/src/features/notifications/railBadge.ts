@@ -18,7 +18,6 @@ export interface RailBell {
 
 interface RailUnread {
   sync: (counts: BellCounts, doc: Document) => void
-  hold?: (held: boolean) => void
 }
 
 function railUnread(doc: Document): RailUnread | undefined {
@@ -67,8 +66,4 @@ export function syncRailBadge(counts: BellCounts, doc: Document = document): voi
   live = railBell(counts)
   for (const listener of listeners) listener()
   railUnread(doc)?.sync(counts, doc)
-}
-
-export function holdRailBadgeRefresh(held: boolean, doc: Document = document): void {
-  railUnread(doc)?.hold?.(held)
 }
