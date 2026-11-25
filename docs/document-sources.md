@@ -241,6 +241,40 @@ and available evidence. After changing the manifest, approve the new digest and 
 Keep the previous manifest file. Before returning to a release that predates `planning`, restore
 the digest of that file in the approval map. Refresh reader access using the restored manifest.
 
+#### Approved Calculations
+
+Use an optional `calculations` block to publish a named list, sum or join. Set the Collection scope,
+tables, keys and exact source units here so chat can prepare a result from the name and selected subjects.
+
+```json
+{
+  "calculations": {
+    "metric_total": {
+      "title": "Total for the selected metrics",
+      "selection": "Metric names",
+      "additional_collection_ids": ["col_other"],
+      "query": {
+        "operation": "sum", "table": "totals", "key": "metric", "field": "value",
+        "unit": "pct", "unit_field": "unit", "where_field": "metric"
+      }
+    }
+  }
+}
+```
+
+Publish up to eight calculations in a manifest. The query uses the table and column names declared
+in that manifest. Include a short `selection` label when the query has a `where_field`. The reader
+supplies those values from their question. Omit both fields for an approved calculation over the
+whole scope. Declare every additional Collection explicitly. The reader must be able to query the
+full scope. A missing required selection, permission or source record leaves the result incomplete.
+Reviewed tables from the approved Collections must agree on the fields and key semantics the
+calculation uses. An incompatible definition leaves the result incomplete.
+
+The Collection detail publishes the names and an operation revision. Opening the private result
+resolves that exact revision against the current approval. If the definition is changed or withdrawn,
+ask Agnes to prepare a fresh result. When rolling back, restore a manifest digest supported by the
+target version before starting it, then refresh reader access.
+
 If a refresh cannot verify the staged manifest or a reviewed span, it logs the failure and continues
 publishing the verified reader inventory for search. Exact answers that depend on the unavailable
 evidence remain incomplete.

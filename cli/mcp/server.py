@@ -305,6 +305,9 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
     When present, ``document_query_schema`` describes the approved table names,
     keys and columns for ``collections_exhaustive_query``. It contains planning
     metadata and gives no assurance of file access or answer completeness.
+    Prefer a matching ``document_calculations`` entry for a private web result.
+    Pass its map key as ``calculation_id`` and its ``revision`` as
+    ``calculation_revision`` to ``collections_prepare_calculation``.
 
     Args:
         collection_id: Collection id from ``collections_list`` (``col_...``).
@@ -341,9 +344,25 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
     detail["files_truncated"] = total > (effective_offset + len(files))
     detail["files_limit"] = page.get("limit", limit)
     detail["files_offset"] = effective_offset
-    from cli.lib.document_query import protect_document_query_schema
+    from cli.lib.document_query import protect_document_query_metadata
 
-    return protect_document_query_schema(detail)
+    return protect_document_query_metadata(detail)
+
+
+@tool(read_only=True)
+def collections_prepare_calculation(
+    collection_id: str, calculation_id: str, calculation_revision: str, where_values: list[str] | None = None
+) -> dict:
+    """Prepare a private web result from an approved calculation listed by collection_get.
+
+    Pass the Collection ID, the key in document_calculations and its exact revision.
+    If the entry describes a selection, pass the exact subject strings named by the person.
+    Otherwise omit where_values. The approved calculation supplies scope and units.
+    The card has no answer. Ask the person to open it to check access and completeness.
+    """
+    from cli.lib.document_query import private_approved_calculation_card
+
+    return private_approved_calculation_card(collection_id, calculation_id, calculation_revision, where_values)
 
 
 @tool(read_only=True)

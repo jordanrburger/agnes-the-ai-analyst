@@ -66,10 +66,18 @@ For **remote tables**, you MUST either:
 
 ### Exact answers from connected document tables
 
-For a complete list, a total or a relationship based on tables in a managed
-document Collection, use `collections_exhaustive_query` with the selected
-Collections and the named table and columns. Give the business key and, for
-a total, the unit. Original prose requires approved records from a Reviewed Evidence Manifest.
+For a complete list, a total or a relationship from connected documents, use
+an Approved Calculation when one matches the question. In web chat, find the
+relevant Collection with `collections_list` and look for a matching
+`document_calculations` entry in `collection_get`. Use
+`collections_prepare_calculation` with the Collection ID, entry key as
+`calculation_id`, and entry `revision` as `calculation_revision`. When it describes
+a selection, put the exact subject names from the question in `where_values`.
+Ask the person to open the card. Access and completeness are checked when it opens.
+If there is no matching Approved Calculation, use `collections_exhaustive_query`
+with the selected Collections and the named table and columns. Give the business
+key and, for a total, the unit. Original prose requires approved records from a
+Reviewed Evidence Manifest.
 For named subjects, use `where_field` and one `where_values`
 entry per required subject. All requested values need current supporting records.
 For a question that omits table or column names, find the Collection with

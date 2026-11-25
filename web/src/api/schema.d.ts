@@ -30330,6 +30330,11 @@ export interface components {
         ApproveInstructionsRequest: {
             received_sha: string;
         };
+        ApprovedCalculationSelection: {
+            calculation_id: string;
+            calculation_revision: string;
+            where_values?: string[] | null;
+        };
         ArchiveSessionBody: {
             archived: boolean;
         };
@@ -99393,7 +99398,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DocumentQueryRequest"];
+                "application/json": components["schemas"]["DocumentQueryRequest"] | components["schemas"]["ApprovedCalculationSelection"];
             };
         };
         responses: {

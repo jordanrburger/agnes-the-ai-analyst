@@ -249,3 +249,191 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
     withheld = client.post(path, headers=headers, json={"query": params})
     assert withheld.status_code == 200, withheld.text
     assert withheld.json()["status"] == "incomplete" and withheld.json()["items"] == []
+
+
+def test_approved_calculation_requires_its_full_approved_scope_and_private_reader(seeded_app_both, monkeypatch):
+    import src.repositories as repos
+    from app import instance_config
+    from app.api import document_queries
+    from app.auth.access import mint_session_jwt
+    from app.chat.types import Surface
+    from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
+    from src.ingest.reviewed_text_evidence import load_review_manifest, reviewed_text_evidence
+    from tests.db_pg.test_exhaustive_snapshot_pg import _add
+
+    world = seeded_app_both
+    client = world["client"]
+    data_dir = Path(world["data_dir"])
+    staging = data_dir / "document-evidence"
+    staging.mkdir(exist_ok=True)
+    admin, analyst = "admin1", "analyst1"
+    access = repos.document_reader_access_repo()
+
+    def add_managed_collection(slug):
+        cid = repos.file_corpora_repo().create(name=slug, slug=slug, description=None, created_by=admin)
+        repos.source_connections_repo().create(id=slug, name=slug, source_type="test", config={})
+        assert access.reserve_collection(slug, cid)
+        file_id, blob = _add(repos, cid, slug)
+        reader = preparation_with_table_evidence(prepare_document)
+        evidence = reader(Path(blob.storage_path), "text/markdown").table_evidence
+        assert evidence is not None
+        access.set_workbook_evidence(slug, file_id, blob.sha256, evidence.model_dump_json())
+        for user_id in (admin, analyst):
+            subject = f"{slug}-{user_id}"
+            assert access.bind(slug, user_id, cid, subject)
+            refresh = access.begin_refresh(slug, user_id, subject)
+            assert access.publish(
+                refresh, {file_id: blob.sha256}, "cursor", verified_at=datetime.now(UTC), lifetime=timedelta(minutes=5)
+            )
+        return cid, file_id, blob, evidence
+
+    primary, _, primary_blob, _ = add_managed_collection("calculation-primary")
+    member, member_file, member_blob, member_native_evidence = add_managed_collection("calculation-member")
+    decoy, _, _, _ = add_managed_collection("calculation-decoy")
+    group = repos.user_groups_repo().create("Calculation analysts")["id"]
+    repos.user_group_members_repo().add_member(analyst, group, source="manual")
+    grants = repos.resource_grants_repo()
+    grants.create(group, "collection", primary)
+    grants.create(group, "collection", decoy)
+
+    body = {
+        "version": 1,
+        "connection_id": "calculation-primary",
+        "collection_id": primary,
+        "tables": {"records": {"columns": ["key", "name"]}},
+        "documents": {primary_blob.sha256: {"records": []}},
+        "calculations": {
+            "names": {
+                "title": "Approved names",
+                "additional_collection_ids": [member],
+                "query": {"operation": "list", "table": "records", "key": "key", "field": "name"},
+            }
+        },
+    }
+    approvals = {}
+    get_value = instance_config.get_value
+
+    def config(*path, **kwargs):
+        if path == ("document_sources", "reviewed_manifests"):
+            return approvals
+        return get_value(*path, **kwargs)
+
+    def approve():
+        raw = json.dumps(body).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        (staging / f"{digest}.json").write_bytes(raw)
+        approvals["calculation-primary"] = digest
+        return digest
+
+    monkeypatch.setattr(instance_config, "get_value", config)
+    original_digest = approve()
+
+    sessions = repos.chat_session_repo()
+    admin_chat = sessions.create_session(user_email="admin@test.com", surface=Surface.WEB)
+    analyst_chat = sessions.create_session(user_email="analyst@test.com", surface=Surface.WEB)
+    direct_admin = {"Authorization": f"Bearer {world['admin_token']}"}
+    direct_analyst = {"Authorization": f"Bearer {world['analyst_token']}"}
+    admin_private = {**direct_admin, "X-Agnes-Private-Chat": admin_chat.id}
+    analyst_private = {**direct_analyst, "X-Agnes-Private-Chat": analyst_chat.id}
+
+    detail_path = f"/api/collections/{primary}"
+    path = f"{detail_path}/exhaustive-query"
+    detail = client.get(detail_path, headers=direct_analyst)
+    assert detail.status_code == 200, detail.text
+    advertised = detail.json()["document_calculations"]
+    published_revision = advertised["names"]["revision"]
+    assert advertised == {
+        "names": {"title": "Approved names", "selection": None, "revision": published_revision, "operation": "list"}
+    }
+    assert member not in json.dumps(advertised) and original_digest not in json.dumps(advertised)
+    select = {"calculation_id": "names", "calculation_revision": published_revision}
+
+    assert client.post(path, headers=direct_admin, json=select).status_code == 403
+    chat_token = mint_session_jwt("admin@test.com", admin_chat.id)
+    assert (
+        client.post(path, headers={**admin_private, "Authorization": f"Bearer {chat_token}"}, json=select).status_code
+        == 403
+    )
+    assert (
+        client.post(path, headers={**direct_analyst, "X-Agnes-Private-Chat": admin_chat.id}, json=select).status_code
+        == 404
+    )
+    assert (
+        client.post(path, headers=admin_private, json={**select, "additional_collection_ids": [decoy]}).status_code
+        == 422
+    )
+
+    completed = client.post(path, headers=admin_private, json=select)
+    assert completed.status_code == 200 and completed.json()["status"] == "complete", completed.text
+    assert completed.headers["Cache-Control"] == "private, no-store"
+    assert {tuple(item["values"]) for item in completed.json()["items"]} == {
+        ("calculation-primary",),
+        ("calculation-member",),
+    }
+    assert sessions.get_session(admin_chat.id).private_since is not None
+
+    denied = client.post(path, headers=analyst_private, json=select)
+    unknown = client.post(path, headers=analyst_private, json={**select, "calculation_id": "missing"})
+    assert denied.status_code == unknown.status_code == 200
+    assert denied.json() == unknown.json()
+    assert denied.json()["reason"] == "scope_unavailable" and denied.json()["items"] == []
+    assert member not in denied.text and "calculation-member" not in denied.text
+
+    grants.create(group, "collection", member)
+    assert client.post(path, headers=analyst_private, json=select).json() == completed.json()
+    access.revoke("calculation-member", analyst)
+    assert client.post(path, headers=analyst_private, json=select).json() == denied.json()
+
+    member_source = "calculation-member"
+    source_text = Path(member_blob.storage_path).read_text()
+    row = source_text.splitlines()[4]
+    left = row.index(member_source)
+    right = row.index(member_source, left + len(member_source))
+    member_manifest = json.dumps(
+        {
+            "version": 1,
+            "connection_id": member_source,
+            "collection_id": member,
+            "tables": {"records": {"columns": ["key", "name"], "key": ["key", "name"]}},
+            "documents": {
+                member_blob.sha256: {
+                    "records": [[[5, left, left + len(member_source)], [5, right, right + len(member_source)]]]
+                }
+            },
+        }
+    ).encode()
+    member_digest = hashlib.sha256(member_manifest).hexdigest()
+    (staging / f"{member_digest}.json").write_bytes(member_manifest)
+    approvals[member_source] = member_digest
+    member_review = load_review_manifest(data_dir, member_digest, member_source, member)
+    drifted = reviewed_text_evidence(member_review, member_blob.sha256, source_text)
+    assert drifted is not None
+    access.set_workbook_evidence(member_source, member_file, member_blob.sha256, drifted.model_dump_json())
+    incompatible = client.post(path, headers=admin_private, json=select)
+    assert incompatible.status_code == 200 and incompatible.json()["reason"] == "incompatible_evidence"
+    assert incompatible.json()["items"] == []
+    approvals.pop(member_source)
+    access.set_workbook_evidence(
+        member_source, member_file, member_blob.sha256, member_native_evidence.model_dump_json()
+    )
+
+    real_run = document_queries.run_exhaustive_for_collections
+
+    def replace_during_query(*args, **kwargs):
+        outcome = real_run(*args, **kwargs)
+        assert outcome.status == "complete"
+        body["calculations"]["names"]["additional_collection_ids"] = [decoy]
+        approve()
+        return outcome
+
+    with monkeypatch.context() as patch:
+        patch.setattr(document_queries, "run_exhaustive_for_collections", replace_during_query)
+        assert client.post(path, headers=admin_private, json=select).json() == denied.json()
+    updated_revision = client.get(detail_path, headers=direct_admin).json()["document_calculations"]["names"][
+        "revision"
+    ]
+    assert updated_revision != published_revision
+    assert client.post(path, headers=admin_private, json=select).json() == denied.json()
+    approvals.clear()
+    assert "document_calculations" not in client.get(detail_path, headers=direct_admin).json()
+    assert client.post(path, headers=admin_private, json=select).json() == denied.json()

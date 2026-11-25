@@ -9815,6 +9815,14 @@ array with `name`, `description`, and `numeric`. The field describes the queryab
 by the administrator. It contains no document data. The Collection grant is required and the field
 disappears when the approval is removed. The MCP tool `collection_get` fences authored descriptions.
 
+Collection detail can also return `document_calculations`, a map from approved calculation IDs to
+`title`, nullable `selection`, `operation` and `revision`. In web chat,
+`collections_prepare_calculation` creates a private result card from that entry. For browser reveal,
+the same `/exhaustive-query` endpoint accepts `calculation_id`, `calculation_revision` and optional
+`where_values` in place of `query` and `additional_collection_ids`. This request requires the
+owner's interactive session and `X-Agnes-Private-Chat`. The server verifies the current approval
+and every Collection in the approved scope before returning a result.
+
 For `POST /api/collections/{collection_id}/exhaustive-query`, set `query.where_field` and
 `query.where_values` together to select exact values from the left table after
 revision resolution. The array accepts one to 32 strings. Every requested

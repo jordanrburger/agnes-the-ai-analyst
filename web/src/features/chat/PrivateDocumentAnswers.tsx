@@ -16,7 +16,7 @@ const statusText = {
   hidden: 'Result hidden. Select Show private result to view it again.',
   loading: 'Checking access…',
   unavailable:
-    'This result is unavailable. Use your own private conversation and check your source access.',
+    'This result is unavailable. Check your source access or ask Agnes for a fresh result in your private conversation.',
   expired: 'Your session expired. Sign in again to view the result.',
   invalid: 'Agnes could not use this calculation. Ask for a new private document result.',
   unsupported:
@@ -45,27 +45,45 @@ const recipeSchema = z
     where_values: z.array(column).min(1).max(32).nullish(),
   })
   .refine(({ where_field, where_values }) => (where_field == null) === (where_values == null))
-type Recipe = z.infer<typeof recipeSchema>
+const approvedRecipeSchema = z.strictObject({
+  collection_id: z.string().min(1).max(255),
+  calculation_id: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
+  calculation_revision: z.string().regex(/^[0-9a-f]{64}$/),
+  where_values: z.array(column).min(1).max(32).nullish(),
+})
+type Recipe = z.infer<typeof recipeSchema> | z.infer<typeof approvedRecipeSchema>
 
 function recipeOf(part: ToolPart): Recipe | null {
   if (
     part.state !== 'output-available' ||
     part.result === undefined ||
-    !SERVERS.some((prefix) => part.tool.startsWith(prefix)) ||
-    bareName(part.tool) !== 'collections_exhaustive_query'
+    !SERVERS.some((prefix) => part.tool.startsWith(prefix))
   )
     return null
   const result = unwrapped(part.result)
-  if (
-    !result ||
-    typeof result !== 'object' ||
-    Array.isArray(result) ||
-    !('render' in result) ||
-    result.render !== 'private_document_query'
-  )
+  if (!result || typeof result !== 'object' || Array.isArray(result) || !('render' in result))
     return null
-  const parsed = recipeSchema.safeParse(part.args)
+  const name = bareName(part.tool)
+  const schema =
+    name === 'collections_exhaustive_query' && result.render === 'private_document_query'
+      ? recipeSchema
+      : name === 'collections_prepare_calculation' &&
+          result.render === 'private_approved_document_calculation'
+        ? approvedRecipeSchema
+        : null
+  if (!schema) return null
+  const parsed = schema.safeParse(part.args)
   return parsed.success ? parsed.data : null
+}
+
+function queryRequest(recipe: Recipe): {
+  collectionId: string
+  body: Parameters<ReadPrivateDocumentQuery>[2]
+} {
+  const { collection_id, ...fields } = recipe
+  if ('calculation_id' in fields) return { collectionId: collection_id, body: fields }
+  const { additional_collection_ids, ...query } = fields
+  return { collectionId: collection_id, body: { query, additional_collection_ids } }
 }
 
 function PrivateAnswer({
@@ -121,14 +139,9 @@ function PrivateAnswer({
     const controller = new AbortController()
     request.current = controller
     setState('loading')
-    const { collection_id, additional_collection_ids, ...query } = recipe
     try {
-      const result = await read(
-        chatId,
-        collection_id,
-        { query, additional_collection_ids },
-        controller.signal,
-      )
+      const { collectionId, body } = queryRequest(recipe)
+      const result = await read(chatId, collectionId, body, controller.signal)
       if (controller.signal.aborted) return
       if (result.status === 'complete') setState(result)
       else if (result.reason === 'scope_unavailable') setState('unavailable')
@@ -152,6 +165,8 @@ function PrivateAnswer({
   }
 
   const result = typeof state === 'object' ? state : null
+  const selectionLabel =
+    'calculation_id' in recipe ? 'Selected values' : `Selected values for ${recipe.where_field}`
   const status =
     typeof state === 'object'
       ? state.items.length
@@ -162,11 +177,15 @@ function PrivateAnswer({
   return (
     <Card bordered padding="small" className="tw:flex tw:flex-col tw:gap-2">
       <strong>Private document result</strong>
-      <p className="tw:text-sm">
-        {recipe.operation === 'sum' ? 'Total' : recipe.operation === 'join' ? 'Join' : 'List'} ·{' '}
-        {recipe.table} · {recipe.field}
-        {recipe.where_field && ` · Selected by ${recipe.where_field}`}
-      </p>
+      {'calculation_id' in recipe ? (
+        <p className="tw:text-sm">{recipe.calculation_id.replaceAll('_', ' ')}</p>
+      ) : (
+        <p className="tw:text-sm">
+          {recipe.operation === 'sum' ? 'Total' : recipe.operation === 'join' ? 'Join' : 'List'} ·{' '}
+          {recipe.table} · {recipe.field}
+          {recipe.where_field && ` · Selected by ${recipe.where_field}`}
+        </p>
+      )}
       <p className="tw:text-sm tw:text-muted-foreground">
         Use a conversation you own. Agnes makes it private before calculating, so sharing is blocked
         even if no result appears. Results are visible for up to 30 seconds.
@@ -193,8 +212,8 @@ function PrivateAnswer({
         <div ref={answer} className="tw:flex tw:flex-col tw:gap-2 tw:wrap-anywhere">
           {recipe.where_values && (
             <div>
-              <p>Selected values for {recipe.where_field}</p>
-              <ul aria-label={`Selected values for ${recipe.where_field}`}>
+              <p>{selectionLabel}</p>
+              <ul aria-label={selectionLabel}>
                 {[...new Set(recipe.where_values)].map((value) => (
                   <li key={value}>{value}</li>
                 ))}

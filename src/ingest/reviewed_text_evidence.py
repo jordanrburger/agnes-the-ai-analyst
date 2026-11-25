@@ -4,13 +4,15 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from src.ingest.document_calculations import ApprovedCalculationQuery, ApprovedCalculationSelection, CalculationName
+from src.ingest.exhaustive import MAX_COLLECTIONS, ExhaustiveQuery, validate_exhaustive_query
 from src.ingest.workbook_evidence import MAX_WORKBOOK_EVIDENCE_BYTES
 
 _MANIFEST_DIRECTORY = "document-evidence"
@@ -23,6 +25,8 @@ _MAX_LINE_CHARS = 2_048
 _MAX_PLANNING_BYTES = 4_096
 _MAX_PLANNING_TABLES = 8
 _MAX_PLANNING_COLUMNS = 24
+_MAX_CALCULATIONS = 8
+_MAX_CALCULATIONS_BYTES = 4_096
 _RECORD_ID = "record_id"
 _SHA256_PATTERN = r"^[0-9a-f]{64}$"
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -93,6 +97,27 @@ class _PlanningTable(BaseModel):
         return self
 
 
+class _CalculationDefinition(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    title: Annotated[str, StringConstraints(min_length=1, max_length=80)]
+    selection: Annotated[str, StringConstraints(min_length=1, max_length=80)] | None = None
+    additional_collection_ids: Annotated[tuple[_ScopeId, ...], Field(max_length=MAX_COLLECTIONS - 1)] = ()
+    query: ApprovedCalculationQuery
+
+    @model_validator(mode="after")
+    def _validate_calculation(self) -> Self:
+        if (self.selection is None) != (self.query.where_field is None):
+            raise ValueError("A calculation selector requires both a label and a column")
+        if len(set(self.additional_collection_ids)) != len(self.additional_collection_ids):
+            raise ValueError("Calculation Collections must be distinct")
+        labels = (self.title, self.selection, self.query.unit, *self.additional_collection_ids)
+        if any(value is not None and (not value.isprintable() or value != value.strip()) for value in labels):
+            raise ValueError("Calculation labels, units and Collection IDs must be printable single-line text")
+        validate_exhaustive_query(replace(self.query.exact_query(), where_field=None))
+        return self
+
+
 class _ManifestBody(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
@@ -102,6 +127,9 @@ class _ManifestBody(BaseModel):
     tables: Annotated[dict[_Name, _TableDefinition], Field(min_length=1, max_length=_MAX_TABLES)]
     documents: Annotated[dict[_Sha256, _Coverage], Field(min_length=1, max_length=_MAX_DOCUMENTS)]
     planning: dict[_Name, _PlanningTable] = Field(default_factory=dict, max_length=_MAX_PLANNING_TABLES)
+    calculations: dict[CalculationName, _CalculationDefinition] = Field(
+        default_factory=dict, max_length=_MAX_CALCULATIONS
+    )
 
     @model_validator(mode="after")
     def _validate_coverage(self) -> Self:
@@ -113,11 +141,18 @@ class _ManifestBody(BaseModel):
 
 
 @dataclass(frozen=True)
+class _ReviewedCalculation:
+    definition: _CalculationDefinition
+    revision: str
+
+
+@dataclass(frozen=True)
 class ReviewManifest:
     manifest_sha256: str
     tables: Mapping[str, _TableDefinition]
     documents: Mapping[str, Mapping[str, _Records]]
     _planning_json: bytes = b"{}"
+    _calculations: Mapping[str, _ReviewedCalculation] = field(default_factory=lambda: MappingProxyType({}))
 
 
 class _CoveredTable(BaseModel):
@@ -177,6 +212,86 @@ def _encode_planning(body: _ManifestBody) -> bytes:
     return raw
 
 
+def _calculation_table_contract(
+    definition: _TableDefinition, key: str, columns: set[str | None]
+) -> dict[str, tuple[str, ...]]:
+    required = {column for column in columns if column is not None}
+    if not required.issubset(definition.headers):
+        raise ValueError("Reviewed calculation refers to undeclared evidence")
+    if definition.key and key != _RECORD_ID and definition.key != (key,):
+        raise ValueError("Reviewed calculation key does not match the record key")
+    record_key = definition.key if _RECORD_ID in required else ()
+    return {
+        "record_key": record_key,
+        "numeric": tuple(sorted(required.union(record_key).intersection(definition.numeric))),
+    }
+
+
+def _calculation_contract(
+    tables: Mapping[str, _TableDefinition], query: ExhaustiveQuery
+) -> dict[str, dict[str, tuple[str, ...]]]:
+    left = tables.get(query.table)
+    if left is None:
+        raise ValueError("Reviewed calculation refers to an undeclared table")
+    unit_field = None
+    if query.operation == "sum":
+        unit_field = query.unit_field or f"{query.field}_unit"
+        if query.field not in left.numeric or unit_field in left.numeric:
+            raise ValueError("Reviewed sum requires a numeric amount and a text unit column")
+    contract = {
+        "left": _calculation_table_contract(
+            left, query.key, {query.key, query.field, query.where_field, query.version_field, unit_field}
+        )
+    }
+    if query.operation == "join":
+        assert query.join_table is not None and query.join_key is not None
+        right = tables.get(query.join_table)
+        if right is None:
+            raise ValueError("Reviewed calculation refers to an undeclared join table")
+        if (query.field in left.numeric) != (query.join_key in right.numeric):
+            raise ValueError("Reviewed calculation join columns must share a type")
+        contract["right"] = _calculation_table_contract(
+            right, query.join_key, {query.join_key, query.join_field, query.version_field}
+        )
+    return contract
+
+
+def _calculation_projection(calculations: Mapping[str, _ReviewedCalculation]) -> dict[str, dict]:
+    return {
+        name: {
+            "title": value.definition.title,
+            "selection": value.definition.selection,
+            "revision": value.revision,
+            "operation": value.definition.query.operation,
+        }
+        for name, value in calculations.items()
+    }
+
+
+def _load_calculations(body: _ManifestBody) -> Mapping[str, _ReviewedCalculation]:
+    calculations = {}
+    for name, definition in body.calculations.items():
+        if body.collection_id in definition.additional_collection_ids:
+            raise ValueError("A reviewed calculation cannot repeat its anchor Collection")
+        contract = _calculation_contract(body.tables, definition.query.exact_query())
+        review = {
+            "contract_version": 1,
+            "connection_id": body.connection_id,
+            "collection_id": body.collection_id,
+            "calculation_id": name,
+            "definition": definition.model_dump(mode="json"),
+            "evidence_table_contract": contract,
+        }
+        encoded = json.dumps(review, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        calculations[name] = _ReviewedCalculation(definition, hashlib.sha256(encoded).hexdigest())
+    public = json.dumps(_calculation_projection(calculations), ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    if len(public) > _MAX_CALCULATIONS_BYTES:
+        raise ValueError("Reviewed calculations exceed the published size limit")
+    return MappingProxyType(calculations)
+
+
 def load_review_manifest(data_dir: Path, digest: str, connection_id: str, collection_id: str) -> ReviewManifest:
     from src.ingest.docling_batch import _directory, _regular_input, _unique_object
 
@@ -194,6 +309,7 @@ def load_review_manifest(data_dir: Path, digest: str, connection_id: str, collec
         json.loads(raw, object_pairs_hook=_unique_object)
         body = _ManifestBody.model_validate_json(raw)
         planning = _encode_planning(body)
+        calculations = _load_calculations(body)
     except (ValueError, RecursionError):
         raise InvalidReviewedEvidence("Invalid reviewed manifest") from None
     if body.connection_id != connection_id or body.collection_id != collection_id:
@@ -203,11 +319,42 @@ def load_review_manifest(data_dir: Path, digest: str, connection_id: str, collec
         MappingProxyType(body.tables),
         MappingProxyType({revision: MappingProxyType(tables) for revision, tables in body.documents.items()}),
         planning,
+        calculations,
     )
 
 
 def reviewed_query_schema(manifest: ReviewManifest) -> dict[str, dict]:
     return json.loads(manifest._planning_json)
+
+
+def reviewed_calculations(manifest: ReviewManifest) -> dict[str, dict]:
+    return _calculation_projection(manifest._calculations)
+
+
+def resolve_reviewed_calculation(
+    manifest: ReviewManifest, selection: ApprovedCalculationSelection
+) -> tuple[tuple[str, ...], ExhaustiveQuery] | None:
+    calculation = manifest._calculations.get(selection.calculation_id)
+    if calculation is None or calculation.revision != selection.calculation_revision:
+        return None
+    values = tuple(selection.where_values) if selection.where_values is not None else None
+    query = calculation.definition.query.exact_query(values)
+    try:
+        validate_exhaustive_query(query)
+    except ValueError:
+        return None
+    return calculation.definition.additional_collection_ids, query
+
+
+def reviewed_calculation_evidence_matches(
+    manifest: ReviewManifest, query: ExhaustiveQuery, evidence: ReviewedTextEvidence
+) -> bool:
+    covered_tables = {table.name: table.definition for table in evidence.tables}
+    try:
+        expected = _calculation_contract(manifest.tables, query)
+        return _calculation_contract({**manifest.tables, **covered_tables}, query) == expected
+    except ValueError:
+        return False
 
 
 def _text_digest(text: str) -> str:

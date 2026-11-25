@@ -88,9 +88,8 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
   fireEvent.click(screen.getByRole('button', { name: 'File checksum (SHA-256) for Invoices.xlsx' }))
   expect(screen.getByText('0123456789abcdef'.repeat(4))).toBeInTheDocument()
   expect(read.mock.calls[0]?.slice(0, 2)).toEqual(['chat', 'collection'])
-  expect(read.mock.calls[0]?.[2].query).toMatchObject({
-    where_field: 'supplier',
-    where_values: ['Selected supplier'],
+  expect(read.mock.calls[0]?.[2]).toMatchObject({
+    query: { where_field: 'supplier', where_values: ['Selected supplier'] },
   })
   read.mockResolvedValueOnce({ status: 'incomplete', items: [], reason: 'scope_unavailable' })
   fireEvent.click(screen.getByRole('button', { name: 'Refresh result' }))
@@ -111,6 +110,35 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
   })
   expect(screen.queryByText('Exact source row')).toBeNull()
   expect(screen.getByRole('status')).toHaveTextContent('Result hidden')
+})
+
+it('opens only the approved calculation revision and lets the server choose its scope', async () => {
+  const selection = {
+    calculation_id: 'invoice_total',
+    calculation_revision: 'a'.repeat(64),
+    where_values: ['Selected supplier'],
+  }
+  const named = {
+    ...part,
+    tool: 'mcp__agnes__collections_prepare_calculation',
+    args: { collection_id: 'collection', ...selection },
+    result: { render: 'private_approved_document_calculation', status: 'awaiting_reader' },
+  }
+  const invalid = {
+    ...named,
+    tool_use_id: 'invalid',
+    args: { ...named.args, additional_collection_ids: ['unapproved'] },
+  }
+  const read = vi.fn<ReadPrivateDocumentQuery>().mockResolvedValue(result)
+  render(<PrivateDocumentAnswers chatId="chat" parts={[named, invalid]} read={read} />)
+  expect(read).not.toHaveBeenCalled()
+  expect(screen.getByText('invoice total')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Show private result' }))
+  expect(read.mock.calls[0]?.slice(0, 3)).toEqual(['chat', 'collection', selection])
+  expect(await screen.findByText('Protected supplier')).toBeInTheDocument()
+  expect(screen.getByRole('list', { name: 'Selected values' })).toHaveTextContent(
+    'Selected supplier',
+  )
 })
 
 it('returns focus when a private result is hidden or expires', async () => {

@@ -219,6 +219,7 @@ def run_exhaustive_for_collections(
     query: ExhaustiveQuery,
     *,
     managed_only: bool = False,
+    verify_evidence: Callable[[EvidenceDocument], bool] | None = None,
     note_file_revisions: Callable[[tuple[tuple[str, str], ...]], None] | None = None,
 ) -> ExhaustiveResult:
     validate_exhaustive_collections(collection_ids)
@@ -235,6 +236,8 @@ def run_exhaustive_for_collections(
             snapshot = _load(principal, ids, managed_only)
         except (_Unavailable, OSError, UnicodeError, ValidationError, sa.exc.SQLAlchemyError):
             return ExhaustiveResult("incomplete", "scope_unavailable")
+        if verify_evidence is not None and not all(verify_evidence(document) for document in snapshot.documents):
+            return ExhaustiveResult("incomplete", "incompatible_evidence")
         result = execute_exhaustive_query(query, snapshot, current)
         if result.reason != "scope_unavailable" and note_file_revisions is not None:
             note_file_revisions(tuple((doc.file_id, doc.revision) for doc in snapshot.documents))

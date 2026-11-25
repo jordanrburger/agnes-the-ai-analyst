@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+_PRIVATE_RESULT_HINT = (
+    "Ask the reader to open the private result. Agnes shows it if access and completeness checks pass. "
+    "The values and citations are private. Do not state or estimate them."
+)
+
 
 def document_query_payload(
     operation: str,
@@ -45,33 +50,58 @@ def private_document_query_card(collection_id: str, payload: dict) -> dict:
     return {
         "render": "private_document_query",
         "status": "awaiting_reader",
-        "hint": "Open the private result in the web conversation. Only the reader can see its answer and citations.",
+        "hint": _PRIVATE_RESULT_HINT,
     }
 
 
-def protect_document_query_schema(detail: dict) -> dict:
+def private_approved_calculation_card(
+    collection_id: str, calculation_id: str, calculation_revision: str, where_values: list[str] | None
+) -> dict:
+    from src.ingest.document_calculations import ApprovedCalculationSelection
+    from src.ingest.exhaustive import validate_exhaustive_collections
+
+    validate_exhaustive_collections([collection_id])
+    ApprovedCalculationSelection.model_validate(
+        {"calculation_id": calculation_id, "calculation_revision": calculation_revision, "where_values": where_values}
+    )
+    return {
+        "render": "private_approved_document_calculation",
+        "status": "awaiting_reader",
+        "hint": _PRIVATE_RESULT_HINT,
+    }
+
+
+def protect_document_query_metadata(detail: dict) -> dict:
     schema = detail.get("document_query_schema")
-    if not schema:
+    calculations = detail.get("document_calculations")
+    if not schema and not calculations:
         return detail
 
     from src.artifacts.agent_access import fence_untrusted
     from src.mcp_tooling import mark_knowledge_json
 
-    return mark_knowledge_json(
-        {
-            **detail,
-            "document_query_schema": {
-                name: {
-                    **table,
-                    "title": fence_untrusted(table["title"]),
-                    "columns": [
-                        {**column, "description": fence_untrusted(column["description"])} for column in table["columns"]
-                    ],
-                }
-                for name, table in schema.items()
-            },
+    protected = dict(detail)
+    if schema:
+        protected["document_query_schema"] = {
+            name: {
+                **table,
+                "title": fence_untrusted(table["title"]),
+                "columns": [
+                    {**column, "description": fence_untrusted(column["description"])} for column in table["columns"]
+                ],
+            }
+            for name, table in schema.items()
         }
-    )
+    if calculations:
+        protected["document_calculations"] = {
+            name: {
+                **calculation,
+                "title": fence_untrusted(calculation["title"]),
+                "selection": fence_untrusted(calculation["selection"]) if calculation["selection"] else None,
+            }
+            for name, calculation in calculations.items()
+        }
+    return mark_knowledge_json(protected)
 
 
 def protect_document_query_result(result: dict) -> dict:

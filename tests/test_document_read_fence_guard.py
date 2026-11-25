@@ -42,7 +42,8 @@ FENCED_TOOLS: dict[str, dict[str, Any]] = {
 
 NO_DOCUMENT_TEXT: dict[str, str] = {
     "collections_list": "collection names, descriptions and source folders, no file text",
-    "collection_get": "file names, paths and ingestion status, no file text",
+    "collection_get": "file names, paths and status plus fenced approved calculation descriptions, no file text",
+    "collections_prepare_calculation": "a private result card marker, no source access or calculation output",
     "knowledge_repository_links": "note paths and link targets, marked untrusted by its notice",
     "shared_with_me": "owner names, folder paths and counts, marked untrusted by its notice",
     "admin_knowledge_digests_list": "admin only; digest output is LLM-written and ships as a rules file by design",

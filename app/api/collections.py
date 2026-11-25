@@ -690,27 +690,6 @@ async def search_collections(
     return payload
 
 
-def _published_document_query_schema(collection_id: str) -> dict:
-    from src.db import _get_data_dir
-    from src.ingest.document_source_access import reserved_connection_id
-    from src.ingest.document_source_config import reviewed_manifest_digest
-    from src.ingest.reviewed_text_evidence import InvalidReviewedEvidence, load_review_manifest, reviewed_query_schema
-
-    connection_id = reserved_connection_id(collection_id)
-    if connection_id is None:
-        return {}
-    digest = reviewed_manifest_digest(connection_id)
-    if digest is None:
-        return {}
-    try:
-        manifest = load_review_manifest(_get_data_dir(), digest, connection_id, collection_id)
-    except InvalidReviewedEvidence:
-        return {}
-    if reviewed_manifest_digest(connection_id) != digest or reserved_connection_id(collection_id) != connection_id:
-        return {}
-    return reviewed_query_schema(manifest)
-
-
 def collection_detail_payload(collection_id: str, user: dict, conn) -> dict | None:
     """A collection's metadata + a bounded preview of its files — same shape
     `GET /api/collections/{collection_id}` returns, shared with
@@ -760,7 +739,9 @@ def get_collection(
     whole thing or a preview of it. A caller that needs the rest, or wants to
     search/paginate/filter, uses ``GET /{collection_id}/files``.
     """
+    from app.api.document_queries import current_review_manifest
     from src.chat_channels.guard_rail_gate import gate_data_tool
+    from src.ingest.reviewed_text_evidence import reviewed_calculations, reviewed_query_schema
 
     gate_data_tool(
         user,
@@ -771,8 +752,11 @@ def get_collection(
     payload = collection_detail_payload(collection_id, user, None)
     if payload is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
-    if planning_schema := _published_document_query_schema(collection_id):
-        payload["document_query_schema"] = planning_schema
+    if manifest := current_review_manifest(collection_id):
+        if planning_schema := reviewed_query_schema(manifest):
+            payload["document_query_schema"] = planning_schema
+        if calculations := reviewed_calculations(manifest):
+            payload["document_calculations"] = calculations
     return payload
 
 

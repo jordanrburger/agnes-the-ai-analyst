@@ -1094,6 +1094,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "collection_get",
     "collections_search",
     "collections_exhaustive_query",
+    "collections_prepare_calculation",
     "collection_file_read",
     # The ONE collection WRITE tool (editable metadata only). Triple-surface
     # with PATCH /api/collections/{id} + `agnes collections edit`. Deliberately
@@ -3685,6 +3686,9 @@ def register_foundation_tools(
         When present, ``document_query_schema`` describes the approved table names,
         keys and columns for ``collections_exhaustive_query``. It contains planning
         metadata and gives no assurance of file access or answer completeness.
+        Prefer a matching ``document_calculations`` entry for a private web result.
+        Pass its map key as ``calculation_id`` and its ``revision`` as
+        ``calculation_revision`` to ``collections_prepare_calculation``.
 
         Args:
             collection_id: Collection id from ``collections_list`` (``col_...``).
@@ -3735,10 +3739,10 @@ def register_foundation_tools(
         # `files_truncated` above (more files exist beyond this page) — this
         # is "this page itself didn't fit" and never claims the two mean the
         # same thing.
-        from cli.lib.document_query import protect_document_query_schema
+        from cli.lib.document_query import protect_document_query_metadata
 
         result = compact_listing(
-            protect_document_query_schema(detail),
+            protect_document_query_metadata(detail),
             "collection_get",
             list_field="files",
             text_fields=("processing_detail",),
@@ -3763,6 +3767,21 @@ def register_foundation_tools(
         more_remains = total > (effective_offset + len(kept_files))
         result["files_next_offset"] = (effective_offset + len(kept_files)) if more_remains else None
         return result
+
+    @tool(read_only=True)
+    async def collections_prepare_calculation(
+        collection_id: str, calculation_id: str, calculation_revision: str, where_values: list[str] | None = None
+    ) -> dict:
+        """Prepare a private web result from an approved calculation listed by collection_get.
+
+        Pass the Collection ID, the key in document_calculations and its exact revision.
+        If the entry describes a selection, pass the exact subject strings named by the person.
+        Otherwise omit where_values. The approved calculation supplies scope and units.
+        The card has no answer. Ask the person to open it to check access and completeness.
+        """
+        from cli.lib.document_query import private_approved_calculation_card
+
+        return private_approved_calculation_card(collection_id, calculation_id, calculation_revision, where_values)
 
     @tool(read_only=True)
     async def collections_exhaustive_query(

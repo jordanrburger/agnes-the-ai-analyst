@@ -1,9 +1,11 @@
 import hashlib
 import json
+import re
 from dataclasses import replace
 
 import pytest
 
+from src.ingest.document_calculations import ApprovedCalculationSelection
 from src.ingest.exhaustive import (
     EvidenceDocument,
     EvidenceSnapshot,
@@ -13,6 +15,9 @@ from src.ingest.exhaustive import (
 from src.ingest.reviewed_text_evidence import (
     InvalidReviewedEvidence,
     load_review_manifest,
+    resolve_reviewed_calculation,
+    reviewed_calculation_evidence_matches,
+    reviewed_calculations,
     reviewed_query_schema,
     reviewed_table_rows,
     reviewed_text_evidence,
@@ -227,14 +232,20 @@ def test_csv_with_an_ambiguous_record_keeps_search_text_without_coverage(tmp_pat
     assert prepared.markdown == raw and prepared.table_evidence is None
 
 
-def _load_manifest(tmp_path, *, tables, documents, **optional):
-    body = {"version": 1, "connection_id": "source", "collection_id": "col", "tables": tables, "documents": documents}
+def _load_manifest(tmp_path, *, tables, documents, connection_id="source", collection_id="col", **optional):
+    body = {
+        "version": 1,
+        "connection_id": connection_id,
+        "collection_id": collection_id,
+        "tables": tables,
+        "documents": documents,
+    }
     raw = json.dumps({**body, **optional}).encode()
     digest = hashlib.sha256(raw).hexdigest()
     directory = tmp_path / "document-evidence"
     directory.mkdir(exist_ok=True)
     (directory / f"{digest}.json").write_bytes(raw)
-    return load_review_manifest(tmp_path, digest, "source", "col")
+    return load_review_manifest(tmp_path, digest, connection_id, collection_id)
 
 
 def test_reviewed_manifest_publishes_opt_in_schema_without_changing_evidence_rows(tmp_path):
@@ -314,3 +325,204 @@ def test_reviewed_manifest_bounds_planning_schema(tmp_path, table_count, column_
     }
     with pytest.raises(InvalidReviewedEvidence):
         _load_manifest(tmp_path, tables=tables, documents={"a" * 64: {next(iter(tables)): []}}, planning=planning)
+
+
+def test_reviewed_calculations_resolve_list_sum_and_join_from_public_receipts(tmp_path):
+    source = "A 17 percent\nB 29 percent\nA Boot\nB Pole\nBoot Alpine\nPole Summit"
+    revision = hashlib.sha256(source.encode()).hexdigest()
+    tables = {
+        "discounts": {"columns": ["campaign", "amount", "unit"], "numeric": ["amount"], "key": ["campaign"]},
+        "campaign_products": {"columns": ["campaign", "product"], "key": ["campaign"]},
+        "product_lines": {"columns": ["product", "line"], "key": ["product"]},
+    }
+    rows = [[(n, *word.span()) for word in re.finditer(r"\S+", line)] for n, line in enumerate(source.splitlines(), 1)]
+    documents = {revision: dict(zip(tables, (rows[:2], rows[2:4], rows[4:]), strict=True))}
+    configurations = {
+        "products": {
+            "title": "Campaign products",
+            "query": {"operation": "list", "table": "campaign_products", "key": "campaign", "field": "product"},
+        },
+        "total_discounts": {
+            "title": "Total advertised discount",
+            "selection": "Campaign names",
+            "additional_collection_ids": ["other"],
+            "query": {
+                "operation": "sum",
+                "table": "discounts",
+                "key": "campaign",
+                "field": "amount",
+                "unit": "percent",
+                "unit_field": "unit",
+                "where_field": "campaign",
+            },
+        },
+        "product_lines": {
+            "title": "Campaign product lines",
+            "selection": "Campaign names",
+            "query": {
+                "operation": "join",
+                "table": "campaign_products",
+                "key": "campaign",
+                "field": "product",
+                "join_table": "product_lines",
+                "join_key": "product",
+                "join_field": "line",
+                "where_field": "campaign",
+            },
+        },
+    }
+    manifest = _load_manifest(tmp_path, tables=tables, documents=documents, calculations=configurations)
+    published = reviewed_calculations(manifest)
+    assert published.keys() == configurations.keys()
+    assert all(value.keys() == {"title", "selection", "revision", "operation"} for value in published.values())
+    assert all(re.fullmatch(r"[0-9a-f]{64}", value["revision"]) for value in published.values())
+    assert all(value["revision"] not in {manifest.manifest_sha256, revision} for value in published.values())
+    assert reviewed_calculations(_load_manifest(tmp_path, tables=tables, documents=documents)) == {}
+
+    evidence = reviewed_text_evidence(manifest, revision, source)
+    snap = EvidenceSnapshot("s", (EvidenceDocument("f", revision, source, table_evidence=evidence),), True)
+    for name, values, expected in (
+        ("products", None, [("Boot",), ("Pole",)]),
+        ("total_discounts", ["A", "B"], [("A", "17"), ("B", "29")]),
+        ("product_lines", ["A"], [("A", "Alpine")]),
+    ):
+        selection = ApprovedCalculationSelection(
+            calculation_id=name, calculation_revision=published[name]["revision"], where_values=values
+        )
+        resolved = resolve_reviewed_calculation(manifest, selection)
+        assert resolved is not None
+        members, exact = resolved
+        assert members == (("other",) if name == "total_discounts" else ())
+        result = execute_exhaustive_query(exact, snap, lambda _: True)
+        assert result.status == "complete"
+        assert [item.values for item in result.items] == expected
+        assert result.total == ("46" if name == "total_discounts" else None)
+        assert (
+            resolve_reviewed_calculation(manifest, selection.model_copy(update={"calculation_revision": "f" * 64}))
+            is None
+        )
+        assert (
+            resolve_reviewed_calculation(
+                manifest, selection.model_copy(update={"where_values": None if values else ["A"]})
+            )
+            is None
+        )
+
+
+def test_reviewed_calculation_receipt_binds_definition_anchor_and_full_scope(tmp_path):
+    tables = {"amounts": {"columns": ["key", "value", "value_unit"], "numeric": ["value"]}}
+    documents = {"a" * 64: {"amounts": []}}
+    calculation = {
+        "title": "Total amount",
+        "additional_collection_ids": ["additional"],
+        "query": {"operation": "sum", "table": "amounts", "key": "key", "field": "value", "unit": "EUR"},
+    }
+
+    def resolve(selected, other_calculations=None, **options):
+        manifest = _load_manifest(
+            tmp_path,
+            tables=tables,
+            documents=options.pop("documents", documents),
+            **options,
+            calculations={"total": selected, **(other_calculations or {})},
+        )
+        return reviewed_calculations(manifest)["total"]["revision"]
+
+    receipt = resolve(calculation)
+    assert receipt == resolve(calculation, documents={"b" * 64: {"amounts": []}})
+    assert receipt == resolve(calculation, other_calculations={"other": {**calculation, "title": "Another total"}})
+    assert receipt != resolve(calculation, collection_id="other_anchor")
+    assert receipt != resolve(calculation, connection_id="other_connection")
+    assert receipt != resolve({**calculation, "additional_collection_ids": ["other_additional"]})
+    assert receipt != resolve({**calculation, "query": {**calculation["query"], "unit": "CZK"}})
+
+
+@pytest.mark.parametrize(
+    "updates,query_updates",
+    [
+        ({"selection": "Discount names"}, {}),
+        ({"additional_collection_ids": ["col"]}, {}),
+        ({"additional_collection_ids": ["other", "other"]}, {}),
+        ({"additional_collection_ids": [f"col_{n}" for n in range(8)]}, {}),
+        ({}, {"where_values": ["A"]}),
+        ({}, {"table": "unknown"}),
+        ({}, {"unit_field": "absent"}),
+        ({}, {"field": "code"}),
+        ({}, {"key": "code"}),
+        ({}, {"unit": None}),
+    ],
+)
+def test_reviewed_manifest_rejects_invalid_calculation_definitions(tmp_path, updates, query_updates):
+    tables = {
+        "discounts": {
+            "columns": ["code", "region", "rate", "rate_unit"],
+            "numeric": ["rate"],
+            "key": ["code", "region"],
+        }
+    }
+    query = {"operation": "sum", "table": "discounts", "key": "record_id", "field": "rate", "unit": "percent"}
+    with pytest.raises(InvalidReviewedEvidence):
+        _load_manifest(
+            tmp_path,
+            tables=tables,
+            documents={"a" * 64: {"discounts": []}},
+            calculations={"total": {"title": "Total discounts", "query": {**query, **query_updates}, **updates}},
+        )
+
+
+@pytest.mark.parametrize("count,label", [(9, "Discount"), (8, "🌲" * 80)])
+def test_reviewed_manifest_bounds_named_calculation_publication(tmp_path, count, label):
+    calculation = {
+        "title": label,
+        "selection": label,
+        "query": {"operation": "list", "table": "names", "key": "key", "field": "label", "where_field": "key"},
+    }
+    with pytest.raises(InvalidReviewedEvidence):
+        _load_manifest(
+            tmp_path,
+            tables={"names": {"columns": ["key", "label"]}},
+            documents={"a" * 64: {"names": []}},
+            calculations={f"names_{i}": calculation for i in range(count)},
+        )
+
+
+def test_reviewed_calculation_checks_only_the_participating_member_contract(tmp_path):
+    source = '1.0 North Prague 17 CZK\nC1 ["red","blue"]\nblue red Label'
+    revision = hashlib.sha256(source.encode()).hexdigest()
+    invoices = {
+        "columns": ["invoice", "branch", "region", "amount", "unit"],
+        "numeric": ["invoice", "amount"],
+        "key": ["invoice", "branch"],
+    }
+    targets = {"columns": ["product", "market", "label"], "key": ["product", "market"]}
+    tables = {"invoices": invoices, "holders": {"columns": ["client", "target"]}, "targets": targets}
+    rows = [[(n, *word.span()) for word in re.finditer(r"\S+", line)] for n, line in enumerate(source.splitlines(), 1)]
+    coverage = {name: [row] for name, row in zip(tables, rows, strict=True)}
+    anchor = _load_manifest(tmp_path, tables=tables, documents={revision: coverage})
+    total = ExhaustiveQuery("sum", "invoices", "record_id", "amount", unit="CZK", unit_field="unit")
+    join = ExhaustiveQuery(
+        "join", "holders", "client", "target", join_table="targets", join_key="record_id", join_field="label"
+    )
+
+    def member_contract(update, member_coverage=coverage):
+        manifest = _load_manifest(
+            tmp_path, collection_id="member", tables={**tables, **update}, documents={revision: member_coverage}
+        )
+        evidence = reviewed_text_evidence(manifest, revision, source)
+        assert evidence is not None
+        return evidence
+
+    assert reviewed_calculation_evidence_matches(anchor, total, member_contract({}))
+    assert reviewed_calculation_evidence_matches(
+        anchor, total, member_contract({"targets": {**targets, "key": ["market", "product"]}})
+    )
+    assert reviewed_calculation_evidence_matches(anchor, total, member_contract({}, {"holders": coverage["holders"]}))
+    assert not reviewed_calculation_evidence_matches(
+        anchor, total, member_contract({"invoices": {**invoices, "key": ["invoice", "region"]}})
+    )
+    assert not reviewed_calculation_evidence_matches(
+        anchor, total, member_contract({"invoices": {**invoices, "numeric": ["amount"]}})
+    )
+    assert not reviewed_calculation_evidence_matches(
+        anchor, join, member_contract({"targets": {**targets, "key": ["market", "product"]}})
+    )

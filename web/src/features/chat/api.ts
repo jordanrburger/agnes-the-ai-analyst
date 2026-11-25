@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { ApiClient } from '../../api/client'
 import { ApiError, errorDetail } from '../../api/errors'
-import type { components } from '../../api/schema'
+import type { components, paths } from '../../api/schema'
 import { handoffsApi } from '../agent-handoffs/api'
 import type { UploadRow } from './attachments'
 import type { BadAnswerReason } from './badAnswer'
@@ -11,6 +11,8 @@ import type { SkillsCatalog } from './slashCommands'
 import type { OpenSocket, Ticket } from './stream'
 
 export type SessionRow = components['schemas']['ChatSessionRow']
+type DocumentQueryBody =
+  paths['/api/collections/{collection_id}/exhaustive-query']['post']['requestBody']['content']['application/json']
 export type ModelChoices = components['schemas']['ChatModelChoices']
 export type TurnStatus = components['schemas']['TurnStatusResponse']
 export type TurnCancel = components['schemas']['TurnCancelResponse']
@@ -120,7 +122,7 @@ export const chatApi = (api: ApiClient) => {
     privateDocumentQuery: (
       chatId: string,
       collectionId: string,
-      body: components['schemas']['DocumentQueryRequest'],
+      body: DocumentQueryBody,
       signal: AbortSignal,
     ) =>
       call(
