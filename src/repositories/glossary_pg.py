@@ -1,6 +1,6 @@
 """Postgres-backed glossary_terms repository. Mirrors src/repositories/glossary.py.
 
-``search`` uses Postgres ``to_tsvector('english', term || ' ' || definition)``
+``search`` uses Postgres ``to_tsvector('english', term || definition || see_also names)``
 with ``plainto_tsquery`` and ``ts_rank`` for ranking, instead of DuckDB's BM25
 extension. Falls back to ``ILIKE`` when the FTS execute raises — same overall
 shape and the same ``bm25_score`` result-column naming as

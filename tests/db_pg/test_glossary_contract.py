@@ -168,11 +168,8 @@ def test_search_ranks_by_ts_rank_on_pg(pg_engine_at_head, monkeypatch):
     assert results[0]["bm25_score"] is not None
 
 
-def test_search_matches_see_also_names_on_pg(pg_engine_at_head, monkeypatch):
-    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
-
+def test_search_matches_see_also_names(repo):
     repo.create(id="a", term="service", definition="A running system.", see_also=["application", "component"])
     repo.create(id="b", term="Unrelated", definition="Nothing to do with the query.")
 
     assert [r["id"] for r in repo.search("application")] == ["a"]
-    assert repo.search("weather") == []

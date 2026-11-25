@@ -353,7 +353,8 @@ def unified_search(
     for rank, g in enumerate(glossary_rows):
         glossary_score = 1.0 / (1 + rank)
         if keep_source_scores:
-            haystack = set(_tokenize(f"{g.get('term', '')} {_plain(g, 'definition')}"))
+            see_also = " ".join(str(name) for name in g.get("see_also") or [])
+            haystack = set(_tokenize(f"{g.get('term', '')} {_plain(g, 'definition')} {see_also}"))
             overlap = len(glossary_terms & haystack)
             if not overlap:
                 continue
