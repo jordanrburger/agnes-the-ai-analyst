@@ -13679,6 +13679,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_data_app_signals_api_data_apps__slug__signals_get"];
+        put: operations["publish_data_app_signals_api_data_apps__slug__signals_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/signals/follow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_data_app_signals_follow_api_data_apps__slug__signals_follow_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/stop": {
         parameters: {
             query?: never;
@@ -50765,6 +50797,14 @@ export interface components {
             requests: number;
             signal: string;
         };
+        SignalIn: {
+            body?: string | null;
+            id: string;
+            kind: string;
+            severity: string;
+            tab?: string | null;
+            title: string;
+        };
         SignalVolumeOut: {
             by_kind: {
                 [key: string]: number;
@@ -50772,6 +50812,33 @@ export interface components {
             by_origin: {
                 [key: string]: number;
             };
+        };
+        SignalsFollowBody: {
+            kinds?: string[] | null;
+        };
+        SignalsPublishBody: {
+            signals: components["schemas"]["SignalIn"][];
+        };
+        SignalsPublishOut: {
+            added: number;
+            app: string;
+            changed: number;
+            open: number;
+            resolved: number;
+        };
+        SignalsStateOut: {
+            app: string;
+            declared: boolean;
+            following?: string[];
+            follows_all: boolean;
+            kinds?: {
+                [key: string]: unknown;
+            }[];
+            signals?: {
+                [key: string]: unknown;
+            }[];
+        } & {
+            [key: string]: unknown;
         };
         SiteIn: {
             cookies?: components["schemas"]["CookieIn"][];
@@ -102187,6 +102254,143 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataAppSecretUnsetOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_app_signals_api_data_apps__slug__signals_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignalsStateOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_data_app_signals_api_data_apps__slug__signals_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignalsPublishBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignalsPublishOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_data_app_signals_follow_api_data_apps__slug__signals_follow_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignalsFollowBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignalsStateOut"];
                 };
             };
             401: {

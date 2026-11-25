@@ -994,6 +994,43 @@ After a deploy that changes the file, use **Sync description** on the app page
 or `agnes app agent-access <slug> --sync`. A file that is not valid is not
 synced, and the reasons are listed.
 
+## Putting what needs a person on Home
+
+An app can tell people about what needs them. Each such thing is an **app signal**:
+one item in the [Inbox](/inbox), counted under **Needs you** on [Home](/dashboard),
+that opens the app (or a tab of it). When the app stops reporting it, the item is
+resolved. It is part of agent access to data apps, so it works once an admin has turned
+that on.
+
+**For the person who builds the app.** List the kinds of signal in
+`agnes-config/views.json`, then publish what is open right now:
+
+```json
+{
+  "signals": [
+    {"kind": "month-end", "label": "Month-end findings", "description": "Checks that failed for the open month."},
+    {"kind": "cash", "label": "Cash warnings"}
+  ]
+}
+```
+
+The app sends the full list of open signals with its own token, each time it knows
+them: `PUT /api/data-apps/<slug>/signals` with
+`{"signals": [{"id": "invoice-4411", "kind": "month-end", "title": "Two bank items have no match",
+"body": "optional detail", "severity": "warning", "tab": "bank"}]}`.
+From a terminal, `agnes app signals publish <slug> --file signals.json`. The `id` is
+yours and stays the same for the same thing, so sending it again changes nothing, and
+a signal left out of the list is resolved. `severity` is `info`, `warning` (the default)
+or `critical`; `tab` must be a tab the app declares. Publish only what a person has to
+act on: every signal lands in Needs you. Draft apps and linked apps cannot publish.
+
+**For everyone who uses the app.** The app's owner sees every kind until they choose.
+Anyone else who can open the app chooses what reaches them in the **Signals** section
+of the app page, or with `agnes app signals follow <slug> --kind month-end`
+(`--all`, `--none`). Switching a kind off removes its items from your Inbox; switching
+it on brings the open ones back. `agnes app signals list <slug>` shows the kinds and
+the open signals.
+
 ## Settings, secrets and environment variables
 
 An app's owner (or an admin) can change how a hosted app runs after it was

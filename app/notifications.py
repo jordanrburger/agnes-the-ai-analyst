@@ -130,6 +130,7 @@ _REASONS: dict[str, str] = {
     "monitoring_finding": "You pinned or follow this number",
     "chat_approval": "Your conversation is waiting for your approval",
     "chat_question": "Your conversation is waiting for your answer",
+    "data_app_signal": "An app you follow reports something that needs a person",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -172,6 +173,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "monitoring_finding",
         "chat_approval",
         "chat_question",
+        "data_app_signal",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

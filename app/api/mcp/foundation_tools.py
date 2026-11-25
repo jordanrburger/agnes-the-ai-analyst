@@ -1602,6 +1602,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_query_cost",
     "data_app_views_list",
     "data_app_view_read",
+    "data_app_signals",
+    "data_app_signals_publish",
     "data_app_action_call",
     "data_app_agent_info",
     # "Add artifacts to My Stack" — triple-surface with
@@ -1954,6 +1956,8 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_query_cost",
     "data_app_views_list",
     "data_app_view_read",
+    "data_app_signals",
+    "data_app_signals_publish",
     "data_app_action_call",
     "data_app_agent_info",
     "data_app_create_draft",
@@ -2872,7 +2876,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
     except Exception:
         agent_views_on = False
     if not agent_views_on:
-        hidden |= {"data_app_views_list", "data_app_view_read", "data_app_action_call", "data_app_agent_info"}
+        hidden |= {
+            "data_app_views_list",
+            "data_app_view_read",
+            "data_app_action_call",
+            "data_app_agent_info",
+            "data_app_signals",
+            "data_app_signals_publish",
+        }
     try:
         from app.instance_config import get_session_sensitivity_config
 
@@ -15606,6 +15617,61 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/views/{_app_segment(view, 'view')}/read",
                 json={"parameters": parameters or {}},
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def data_app_signals(slug: str) -> dict:
+        """List the signals a hosted data app reports as needing a person, and which kinds you follow.
+
+        Available only after an admin turns on "Agent access to data apps" in Server
+        settings; until then it answers ``agent_data_app_access_disabled``. Any caller who may
+        open the app can read it.
+
+        Args:
+            slug: The app's slug.
+
+        Returns ``{app, declared, kinds: [{kind, label, description}], following: [kind],
+        follows_all, signals: [{id, kind, severity, title, body, tab, href, since}]}``;
+        ``declared`` is false until the app lists its kinds under ``signals`` in
+        ``agnes-config/views.json``. Mirrors ``GET /api/data-apps/{slug}/signals`` and
+        ``agnes app signals list``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/signals",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def data_app_signals_publish(slug: str, signals: list[dict]) -> dict:
+        """Publish the signals of a hosted data app that need a person, replacing the open set.
+
+        Available only after an admin turns on "Agent access to data apps" in Server
+        settings, and only for the app's owner, an admin or the app's own token. Each signal
+        becomes one item in the Inbox and on Home under Needs you of the app's owner and of
+        everyone who follows its kind; a signal missing from the list is resolved. Kinds must
+        be declared under ``signals`` in ``agnes-config/views.json``.
+
+        Args:
+            slug: The app's slug.
+            signals: Every signal open right now, ``[{id, kind, title, body?, severity?, tab?}]``.
+                ``id`` is the app's own stable id; ``severity`` is ``info``, ``warning`` (default)
+                or ``critical``; ``tab`` is a declared tab to open.
+
+        Returns ``{app, open, added, changed, resolved}``. Mirrors
+        ``PUT /api/data-apps/{slug}/signals`` and ``agnes app signals publish``.
+        """
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/signals",
+                json={"signals": signals},
                 headers=headers_fn(),
                 timeout=60,
             )

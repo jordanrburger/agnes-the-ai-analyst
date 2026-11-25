@@ -195,3 +195,18 @@ export interface AgentAccess {
 }
 
 export type AgentAccessSync = Partial<AgentAccess>
+
+export interface AppSignalKind {
+  kind: string
+  label: string
+  description?: string
+}
+
+export interface AppSignals {
+  app: string
+  declared: boolean
+  kinds: AppSignalKind[]
+  following: string[]
+  follows_all: boolean
+  signals: { id: string; kind: string; severity: string; title: string }[]
+}

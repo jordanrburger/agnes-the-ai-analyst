@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, errorDetail, fieldErrors, rawDetail, unwrap } from '../../api/errors'
 import type {
+  AppSignals,
   BroadShareConfirmation,
   DataAppCollaborators,
   DataAppDeployment,
@@ -265,6 +266,27 @@ export function dataAppDetailApi(api: ApiClient) {
           params: { path: { slug } },
         }) as unknown as Promise<{
           data?: { tables: DataAppTable[] }
+          error?: unknown
+          response: Response
+        }>,
+      ),
+    signals: (slug: string): Promise<AppSignals> =>
+      unwrap(
+        api.GET('/api/data-apps/{slug}/signals', {
+          params: { path: { slug } },
+        } as never) as unknown as Promise<{
+          data?: AppSignals
+          error?: unknown
+          response: Response
+        }>,
+      ),
+    setSignalsFollow: (slug: string, kinds: string[] | null): Promise<AppSignals> =>
+      unwrap(
+        api.PUT('/api/data-apps/{slug}/signals/follow', {
+          params: { path: { slug } },
+          body: { kinds },
+        } as never) as unknown as Promise<{
+          data?: AppSignals
           error?: unknown
           response: Response
         }>,

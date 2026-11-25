@@ -1446,6 +1446,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_app_query_cost": "Get Data App Query Cost",
     "data_app_views_list": "List Data App Views",
     "data_app_view_read": "Read Data App View",
+    "data_app_signals": "List Data App Signals",
+    "data_app_signals_publish": "Publish Data App Signals",
     "data_app_action_call": "Run A Data App Action",
     "data_app_agent_info": "Get Data App Agent Info",
     "data_app_secret_unset": "Remove Data App Secret",

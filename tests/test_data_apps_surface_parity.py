@@ -58,6 +58,17 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "query_cost": ("GET /api/data-apps/{slug}/query-cost", "app query-cost", "data_app_query_cost"),
     "views_list": ("GET /api/data-apps/{slug}/views", "app views list", "data_app_views_list"),
     "views_read": ("POST /api/data-apps/{slug}/views/{view}/read", "app views read", "data_app_view_read"),
+    "signals_list": ("GET /api/data-apps/{slug}/signals", "app signals list", "data_app_signals"),
+    "signals_publish": (
+        "PUT /api/data-apps/{slug}/signals",
+        "app signals publish",
+        "data_app_signals_publish",
+    ),
+    "signals_follow": (
+        "PUT /api/data-apps/{slug}/signals/follow",
+        "app signals follow",
+        "exempt: which signals reach a person's Inbox is that person's own choice, never MCP-exposed",
+    ),
     "action_call": ("POST /api/data-apps/{slug}/actions/{action}/call", "app actions call", "data_app_action_call"),
     "agent_info": ("GET /api/data-apps/{slug}/agent-access", "app agent-info", "data_app_agent_info"),
     "agent_access_set": (

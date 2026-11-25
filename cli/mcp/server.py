@@ -1603,6 +1603,54 @@ def data_app_view_read(slug: str, view: str, parameters: dict | None = None) -> 
         raise ValueError(_mcp_error(f"data_app_view_read({slug}, {view})", exc)) from exc
 
 
+@tool(read_only=True)
+def data_app_signals(slug: str) -> dict:
+    """List the signals a hosted data app reports as needing a person, and which kinds you follow.
+
+    Available only after an admin turns on "Agent access to data apps" in Server
+    settings; until then it answers ``agent_data_app_access_disabled``. Any caller who may
+    open the app can read it.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{app, declared, kinds: [{kind, label, description}], following: [kind],
+    follows_all, signals: [{id, kind, severity, title, body, tab, href, since}]}``;
+    ``declared`` is false until the app lists its kinds under ``signals`` in
+    ``agnes-config/views.json``. Mirrors ``GET /api/data-apps/{slug}/signals`` and
+    ``agnes app signals list``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/signals")
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_signals({slug})", exc)) from exc
+
+
+@tool(read_only=False)
+def data_app_signals_publish(slug: str, signals: list[dict]) -> dict:
+    """Publish the signals of a hosted data app that need a person, replacing the open set.
+
+    Available only after an admin turns on "Agent access to data apps" in Server
+    settings, and only for the app's owner, an admin or the app's own token. Each signal
+    becomes one item in the Inbox and on Home under Needs you of the app's owner and of
+    everyone who follows its kind; a signal missing from the list is resolved. Kinds must
+    be declared under ``signals`` in ``agnes-config/views.json``.
+
+    Args:
+        slug: The app's slug.
+        signals: Every signal open right now, ``[{id, kind, title, body?, severity?, tab?}]``.
+            ``id`` is the app's own stable id; ``severity`` is ``info``, ``warning`` (default)
+            or ``critical``; ``tab`` is a declared tab to open.
+
+    Returns ``{app, open, added, changed, resolved}``. Mirrors
+    ``PUT /api/data-apps/{slug}/signals`` and ``agnes app signals publish``.
+    """
+    try:
+        return api_put_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/signals", {"signals": signals})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_signals_publish({slug})", exc)) from exc
+
+
 @tool(read_only=False, open_world=True)
 def data_app_action_call(slug: str, action: str, parameters: dict | None = None) -> dict:
     """Call one declared action of a hosted data app: a write the app itself performs.

@@ -32,6 +32,7 @@ DEFAULT_ROW_LIMIT = 1000
 HARD_MAX_ROW_LIMIT = 5000
 PARAMETER_TYPES = ("string", "number", "date")
 MAX_ACTIONS = 20
+MAX_SIGNAL_KINDS = 20
 MAX_IDENTITY_HEADERS = 10
 ACTION_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 IDENTITY_FIELDS = ("email", "name", "id", "agent", "acting_as")
@@ -177,6 +178,19 @@ class ActionDeclaration:
 
 
 @dataclass(frozen=True)
+class SignalKindDeclaration:
+    kind: str
+    label: str
+    description: str = ""
+
+    def public(self) -> dict[str, str]:
+        out = {"kind": self.kind, "label": self.label}
+        if self.description:
+            out["description"] = self.description
+        return out
+
+
+@dataclass(frozen=True)
 class ViewsDeclaration:
     views: tuple[ViewDeclaration, ...]
     tabs: tuple[TabDeclaration, ...]
@@ -185,6 +199,10 @@ class ViewsDeclaration:
     charts: tuple[ChartDeclaration, ...] = ()
     actions: tuple[ActionDeclaration, ...] = ()
     identity_headers: tuple[tuple[str, str], ...] = ()
+    signals: tuple[SignalKindDeclaration, ...] = ()
+
+    def get_signal_kind(self, kind: str) -> SignalKindDeclaration | None:
+        return next((s for s in self.signals if s.kind == kind), None)
 
     def get(self, name: str) -> ViewDeclaration | None:
         return next((v for v in self.views if v.name == name), None)
@@ -519,6 +537,32 @@ def _parse_action(raw: Any) -> ActionDeclaration:
     )
 
 
+def _parse_signal_kind(raw: Any) -> SignalKindDeclaration:
+    if not isinstance(raw, dict):
+        raise _invalid("signal_kind_invalid", expected="each signal kind is an object")
+    kind = raw.get("kind")
+    if not isinstance(kind, str) or not _NAME.fullmatch(kind):
+        raise _invalid("signal_kind_invalid", field="kind")
+    label = _text(raw, "label", "signal_kind_invalid", MAX_LABEL_CHARS, kind=kind)
+    if not label:
+        raise _invalid("signal_kind_invalid", kind=kind, field="label")
+    description = _text(raw, "description", "signal_kind_invalid", MAX_DESCRIPTION_CHARS, kind=kind)
+    return SignalKindDeclaration(kind=kind, label=label, description=description)
+
+
+def _parse_signal_kinds(raw: Any) -> tuple[SignalKindDeclaration, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise _invalid("views_file_invalid_shape", expected='"signals" is a list')
+    if len(raw) > MAX_SIGNAL_KINDS:
+        raise _invalid("views_file_too_many_signal_kinds", max=MAX_SIGNAL_KINDS)
+    kinds = tuple(_parse_signal_kind(k) for k in raw)
+    if len({k.kind for k in kinds}) != len(kinds):
+        raise _invalid("signal_kind_duplicate")
+    return kinds
+
+
 def _parse_identity_headers(raw: Any) -> tuple[tuple[str, str], ...]:
     if raw is None:
         return ()
@@ -581,6 +625,7 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
     identity_headers = _parse_identity_headers(data.get("identity_headers"))
     if actions and not identity_headers:
         raise _invalid("identity_headers_missing")
+    signals = _parse_signal_kinds(data.get("signals"))
     tab_ids = {t.id for t in tabs}
     for kind, items in (("view", views), ("metric", metrics), ("chart", charts), ("action", actions)):
         for item in items:
@@ -594,6 +639,7 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
         charts=charts,
         actions=actions,
         identity_headers=identity_headers,
+        signals=signals,
     )
 
 

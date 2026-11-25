@@ -311,6 +311,8 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_query_cost",
         "data_app_views_list",
         "data_app_view_read",
+        "data_app_signals",
+        "data_app_signals_publish",
         "data_app_action_call",
         "data_app_agent_info",
         "data_app_set_description",

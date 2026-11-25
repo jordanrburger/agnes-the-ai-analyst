@@ -733,6 +733,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/me/home/pins/order": "home.pin.reorder",
     "DELETE /api/me/home/pins/{pin_id}": "home.pin.remove",
     "POST /api/nav-pins": "nav_pin.created",
+    "PUT /api/data-apps/{slug}/signals": "data_app.signals_published",
+    "PUT /api/data-apps/{slug}/signals/follow": "data_app.signals_follow_changed",
     "DELETE /api/nav-pins/{pin_id}": "nav_pin.removed",
     "PUT /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.bind_artifact",
     "POST /api/v1/agents/{agent_id}/instruction-revisions/{revision_id}/restore": "agent.instructions.restore",
@@ -1773,6 +1775,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/page-data/refusal": "exempt:ui_support",
     "GET /api/me/home/pins": "exempt:self",
     "GET /api/nav-pins": "exempt:self",
+    "GET /api/data-apps/{slug}/signals": "exempt:self",
     "GET /api/me/home/tile-candidates": "exempt:self",
     "GET /api/me/home/usage/{key}": "home.usage.read",
     "GET /api/me/home/metrics/{metric_id:path}": "home.metric.read",
@@ -3975,6 +3978,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_agent_info": "exempt:ui_support",
     "data_app_view_read": "data_app.agent_view_read",
     "data_app_action_call": "data_app.agent_action_call",
+    "data_app_signals": "exempt:self",
+    "data_app_signals_publish": "data_app.signals_published",
+    "data_app_signals_follow": "data_app.signals_follow_changed",
     "data_app_set_description": "data_app.set_description",
     # Catalogue an externally hosted app as a grantable linked row (#2345) —
     # the same REST route as `data_app_create`, different domain effect and so
