@@ -333,12 +333,17 @@ def test_a_finished_fill_queues_one_delayed_continuation_in_the_real_job_queue(m
     job = {"kind": "knowledge-repository-index", "payload_json": {"user_id": "u1"}}
     result = {"status": "current", "fill_rest_seconds": 600.0}
 
+    def queued():
+        with world.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT idempotency_key, run_after FROM jobs WHERE kind = 'knowledge-repository-index'")
+            ).all()
+
     _maybe_continue_note_fill({"kind": "corpus-chunks-embed", "payload_json": {"user_id": "u1"}}, result)
+    assert queued() == []
+
     _maybe_continue_note_fill(job, result)
     _maybe_continue_note_fill(job, result)
 
-    with world.connect() as conn:
-        rows = conn.execute(
-            sa.text("SELECT idempotency_key, run_after FROM jobs WHERE kind = 'knowledge-repository-index'")
-        ).all()
+    rows = queued()
     assert [(r[0], r[1]) for r in rows] == [("knowledge-repository-index:u1:fill", now + timedelta(seconds=600))]
