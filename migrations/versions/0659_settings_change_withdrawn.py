@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0658_settings_change_withdrawn"
-down_revision = "0657_claims_file_corpus_index"
+revision = "0659_settings_change_withdrawn"
+down_revision = "0658_user_agent_listings"
 branch_labels = None
 depends_on = None
 

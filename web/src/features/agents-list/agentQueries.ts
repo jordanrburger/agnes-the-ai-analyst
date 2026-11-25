@@ -39,6 +39,7 @@ const KEEPS_AGENT = new Set([
   'share-preview',
   'duplicate',
   'template',
+  'listing',
 ])
 
 export const refreshAgentOnWrite = (queryClient: QueryClient): Middleware => ({

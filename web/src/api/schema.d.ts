@@ -22111,6 +22111,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/listing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_agent_listing_api_v1_agents__agent_id__listing_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/memories": {
         parameters: {
             query?: never;
@@ -29439,6 +29455,7 @@ export interface components {
             id: string;
             ingredients: string[];
             is_default: boolean;
+            listed: boolean;
             mine: boolean;
             name: string;
             ownership: components["schemas"]["AgentIndexOwnership"];
@@ -29468,6 +29485,13 @@ export interface components {
             id: string;
             name: string;
             unit_path: string[];
+        };
+        AgentListingRequest: {
+            listed: boolean;
+        };
+        AgentListingResponse: {
+            agent_id: string;
+            listed: boolean;
         };
         AgentOut: {
             id: string;
@@ -29962,6 +29986,7 @@ export interface components {
             can_chat: boolean;
             chat_enabled: boolean;
             is_admin: boolean;
+            listing_available: boolean;
             run_cancel_enabled: boolean;
         };
         AiKeyBody: {
@@ -129266,6 +129291,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionDetail"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_agent_listing_api_v1_agents__agent_id__listing_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentListingRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentListingResponse"];
                 };
             };
             401: {

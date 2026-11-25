@@ -1038,6 +1038,7 @@ SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP = {
     "0648_settings_change_withdrawn": "0647_cq_recertified_notices",
     "0650_settings_change_withdrawn": "0649_ops_llm_user_daily_filter",
     "0651_settings_change_withdrawn": "0650_artifact_certified_locks",
+    "0658_settings_change_withdrawn": "0657_claims_file_corpus_index",
 }
 
 

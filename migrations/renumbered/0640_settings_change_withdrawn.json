@@ -17,7 +17,8 @@
     "0654_issue_comment_automated",
     "0655_knowledge_vectors",
     "0656_fast_path_decisions",
-    "0657_claims_file_corpus_index"
+    "0657_claims_file_corpus_index",
+    "0658_user_agent_listings"
   ],
-  "stamp": "0658_settings_change_withdrawn"
+  "stamp": "0659_settings_change_withdrawn"
 }
