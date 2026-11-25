@@ -7743,6 +7743,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/source-connections/{connection_id}/document-readers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_document_readers_api_admin_source_connections__connection_id__document_readers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/source-connections/{connection_id}/document-readers/{user_id}": {
         parameters: {
             query?: never;
@@ -7759,7 +7775,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/source-connections/{connection_id}/document-readers/{user_id}/refresh": {
+    "/api/admin/source-connections/{connection_id}/document-readers/{user_id}/verification-jobs": {
         parameters: {
             query?: never;
             header?: never;
@@ -7768,7 +7784,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["refresh_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__refresh_post"];
+        post: operations["refresh_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__verification_jobs_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -34731,6 +34747,14 @@ export interface components {
             data_source: "keboola" | "bigquery" | "local";
             status: "ok";
         };
+        ConfiguredDocumentReader: {
+            active: boolean;
+            email: string;
+            id: string;
+            name: string | null;
+            status: "unconfigured" | "awaiting_refresh" | "refreshing" | "ready" | "expired";
+            verified_until?: string | null;
+        };
         ConfirmScheduleProposalOut: {
             applied: boolean;
             proposal: components["schemas"]["ScheduleProposalOut"];
@@ -37736,6 +37760,10 @@ export interface components {
         DocumentReaderRefreshJob: {
             job_id: string;
         };
+        DocumentReaderRoster: {
+            items: components["schemas"]["ConfiguredDocumentReader"][];
+            next_cursor: string | null;
+        };
         DocumentReaderStatus: {
             has_credential: boolean;
             status: "unconfigured" | "awaiting_refresh" | "refreshing" | "ready" | "expired";
@@ -38217,6 +38245,7 @@ export interface components {
             line: number;
             quote: string;
             revision: string;
+            source_url?: string | null;
         };
         EvidenceItem: {
             citations: components["schemas"]["EvidenceCitation"][];
@@ -81868,6 +81897,52 @@ export interface operations {
             };
         };
     };
+    list_document_readers_api_admin_source_connections__connection_id__document_readers_get: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentReaderRoster"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__get: {
         parameters: {
             query?: never;
@@ -82000,7 +82075,7 @@ export interface operations {
             };
         };
     };
-    refresh_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__refresh_post: {
+    refresh_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__verification_jobs_post: {
         parameters: {
             query?: never;
             header?: {
@@ -99116,6 +99191,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "X-Agnes-Private-Chat"?: string | null;
                 authorization?: string | null;
             };
             path: {

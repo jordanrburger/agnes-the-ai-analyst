@@ -140,7 +140,7 @@ class GoogleDriveSource:
         endpoint: str,
         params: Mapping[str, str],
         limit: int,
-        output: BinaryIO,
+        output: BinaryIO | None,
         digest: Any = None,
     ) -> None:
         with self._client.stream("GET", f"{_API}/{endpoint}", params=params, follow_redirects=False) as response:
@@ -150,6 +150,8 @@ class GoogleDriveSource:
                 raise DriveFileUnavailable("Google Drive file is unavailable to the connected reader")
             if response.status_code != 200:
                 raise DriveSyncError(f"Google Drive request failed with HTTP {response.status_code}")
+            if output is None:
+                return
             size = 0
             for block in response.iter_bytes(chunk_size=64 * 1024):
                 size += len(block)
@@ -341,6 +343,22 @@ class GoogleDriveSource:
             if current != prior or not self._readable(current):
                 raise DriveSyncError("Google Drive revision or access changed during preparation")
 
+    def validate_cached(self, stable_id: str) -> None:
+        record = self._files[stable_id]
+        self._validate_revision(record)
+        fmt = self._format(record.file)
+        if fmt is None:
+            raise DriveSyncError("Google Drive file format is unsupported")
+        endpoint, params, limit = self._content_route(record.file, fmt[0])
+        self._read(endpoint, params, limit, None)
+        self.verify_reader()
+
+    @staticmethod
+    def _content_route(item: DriveFile, mime: str) -> tuple[str, dict[str, str], int]:
+        if item.mime in _NATIVE:
+            return f"files/{item.id}/export", {"mimeType": mime}, _MAX_EXPORT_BYTES
+        return f"files/{item.id}", {"alt": "media", "supportsAllDrives": "true"}, MAX_UPLOAD_BYTES
+
     def download(self, stable_id: str) -> IncomingDocument:
         record = self._files[stable_id]
         item = record.file
@@ -350,14 +368,7 @@ class GoogleDriveSource:
         if fmt is None:
             raise DriveSyncError("Google Drive file format is unsupported")
         mime, suffix = fmt
-        if item.mime in _NATIVE:
-            endpoint = f"files/{item.id}/export"
-            params = {"mimeType": mime}
-            limit = _MAX_EXPORT_BYTES
-        else:
-            endpoint = f"files/{item.id}"
-            params = {"alt": "media", "supportsAllDrives": "true"}
-            limit = MAX_UPLOAD_BYTES
+        endpoint, params, limit = self._content_route(item, mime)
         digest = hashlib.sha256()
         with TemporaryDirectory(prefix="agnes-drive-") as directory:
             local = Path(directory) / f"input{suffix}"

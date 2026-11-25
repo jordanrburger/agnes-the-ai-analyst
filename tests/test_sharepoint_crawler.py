@@ -562,12 +562,13 @@ class TestDeltaFlow:
         scopes = [_drive_scope(), _drive_scope(source_scope_id="b!other", collection_id="other")]
         connection = _connection(scopes)
         other_delta = f"{GRAPH}/drives/b!other/root/delta"
+        selected_ctag = "first-version"
 
         def handler(request):
             if request.url.path.endswith("/content"):
                 return _content_response()
             other = "b!other" in request.url.path
-            item = _file_item(item_id="other" if other else "item1")
+            item = _file_item(item_id="other" if other else "item1", ctag="other-version" if other else selected_ctag)
             delta = other_delta if other else DRIVE_DELTA
             return httpx.Response(200, json={"value": [item], "@odata.deltaLink": delta + "?token=saved"})
 
@@ -578,16 +579,27 @@ class TestDeltaFlow:
         seen = _install_graph(monkeypatch, handler)
         assert _run(connection, monkeypatch)["new"] == 2
         source_hash = FakeIngestor.instances[-1].ingested[0]["source_sha256"]
-        scopes[0].update(preparation_profile="docling-cpu", preparation_revision="first")
+        scopes[0].update(preparation_profile="docling-cuda", preparation_revision="first")
         seen.clear()
         _run(connection, monkeypatch)
         (prepared,) = FakeIngestor.instances[-1].ingested
-        assert prepared["collection_id"] == "col1" and prepared["markdown"].startswith("# cpu ")
+        assert prepared["collection_id"] == "col1" and prepared["markdown"].startswith("# cuda ")
         assert prepared["source_sha256"] == source_hash
         assert any("b!other/root/delta?token=saved" in request for request in seen)
         assert not any("b!drive1/root/delta?token=saved" in request for request in seen)
+        legacy = crawler.load_state("conn1")
+        legacy["preparation_profiles"]["b!drive1"]["b!drive1"] = "docling-cuda:first"
+        legacy["ctags"]["graph:item1"] = "docling-cuda:first\nfirst-version"
+        crawler.save_state("conn1", legacy)
+        scopes[0]["preparation_profile"] = "docling-cpu"
+        seen.clear()
         _run(connection, monkeypatch)
         assert not FakeIngestor.instances[-1].ingested
+        assert any("b!drive1/root/delta?token=saved" in request for request in seen)
+        selected_ctag = "second-version"
+        _run(connection, monkeypatch)
+        (updated,) = FakeIngestor.instances[-1].ingested
+        assert updated["collection_id"] == "col1" and updated["markdown"].startswith("# cpu ")
         scopes[0].update(preparation_profile="default", preparation_revision="second")
         _run(connection, monkeypatch)
         (original,) = FakeIngestor.instances[-1].ingested

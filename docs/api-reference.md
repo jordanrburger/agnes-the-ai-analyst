@@ -2888,6 +2888,15 @@ connection is a status code (404).
 - /api/admin/source-connections/{connection_id}/test
 - /api/admin/source-connections/{connection_id}/tables
 - /api/admin/source-connections/{connection_id}/chat-tools
+- /api/admin/source-connections/{connection_id}/document-readers
+- /api/admin/source-connections/{connection_id}/document-readers/{user_id}
+- /api/admin/source-connections/{connection_id}/document-readers/{user_id}/verification-jobs
+
+For a managed document source, list configured readers with the paginated
+`GET …/document-readers` roster. Use `PUT …/document-readers/{user_id}`
+to bind the source identity and its delegated credential, and `DELETE` to
+revoke it. A `POST` to the reader's `verification-jobs` creates or returns
+an active verification job. `GET` on the reader returns status and expiry.
 
 `PUT/DELETE …/{connection_id}/secret` selects a slot with `kind`: `storage`
 (default, the credential the source authenticates with), `master` (a Keboola

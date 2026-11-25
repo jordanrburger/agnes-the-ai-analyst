@@ -187,6 +187,7 @@ from app.api.admin_sharepoint_models import (
     SCOPES_RESPONSE,
     SEARCH_RESPONSE,
     TREE_RESPONSE,
+    ConfirmScopeBody,
     ScopeRemovalOut,
 )
 
@@ -194,7 +195,7 @@ from app.auth.access import require_admin, require_graph_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
 from src.collection_sources import SPLIT_PART_NAME_RE
-from src.ingest.document_preparation import PreparationProfile
+from src.ingest.document_preparation import preparation_recipe
 from app.api.facts_run_options import FactsExtractionRunOptions, audit_facts_run, facts_run_plan
 from src.audit_helpers import log_safe
 from connectors.sharepoint.access.gates import ExtractionOutcome, all_drives_content_managed
@@ -274,86 +275,6 @@ router = APIRouter(
 # ---------------------------------------------------------------------------
 # Request models
 # ---------------------------------------------------------------------------
-
-
-class AudienceClassIn(BaseModel):
-    """One per-scope audience-class row (2026-08-30 plan, Task 8; spec
-    §4.1-4.3) — ``name`` is the tag Slice 4b's ``claims.audience`` column
-    will carry (same identifier pattern that column's ingest validation
-    uses), ``group_ids`` is the set of Agnes groups whose membership defines
-    "holds this class". Order carries no ordinal field of its own — position
-    in ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank."""
-
-    name: str = Field(..., min_length=1, pattern=r"^[a-z0-9_-]{1,64}$")
-    group_ids: List[str] = Field(default_factory=list)
-
-
-class ConfirmScopeBody(BaseModel):
-    source_scope_id: str = Field(..., min_length=1)
-    display_path: str = Field(..., min_length=1)
-    anonymize: bool = False
-    preparation_profile: PreparationProfile | None = None
-    # SharePoint ACL mirroring (2026-08-30 plan, Task 5). ``manual`` (the
-    # default) is today's behavior unchanged; ``mirrored`` opts this scope
-    # into the ``sharepoint-acl-sync`` job's per-scope group/grant
-    # reconciliation (connectors/sharepoint/acl_sync.py). Always persisted
-    # on confirm — like ``anonymize`` above, not "omitted means unchanged"
-    # like ``group_ids`` below.
-    access_mode: Literal["manual", "mirrored"] = "manual"
-    # The Graph drive id for this scope root — REQUIRED when
-    # ``access_mode='mirrored'`` (the ACL sync needs both a drive id and an
-    # item id to read `.../permissions`; see connectors/sharepoint/
-    # acl_sync.py's module docstring "Gap closed" note). Optional for
-    # ``manual`` scopes, which never read it for grant mirroring — but DO
-    # read it for the informational ACL-permissions snapshot (TCRD-296 gap
-    # #79, ``connectors/sharepoint/acl_sync.py::_snapshot_scope``): a manual
-    # scope confirmed without a ``drive_id`` simply gets no snapshot
-    # captured, same degradation as a pre-Task-5 mirrored scope. ``None``
-    # means "not supplied on this call" — same always-overwritten-on-confirm
-    # semantics as ``access_mode``/``anonymize``.
-    drive_id: Optional[str] = None
-    # Step 3: applied as ordinary `resource_grants` rows on the collection —
-    # never stored on the scope row itself (see module docstring). ``None``
-    # (the field omitted) and ``[]`` mean DIFFERENT things: omitted is "this
-    # call is not about sharing" (step 2 confirming a scope, a rename, an
-    # anonymize toggle), while an explicit empty list is the admin unticking
-    # the last group — the very state the row's "indexed but invisible"
-    # warning describes, so it has to be honoured rather than read as silence.
-    group_ids: Optional[List[str]] = None
-    # Broken-inheritance subtree sweep (2026-08-30 plan, Task 7 —
-    # ``connectors/sharepoint/acl_sync.py::run_subtree_sweep``). ``should_not``
-    # guarantee mode ONLY: "include anyway" a subtree the sweep detected as
-    # broken-inheritance and (by default) excluded from the crawl — an
-    # advisory override, audited (``sharepoint_acl.subtree_override``).
-    # Under ``must_not`` (the fail-closed default) this is REFUSED with
-    # ``409 must_not_forbids_subtree_override`` — see :func:`confirm_scope`.
-    # Always persisted on confirm, same "not omitted-means-unchanged"
-    # semantics as ``access_mode``/``anonymize`` above.
-    include_excluded_subtrees: bool = False
-    # Per-scope audience-class mapping (2026-08-30 plan, Task 8; spec
-    # §4.1-4.3) — index-time claim variants (Slice 4b) select among these by
-    # caller membership (Slice 3). ORDERED MOST-PRIVILEGED FIRST: the order
-    # is the privilege ranking Slice 4b's projection dedup and the tiered-
-    # collections document-text gate both rank by, not just presentation.
-    # ``None`` (omitted) leaves the scope's existing mapping untouched;
-    # ``[]`` explicitly clears it (back to non-tiered) — the SAME omitted-
-    # vs-empty semantics as ``group_ids`` above, for the same reason: a step
-    # 2/step 3 confirm that says nothing about audience tiers must not
-    # silently wipe a configured mapping.
-    audience_classes: Optional[List[AudienceClassIn]] = None
-    # TCRD-296 gap #80 — the "modified since" crawl filter belongs to the
-    # scope, not just the connection's extraction-config drawer: an ISO
-    # ``YYYY-MM-DD`` date, or ``None`` (the default) to have this scope
-    # inherit the connection-wide ``PATCH …/extraction/crawl-config``
-    # default. Always persisted on confirm — same "not omitted-means-
-    # unchanged" semantics as ``access_mode``/``anonymize``/
-    # ``include_excluded_subtrees`` above, so clearing a scope's own
-    # override back to "inherit the default" is just re-confirming with
-    # this field omitted/null, not a separate call. Validated the same way
-    # as the connection-level field (:func:`_validate_min_modified`) —
-    # ``400 invalid_min_modified`` for anything that is not a parseable ISO
-    # date.
-    min_modified: Optional[str] = None
 
 
 class AddManualSiteBody(BaseModel):
@@ -1998,11 +1919,11 @@ def confirm_scope(
     # is `None` for a brand-new scope, whose freshly appended dict is the
     # last entry of `scopes`).
     target_scope = existing if existing is not None else scopes[-1]
-    if body.preparation_profile is not None and body.preparation_profile != (
-        target_scope.get("preparation_profile") or "default"
-    ):
+    if body.preparation_profile is not None:
+        previous = target_scope.get("preparation_profile") or "default"
+        if preparation_recipe(previous) != preparation_recipe(body.preparation_profile):
+            target_scope["preparation_revision"] = uuid4().hex
         target_scope["preparation_profile"] = body.preparation_profile
-        target_scope["preparation_revision"] = uuid4().hex
     if body.audience_classes is not None:
         target_scope["audience_classes"] = [
             {"name": cls.name, "group_ids": list(cls.group_ids)} for cls in body.audience_classes

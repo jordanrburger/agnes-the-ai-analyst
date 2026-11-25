@@ -109,6 +109,13 @@ from urllib.parse import urlsplit
 import httpx
 
 from connectors.sharepoint import failure_class, fork_guard, graph_client, process_tree, site_registration
+from connectors.sharepoint.crawl_scope import (
+    ExclusionIndex as _ExclusionIndex,
+    ScopeContext as _ScopeContext,
+    excluded_file as _excluded_file,
+    normalize_preparation_stamp as _normalize_preparation_stamp,
+    route_collection as _route_collection,
+)
 from connectors.sharepoint.acl_sync import active_zone_rows
 from connectors.sharepoint.drive_paths import (
     ITEM_REL_PATH_SELECT,
@@ -3160,17 +3167,6 @@ async def _drive_targets(transport: GraphTransport, scope: Dict[str, Any]) -> Li
     ]
 
 
-@dataclass(frozen=True)
-class _ExclusionIndex:
-
-    folder_prefixes: Tuple[str, ...] = ()
-    file_ids: "frozenset[str]" = frozenset()
-
-
-def _excluded_file(stable_id: str, index: _ExclusionIndex) -> bool:
-    return stable_id in index.file_ids
-
-
 async def _excluded_path_prefixes(transport: GraphTransport, scope: Dict[str, Any]) -> _ExclusionIndex:
     if scope.get("include_excluded_subtrees"):
         return _ExclusionIndex()
@@ -3413,72 +3409,6 @@ async def _zone_routes_for_scope(
     for routes in by_drive.values():
         routes.sort(key=lambda pair: -len(pair[0]))
     return by_drive
-
-
-@dataclass
-class _ScopeContext:
-    """Everything the per-item pipeline needs about the scope it is in."""
-
-    connection_id: str
-    source_scope_id: str
-    collection_id: str
-    anonymize: bool
-    exclusions: _ExclusionIndex
-    zone_routes_by_drive: Dict[str, List[Tuple[str, str]]] = field(default_factory=dict)
-    #: This SCOPE's resolved :func:`resolve_min_modified` cutoff (its own
-    #: override, or the connection default it falls back to), or ``None``
-    #: for no filter at all (TCRD-296 gap #80). Resolved once per scope by
-    #: the caller — every per-item pipeline reads it straight off here.
-    min_modified: Optional[date] = None
-    #: ``stable_id -> cTag`` seed from the CONNECTION-level ``crawl`` state
-    #: row, consulted read-only when a shard's own per-delta-unit state row
-    #: has no entry yet (2026-09-03 auto-parallel-crawl design §4.2): sharding
-    #: an already-crawled drive must re-enumerate it (a shard's own state row
-    #: starts empty) without re-downloading every file that has not actually
-    #: changed. Empty for the inline (unsharded) path, where the single
-    #: connection-wide state dict already IS ``ctags`` and this would be
-    #: redundant. Never written to — only :func:`_process_item`'s "already
-    #: seen" check reads it, and only the ACTIVE state's own ``ctags`` is
-    #: ever updated on success.
-    legacy_ctags: Mapping[str, str] = field(default_factory=dict)
-    stored_ctag_matches: Optional[Callable[[str, str, str], bool]] = None
-    preparation_profile: str = "default"
-    preparation_revision: str = ""
-
-    @property
-    def preparation_stamp(self) -> str:
-        if self.preparation_revision:
-            return f"{self.preparation_profile}:{self.preparation_revision}"
-        return self.preparation_profile
-
-    def candidate_collection_ids(self, drive_id: str) -> List[str]:
-        """This scope's own collection, then every zone collection this
-        drive routes to (deepest first) — the set a DELETED item (which
-        carries no ``parentReference`` to route by path) might have been
-        ingested into, so a deletion can find it wherever it actually
-        landed."""
-        ids = [self.collection_id]
-        ids.extend(collection_id for _prefix, collection_id in self.zone_routes_by_drive.get(drive_id, ()))
-        return ids
-
-
-def _route_collection(path: str, drive_id: str, ctx: _ScopeContext) -> str:
-    """The collection one crawled file lands in (TCRD-284): the DEEPEST
-    active permission zone whose ``rel_path`` contains ``path``
-    (component-safe — ``path == prefix or path.startswith(prefix + "/")``),
-    else the scope's own collection. ``ctx.zone_routes_by_drive`` is
-    pre-sorted deepest-prefix-first, so the first match wins.
-
-    Agreement with :mod:`connectors.sharepoint.ingest_gate` is load-bearing,
-    not incidental: that module refuses, server-side, any document whose
-    path falls under an ACTIVE zone but landed in a DIFFERENT collection
-    than that zone's own (``source_acl_zone_mismatch``) — this function is
-    what keeps a correctly-routed crawl from EVER tripping it.
-    """
-    for prefix, collection_id in ctx.zone_routes_by_drive.get(drive_id, ()):
-        if path == prefix or path.startswith(prefix + "/"):
-            return collection_id
-    return ctx.collection_id
 
 
 def _within_item_db_bound(method: Callable[..., Any]) -> Callable[..., Any]:
@@ -5493,7 +5423,7 @@ async def _process_item(
         # updates the ACTIVE `ctags` (this target's own state).
         own_ctag = ctags.get(stable_id)
         seen_ctag = own_ctag or ctx.legacy_ctags.get(stable_id)
-        already = bool(ctag) and seen_ctag == ctag and not force_reprocess
+        already = bool(seen_ctag) and _normalize_preparation_stamp(seen_ctag) == ctag and not force_reprocess
     if already:
         already = bool(await _run_blocking(pool, ingestor.has_file, collection_id, stable_id))
     if not already and not force_reprocess and ctx.stored_ctag_matches is not None:
@@ -6442,7 +6372,7 @@ async def _crawl_drive(
     delta_links: Dict[str, Any] = state["delta_links"]
     base = f"{target.delta_url}?$top={_DELTA_PAGE_SIZE}"
     previous_stamp = state.get("preparation_profiles", {}).get(ctx.source_scope_id, {}).get(target.state_key, "default")
-    profile_changed = previous_stamp != ctx.preparation_stamp
+    profile_changed = _normalize_preparation_stamp(previous_stamp) != ctx.preparation_stamp
     force_reprocess = force_reprocess or profile_changed
     url: Optional[str] = base if force_reprocess else (delta_links.get(target.state_key) or base)
     resynced = False

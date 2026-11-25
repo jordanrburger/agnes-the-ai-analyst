@@ -23,6 +23,10 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_b
     access = repos.document_reader_access_repo()
     assert access.reserve_collection("query-source", collection_id)
     file_id, blob = _add(repos, collection_id, "sample")
+    source_url = "https://drive.google.com/open?id=sample-source"
+    repos.corpus_file_sources_repo().upsert(
+        corpus_file_id=file_id, corpus_id=collection_id, source_stable_id="example", source_url=source_url
+    )
     assert access.bind("query-source", user, collection_id, "subject")
     refresh = access.begin_refresh("query-source", user, "subject")
     assert access.publish(
@@ -38,6 +42,7 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_b
     expected = canonical.json()
     assert expected["status"] == "complete" and expected["items"][0]["values"] == ["sample"]
     assert expected["items"][0]["citations"][0]["file_id"] == file_id
+    assert expected["items"][0]["citations"][0]["source_url"] == source_url
 
     invoked = cli_client_both["invoke"](
         [
@@ -91,6 +96,28 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_b
     blocked = client.post(path, headers={"Authorization": f"Bearer {chat_token}"}, json={"query": params})
     assert blocked.status_code == 200, blocked.text
     assert blocked.json()["status"] == "incomplete" and blocked.json()["items"] == []
+    local_card = collections_exhaustive_query(collection_id, **params, private_card=True)
+    assert local_card == asyncio.run(foundation("missing", **params, private_card=True))
+    assert local_card["render"] == "private_document_query" and "sample" not in json.dumps(local_card)
+    card_headers = {**headers, "X-Agnes-Private-Chat": ordinary.id}
+    revealed = client.post(path, headers=card_headers, json={"query": params})
+    assert revealed.status_code == 200, revealed.text
+    assert revealed.json() == expected
+    assert revealed.headers["Cache-Control"] == "private, no-store"
+    assert sessions.get_session(ordinary.id).private_since is not None
+    assert not repos.chat_message_repo().list_messages(ordinary.id)
+    denied_card = client.post(
+        path,
+        headers={"Authorization": f"Bearer {chat_token}", "X-Agnes-Private-Chat": ordinary.id},
+        json={"query": params},
+    )
+    assert denied_card.status_code == 403
+    assert (
+        client.post(
+            path, headers={**card_headers, "X-Agnes-Private-Chat": "missing"}, json={"query": params}
+        ).status_code
+        == 404
+    )
     _open_turn(protected.id, "managed-turn")
     repos.chat_message_repo().append_message(
         session_id=protected.id, role="user", content="find records", turn_id="managed-turn"
@@ -115,6 +142,10 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_b
     assert client.get(f"/api/chat/sessions/{ordinary.id}/messages", headers=headers).status_code == 200
     assert hidden_ids_under_view_as([protected, ordinary], person) == {protected.id}
     assert manifest_readable(read_scope_for_user(person), dependencies.SubjectKind.CHAT_TURN, ["managed-turn"]) == set()
+    withdrawn = client.post(path, headers=card_headers, json={"query": params})
+    assert withdrawn.status_code == 200
+    assert withdrawn.json()["status"] == "incomplete" and "sample" not in withdrawn.text
+    assert not repos.chat_message_repo().list_messages(ordinary.id)
     withheld = client.post(path, headers=headers, json={"query": params})
     assert withheld.status_code == 200, withheld.text
     assert withheld.json()["status"] == "incomplete" and withheld.json()["items"] == []

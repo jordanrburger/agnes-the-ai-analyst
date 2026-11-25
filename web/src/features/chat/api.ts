@@ -117,6 +117,21 @@ export const readsNewestFirst = (row: SessionRow | undefined) =>
 export const chatApi = (api: ApiClient) => {
   const path = (chatId: string) => ({ chat_id: chatId })
   return {
+    privateDocumentQuery: (
+      chatId: string,
+      collectionId: string,
+      body: components['schemas']['DocumentQueryRequest'],
+      signal: AbortSignal,
+    ) =>
+      call(
+        api.POST('/api/collections/{collection_id}/exhaustive-query', {
+          params: { path: { collection_id: collectionId } },
+          body,
+          headers: { 'X-Agnes-Private-Chat': chatId },
+          cache: 'no-store',
+          signal,
+        }),
+      ),
     handoffs: handoffsApi(api),
     messages: async (chatId: string, newestFirst = false): Promise<HistoryPage> =>
       pageOf(

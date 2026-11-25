@@ -843,6 +843,19 @@ class ReadScope:
             return self._sharepoint_rows("corpus_chunks", "file_id", alias, [collection, withheld, managed])
         return self.chunks_in_readable_collections(alias)
 
+    def current_chunk_passages(self, chunk_ids: list[str]) -> dict[str, tuple[str, str, str | None]]:
+        if not chunk_ids:
+            return {}
+        chunks = self.readable_chunks("rc")
+        files = self.readable_files("rf")
+        query = sa.text(
+            f"SELECT rc.id, rc.text, rf.filename, rc.section_path FROM {chunks.text} "
+            f"JOIN {files.text} ON rf.id = rc.file_id AND rf.corpus_id = rc.corpus_id "
+            "WHERE rc.id = ANY(:rs_reviewed_chunks)"
+        )
+        params = {**merge_params(chunks, files), "rs_reviewed_chunks": chunk_ids}
+        return {row[0]: (row[1], row[2], row[3]) for row in self._execute(query, params)}
+
     def chunks_in_readable_collections(self, alias: str) -> Sql:
         collection = self._collection_clause("rs_i.corpus_id")
         withheld = self._text_withheld_clause("rs_i.corpus_id")

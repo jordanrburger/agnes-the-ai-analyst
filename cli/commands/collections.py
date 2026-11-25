@@ -62,7 +62,7 @@ def _fmt_collection(col: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("create")
+@collections_app.command("create", rich_help_panel="Manage Collections")
 def create_collection(
     name: str = typer.Option(..., "--name", help="Collection name"),
     description: str | None = typer.Option(None, "--description", "-d", help="Description"),
@@ -100,7 +100,7 @@ def create_collection(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("edit")
+@collections_app.command("edit", rich_help_panel="Manage Collections")
 def edit_collection(
     collection_id: str = typer.Argument(..., help="Collection id (col_...) from `collections list`"),
     name: str | None = typer.Option(None, "--name", help="New display name"),
@@ -161,7 +161,7 @@ def edit_collection(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("list")
+@collections_app.command("list", rich_help_panel="Find and read")
 def list_collections(
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -190,7 +190,7 @@ def list_collections(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("exhaustive-query")
+@collections_app.command("exhaustive-query", rich_help_panel="Find and read")
 def exhaustive_query(
     collection_id: str = typer.Argument(..., help="Primary pilot Collection ID."),
     operation: str = typer.Argument(..., help="list, sum, or join"),
@@ -235,7 +235,7 @@ def exhaustive_query(
         typer.echo(f"{fence_knowledge_text(values)}  {citations}")
 
 
-@collections_app.command("search")
+@collections_app.command("search", rich_help_panel="Find and read")
 def search_collections(
     query: str = typer.Argument(..., help="Search query"),
     k: int = typer.Option(10, "--k", "--limit", help="Max results"),
@@ -300,7 +300,7 @@ def search_collections(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("show")
+@collections_app.command("show", rich_help_panel="Find and read")
 def show_collection(
     collection_id: str = typer.Argument(..., help="Collection ID (e.g. col_abc123)"),
     limit: int = typer.Option(25, "--limit", help="Max files to show in this page (server clamps to 1-200)"),
@@ -387,7 +387,7 @@ def show_collection(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("upload")
+@collections_app.command("upload", rich_help_panel="Manage files")
 def upload_files(
     collection_id: str = typer.Argument(..., help="Collection ID"),
     paths: list[Path] = typer.Argument(
@@ -467,7 +467,7 @@ def upload_files(
 PREVIEW_PAGE_CHARS = 20_000
 
 
-@collections_app.command("cat")
+@collections_app.command("cat", rich_help_panel="Find and read")
 def cat_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
@@ -573,7 +573,7 @@ def cat_file(
         typer.echo(f"\n[truncated] Printed {printed} characters from offset {offset}. {hint}", err=True)
 
 
-@collections_app.command("download")
+@collections_app.command("download", rich_help_panel="Find and read")
 def download_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
@@ -623,7 +623,7 @@ def download_file(
         typer.echo(f"Downloaded {written:,} bytes to {dest}")
 
 
-@collections_app.command("reingest")
+@collections_app.command("reingest", rich_help_panel="Manage files")
 def reingest_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
@@ -662,7 +662,7 @@ def _reindex_status_line(status: dict) -> str:
     return line
 
 
-@collections_app.command("reindex-folder")
+@collections_app.command("reindex-folder", rich_help_panel="Manage files")
 def reindex_folder(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     path: str = typer.Argument(
@@ -734,7 +734,7 @@ def reindex_folder(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("rm")
+@collections_app.command("rm", rich_help_panel="Manage Collections")
 def remove_collection(
     collection_id: str = typer.Argument(..., help="Collection ID to delete"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
@@ -761,7 +761,7 @@ def remove_collection(
 # ---------------------------------------------------------------------------
 
 
-@collections_app.command("rm-file")
+@collections_app.command("rm-file", rich_help_panel="Manage files")
 def remove_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),

@@ -8,6 +8,14 @@ OCRDevice = Literal["cpu", "cuda"]
 PreparationProfile = Literal["default", "docling-cpu", "docling-cuda"]
 
 
+def preparation_recipe(profile: str) -> Literal["default", "docling"]:
+    if profile in ("docling-cpu", "docling-cuda"):
+        return "docling"
+    if profile == "default":
+        return "default"
+    raise ValueError("Unknown document preparation profile")
+
+
 class DocumentPreparer(Protocol):
     def __call__(self, path: Path, mime: str, *, source_path: str | None = None) -> ConvertResult: ...
 

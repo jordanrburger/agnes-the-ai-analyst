@@ -6,7 +6,7 @@ import json
 import time
 from collections.abc import Generator, Iterator, Mapping
 from contextlib import ExitStack
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from functools import partial
 from pathlib import PurePosixPath
@@ -15,7 +15,12 @@ from typing import Any, Protocol
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
-from src.ingest.document_preparation import DocumentPreparer, preparation_with_docling, prepare_document
+from src.ingest.document_preparation import (
+    DocumentPreparer,
+    preparation_recipe,
+    preparation_with_docling,
+    prepare_document,
+)
 from src.ingest.document_source_config import (
     DOCUMENT_SOURCE_CONFIGS,
     ConfluenceConfig,
@@ -38,6 +43,29 @@ class _SnapshotSource(Protocol):
     def changes(self, cursor: str | None) -> Iterator[SourceChange]: ...
     def download(self, stable_id: str) -> IncomingDocument: ...
     def completed_checkpoint(self) -> tuple[str | None, Mapping[str, str]]: ...
+    def validate_cached(self, stable_id: str) -> None: ...
+
+
+class _PreparedRevision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    fingerprint: str
+    file_id: str
+    sha256: str
+
+
+class _Checkpoint(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    cursor: str | None = None
+    documents: dict[str, _PreparedRevision] = Field(default_factory=dict, max_length=MAX_DOCUMENTS)
+
+
+@dataclass
+class _SnapshotProgress:
+    previous: _Checkpoint
+    cursor: str | None = None
+    inventory: Mapping[str, str] = field(default_factory=dict)
 
 
 class _ReaderSecret(BaseModel):
@@ -55,7 +83,8 @@ def reader_secret_name(connection_id: str, user_id: str) -> str:
 
 
 def connection_binding(source_type: str, config: Mapping[str, Any]) -> str:
-    encoded = json.dumps([source_type, config], separators=(",", ":"), sort_keys=True).encode()
+    scope = {key: value for key, value in config.items() if key not in ("schedule", "preparation_profile")}
+    encoded = json.dumps([source_type, scope], separators=(",", ":"), sort_keys=True).encode()
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -90,24 +119,37 @@ async def _google_token(client_id: str, credential: dict[str, str]) -> str:
     return tokens.access_token
 
 
-def _provider_documents(source: _SnapshotSource) -> Iterator[IncomingDocument]:
-    for change in source.changes(None):
+def _provider_documents(source: _SnapshotSource, progress: _SnapshotProgress) -> Iterator[IncomingDocument]:
+    changed: set[str] = set()
+    for change in source.changes(progress.previous.cursor):
         if not change.deleted:
             document = source.download(change.stable_id)
-            if document.stable_id != change.stable_id:
-                raise ManagedDocumentSyncError("Provider document identity changed")
+            if document.stable_id != change.stable_id or change.stable_id in changed:
+                raise ManagedDocumentSyncError("Provider document identity changed or was repeated")
+            changed.add(change.stable_id)
             yield document
-    source.completed_checkpoint()
+    cursor, inventory = source.completed_checkpoint()
+    if len(inventory) > MAX_DOCUMENTS or not changed <= inventory.keys():
+        raise ManagedDocumentSyncError("The source inventory is oversized or inconsistent")
+    for stable_id in inventory.keys() - changed:
+        known = progress.previous.documents.get(stable_id)
+        if known is None or known.fingerprint != inventory[stable_id]:
+            raise ManagedDocumentSyncError("The source did not report a changed document")
+        source.validate_cached(stable_id)
+    progress.cursor, progress.inventory = cursor, inventory
 
 
 def _documents(
     connection_id: str,
     config: DriveConfig | ConfluenceConfig | DominoConfig,
     secret: _ReaderSecret,
+    progress: _SnapshotProgress,
 ) -> Generator[IncomingDocument, None, None]:
     from src.net.ssrf_safe_client import build_client
 
     prepare = _prepare(config.preparation_profile)
+    profile = preparation_recipe(config.preparation_profile)
+    known = {stable_id: revision.fingerprint for stable_id, revision in progress.previous.documents.items()}
     if isinstance(config, DriveConfig):
         from connectors.google_drive.document_source import GoogleDriveSource
 
@@ -121,12 +163,13 @@ def _documents(
                     client,
                     connection_id=connection_id,
                     reader_permission_id=secret.subject,
-                    known_files={},
+                    known_files=known,
                     root_id=config.root_id,
                     drive_id=config.drive_id,
                     prepare=prepare,
-                    profile=config.preparation_profile,
-                )
+                    profile=profile,
+                ),
+                progress,
             )
     elif isinstance(config, ConfluenceConfig):
         from connectors.confluence.source import ConfluenceDocumentSource
@@ -146,10 +189,12 @@ def _documents(
                     connection_id,
                     config.space_ids,
                     reader_account_id=secret.subject,
-                    preparation_profile=config.preparation_profile,
+                    previous_inventory=known,
+                    preparation_profile=profile,
                     download_hosts=getattr(config, "download_hosts", ()),
                     prepare=prepare,
-                )
+                ),
+                progress,
             )
     else:
         from connectors.domino.direct import DominoReader, DominoScope
@@ -181,6 +226,28 @@ def _project(connection_id: str, user_id: str, document: IncomingDocument) -> In
     base = PurePosixPath(document.path).name or document.markdown_filename
     markdown_hash = hashlib.sha256(document.markdown.encode()).hexdigest()
     return replace(document, stable_id=key, path=f"{base}~{key[:16]}", source_sha256=markdown_hash)
+
+
+def _previous_checkpoint(encoded: str | None, collection_id: str) -> _Checkpoint:
+    from src.repositories import corpus_files_repo
+
+    if not encoded:
+        return _Checkpoint()
+    try:
+        checkpoint = _Checkpoint.model_validate_json(encoded)
+    except ValidationError:
+        return _Checkpoint()
+    files = corpus_files_repo()
+    for stable_id, revision in list(checkpoint.documents.items()):
+        row = files.get(revision.file_id)
+        if (
+            row is None
+            or row["corpus_id"] != collection_id
+            or row["sha256"] != revision.sha256
+            or row["processing_status"] != "indexed"
+        ):
+            del checkpoint.documents[stable_id]
+    return checkpoint
 
 
 def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, int | str]:
@@ -225,13 +292,15 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
             raise ManagedDocumentSyncError("Document reader has not been bound to this collection")
 
         deadline = time.monotonic() + ACCESS_LIFETIME.total_seconds()
-        revisions: dict[str, str] = {}
-        sink = CollectionSink(managed_connection_id=connection_id)
-        files = corpus_files_repo()
-        iterator = _documents(connection_id, model, secret)
+        prepared: dict[str, tuple[str, str]] = {}
+        iterator = None
         try:
+            sink = CollectionSink(managed_connection_id=connection_id)
+            files = corpus_files_repo()
+            progress = _SnapshotProgress(_previous_checkpoint(refresh.cursor, refresh.collection_id))
+            iterator = _documents(connection_id, model, secret, progress)
             for raw in iterator:
-                if len(revisions) == MAX_DOCUMENTS or time.monotonic() >= deadline:
+                if len(prepared) == MAX_DOCUMENTS or time.monotonic() >= deadline:
                     raise ManagedDocumentSyncError("Reader snapshot exceeded its pilot size or duration limit")
                 document = _project(connection_id, user_id, raw)
                 result = sink.ingest(refresh.collection_id, document)
@@ -242,15 +311,34 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
                     or current["processing_status"] != "indexed"
                 ):
                     raise ManagedDocumentSyncError("The prepared document revision was not indexed")
-                revisions[result.file_id] = current["sha256"]
+                prepared[raw.stable_id] = (result.file_id, current["sha256"])
+            checkpoint = _Checkpoint(cursor=progress.cursor)
+            for stable_id, fingerprint in progress.inventory.items():
+                if stable_id in prepared:
+                    file_id, sha256 = prepared[stable_id]
+                    checkpoint.documents[stable_id] = _PreparedRevision(
+                        fingerprint=fingerprint, file_id=file_id, sha256=sha256
+                    )
+                else:
+                    cached = progress.previous.documents[stable_id]
+                    prepared[stable_id] = (cached.file_id, cached.sha256)
+                    checkpoint.documents[stable_id] = cached
+            revisions = dict(prepared.values())
             current_connection = source_connections_repo().get(connection_id)
             if current_connection != row or vault.get(secret_name) != value:
                 raise ManagedDocumentSyncError("Document reader configuration changed during synchronization")
-            if not repo.publish(refresh, revisions, None, verified_at=refresh.started_at, lifetime=ACCESS_LIFETIME):
+            if not repo.publish(
+                refresh,
+                revisions,
+                checkpoint.model_dump_json(),
+                verified_at=refresh.started_at,
+                lifetime=ACCESS_LIFETIME,
+            ):
                 raise ManagedDocumentSyncError("The document reader snapshot expired or was superseded")
         except Exception:
             repo.fail_refresh(refresh)
             raise ManagedDocumentSyncError("The document reader snapshot could not be verified") from None
         finally:
-            iterator.close()
+            if iterator is not None:
+                iterator.close()
     return {"status": "ready", "indexed": len(revisions)}

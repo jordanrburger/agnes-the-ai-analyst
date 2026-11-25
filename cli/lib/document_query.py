@@ -30,6 +30,14 @@ def document_query_payload(
     }
 
 
+def private_document_query_card() -> dict:
+    return {
+        "render": "private_document_query",
+        "status": "awaiting_reader",
+        "hint": "Open the private result in the web conversation. Only the reader can see its answer and citations.",
+    }
+
+
 def protect_document_query_result(result: dict) -> dict:
     from src.artifacts.agent_access import fence_untrusted
     from src.mcp_tooling import mark_knowledge_json

@@ -429,6 +429,15 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
         hits = retrieval.search_with_meta(scope, "dissimilar vocabulary", document_pilot=True)["results"]
         assert {hit["file_id"] for hit in hits} == {allowed}
 
+    def revoked_while_ranking(query, ranked, k):
+        readers.revoke("source", "second")
+        return ranked[:k]
+
+    with monkeypatch.context() as context:
+        context.setattr(retrieval, "_rerank_document_passages", revoked_while_ranking)
+        assert retrieval.search_with_meta(scope, "dissimilar vocabulary", document_pilot=True)["results"] == []
+    assert publish(readers.begin_refresh("source", "second", "subject-two"), [second_file])
+
     with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("UPDATE file_corpora SET created_by = 'first' WHERE id = :id"), {"id": CORPUS_ID})
     assert _readable_file_or_404(CORPUS_ID, first_file, {"id": "first"})["id"] == first_file
@@ -486,10 +495,34 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
             ),
         )
 
-    def documents(connection_id, config, secret):
+    downloaded = []
+    revalidated = []
+
+    class Provider:
+        def __init__(self, subject):
+            self.subject = subject
+
+        def changes(self, cursor):
+            if cursor is None:
+                yield SourceChange("shared-name")
+            else:
+                assert cursor == "upstream-checkpoint"
+
+        def download(self, stable_id):
+            downloaded.append(self.subject)
+            return _doc(stable_id, f"# Projection for {self.subject}")
+
+        def completed_checkpoint(self):
+            return "upstream-checkpoint", {"shared-name": "provider-revision-one"}
+
+        def validate_cached(self, stable_id):
+            assert stable_id == "shared-name"
+            revalidated.append(self.subject)
+
+    def documents(connection_id, config, secret, progress):
         assert connection_id == "managed"
         assert config.root_id == "folder"
-        yield _doc("shared-name", f"# Projection for {secret.subject}")
+        yield from managed_document_sync._provider_documents(Provider(secret.subject), progress)
 
     monkeypatch.setattr(managed_document_sync, "_documents", documents)
     for user in ("u", "other"):
@@ -499,6 +532,10 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
     assert mine.managed_snapshot_complete(CORPUS_ID)
     assert mine.sp_allows_file(my_file)
     assert not mine.sp_allows_file(other_file)
+    assert managed_document_sync.run_document_reader_refresh("managed", "u") == {"status": "ready", "indexed": 1}
+    assert downloaded == ["upstream-u", "upstream-other"]
+    assert revalidated == ["upstream-u"]
+    assert repo.visible_file_ids("managed", "u") == {my_file}
 
     replacement = json.dumps(
         {
@@ -513,7 +550,7 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
     assert repo.reader_status("managed", "u")["status"] == "expired"
     assert repo.visible_file_ids("managed", "other") == {other_file}
 
-    def interrupted(connection_id, config, secret):
+    def interrupted(connection_id, config, secret, _progress):
         yield _doc("shared-name", "# A partially refreshed projection")
         raise OSError("provider page failed")
 

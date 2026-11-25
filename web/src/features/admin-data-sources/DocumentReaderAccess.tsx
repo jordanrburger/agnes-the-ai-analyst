@@ -1,5 +1,5 @@
 import { Button, ButtonInline, FormGroup, Label, TextInput } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
@@ -7,6 +7,7 @@ import {
   ConfirmAction,
   DialogShell,
   FactList,
+  ListRow,
   Note,
   SidePanelSection,
   StateView,
@@ -47,6 +48,14 @@ const STATES: Record<
   },
 }
 
+const INACTIVE_READER = {
+  tone: 'unavailable' as const,
+  label: 'Deactivated',
+  detail: 'This person is deactivated in Agnes. You can remove their saved credential.',
+}
+
+type ReaderPerson = PersonOption & { active?: boolean }
+
 const READER_ERRORS: Record<string, string> = {
   document_source_requires_dedicated_empty_collection:
     'This collection is in use. Choose an empty collection in a new source draft.',
@@ -86,9 +95,10 @@ type EditorProps = {
   kind: DocumentSourceType
   connectionId: string
   client: AdminDataSourcesClient
-  person: PersonOption
+  person: ReaderPerson
 }
 function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
+  const queryClient = useQueryClient()
   const [jobId, setJobId] = useState<string | null>(null)
   const job = useQuery({
     queryKey: ['document-reader-job', connectionId, person.id, jobId],
@@ -122,8 +132,11 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
   })
   const { refetch: reloadReader } = reader
   useEffect(() => {
-    if (job.data?.status === 'done' || job.data?.status === 'failed') void reloadReader()
-  }, [job.data?.status, reloadReader])
+    if (job.data?.status === 'done' || job.data?.status === 'failed') {
+      void reloadReader()
+      void queryClient.invalidateQueries({ queryKey: ['document-reader-roster', connectionId] })
+    }
+  }, [job.data?.status, reloadReader, queryClient, connectionId])
   const [dialog, setDialog] = useState<'write' | 'remove' | null>(null)
   const [busy, setBusy] = useState(false)
   const [subject, setSubject] = useState('')
@@ -155,7 +168,10 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
         setJobId(result.job_id)
       }
       close()
-      await reader.refetch()
+      await Promise.all([
+        reader.refetch(),
+        queryClient.invalidateQueries({ queryKey: ['document-reader-roster', connectionId] }),
+      ])
     } catch (failure) {
       const detail = failure instanceof ApiError ? failure.detail : undefined
       setError(
@@ -180,7 +196,7 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
       />
     )
   const row = reader.data
-  const state = STATES[row.status]
+  const state = person.active === false ? INACTIVE_READER : STATES[row.status]
   if (!state)
     return (
       <StateView
@@ -196,7 +212,7 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
         layout="properties"
         facts={[
           { label: 'Access', value: <StatusMark tone={state.tone} label={state.label} /> },
-          ...(row.verified_until
+          ...(person.active !== false && row.verified_until
             ? [{ label: 'Verified until', value: <Timestamp value={row.verified_until} /> }]
             : []),
         ]}
@@ -222,7 +238,7 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
       <Button
         type="button"
         variant={row.has_credential ? 'secondary' : 'primary'}
-        disabled={busy}
+        disabled={busy || person.active === false}
         onClick={() => {
           setError('')
           setDialog('write')
@@ -235,7 +251,7 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
           <Button
             type="button"
             variant="secondary"
-            disabled={busy || refreshing || row.status === 'refreshing'}
+            disabled={busy || person.active === false || refreshing || row.status === 'refreshing'}
             onClick={() => void act('refresh')}
           >
             Refresh access
@@ -341,28 +357,79 @@ export function DocumentReaderAccess({
   client,
   api,
 }: Omit<EditorProps, 'person'> & { api: ApiClient }) {
-  const [person, setPerson] = useState<PersonOption | null>(null)
+  const [person, setPerson] = useState<ReaderPerson | null>(null)
+  const [pages, setPages] = useState([''])
+  const cursor = pages[pages.length - 1] ?? ''
+  const roster = useQuery({
+    queryKey: ['document-reader-roster', connectionId, cursor],
+    queryFn: () => client.documentReaderRoster(connectionId, cursor),
+    refetchInterval: 15000,
+    retry: false,
+  })
+  const next = roster.data?.next_cursor
+  const selected = roster.data?.items.find((item) => item.id === person?.id) ?? person
   return (
     <SidePanelSection title="Reader access">
+      {roster.isPending ? (
+        <StateView state="loading" message="Loading configured readers…" />
+      ) : roster.isError ? (
+        <StateView
+          state="failed"
+          message="Could not load configured readers."
+          action={<ButtonInline onClick={() => void roster.refetch()}>Try again</ButtonInline>}
+        />
+      ) : roster.data.items.length ? (
+        <div role="group" aria-label="Configured readers">
+          {roster.data.items.map((item) => {
+            const state = item.active ? STATES[item.status] : INACTIVE_READER
+            return (
+              <ListRow
+                key={item.id}
+                title={item.name || item.email}
+                sub={item.name ? item.email : undefined}
+                trailing={
+                  state.tone === 'ready' ? (
+                    state.label
+                  ) : (
+                    <StatusMark quiet tone={state.tone} label={state.label} />
+                  )
+                }
+                selected={selected?.id === item.id}
+                onClick={() => setPerson(item)}
+              />
+            )
+          })}
+        </div>
+      ) : (
+        <p>{cursor ? 'No readers remain on this page.' : 'No readers have a saved credential.'}</p>
+      )}
+      {pages.length > 1 && (
+        <ButtonInline onClick={() => setPages((old) => old.slice(0, -1))}>
+          Previous readers
+        </ButtonInline>
+      )}
+      {next && (
+        <ButtonInline onClick={() => setPages((old) => [...old, next])}>Next readers</ButtonInline>
+      )}
       <FormGroup>
         <Label htmlFor="document-reader-picker">Team member</Label>
         <AdminPersonPicker
           id="document-reader-picker"
           label="Team member"
           api={api}
-          value={person}
+          value={selected}
           onChange={setPerson}
           blockInactive
           placeholder="Find a person by name or email"
         />
       </FormGroup>
-      {person && (
+      {selected && (
         <ReaderEditor
-          key={person.id}
+          key={selected.id}
           kind={kind}
           connectionId={connectionId}
           client={client}
-          person={person}
+          person={selected}
         />
       )}
     </SidePanelSection>

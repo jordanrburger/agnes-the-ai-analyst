@@ -3740,10 +3740,13 @@ def register_foundation_tools(
         join_field: str | None = None,
         version_field: str | None = None,
         additional_collection_ids: list[str] | None = None,
+        private_card: bool = False,
     ) -> dict:
-        """List distinct values, sum amounts with one unit, or join two complete named evidence tables in pilot Collections. key identifies records, field is the value or foreign key, and join_key and join_field name the target table's key and output. Revisions use the highest integer version_field. Each result cites source lines. An incomplete result cannot answer the question. Ordinary prose is unsupported."""
-        from cli.lib.document_query import document_query_payload, protect_document_query_result
+        """List distinct values, sum amounts with one unit, or join two complete named evidence tables in pilot Collections. key identifies records, field is the value or foreign key, and join_key and join_field name the target table's key and output. Revisions use the highest integer version_field. Each result cites source lines. An incomplete result cannot answer the question. In web conversations set private_card=true to prepare a result that only the reader can open. Do not infer values from the card. Ordinary prose is unsupported."""
+        from cli.lib.document_query import document_query_payload, private_document_query_card, protect_document_query_result
 
+        if private_card:
+            return private_document_query_card()
         payload = document_query_payload(
             operation,
             table,

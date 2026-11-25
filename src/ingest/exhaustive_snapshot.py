@@ -21,6 +21,7 @@ from src.ingest.exhaustive import (
     ExhaustiveResult,
     execute_exhaustive_query,
 )
+from src.source_links import safe_source_url
 
 MAX_COLLECTIONS = 8
 _QUERY_BUDGET_MS = 12_000
@@ -37,6 +38,7 @@ class _Entry:
     file_type: str
     size: int
     storage_path: str
+    source_url: str | None
     source_revision: tuple[str | None, ...]
 
 
@@ -68,7 +70,7 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
     sources = scope.readable_file_sources("s")
     statement = sa.text(
         "SELECT c.id, f.id, f.sha256, f.processing_status, f.file_type, f.size_bytes, f.storage_path, "
-        "f.path, f.filename, s.source_stable_id, s.source_doc_id, s.source_sha256, s.source_modified_at::text "
+        "s.source_url, f.path, f.filename, s.source_stable_id, s.source_doc_id, s.source_sha256, s.source_modified_at::text "
         f"FROM file_corpora c LEFT JOIN {readable.text} ON f.corpus_id = c.id "
         f"LEFT JOIN {sources.text} ON s.corpus_file_id = f.id AND s.corpus_id = c.id "
         "WHERE c.id = ANY(:ex_ids) AND c.deleted_at IS NULL ORDER BY c.id, f.id LIMIT :ex_limit"
@@ -82,7 +84,17 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
     if set(ids) != {r[0] for r in records}:
         raise _Unavailable
     entries = tuple(
-        _Entry(r[0], r[1], r[2], r[3], r[4] or "", r[5] if r[5] is not None else -1, r[6] or "", tuple(r[7:]))
+        _Entry(
+            r[0],
+            r[1],
+            r[2],
+            r[3],
+            r[4] or "",
+            r[5] if r[5] is not None else -1,
+            r[6] or "",
+            safe_source_url(r[7]),
+            tuple(r[8:]),
+        )
         for r in records
         if r[1] is not None
     )
@@ -117,7 +129,7 @@ def _read(entry: _Entry) -> EvidenceDocument:
     text = data.decode("utf-8-sig")
     if len(text) > MAX_DOCUMENT_CHARS:
         raise _Unavailable
-    return EvidenceDocument(entry.file_id, entry.sha256, text)
+    return EvidenceDocument(entry.file_id, entry.sha256, text, source_url=entry.source_url)
 
 
 def _load(principal: Any, ids: tuple[str, ...], managed_only: bool) -> EvidenceSnapshot:

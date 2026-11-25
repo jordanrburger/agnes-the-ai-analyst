@@ -44,6 +44,7 @@ def _page(page_id):
 
 def test_confluence_sync_reconciles_attachment_versions_and_revoked_pages():
     attachment_version = 1
+    attachment_download_status = 200
     admitted = {"123", "456"}
     inventory = None
     cursor = None
@@ -88,13 +89,12 @@ def test_confluence_sync_reconciles_attachment_versions_and_revoked_pages():
     def binary(request):
         assert request.url.host == "media.example.net"
         assert "authorization" not in request.headers
-        return httpx.Response(200, text=f"Temperature {attachment_version * 10}")
+        return httpx.Response(attachment_download_status, text=f"Temperature {attachment_version * 10}")
 
     with httpx.Client(transport=httpx.MockTransport(api), headers={"Authorization": "Bearer fixture"}) as client:
 
-        def sync():
-            nonlocal inventory, cursor
-            source = ConfluenceDocumentSource(
+        def open_source():
+            return ConfluenceDocumentSource(
                 client,
                 "https://example.atlassian.net",
                 "demo",
@@ -105,6 +105,10 @@ def test_confluence_sync_reconciles_attachment_versions_and_revoked_pages():
                 download_hosts=["media.example.net"],
                 download_transport=httpx.MockTransport(binary),
             )
+
+        def sync():
+            nonlocal inventory, cursor
+            source = open_source()
             result = sync_documents(source, "test", cursor, sink=sink)
             inventory = source.inventory
             cursor = result.cursor
@@ -125,6 +129,14 @@ def test_confluence_sync_reconciles_attachment_versions_and_revoked_pages():
         second = sync()
         assert (second.added, second.updated, second.deleted) == (0, 0, 0)
         assert "/wiki/rest/api/content/123/child/attachment/att99/download" not in requests
+
+        replay = open_source()
+        assert list(replay.changes(cursor)) == []
+        replay.validate_cached(attached)
+        attachment_download_status = 403
+        with pytest.raises(ConfluenceSourceError, match="Confluence attachment download returned 403"):
+            replay.validate_cached(attached)
+        attachment_download_status = 200
 
         attachment_version = 2
         assert sync().updated == 1

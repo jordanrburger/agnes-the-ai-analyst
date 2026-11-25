@@ -31,6 +31,7 @@ class DriveFixture:
         self.requests = []
         self.incomplete_inventory = False
         self.root_status = 200
+        self.export_status = 200
         self.reader = "alice"
         self.root_listed = True
 
@@ -59,7 +60,7 @@ class DriveFixture:
             return httpx.Response(200, json={"files": children[1:]})
         if path.endswith("/doc/export"):
             assert request.url.params["mimeType"] == "text/markdown"
-            return httpx.Response(200, content="# Text\n\nSample".encode())
+            return httpx.Response(self.export_status, content=b"# Text\n\nSample")
         if path.endswith("/source-root") and self.root_status != 200:
             return httpx.Response(self.root_status)
         metadata = {"source-root": self.root, "doc": self.child}
@@ -192,3 +193,7 @@ def test_two_drive_readers_reconcile_their_own_projection_and_reject_foreign_inv
         replay = make_source(alice_client, known=first.next_manifest)
         assert list(replay.changes("first")) == []
         assert replay.completed_checkpoint()[1] == first.next_manifest
+        replay.validate_cached(left.stable_id)
+        alice.export_status = 403
+        with pytest.raises(DriveSyncError, match="HTTP 403"):
+            replay.validate_cached(left.stable_id)

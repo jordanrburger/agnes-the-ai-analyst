@@ -24,7 +24,9 @@ how to decide who can read them. An admin can connect SharePoint by following
   A reader needs access to both the collection and the source documents.
   The source reader's documents appear after a successful verification and
   disappear when verification expires or is withdrawn. The admin can see
-  the current verification status under **Reader access**.
+  configured readers and their current verification status under **Reader access**.
+  Select a reader to refresh or remove their access, or use **Team member**
+  to add someone. A refresh schedule also checks the configured readers automatically.
 
 ## Best practices in short
 
@@ -335,3 +337,10 @@ with your own account. It can list distinct values, sum amounts in one unit
 or join related records and cites the source lines and revisions.
 Mixed units, unprocessed files, free-form prose or a change in access can
 produce an incomplete answer. A partial total is withheld in that case.
+
+In a web conversation that you own and can keep private, ask Agnes to prepare
+a private document result. Select **Show private result** to check the sources
+under your own account and display the values. Expand **Source rows** to see
+the cited text, line and revision. Only the calculation request is saved in
+the conversation. The values disappear after 30 seconds or when you leave the
+window. Select **Show private result** again for a fresh calculation.

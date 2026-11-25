@@ -483,7 +483,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/source-connections/{connection_id}": "source_connection.update",
     "PUT /api/admin/source-connections/{connection_id}/document-readers/{user_id}": "source_connection.document_reader.set",
     "DELETE /api/admin/source-connections/{connection_id}/document-readers/{user_id}": "source_connection.document_reader.remove",
-    "POST /api/admin/source-connections/{connection_id}/document-readers/{user_id}/refresh": "source_connection.document_reader.refresh",
+    "POST /api/admin/source-connections/{connection_id}/document-readers/{user_id}/verification-jobs": "source_connection.document_reader.refresh",
     "PUT /api/admin/source-connections/{connection_id}/secret": "source_connection.secret.set",
     # -- app.api.admin_sso -----------------------------------------------------
     "DELETE /api/admin/sso/client-secret": "sso.client_secret_clear",
@@ -2062,6 +2062,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/memory/notes": "agent.memory.list",
     "GET /api/me/conversations/search": "chat.past_conversations.search",
     # -- app.api.admin_source_connections --
+    "GET /api/admin/source-connections/{connection_id}/document-readers": "source_connection.document_reader.status",
     "GET /api/admin/source-connections/{connection_id}/document-readers/{user_id}": "source_connection.document_reader.status",
     "GET /api/admin/source-connections": "exempt:ui_support",
     "GET /api/admin/source-connections/{connection_id}": "exempt:ui_support",

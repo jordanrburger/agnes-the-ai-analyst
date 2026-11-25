@@ -5,6 +5,7 @@ import type {
   ConnectionTables,
   ConnectionTest,
   DataSourcesOverview,
+  DocumentReaderRoster,
   DocumentReaderStatus,
   ImportedConnection,
   Group,
@@ -87,6 +88,12 @@ export function adminDataSourcesApi(api: ApiClient) {
       const { items } = await unwrap(api.GET('/api/collections'))
       return items.map(({ id, name }) => ({ value: id, label: name }))
     },
+    documentReaderRoster: (connection_id: string, cursor: string): Promise<DocumentReaderRoster> =>
+      unwrap(
+        api.GET('/api/admin/source-connections/{connection_id}/document-readers', {
+          params: { path: { connection_id }, query: { cursor, limit: 10 } },
+        }),
+      ),
     documentReader: (connection_id: string, user_id: string): Promise<DocumentReaderStatus> =>
       unwrap(
         api.GET('/api/admin/source-connections/{connection_id}/document-readers/{user_id}', {
@@ -115,7 +122,7 @@ export function adminDataSourcesApi(api: ApiClient) {
     refreshDocumentReader: (connection_id: string, user_id: string) =>
       unwrap(
         api.POST(
-          '/api/admin/source-connections/{connection_id}/document-readers/{user_id}/refresh',
+          '/api/admin/source-connections/{connection_id}/document-readers/{user_id}/verification-jobs',
           { params: { path: { connection_id, user_id } } },
         ),
       ),

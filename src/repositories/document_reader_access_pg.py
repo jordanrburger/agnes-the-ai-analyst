@@ -11,6 +11,28 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 
+_READER_STATE = """
+    SELECT dra.user_id, dru.name, dru.email, dru.active AND dru.deactivated_at IS NULL AS active,
+           dra.refresh_id, dra.verified_until,
+           dra.verified_until > statement_timestamp() AND sc.config = dra.connection_config
+           AND (dra.credential_name IS NULL OR ss.updated_at = dra.credential_updated_at) AS valid
+    FROM document_reader_access dra
+    JOIN source_connections sc ON sc.id = dra.connection_id
+    JOIN users dru ON dru.id = dra.user_id
+    LEFT JOIN system_secrets ss ON ss.name = dra.credential_name
+"""
+
+
+def _reader_status(row: sa.Row | None) -> dict[str, str | datetime | None]:
+    if row is None or not row.active:
+        return {"status": "unconfigured", "verified_until": None}
+    if row.valid:
+        return {"status": "ready", "verified_until": row.verified_until}
+    if row.refresh_id is not None:
+        return {"status": "refreshing", "verified_until": None}
+    return {"status": "expired" if row.verified_until else "awaiting_refresh", "verified_until": None}
+
+
 @dataclass(frozen=True)
 class DocumentReaderRefresh:
     connection_id: str
@@ -134,27 +156,29 @@ class DocumentReaderAccessPgRepository:
     def reader_status(self, connection_id: str, user_id: str) -> dict[str, str | datetime | None]:
         with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text(
-                    """
-                    SELECT dra.refresh_id, dra.verified_until,
-                        dra.verified_until > statement_timestamp() AND sc.config = dra.connection_config
-                        AND (dra.credential_name IS NULL OR ss.updated_at = dra.credential_updated_at) AS valid
-                    FROM document_reader_access dra
-                    JOIN source_connections sc ON sc.id = dra.connection_id
-                    JOIN users dru ON dru.id = dra.user_id AND dru.active
-                    LEFT JOIN system_secrets ss ON ss.name = dra.credential_name
-                    WHERE dra.connection_id = :connection AND dra.user_id = :user
-                    """
-                ),
+                sa.text(_READER_STATE + " WHERE dra.connection_id = :connection AND dra.user_id = :user"),
                 {"connection": connection_id, "user": user_id},
             ).first()
-        if row is None:
-            return {"status": "unconfigured", "verified_until": None}
-        if row.valid:
-            return {"status": "ready", "verified_until": row.verified_until}
-        if row.refresh_id is not None:
-            return {"status": "refreshing", "verified_until": None}
-        return {"status": "expired" if row.verified_until else "awaiting_refresh", "verified_until": None}
+        return _reader_status(row)
+
+    def configured_readers(self, connection_id: str, after: str, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    _READER_STATE
+                    + """
+                    JOIN system_secrets configured
+                      ON configured.name = 'document_sources/' || dra.connection_id || '/' || dra.user_id
+                    WHERE dra.connection_id = :connection AND dra.user_id > :after
+                    ORDER BY dra.user_id LIMIT :limit
+                    """
+                ),
+                {"connection": connection_id, "after": after, "limit": limit},
+            )
+            return [
+                {"id": row.user_id, "name": row.name, "email": row.email, "active": row.active, **_reader_status(row)}
+                for row in rows
+            ]
 
     def fail_refresh(self, refresh: DocumentReaderRefresh) -> None:
         with self._engine.begin() as conn:

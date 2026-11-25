@@ -29,6 +29,7 @@ class EvidenceDocument:
     revision: str
     text: str
     indexed: bool = True
+    source_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,7 @@ class EvidenceCitation:
     revision: str
     line: int
     quote: str
+    source_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -178,7 +180,7 @@ def _tables(doc: EvidenceDocument) -> Iterator[tuple[str, list[str], _Row | None
             pos += 1
             if len(cells) != len(header):
                 raise _Incomplete("invalid_evidence_table")
-            citation = EvidenceCitation(doc.file_id, doc.revision, pos, raw)
+            citation = EvidenceCitation(doc.file_id, doc.revision, pos, raw, source_url=doc.source_url)
             yield table, header, _Row(dict(zip(header, cells, strict=True)), citation)
         else:
             if fence:
@@ -275,7 +277,7 @@ def _execute(query: ExhaustiveQuery, snapshot: EvidenceSnapshot) -> ExhaustiveRe
                 values = (identity, target.values[query.join_field])
                 citations = (row.citation, target.citation)
             response_chars += sum(len(s) for s in values) + sum(
-                len(c.quote) + len(c.file_id) + len(c.revision) for c in citations
+                len(c.quote) + len(c.file_id) + len(c.revision) + len(c.source_url or "") for c in citations
             )
             if len(items) >= MAX_RESULT_ITEMS or response_chars > MAX_RESPONSE_CHARS:
                 raise _Incomplete("budget_exceeded")

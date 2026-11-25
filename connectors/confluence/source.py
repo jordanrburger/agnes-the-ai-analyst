@@ -291,14 +291,15 @@ class ConfluenceDocumentSource:
             raise ConfluenceSourceError("Confluence page changed scope or access during sync")
         return row
 
-    def _write_attachment(self, entry: _Item, path: Path) -> None:
+    def _download_attachment(self, entry: _Item, path: Path | None) -> None:
         url = f"{self._site}/wiki/rest/api/content/{entry.page_id}/child/attachment/{entry.attachment_id}/download"
         with self._client.stream(
             "GET", url, params={"version": entry.version}, follow_redirects=False, timeout=30
         ) as response:
             if response.status_code == 200:
-                with path.open("wb") as output:
-                    output.writelines(_stream_body(response, MAX_UPLOAD_BYTES))
+                if path is not None:
+                    with path.open("wb") as output:
+                        output.writelines(_stream_body(response, MAX_UPLOAD_BYTES))
                 return
             if response.status_code != 302 or "Location" not in response.headers:
                 raise ConfluenceSourceError(f"Confluence attachment request returned {response.status_code}")
@@ -310,12 +311,25 @@ class ConfluenceDocumentSource:
             with binary_client.stream("GET", target, follow_redirects=False, timeout=30) as binary:
                 if binary.status_code != 200:
                     raise ConfluenceSourceError(f"Confluence attachment download returned {binary.status_code}")
-                with path.open("wb") as output:
-                    output.writelines(_stream_body(binary, MAX_UPLOAD_BYTES))
+                if path is not None:
+                    with path.open("wb") as output:
+                        output.writelines(_stream_body(binary, MAX_UPLOAD_BYTES))
 
     def _attachment_current(self, entry: _Item, page: Mapping[str, Any]) -> bool:
         attachment, _ = self._json(f"/wiki/api/v2/attachments/{entry.attachment_id}")
         return attachment.get("status") == "current" and _item(page, attachment) == entry
+
+    def validate_cached(self, stable_id: str) -> None:
+        entry = self._items[stable_id]
+        page = self._page(entry, with_body=entry.attachment_id is None)
+        current = self._attachment_current(entry, page) if entry.attachment_id else _item(page) == entry
+        if not current:
+            raise ConfluenceSourceError("Confluence document changed during inventory verification")
+        if entry.attachment_id:
+            self._download_attachment(entry, None)
+        elif not isinstance(page["body"]["storage"]["value"], str):
+            raise ConfluenceSourceError("Confluence returned invalid page storage content")
+        self.verify_reader()
 
     def download(self, stable_id: str) -> IncomingDocument:
         self.verify_reader()
@@ -327,7 +341,7 @@ class ConfluenceDocumentSource:
             if entry.attachment_id:
                 if not self._attachment_current(entry, page):
                     raise ConfluenceSourceError("Confluence attachment changed during sync")
-                self._write_attachment(entry, path)
+                self._download_attachment(entry, path)
                 with path.open("rb") as binary:
                     digest = hashlib.file_digest(binary, "sha256").hexdigest()
             else:

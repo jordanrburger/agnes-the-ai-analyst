@@ -71,8 +71,9 @@ instance `sync_documents` stops when it builds its sink, before it reads a chang
 - Scheduling and storing the cursor (a worker job kind per source). `sync_documents` is a plain
   function: call it from the job and persist `result.cursor`.
 - Credentials, paging, rate limits and the source's own change feed.
-- Access: a document is readable by whoever may read the collection. Per-document permissions
-  exist only for SharePoint (`src/sharepoint_access`).
+- Access: ordinary collection documents follow collection and file grants. SharePoint can also
+  enforce its source permissions (`src/sharepoint_access`). Managed Google Drive, Confluence
+  Cloud and Domino pilots require a verified document inventory per reader and content revision.
 - Creating the collection and connecting it to the source.
 
 ## Limits that stay open
@@ -109,15 +110,20 @@ The MCP tool `collections_exhaustive_query` and
 `POST /api/collections/{collection_id}/exhaustive-query` use the same reader
 scope. POST a JSON object with a `query` object (operation, table, key,
 field and the optional parameters above) and optional `additional_collection_ids`.
-A complete response includes source file IDs, content revisions, line numbers
-and quotes. Missing coverage, non-tabular prose, inconsistent units, a
+A complete response includes source file IDs, content revisions, line numbers,
+quotes and links where the connector provides them. Missing coverage, non-tabular prose, inconsistent units, a
 conflicting record or a changed permission during calculation produce an
 incomplete response without an amount or items. A single request covers up
 to eight Collections and 256 visible documents. Use your own interactive
 credentials in the web interface, CLI, or MCP client to read these sources.
-Chat sessions and agent credentials omit managed documents from search and
-return incomplete coverage on exhaustive queries. A saved protected
-conversation becomes unavailable when its source access expires or is revoked.
+For a private web conversation, call the MCP tool with `private_card=true`.
+The card records the requested calculation. When its owner selects **Show
+private result**, Agnes claims the conversation as private, checks the source
+permissions, and calculates the answer for that browser. Only the calculation
+request appears in the conversation history. The displayed answer clears after
+30 seconds or when the reader leaves the window. Opening it again rechecks
+the source permissions. Shared chats, delegates and general agent credentials
+cannot read the protected document content.
 
 
 ### Recurring reader refresh
@@ -131,10 +137,24 @@ is due on the first check. An explicit `on_change` schedule asks the
 worker to check the source on every tick. The worker suspends the old reader publication
 while refreshing and publishes a new inventory only after verification.
 
+Drive and Confluence retain the provider checkpoint and the indexed revision
+of each prepared document after a successful publication. On the next run,
+the worker still checks the delegated reader, inventory and the provider
+revision before reusing an unchanged document. Changed files are prepared and
+indexed before the new checkpoint is committed. Domino performs a new delegated
+read for each run. A scope change revokes the stored checkpoint and requires
+new reader authorization. A schedule edit keeps the credential. Switching
+between Docling CPU and CUDA keeps the prepared recipe, while switching from
+standard preparation to Docling reprocesses the documents.
+
 The access lease is five minutes. A longer cadence or a slow refresh can
 leave an interval in which the reader sees no current publication.
 Selecting a more frequent schedule does not extend the access lease.
-A changed credential binding requires renewed reader credentials.
+
+Docling profiles require the pinned native binary and models under
+`/opt/agnes/docling` in the worker runtime. The CUDA profile also requires
+GPU access and a CUDA-enabled binary. PDF OCR is executed without network
+access. Check worker availability before selecting the profile.
 
 ### Retiring a pilot before an image rollback
 

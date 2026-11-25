@@ -1137,14 +1137,18 @@ def _search_with_meta(
     )
 
     source_urls = source_urls_for_files(scope, (ch.get("file_id") for _score, ch in top))
+    current = scope.current_chunk_passages([ch["id"] for _, ch in top]) if pilot else None
     results: list[dict[str, Any]] = []
     for score, ch in top:
+        filename = _filename(ch.get("file_id"))
+        if current is not None and current.get(ch["id"]) != (ch.get("text"), filename, ch.get("section_path")):
+            continue
         results.append(
             {
                 "chunk_id": ch.get("id"),
                 "corpus_id": ch.get("corpus_id"),
                 "file_id": ch.get("file_id"),
-                "filename": _filename(ch.get("file_id")),
+                "filename": filename,
                 "source_url": source_urls.get(ch.get("file_id") or ""),
                 "ordinal": ch.get("ordinal"),
                 "section_path": ch.get("section_path"),

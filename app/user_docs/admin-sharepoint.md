@@ -62,7 +62,9 @@ HTTPS address. Without them, changes arrive only with the crawl schedule
 
 ## Choose what to connect
 
-Each scope has a document preparation profile. **Default** uses the existing converter. **Docling on CPU** and **Docling on GPU** use the instance's local OCR runtime to prepare scanned PDF pages. The GPU option requires a CUDA device and the matching Docling models on the worker. Anonymized scopes still anonymize the prepared text before it reaches the collection. Changing a profile makes the next crawl revisit the documents in that scope, including files whose source bytes are unchanged. Subsequent crawls resume incremental updates.
+Each scope has a document preparation profile. **Default** uses the existing converter. **Docling on CPU** and **Docling on GPU** use the instance's local OCR runtime to prepare scanned PDF pages. The GPU option requires a CUDA device and the matching Docling models on the worker. Anonymized scopes still anonymize the prepared text before it reaches the collection.
+
+For an initial backfill, select Docling on GPU. Switch to Docling on CPU for subsequent updates. The next crawl resumes from its saved position and processes new or changed files on the CPU. Switching between Default and either Docling profile changes how documents are prepared, so the next crawl revisits all documents in that scope.
 
 Connect the folders that hold finished documents people rely on: policies, a
 project library, a knowledge base, contract templates. Avoid connecting a

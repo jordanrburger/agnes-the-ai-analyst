@@ -110,7 +110,7 @@ from uuid import uuid4
 
 import httpx
 import requests
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
@@ -1604,9 +1604,13 @@ def _update_connection_under_lease(
             confirm_widen=body.confirm_widen,
         ).audit_params()
     if existing_row.get("source_type") in DOCUMENT_SOURCE_CONFIGS and config is not None and use_pg():
-        if config != (existing_row.get("config") or {}):
+        from src.ingest.managed_document_sync import connection_binding
+
+        source_type = existing_row["source_type"]
+        old = existing_row.get("config") or {}
+        if connection_binding(source_type, config) != connection_binding(source_type, old):
             access = document_reader_access_repo()
-            old_id = (existing_row.get("config") or {}).get("collection_id")
+            old_id = old.get("collection_id")
             if old_id and old_id != config.get("collection_id") and access.reservation_for(old_id) == connection_id:
                 raise HTTPException(status_code=409, detail="document_source_collection_already_bound")
             access.revoke_connection(connection_id)
@@ -3444,10 +3448,25 @@ class DocumentReaderCredential(BaseModel):
     credential: dict[str, SecretStr] = Field(min_length=1, max_length=2)
 
 
-class DocumentReaderStatus(BaseModel):
-    has_credential: bool
+class DocumentReaderVerification(BaseModel):
     status: Literal["unconfigured", "awaiting_refresh", "refreshing", "ready", "expired"]
     verified_until: datetime | None = None
+
+
+class DocumentReaderStatus(DocumentReaderVerification):
+    has_credential: bool
+
+
+class ConfiguredDocumentReader(DocumentReaderVerification):
+    id: str
+    name: str | None
+    email: str
+    active: bool
+
+
+class DocumentReaderRoster(BaseModel):
+    items: list[ConfiguredDocumentReader]
+    next_cursor: str | None
 
 
 class DocumentReaderRefreshJob(BaseModel):
@@ -3462,14 +3481,19 @@ _READER_CREDENTIAL_KEYS = {
 }
 
 
-def _reader_context(connection_id: str, user_id: str, *, admitting: bool) -> tuple[dict, str]:
-    from src.ingest.managed_document_sync import reader_secret_name
-
+def _document_reader_connection(connection_id: str) -> dict:
     if not use_pg():
         raise HTTPException(status_code=409, detail="document_sources_require_postgres")
     row = source_connections_repo().get(connection_id)
     if not row or row.get("source_type") not in DOCUMENT_SOURCE_CONFIGS:
         raise HTTPException(status_code=404, detail="document_source_not_found")
+    return row
+
+
+def _reader_context(connection_id: str, user_id: str, *, admitting: bool) -> tuple[dict, str]:
+    from src.ingest.managed_document_sync import reader_secret_name
+
+    row = _document_reader_connection(connection_id)
     if admitting:
         if row["source_type"] not in available_document_source_types():
             raise HTTPException(status_code=403, detail="document_source_type_unavailable")
@@ -3481,6 +3505,18 @@ def _reader_context(connection_id: str, user_id: str, *, admitting: bool) -> tup
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="invalid_document_reader_identity") from exc
     return row, name
+
+
+@router.get("/{connection_id}/document-readers", response_model=DocumentReaderRoster)
+def list_document_readers(
+    connection_id: str,
+    cursor: str = Query("", max_length=256),
+    limit: int = Query(10, ge=1, le=100),
+    _user: dict = Depends(require_admin),
+):
+    _document_reader_connection(connection_id)
+    rows = document_reader_access_repo().configured_readers(connection_id, cursor, limit + 1)
+    return {"items": rows[:limit], "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else None}
 
 
 @router.get(_DOCUMENT_READER_PATH, response_model=DocumentReaderStatus)
@@ -3558,7 +3594,7 @@ def delete_document_reader(connection_id: str, user_id: str, _user: dict = Depen
     )
 
 
-@router.post(_DOCUMENT_READER_PATH + "/refresh", status_code=202, response_model=DocumentReaderRefreshJob)
+@router.post(_DOCUMENT_READER_PATH + "/verification-jobs", status_code=202, response_model=DocumentReaderRefreshJob)
 def refresh_document_reader(connection_id: str, user_id: str, _user: dict = Depends(require_admin)):
     from src.ingest.managed_document_sync import connection_binding
 
