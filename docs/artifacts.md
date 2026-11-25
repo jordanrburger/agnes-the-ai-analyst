@@ -4190,6 +4190,15 @@ list|add|remove|settings` and `agnes artifact events`; MCP `artifact_follow_list
 `personal_agent_settings_update` (changes, approved in chat). Audit: `artifact.follow.add`,
 `artifact.follow.remove`, `personal_agent.settings.update`.
 
+## Links that open in the iPhone app
+
+`GET /.well-known/apple-app-site-association` on the reader host lets the iPhone app open
+`/p/…` links tapped in other apps. It names the app id from `push.apns.team_id` and
+`push.apns.topic`, read on every request, and answers the host's 404 while they do not form one.
+`app/artifacts/app_links.py` lists the paths and queries that stay in the browser; a new `GET` route
+under `/p/` must be a document view or be listed there (`tests/test_artifacts_app_links.py`). The app
+side: [`clients/ios/README.md`](../clients/ios/README.md#universal-links).
+
 ## Saved copies in the iPhone app
 
 Behind the rollout switch `artifact_offline_copies` (default off), the iPhone app may

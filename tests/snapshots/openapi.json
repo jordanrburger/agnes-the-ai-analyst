@@ -308046,6 +308046,71 @@
       }
     },
     "/api/v1/agents/{slug}/runs/{run_id}/acknowledge": {
+      "delete": {
+        "description": "Take back a Dismiss: the run asks its owner again.\n\nUndoes only what `POST .../acknowledge` did: a finished schedule run the\ncaller themselves dismissed. Anything else (a run nobody dismissed, one\ndismissed by someone else, a chat turn) is left as it is, so the call is\nidempotent and can never reopen a notice the owner did not close. The\nrun's `status` is untouched.\n\nOwner only, with the same rules as the acknowledge it undoes.",
+        "operationId": "unacknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unacknowledge Agent Run",
+        "tags": [
+          "agent-runtime"
+        ]
+      },
       "post": {
         "description": "Mark that a human has seen this run's question or failure.\n\nDoes NOT change `status`: acknowledging is about the reader, not about\nrewriting what the run did, so a failed run stays failed and simply\nstops asking. Idempotent \u2014 a second call is not a second event.\n\nA run still queued or running past the stuck threshold is dismissed as\nstuck instead: it stops counting as needing you, and how it ends still\nreaches you.\n\nOwner only: the owner's session or PAT, or this agent's own agent PAT. A\nrun asks its owner, so only its owner may say it has been seen; a grantee\nwho may RUN a shared agent, admin included, may not silence the owner's\nnotice. One they started themselves is `403 agent_run_acknowledge_owner_only`;\nanyone else's run is a `404 run_not_found`.",
         "operationId": "acknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_post",
