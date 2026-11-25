@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 from app.chat.answer_views import has_view, shows_figures, view_markdown, views_to_markdown
@@ -104,7 +105,7 @@ def test_terminal_text_leaves_charts_and_their_empty_tabs_out():
     }
     capped = view_markdown(json.dumps(many), charts=False).splitlines()
     assert len([line for line in capped if line.startswith("| ")]) == 52
-    assert "10" in capped[-1]
+    assert re.findall(r"\d+", capped[-1]) == ["10"]
 
 
 def test_compare_checklist_and_schedule_read_as_text():

@@ -1976,6 +1976,78 @@ _VIEW_SCENARIOS: dict[str, list[dict]] = {
         _text("Now the breakdown by product line"),
         {"type": "error", "errorText": "upstream model overloaded"},
     ],
+    "vxgrouped": [
+        _tool_call(
+            "call_vg1",
+            "Bash",
+            {"command": 'agnes query "SELECT region, SUM(amount_czk) AS revenue FROM orders GROUP BY 1"'},
+        ),
+        _tool_output(
+            "call_vg1",
+            {"columns": ["region", "revenue"], "rows": [["CZ", 471000], ["DE", 318000], ["PL", 90000], ["US", 248000]]},
+        ),
+        _text("Europe brings in most of October's revenue.\n\n"),
+        *_view_fence(
+            {
+                "title": "October revenue by region",
+                "blocks": [
+                    {
+                        "type": "table",
+                        "title": "Europe",
+                        "columns": [
+                            {"key": "region", "label": "Region"},
+                            {"key": "revenue", "label": "Revenue", "kind": "number"},
+                        ],
+                        "rows": [
+                            {"region": "CZ", "revenue": 471000},
+                            {"region": "DE", "revenue": 318000},
+                            {"region": "PL", "revenue": 90000},
+                        ],
+                    },
+                    {
+                        "type": "table",
+                        "title": "Rest of world",
+                        "columns": [
+                            {"key": "region", "label": "Region"},
+                            {"key": "revenue", "label": "Revenue", "kind": "number"},
+                        ],
+                        "rows": [{"region": "US", "revenue": 248000}],
+                    },
+                ],
+            }
+        ),
+        _text("```sources\ntable: orders\n```"),
+        {"type": "finish"},
+    ],
+    "vxtopregions": [
+        _tool_call(
+            "call_vp1",
+            "Bash",
+            {"command": 'agnes query "SELECT region, SUM(amount_czk) AS revenue FROM orders GROUP BY 1"'},
+        ),
+        _tool_output(
+            "call_vp1",
+            {"columns": ["region", "revenue"], "rows": [["CZ", 471000], ["DE", 318000], ["PL", 90000], ["US", 248000]]},
+        ),
+        _text("CZ and DE lead October.\n\n"),
+        *_view_fence(
+            {
+                "title": "Top two regions",
+                "blocks": [
+                    {
+                        "type": "table",
+                        "columns": [
+                            {"key": "region", "label": "Region"},
+                            {"key": "revenue", "label": "Revenue", "kind": "number"},
+                        ],
+                        "rows": [{"region": "CZ", "revenue": 471000}, {"region": "DE", "revenue": 318000}],
+                    }
+                ],
+            }
+        ),
+        _text("```sources\ntable: orders\n```"),
+        {"type": "finish"},
+    ],
     "vxsteps": [
         _tool_call("call_vt1", "Bash", {"command": "agnes catalog --json"}),
         _tool_output("call_vt1", {"columns": ["id", "rows"], "rows": [["orders", 48211]]}),
