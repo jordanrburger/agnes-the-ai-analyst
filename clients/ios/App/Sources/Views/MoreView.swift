@@ -44,6 +44,16 @@ struct MoreView: View {
           .listRowBackground(Paper.surface)
           webRow(title: PhoneText.openAgnesInSafari, symbol: "safari", path: "/", primary: true)
         }
+        if app.offline.offersSettings(session.origin) {
+          Section {
+            NavigationLink {
+              OfflineSettingsView(origin: session.origin)
+            } label: {
+              Label(OfflineText.settings, systemImage: "arrow.down.circle").foregroundStyle(Paper.text)
+            }
+            .listRowBackground(Paper.surface)
+          }
+        }
         Section {
           ForEach(WebDestination.all) { destination in
             webRow(title: destination.title, symbol: destination.symbol, path: destination.path, primary: false)

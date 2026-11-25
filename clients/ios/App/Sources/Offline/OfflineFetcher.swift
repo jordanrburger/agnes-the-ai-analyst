@@ -4,6 +4,9 @@ struct OfflineRequest: Sendable {
   let url: URL
   let limit: Int
   let types: Set<String>
+  var allowsExpensive = true
+  var allowsConstrained = true
+  var meter: OfflineMeter?
 }
 
 struct OfflineResponse: Sendable {
@@ -58,7 +61,10 @@ final class ReaderFetcher: NSObject, OfflineFetching, URLSessionDataDelegate, @u
 
   func fetch(_ request: OfflineRequest) async throws -> OfflineResponse {
     try Task.checkCancellation()
-    let task = session.dataTask(with: URLRequest(url: request.url))
+    var asked = URLRequest(url: request.url)
+    asked.allowsExpensiveNetworkAccess = request.allowsExpensive
+    asked.allowsConstrainedNetworkAccess = request.allowsConstrained
+    let task = session.dataTask(with: asked)
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         lock.withLock { jobs[task.taskIdentifier] = Job(request: request, continuation: continuation) }
@@ -102,6 +108,8 @@ final class ReaderFetcher: NSObject, OfflineFetching, URLSessionDataDelegate, @u
       let type = Self.type(of: http)
       if !job.request.types.contains(type) {
         job.failure = OfflineFetchError.type(type)
+      } else if let meter = job.request.meter, http.expectedContentLength > Int64(meter.remaining) {
+        job.failure = OfflineRefusal.tooLarge
       } else if http.expectedContentLength > Int64(job.request.limit) {
         job.failure = OfflineFetchError.tooLarge
       }
@@ -113,7 +121,10 @@ final class ReaderFetcher: NSObject, OfflineFetching, URLSessionDataDelegate, @u
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
     let over = lock.withLock { () -> Bool in
       guard var job = jobs[dataTask.taskIdentifier] else { return true }
-      if job.data.count + data.count > job.request.limit {
+      if job.request.meter?.take(data.count) == false {
+        job.failure = OfflineRefusal.tooLarge
+        job.data = Data()
+      } else if job.data.count + data.count > job.request.limit {
         job.failure = OfflineFetchError.tooLarge
         job.data = Data()
       } else {
@@ -143,4 +154,42 @@ final class ReaderFetcher: NSObject, OfflineFetching, URLSessionDataDelegate, @u
     (response.value(forHTTPHeaderField: "Content-Type") ?? "").split(separator: ";").first
       .map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
   }
+}
+
+final class OfflineMeter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var left: Int
+
+  init(_ limit: Int) { left = limit }
+
+  var remaining: Int { lock.withLock { max(0, left) } }
+
+  func take(_ count: Int) -> Bool {
+    lock.withLock {
+      left -= count
+      return left >= 0
+    }
+  }
+}
+
+final class OfflineBudget: OfflineFetching {
+  private let fetcher: any OfflineFetching
+  private let expensive: Bool
+  private let meter: OfflineMeter
+
+  init(_ fetcher: any OfflineFetching, limit: Int, expensive: Bool) {
+    self.fetcher = fetcher
+    self.expensive = expensive
+    meter = OfflineMeter(limit)
+  }
+
+  func fetch(_ request: OfflineRequest) async throws -> OfflineResponse {
+    guard meter.remaining > 0 else { throw OfflineRefusal.tooLarge }
+    return try await fetcher.fetch(
+      OfflineRequest(
+        url: request.url, limit: request.limit, types: request.types, allowsExpensive: expensive,
+        allowsConstrained: false, meter: meter))
+  }
+
+  func finish() { fetcher.finish() }
 }

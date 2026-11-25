@@ -105,12 +105,13 @@ struct ArtifactListView: View {
   @State private var path: [ScreenRoute] = []
   @State private var shelf = ArtifactShelf()
   @State private var query = ""
+  @State private var removing: String?
   @State private var confirmingSignOut = false
   @State private var signingOut = false
 
   var body: some View {
     ListDetailView(
-      path: $path, firstRow: scope == .saved ? savedRows.first?.id : model.rows.first?.id, emptyText: PhoneText.pickArtifact, emptySymbol: "doc.text"
+      path: $path, firstRow: scope == .saved ? (savedRows.first ?? recentRows.first)?.id : model.rows.first?.id, emptyText: PhoneText.pickArtifact, emptySymbol: "doc.text"
     ) {
       List {
         Section {
@@ -158,9 +159,13 @@ struct ArtifactListView: View {
     ArtifactScope.lists + (app.offline.listsSaved(session.origin) ? [.saved] : [])
   }
 
-  private var savedRows: [SavedRow] {
+  private var savedRows: [SavedRow] { rows(app.offline.saved(session.origin)) }
+
+  private var recentRows: [SavedRow] { rows(app.offline.recent(session.origin)) }
+
+  private func rows(_ copies: [OfflineCopy]) -> [SavedRow] {
     let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    return app.offline.copies(origin: session.origin)
+    return copies
       .filter { term.isEmpty || $0.manifest.facts.title.localizedCaseInsensitiveContains(term) }
       .map(SavedRow.init)
   }
@@ -200,8 +205,9 @@ struct ArtifactListView: View {
         .foregroundStyle(Paper.infoInk)
         .listRowBackground(Paper.infoBackground)
     }
-    let rows = savedRows
-    if rows.isEmpty {
+    let saved = savedRows
+    let recent = recentRows
+    if saved.isEmpty, recent.isEmpty {
       if query.isEmpty {
         ListMessage(title: OfflineText.emptyTitle, message: OfflineText.emptyBody).listRowBackground(Color.clear)
       } else {
@@ -209,17 +215,31 @@ struct ArtifactListView: View {
           .listRowBackground(Color.clear)
       }
     }
-    ForEach(rows) { row in
-      let route = ArtifactRoute(id: row.id, title: row.copy.manifest.facts.title)
-      ListDetailRow(route: .artifact(route), selected: path.first?.artifactID == row.id) {
-        path = [.artifact(route)]
-      } label: {
-        OfflineRow(copy: row.copy).keepsListPlace(row.id)
-      }
-      .swipeActions {
-        Button(OfflineText.remove, role: .destructive) { app.offline.remove(row.id, origin: session.origin) }
-      }
+    if !saved.isEmpty { savedSection(OfflineText.savedByYou, saved) }
+    if !recent.isEmpty { savedSection(OfflineText.recentlyRead, recent) }
+  }
+
+  private func savedSection(_ title: String, _ rows: [SavedRow]) -> some View {
+    Section {
+      ForEach(rows) { row in savedRow(row) }
+    } header: {
+      Text(title).foregroundStyle(Paper.textMuted)
     }
+  }
+
+  private func savedRow(_ row: SavedRow) -> some View {
+    let manifest = row.copy.manifest
+    let route = ArtifactRoute(id: row.id, title: manifest.facts.title, pageID: manifest.landing)
+    let activity = app.offline.activity(row.id, origin: session.origin)
+    return ListDetailRow(route: .artifact(route), selected: path.first?.artifactID == row.id) {
+      path = [.artifact(route)]
+    } label: {
+      OfflineRow(
+        copy: row.copy, activity: activity, kept: app.offline.kept(row.id, origin: session.origin)
+      )
+      .keepsListPlace(row.id)
+    }
+    .offlineRowActions(row.id, origin: session.origin, edge: .trailing, removing: $removing)
   }
 
   @ViewBuilder
@@ -259,10 +279,12 @@ struct ArtifactListView: View {
           } label: {
             ArtifactRowView(
               row: row, loader: loader, searching: model.searched,
-              saved: app.offline.copy(row.id, origin: session.origin) != nil
+              copy: app.offline.copy(row.id, origin: session.origin),
+              activity: app.offline.activity(row.id, origin: session.origin)
             )
             .keepsListPlace(row.id)
           }
+          .offlineRowActions(row.id, origin: session.origin, edge: .leading, removing: $removing)
           .opacity(model.refreshing ? 0.5 : 1)
           .onAppear {
             if row.id == model.rows.last?.id { Task { await loadMore() } }
@@ -277,6 +299,7 @@ struct ArtifactListView: View {
 
   private func reload() async {
     guard let api = app.api else { return }
+    app.offline.clearRefusals(session.origin)
     guard case .list(let listed) = scope else {
       if scopeBeforeOffline != nil {
         shelf.retry()
@@ -414,7 +437,8 @@ struct ArtifactRowView: View {
   let row: ArtifactSummary
   let loader: CoverLoader?
   let searching: Bool
-  var saved = false
+  var copy: OfflineCopy?
+  var activity: OfflineActivity?
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
@@ -440,14 +464,10 @@ struct ArtifactRowView: View {
           .font(.system(size: 13))
           .foregroundStyle(Paper.textMuted)
           .lineLimit(1)
+        OfflineRowNote(activity: activity)
       }
       Spacer(minLength: 0)
-      if saved {
-        Image(systemName: "arrow.down.circle.fill")
-          .font(.footnote)
-          .foregroundStyle(Paper.textMuted)
-          .accessibilityLabel(OfflineText.saved)
-      }
+      if let copy { OfflineMark(copy: copy) }
     }
     .padding(.vertical, 4)
     .accessibilityElement(children: .combine)

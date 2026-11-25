@@ -9,6 +9,53 @@ enum OfflineText {
   static let saved = "Saved on this phone"
   static let partlySaved = "Partly saved on this phone"
   static let remove = "Remove from this phone"
+  static let keep = "Keep on this phone"
+  static let savedByYou = "Saved by you"
+  static let recentlyRead = "Recently read"
+  static let settings = "Offline"
+  static let savesAutomatically = "Save what I read"
+  static func removeTitle(_ title: String) -> String { "Remove \u{201C}\(title)\u{201D} from this phone?" }
+  static let removeMessage = "Nothing changes on the server."
+  static let recentSaved = "Recently read, saved on this phone"
+
+  static func kept(_ kept: OfflineKept) -> String {
+    switch kept {
+    case .until(let date): keptUntil(date)
+    case .nextConnection: "kept until the next connection"
+    case .undated: "kept"
+    }
+  }
+
+  static func keptUntil(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+    let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+    let style = Date.FormatStyle.dateTime.day().month(.abbreviated)
+    return "kept until \(date.formatted(sameYear ? style : style.year()))"
+  }
+
+  static func obstacle(_ obstacle: OfflineObstacle) -> String {
+    switch obstacle {
+    case .turnedOff: refused(.turnedOff)
+    case .unknown: "Open an artifact with a connection to learn whether this server lets you save."
+    case .passcode: refused(.noPasscode)
+    case .space: refused(.noSpace)
+    case .lowData: "Low Data Mode is on, so what you read is not saved now."
+    case .lowPower: "Low Power Mode is on, so what you read is not saved now."
+    }
+  }
+
+  static let savesAutomaticallyHint =
+    "The Page you read for 5 seconds is kept on this phone for 14 days after you last opened the artifact, so you can read it without a connection."
+  static let storage = "On this phone"
+  static let removeRecent = "Remove recently read"
+  static let removeAll = "Remove all"
+  static let removeRecentTitle = "Remove recently read artifacts from this phone?"
+  static let removeRecentMessage = "Artifacts you saved yourself stay."
+  static let removeAllTitle = "Remove all saved artifacts from this phone?"
+  static let removeAllMessage = "This also removes the artifacts you saved yourself. Nothing changes on the server."
+  static let turnOffTitle = "Also remove recently read artifacts?"
+  static let turnOffMessage = "The app stops saving what you read. Artifacts you saved yourself stay."
+  static let turnOffRemove = "Turn off and remove"
+  static let turnOffKeep = "Turn off and keep"
   static let update = "Update"
   static let updateAvailable = "Update available"
   static let more = "More"
@@ -30,7 +77,7 @@ enum OfflineText {
     "Saved copies are turned off on this server, so this one is closed and removed. Try again to open the artifact online."
   static let emptyTitle = "Nothing saved yet"
   static let emptyBody =
-    "Open an artifact and choose \(save) to read it without a connection."
+    "Swipe an artifact to the right, or open it and choose \(save), to read it without a connection. Pages you read are kept here too when \(savesAutomatically) is on under \(PhoneText.moreTitle)."
   static let offlineList = "No connection to the server. These are the artifacts saved on this phone."
   static let onlyCurrent = "You are reading an older version. Only the current version can be saved."
   static let noMatches = "No saved artifacts match your search."

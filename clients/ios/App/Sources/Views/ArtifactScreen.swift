@@ -139,6 +139,9 @@ struct ArtifactScreen: View {
       }
       if !Task.isCancelled, comments == nil { closeComments() }
     }
+    .task(id: readHere) {
+      if let readHere, let offlineOrigin { await app.offline.stayed(readHere, origin: offlineOrigin) }
+    }
     .task(id: comments?.id) {
       await comments?.reload()
       if let comments { await openLinkedComment(comments) }
@@ -190,6 +193,13 @@ struct ArtifactScreen: View {
     guard let pinnedVersion else { return false }
     let head = pageID.map { id in pages.first { $0.id == id }?.headVersion } ?? info?.headVersion
     return head != pinnedVersion
+  }
+
+  private var readHere: OfflineRead? {
+    guard app.sceneActive, webLoaded, showsLive, opening.phase == .online, !showsHistory, shown == loadKey,
+      let version = pageID.map({ id in pages.first { $0.id == id }?.headVersion }) ?? info?.headVersion
+    else { return nil }
+    return OfflineRead(artifactID: route.id, pageID: pageID, version: version)
   }
 
   private var closedText: String {
@@ -580,7 +590,9 @@ struct ArtifactScreen: View {
             pageID = selected
           })
       ) {
-        Text(PhoneText.homePage).tag(String?.none)
+        if savedContent?.manifest.document(pageID: nil) != nil || savedContent == nil {
+          Text(PhoneText.homePage).tag(String?.none)
+        }
         ForEach(shownPages) { page in
           Text(page.title).tag(Optional(page.id))
         }
@@ -674,6 +686,10 @@ struct ArtifactScreen: View {
       guard opening.isWaiting(running) else { return lateFailure(running, error) }
       guard !Task.isCancelled else { return false }
       if offline.failed(running, error) { return true }
+      if OfflineFailure.of(error) == .unavailable, let savedCopy, savedCopy.manifest.document(pageID: pageID) == nil {
+        failure = OfflineText.pageNotSaved
+        return false
+      }
       let message = (error as? APIError)?.userMessage
       failure = message.map { "\(PhoneText.artifactFailed) \($0)" } ?? PhoneText.artifactFailed
       return false

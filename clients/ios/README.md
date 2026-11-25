@@ -142,7 +142,7 @@ App/
       OfflineFetcher.swift          the reader-host session without credentials, cookies, cache or redirects
       OfflineCapture.swift          one capture: documents, resources, replay, the policy re-read before the commit
       OfflineStore.swift            files per server and person, manifest written last, purge, sweep, lock rule
-      OfflineLibrary.swift          saved copies of the signed-in accounts: save, check, remove
+      OfflineLibrary.swift          saved copies of the signed-in accounts: save, save what is read, check, remove
       OfflineOpening.swift          the state machine of one open: online, saved, locked, closed
       OfflineFallback.swift         one open of the screen: the 4 s wait, the saved copy, late answers and denials
       OfflineReader.swift           the locked-down reader: scheme handler, layers, link gate, replay
@@ -651,6 +651,9 @@ container, and sign-out tombstoning the binding before it is removed. Everything
 policy that changes, sign-out during a capture, accounts and servers apart, a crash before the manifest, an unreadable
 Keychain, the handler, the lock rule, checks and denials, the instance switch, the opening, links, and the layers failing closed.
 
+`OfflineAutomaticTests` covers automatic copies: the 5 seconds, every condition and its end during a save, growth and
+replacement, promotion, the manual save first, the byte limit while downloading, eviction and open readers, two servers, removal, and bounded passes.
+
 `ArtifactCommentsTests` covers comments: rights and scope never widened by an unknown answer, form answers
 left out, inert rendering, the captured version, a lost answer never posted twice, the check after the app was
 killed, refusals keeping the draft, and drafts bound to one account and removed on sign-out.
@@ -663,7 +666,7 @@ real web view, no handler or name in the page world and a link winning over a ma
 
 A saved copy is a manifest and content-addressed files under `Application
 Support/offline-artifacts/<origin digest>/<owner digest>/` (`blobs/`, `copies/<id>/manifest.json`,
-`tmp/`, `clock.json`; the digests are those of `CommentDraftStore`), Data Protection *complete*, excluded
+`tmp/`, `clock.json`, `dates.json`, `cleared`; the digests are those of `CommentDraftStore`), Data Protection *complete*, excluded
 from backups. Every write goes through `OfflineScope` on one serial queue, off the main actor, and is refused once the account was
 closed; whether it is closed is a separate lock that is never held while writing.
 `AppModel.removeLocally` and a replaced sign-in purge first: the closing generation is raised, the folder
@@ -706,6 +709,31 @@ open, check and capture reads it, the capture once more just before its commit. 
 disk. Saving needs an explicit `true`. An explicit `false` in a `200` JSON answer for that artifact (`OfflineTerms`) cancels captures, raises
 the account's policy generation so nothing more commits, locks the copies on disk and deletes them. A missing field offers nothing and
 does not refresh the checked time, but deletes nothing. A phone without a connection learns nothing: its copies open until the 7-day lock.
+A pass checks at most 25 due copies of all servers, the one checked or tried longest ago first.
+
+**Automatic copies** (`kind: automatic`): `ArtifactScreen` reports a Page that is loaded, shown and current while the scene is
+active; `OfflineLibrary.stayed` waits 5 seconds and the SwiftUI task is cancelled on leaving, hiding or another load. The save runs
+in the same queue, one at a time; a manual save cancels it and puts it back behind itself. It needs an explicit `offered`, the
+setting (`UserDefaults`, per server and person, default on), a passcode, the foreground, no constrained path, no Low Power Mode, and a base that is not manual (checked when asked,
+when run, and in the store's commit). `OfflineBudget` counts the bytes of the whole save while they arrive: 5 MB on an expensive path, where the
+replay is skipped and the Page is `unchecked`, 200 MB otherwise; its requests never use a constrained path, and an unmetered save never an expensive one.
+The version saved is the current one, also when a newer one was published after the reading. The manifest grows by the Page read and keeps the others untouched while sharing is the same and their version is not above the
+server's. A Page with no gaps is replaced only by one with no gaps. A failure sets no activity. A lost connection rests that read 1 minute, then 5, and after three in a row
+the whole account 5 minutes; another refusal rests that read an hour, except a 5 MB refusal once the path is unmetered, which is tried again at once. A read that was
+stopped, or came during another Page's save, waits in memory (20 at most) and is checked and tried again, also by a timer at the end of its rest while the app is in the foreground; turning the setting off, removing it or signing out drops it.
+Kept means a manual save that reuses the complete Pages it has; the automatic copy stays until that commit. A job carries a fence the store checks inside
+the commit, so a cancelled one replaces nothing.
+After each commit and around each pass the store removes in its queue the copies whose last opening is 14 days old, then the least recently opened above
+1 GB of files no manual copy uses, per server and person. Age is measured only with the server's time: the `Date` of the last check or save of this session that carried one.
+Without one nothing is removed for age. `dates.json` holds two values per copy: `opened`, the phone's clock at the last opening, for the order of the list and the size limit, and `since`,
+the server time from which the 14 days count. An opening clears `since`, the next server time sets it, and nothing else changes either. A copy without `since` is never removed for age, so one opened without a connection stays up to 14 days after the phone connects again.
+A row without a usable date says **kept**. It also holds the last attempted check of each copy. Automatic copies do not use the 30-day rule. A `dates.json` that cannot be read removes nothing and is read
+again; a damaged one restarts the 14 days and removes nothing at that pass. **Remove all** and turning the switch off first write `cleared`, which empties the
+account at the next read whatever happens to the app. The setting is a preference in `UserDefaults` and stays after sign-out.
+An artifact that is held (an open `OfflineContent`, a running save) is never evicted; taking it and marking the copy evicted share one lock, so a
+reader gets either the whole copy or none. Eviction and removal raise the policy generation before any file goes, and a finished save is
+adopted only from a shelf read after the last raise.
+
 `429` backs off captures too. `401` ends the account as everywhere, which also removes its copies, as does a stored sign-in
 that has expired at launch.
 

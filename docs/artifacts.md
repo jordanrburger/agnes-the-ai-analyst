@@ -4171,7 +4171,8 @@ save an artifact with its Pages and show it without a connection
 `GET /api/artifacts/{id}` carries `offline_copies`, read per request; no list or other
 artifact response does. The app offers saving only on an explicit `true`, reads it again
 before a save commits and on every check, and deletes all copies from that server on an
-explicit `false`. Off therefore takes effect on a phone the next time it connects: until
+explicit `false`. The app also keeps the Pages a person read by itself, under the same switch and checks, for 14 days after
+the last opening and at most 1 GB per server and person, unless they turn that off in the app. Off therefore takes effect on a phone the next time it connects: until
 then a copy opens for up to 7 days after its last check. The server cannot list or remove
 copies on a phone.
 

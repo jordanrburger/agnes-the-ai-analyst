@@ -286,14 +286,44 @@ Saved copies are off until an admin of this server turns them on. While they are
 when the server is too old to say, the app does not offer to save and shows **On this
 phone** only if you already have saved copies. Each of your servers decides for itself.
 
-Open an artifact and choose **Save for offline** in its **More** menu. The app saves the version you can read now, with all its Pages, its images, fonts and
+Swipe an artifact's row to the right, in any list or in search results, or hold the row and choose **Save for
+offline**, or open the artifact and choose it in its **More** menu. The row says when it is saving and, if it could not save, why;
+its mark then says whether the copy is complete. Swipe the row of an artifact you saved the same way to remove it; the app asks first. The app saves the version you can read now, with all its Pages, its images, fonts and
 chart libraries. The menu's icon is then an arrow; the menu says whether the saved copy
 is complete, how large it is, what is missing, and offers **Save again** and **Remove from
 this phone**. **On this phone** above the list shows everything you saved; swipe a
-row to remove it. When the list cannot reach the server, the app switches to **On
+row to the left to keep or remove it. When the list cannot reach the server, the app switches to **On
 this phone** by itself, with your search, and back once there is a connection; if you
 choose another list meanwhile, it stays on it. While you read an older version, saving is not offered: only the
 current version can be saved.
+
+The app also saves what you read by itself. When a Page loaded from the server and stayed open
+for 5 seconds, it is kept on the phone under **Recently read**, below **Saved by you**. Only the Page you read is kept, not
+the whole artifact: other Pages are added when you read them, and until then they open only with a connection. An artifact you opened a moment ago,
+or read for less than 5 seconds, may not be saved yet, and the app does not say when it could not save one.
+The version saved is the current one, so it can be newer than the one you read if a new version came out in between.
+What cannot be saved by you is not saved by itself either.
+
+- On Wi-Fi the size limits are the ones named below. On mobile data only while the saved copy is
+  at most 5 MB, and then the interactive parts are not checked, so it is called partly saved. In Low
+  Data Mode, in Low Power Mode and while the app is in the background nothing is saved by itself, and a save that is running stops.
+- A recently read artifact is kept for 14 days after you last opened it, with or without a connection;
+  every opening starts the 14 days again, and its row says until when, for example **kept until 9 Dec**. It is removed at the next connection after 14 days without opening:
+  the days are counted by the server's clock, so a wrong clock on the phone removes nothing early, and without a connection nothing is removed
+  for its age. The days after an opening count from the app's next check or save with the server, so an artifact you opened without a connection stays up to 14 days after the phone connects again. The date in the row is the phone's estimate.
+  For each server and person at most 1 GB is kept: above that, the one you have not opened for the longest
+  time goes first. One you are reading from the phone and one you saved are never removed this way.
+- It is checked with the server like any saved copy, so after 7 days without a check it is locked, says so in its row, and opens again after the next check.
+- A passcode on the phone is needed here too. **Offline** under **More** says when nothing can be saved now and why.
+- When a save stops because the connection dropped, you left the app or Low Power Mode started, the app tries again
+  by itself while it runs.
+- **Keep on this phone**, in the menu of the artifact or when you swipe its row, saves all its Pages and moves it to
+  **Saved by you**. Automatic saving never changes an artifact you saved.
+
+**More** → **Offline** shows once saving is offered in this session or something is saved. **Save what I read** turns automatic saving off for this server
+and this account; the app asks whether to remove what is under **Recently read** too, and removes nothing
+else. The choice is remembered on this phone, also after you sign out. While it is off, recently read artifacts that stay are still checked, but newer versions are not downloaded. The same place shows how much space both
+groups use, and has **Remove recently read** and **Remove all**.
 
 With a connection the app always opens the current version. When the server
 cannot be reached, or does not answer within 4 seconds (a page that is already loading
@@ -325,7 +355,7 @@ that looks like a sign-in token, is not saved, nor one over 200 MB in total; of 
 up to 50 MB together are. A saved page that does not finish within 15 seconds shows what it has.
 
 When you open the app or the connection returns, it checks the saved copies with the
-server, each at most once an hour. A copy of an artifact you can no longer read, that went to
+server, at most 25 at a time, the one checked longest ago first, each at most once an hour. A copy of an artifact you can no longer read, that went to
 the trash, got a password or live data, is removed; when its sharing changed or it went
 back to an older version, the copy is locked until it is saved again; a newer version replaces
 the old one once it is complete. When the current version cannot be saved completely, the complete copy you

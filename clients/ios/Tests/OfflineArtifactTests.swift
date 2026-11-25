@@ -11,6 +11,8 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
   private var storedPages: [(id: String, version: Int)] = []
   private var failure: Error?
   private var storedReads = 0
+  private var storedTime: Date?
+  private var storedIDs: [String] = []
   private var hook: (@Sendable (Int) async -> Void)?
 
   init(id: String = "art_1", share: String = "share1") {
@@ -29,17 +31,22 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
 
   var reads: Int { lock.withLock { storedReads } }
 
+  var ids: [String] { lock.withLock { storedIDs } }
+
   func set(_ key: String, _ value: JSONValue?) { lock.withLock { storedFacts[key] = value } }
 
   func setPages(_ pages: [(id: String, version: Int)]) { lock.withLock { storedPages = pages } }
 
   func fail(_ error: Error?) { lock.withLock { failure = error } }
 
+  func setTime(_ time: Date?) { lock.withLock { storedTime = time } }
+
   func onRead(_ hook: (@Sendable (Int) async -> Void)?) { lock.withLock { self.hook = hook } }
 
   func offlineFacts(id: String) async throws -> OfflineTerms {
     let (count, hook) = lock.withLock { () -> (Int, (@Sendable (Int) async -> Void)?) in
       storedReads += 1
+      storedIDs.append(id)
       return (storedReads, self.hook)
     }
     await hook?(count)
@@ -48,7 +55,9 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
       return storedFacts
     }
     row["id"] = .string(id)
-    return try OfflineTerms.decode(.object(row), requested: id)
+    var terms = try OfflineTerms.decode(.object(row), requested: id)
+    terms.serverTime = lock.withLock { storedTime }
+    return terms
   }
 
   func offlinePages(id: String) async throws -> OfflinePageList {
@@ -96,6 +105,7 @@ final class FakeFetcher: OfflineFetching, @unchecked Sendable {
         return OfflineResponse(status: 404, type: "application/json", policy: "", data: Data())
       }
       if answer.status == 200, !request.types.contains(answer.type) { throw OfflineFetchError.type(answer.type) }
+      if request.meter?.take(answer.data.count) == false { throw OfflineRefusal.tooLarge }
       return answer
     }
   }
@@ -744,7 +754,7 @@ final class OfflineArtifactTests: XCTestCase {
     let reads = backend.reads
     backend.onRead { if $0 == reads + 1 { await latch.wait() } }
     library.save("art_4", origin: origin)
-    while backend.reads == reads { await Task.yield() }
+    try await until { backend.reads > reads }
     backend.set("offline_copies", .bool(false))
     let off = await library.verify("art_2", origin: origin)
     XCTAssertEqual(off, .turnedOff)
@@ -1286,7 +1296,7 @@ final class OfflineArtifactTests: XCTestCase {
     let reads = backend.reads
     backend.onRead { if $0 == reads + 1 { await latch.wait() } }
     async let older = library.verify("art_1", origin: origin)
-    while backend.reads == reads { await Task.yield() }
+    try await until { backend.reads > reads }
     await library.suspend("art_1", origin: origin)
     backend.fail(OfflineFailure.unavailable)
     let confirming = await library.verify("art_1", origin: origin)
@@ -1307,7 +1317,7 @@ final class OfflineArtifactTests: XCTestCase {
     let before = backend.reads
     backend.onRead { if $0 == before + 2 { await hold.wait() } }
     library.save("art_1", origin: origin)
-    while backend.reads < before + 2 { await Task.yield() }
+    try await until { backend.reads >= before + 2 }
     await library.suspend("art_1", origin: origin)
     hold.open()
     await library.waitForCaptures()
@@ -1334,15 +1344,20 @@ final class OfflineArtifactTests: XCTestCase {
     await begin(library)
     blocked.value = true
     let scope = store.scope(for: session())
-    let holder = Task.detached { _ = try? scope.load() }
-    while !entered.value { await Task.yield() }
+    let held = expectation(description: "holder")
+    DispatchQueue(label: "holder").async {
+      _ = try? scope.load()
+      held.fulfill()
+    }
+    defer { gate.signal() }
+    try await until { entered.value }
     let first = Task { await library.suspend("art_1", origin: origin) }
-    while library.copy("art_1", origin: origin)?.access != .suspended { await Task.yield() }
+    try await until { library.copy("art_1", origin: origin)?.access == .suspended }
     let second = Task { await library.suspend("art_1", origin: origin) }
     for _ in 0..<20 { await Task.yield() }
     blocked.value = false
     gate.signal()
-    await holder.value
+    await fulfillment(of: [held], timeout: 30)
     await first.value
     await second.value
     let relaunched = makeLibrary()
@@ -1719,9 +1734,9 @@ final class OfflineArtifactTests: XCTestCase {
       const end = Date.now() + 10000;
       while ((!window.tried || !window.errors) && Date.now() < end) await new Promise((next) => setTimeout(next, 20));
       await new Promise((next) => setTimeout(next, 100));
-      return String(window.errors);
+      return String(window.tried) + ' ' + String(window.errors);
       """, arguments: [:], in: nil, contentWorld: .page)
-    XCTAssertEqual(seen as? String, "1")
+    XCTAssertEqual(seen as? String, "true 1")
     XCTAssertEqual(view.url.map(OfflineScheme.withoutFragment), OfflineScheme.url(content)?.absoluteString)
     XCTAssertEqual(links, [])
     reader.close()

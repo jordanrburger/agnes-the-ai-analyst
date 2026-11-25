@@ -372,16 +372,20 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   }
 
   func offlineFacts(id: String) async throws -> OfflineTerms {
-    try OfflineTerms.decode(try await offlineRead("/api/artifacts/\(Self.segment(id))"), requested: id)
+    let answer = try await offlineRead("/api/artifacts/\(Self.segment(id))")
+    var terms = try OfflineTerms.decode(answer.value, requested: id)
+    terms.serverTime = answer.time
+    return terms
   }
 
   func offlinePages(id: String) async throws -> OfflinePageList {
     let value = try await offlineRead(
-      "/api/artifacts/\(Self.segment(id))/pages", empty: "artifact_knowledge_spaces_disabled")
+      "/api/artifacts/\(Self.segment(id))/pages", empty: "artifact_knowledge_spaces_disabled"
+    ).value
     return value.isNull ? OfflinePageList(pages: []) : try OfflinePageList.decode(value)
   }
 
-  private func offlineRead(_ path: String, empty: String? = nil) async throws -> JSONValue {
+  private func offlineRead(_ path: String, empty: String? = nil) async throws -> (value: JSONValue, time: Date?) {
     guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
       throw OfflineFailure.unreadable
     }
@@ -394,14 +398,15 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     let (data, response) = try await session.data(for: request, delegate: StayingGuard.shared)
     guard let http = response as? HTTPURLResponse else { throw OfflineFailure.unreadable }
     let value = try? JSONDecoder().decode(JSONValue.self, from: data)
-    if let empty, http.statusCode == 404, value?["detail"]?["error"]?.stringValue == empty { return .null }
+    if let empty, http.statusCode == 404, value?["detail"]?["error"]?.stringValue == empty { return (.null, nil) }
     guard http.statusCode == 200 else {
       throw OfflineFailure.of(
         status: http.statusCode, body: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
         sameOrigin: http.url.map { RedirectGuard.sameOrigin($0, origin) } ?? false)
     }
     guard let value, !value.isNull else { throw OfflineFailure.unreadable }
-    return value
+    let sameOrigin = http.url.map { RedirectGuard.sameOrigin($0, origin) } ?? false
+    return (value, sameOrigin ? OfflineTerms.time(http.value(forHTTPHeaderField: "Date")) : nil)
   }
 
   private func mintEmbedCode(

@@ -2679,7 +2679,7 @@ The native Agnes app for an iPhone: chat with your agents. It signs in through t
 _Avoid_: iOS client, mobile client, Agnes Mobile (as the user-facing name)
 
 **Saved copy** (in the iPhone app):
-An Artifact with its Pages that a person saved on their iPhone to read without a connection. It belongs to one Server and one person, is checked with the Server, locks when it could not be checked for 7 days and is removed on sign-out; it is never a second place to edit or share the Artifact.
+An Artifact on a person's iPhone to read without a connection: **saved by you** when they saved it, with all its Pages, or **recently read** when the app kept the Pages they read by itself. A recently read one is kept 14 days after it was last opened; one saved by you stays. It belongs to one Server and one person, is checked with the Server, locks when it could not be checked for 7 days and is removed on sign-out; it is never a second place to edit or share the Artifact.
 _Avoid_: download, export, offline artifact, cached artifact
 
 **Light version** (of the macOS app):
