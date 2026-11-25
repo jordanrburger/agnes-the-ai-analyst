@@ -21,7 +21,7 @@ export function editHref(id: string): string {
 function SyncCell({ t }: { t: TableRow }) {
   const status = t.row.last_sync_status || 'pending'
   const precision = t.row.precision_notice
-  const live = t.row.query_mode === 'remote' && status === 'ok'
+  const live = t.row.query_mode === 'remote'
   return (
     <span title={t.row.last_sync_error ?? undefined}>
       {status === 'ok' ? (
@@ -29,14 +29,7 @@ function SyncCell({ t }: { t: TableRow }) {
       ) : (
         <StatusMark {...syncStatus(status)} />
       )}
-      {live ? (
-        t.row.last_checked_at ? (
-          <>
-            {' · checked '}
-            <Timestamp value={t.row.last_checked_at} mode="relative" />
-          </>
-        ) : null
-      ) : t.row.last_sync ? (
+      {!live && t.row.last_sync ? (
         <>
           {' · '}
           <Timestamp value={t.row.last_sync} mode="relative" />
