@@ -143,16 +143,49 @@ Prerequisites:
 1. **Postgres app-state.** Personal source credentials and the chat-session
    origin live in Postgres only. On the DuckDB app-state backend the
    `/api/source-credentials` routes answer the typed `501
-   requires_postgres_backend`.
-2. **Google sign-in is configured** (`GOOGLE_CLIENT_ID` /
-   `GOOGLE_CLIENT_SECRET`). Passthrough reuses that OAuth client; there is no
-   second client and no new secret. On the client, add the redirect URI
+   requires_postgres_backend`. The stored Google grants are encrypted with
+   `AGNES_VAULT_KEY`; without it (outside local development mode, where an
+   ephemeral key loses the grants at restart) the connect step stops before Google's
+   consent with `vault_key_not_configured`, which `/settings/connections`
+   shows for a connect started by hand; the offer right after sign-in silently
+   returns the person to their page. The Terraform
+   module sets the key; a self-provisioned host sets it as in
+   [`DEPLOYMENT.md`](DEPLOYMENT.md).
+2. **A Google OAuth client is configured** (`GOOGLE_CLIENT_ID` /
+   `GOOGLE_CLIENT_SECRET`), even when nobody signs in to Agnes with Google.
+   Passthrough reuses that client for the connect step; there is no second
+   client and no new secret. On the client, add the redirect URI
    `https://<your-host>/api/source-credentials/callback` (built from the
    instance's public URL, which must be set) and, on a Google
-   Workspace domain, mark the app **Trusted** so session control does not
-   revoke the refresh tokens. Details:
+   Workspace domain, mark the app **Trusted** and, where Google Cloud
+   session control requires reauthentication, exempt trusted apps from it,
+   so reauthentication does not end the refresh tokens. An instance whose people sign in through Entra or another single
+   sign-on can keep Google off the login page with an explicit provider
+   list that leaves `google` out (`auth.providers`, or
+   `AGNES_AUTH_PROVIDERS`, which wins when set); an unset or empty list
+   offers Google sign-in as soon as the client is configured. The connect step does
+   not depend on the list. Details:
    [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
-3. **Every person who will query has, in Google Cloud:** `roles/bigquery.jobUser`
+3. **Every person who will query a passthrough table has a Google identity
+   with the same email address as their Agnes account.** The connect step accepts only a Google
+   account whose verified email matches the Agnes account's email (an ASCII
+   part before the `@` is compared without case, any other exactly), and
+   refuses any other with `identity_mismatch`. **Connect** on the
+   instance's `/settings/connections` shows that refusal; the connect
+   offered right after sign-in records it in the audit log and continues to
+   the page the person was going to, still unconnected (within the ten
+   minutes the connect request stays valid). This holds however
+   the person signs in to Agnes: signing in through Entra or Microsoft 365
+   does not replace the Google identity, because BigQuery checks permissions
+   against Google identities. With an **Internal** consent screen the
+   identity must be a Google Workspace or Cloud Identity user in the
+   organization that owns the OAuth client's Cloud project; an **External**
+   client also accepts other Google accounts, such as one created for the
+   work address. A company on Microsoft 365 usually uses Cloud Identity
+   federated with Entra, so its people pass Google's sign-in through
+   Microsoft, usually reusing their Microsoft session. BigQuery access itself is the IAM in
+   the next item, granted wherever the data and billing projects are.
+4. **Every person who will query has, in Google Cloud:** `roles/bigquery.jobUser`
    and `roles/serviceusage.serviceUsageConsumer` on the billing project Agnes
    uses (`data_source.bigquery.billing_project`, or `project` when unset), which
    is also their quota project, and read access to the data itself. If either
@@ -160,7 +193,7 @@ Prerequisites:
    billing project and the missing role. Results download through the BigQuery REST API,
    never the Storage Read API, which refuses a `cloud-platform.read-only`
    token; `roles/bigquery.readSessionUser` is therefore not needed.
-4. **No `materialized` table would become passthrough.** A materialized table
+5. **No `materialized` table would become passthrough.** A materialized table
    is a server-side copy, which passthrough forbids. A change that would make
    one passthrough (a connection's mode, a table's override, a table moved to
    another connection) is refused with `409 passthrough_blocked_by_materialized`
@@ -172,7 +205,7 @@ Prerequisites:
    every read of it (`/api/query`, scan, estimate, sample, download, the
    per-table MCP lookup) is refused `passthrough_path_unsupported`, and the
    manifest withholds its parquet.
-5. **The analytics backend is not DuckLake with a DuckDB-file catalog.** That
+6. **The analytics backend is not DuckLake with a DuckDB-file catalog.** That
    topology shares one DuckDB connection between the reader and the writer,
    and the writer holds the service identity. Making a connection or a table
    passthrough is refused with `409 passthrough_blocked_by_ducklake_file_catalog`;
