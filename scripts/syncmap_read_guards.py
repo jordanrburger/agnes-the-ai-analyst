@@ -69,6 +69,7 @@ _CORPUS_FILE_SOURCES_UNSCOPED = _Methods(
         "resolve",
         "resolve_doc_labels",
         "source_modified_at_for",
+        "stable_ids",
     )
 )
 

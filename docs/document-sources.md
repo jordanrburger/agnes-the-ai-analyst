@@ -86,6 +86,42 @@ instance `sync_documents` stops when it builds its sink, before it reads a chang
 - The document write lock fences a collection by its SharePoint routing. A document source passes
   `fenced=False` and the sink checks only that the collection exists and is not deleted.
 
+## Using a LangChain document loader
+
+`src/ingest/langchain_source.py::LangChainSource` turns any object with `lazy_load()` (every LangChain
+`BaseLoader`) into a `DocumentSource`. It imports nothing from LangChain; the loader package brings its own.
+
+```python
+source = LangChainSource(loader, collection_id, prefix="wiki")
+result = sync_documents(source, collection_id)
+```
+
+- The loader's `metadata["source"]` (change it with `id_key`) is the document id: `stable_id` is `<prefix>:<source>` (the prefix is not empty and has no `:`),
+  `path` is `<prefix>/<source without its scheme>`, so two prefixes never share a path, and an `http(s)` source becomes `source_url`. A source of the form
+  `scheme://...` (http, https, s3, ftp, file) is cut to scheme, host and path first: user info, query and fragment
+  (signed-URL tokens) never reach the id, the path, the filename or the logs. Two sources that differ only by query
+  then collide, so a loader whose ids live in the query needs an `id_key` that points at a stable field. A loaded
+  document without
+  that key raises `MissingDocumentId`.
+- Consecutive loaded documents with the same id (the pages of one PDF) become one document. The same id coming back
+  after another one raises `DuplicateDocumentId`. Pages of one document must be consecutive.
+- A loader has no change feed, so every run reads everything and `sync_documents` skips what has the same content hash.
+  Cost is one full read of the source per run. The whole listing is read first and its text is spooled to a temporary
+  directory (the size of the listing, removed with the source object), so a duplicate id or a refused deletion is found
+  before anything is written.
+- A document stored under the prefix that the loader no longer returns is deleted. An empty listing deletes nothing,
+  and a source never deletes documents of another prefix.
+- Delete guard: when at least `guard_floor` (default 10) documents are stored under the prefix and more than
+  `max_delete_share` (default 0.5) of them, counted before this run's adds, are missing from the listing, `changes()` raises `UnsafeDeletion` before any add
+  or delete, so a truncated listing cannot empty a Collection. `allow_mass_delete=True` bypasses it. Below
+  the floor a delete always goes through. A loader that fails raises, so nothing is deleted either.
+- `title_key` names the metadata field that becomes the file name (`<title>.md`; `/`, `\` and control characters are
+  replaced, 120 characters at most); `path` and `stable_id` stay id-based, so two documents with the same title never
+  collide. `modified_key` names a metadata field with an ISO 8601 time (a trailing `Z` is fine, a missing zone is read
+  as UTC, anything unparseable is ignored); it becomes `modified_at`, so an older revision never replaces a newer one.
+- Access is the collection's. A loader gives no per-document permissions.
+- Scheduling, credentials and creating the collection stay with the caller, as for every source.
+
 ## Testing a source
 
 `tests/db_pg/test_document_source_sync_pg.py` drives the runner with an in-memory source. A new
