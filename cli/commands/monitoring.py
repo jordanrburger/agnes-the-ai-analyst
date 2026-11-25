@@ -100,6 +100,8 @@ def _result_text(result: dict, indent: str = "") -> None:
         _line(f"  Verification: {status}", indent)
         if verification.get("reason"):
             _line(verification["reason"], indent + "    ")
+        for name, columns in (verification.get("missing_columns") or {}).items():
+            _line(f"missing in every row: {', '.join(f'{name}.{column}' for column in columns)}", indent + "    ")
         _line(f"  Data refreshed: {observation.get('refreshed_at') or 'unknown'}", indent)
         if observation.get("error"):
             _line(f"  Source problem: {str(observation['error']).replace('_', ' ')}", indent)

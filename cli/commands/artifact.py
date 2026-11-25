@@ -3856,6 +3856,7 @@ def data(
         rows = snap.get("row_count")
         typer.echo(
             f"  {q.get('name')} — refreshed_at={refreshed_at} rows={rows}{_verification_suffix(snap.get('verification'))}"
+            f"{_missing_columns_suffix(q.get('missing_columns'))}"
         )
 
 
@@ -3863,7 +3864,13 @@ def _verification_label(verification: dict | None) -> str:
     if not verification or not verification.get("status"):
         return ""
     reason = verification.get("reason")
-    return f"{verification['status']} ({reason})" if reason else str(verification["status"])
+    label = f"{verification['status']} ({reason})" if reason else str(verification["status"])
+    return label + _missing_columns_suffix(verification.get("missing_columns"))
+
+
+def _missing_columns_suffix(missing: dict[str, list[str]] | None) -> str:
+    names = [f"{name}.{column}" for name, columns in (missing or {}).items() for column in columns]
+    return f", input columns missing in every row: {', '.join(names)}" if names else ""
 
 
 def _verification_suffix(verification: dict | None) -> str:

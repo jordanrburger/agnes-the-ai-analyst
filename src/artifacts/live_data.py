@@ -335,8 +335,9 @@ class LiveDataService:
         withheld = mode == "shared" and bool(rows) and self._shared_bigquery_refused(artifact)
         stale = self._stale_shared_rows(manifest, rows) if mode == "shared" and rows and not withheld else set()
         cached = self._viewer_cached(artifact, viewer) if mode == "viewer" and viewer else None
+        stored_results = (cached or {}).get("results") or {}
         if cached is not None and viewer:
-            cached = {**cached, "results": self._entitled(artifact, manifest, viewer, cached.get("results") or {})}
+            cached = {**cached, "results": self._entitled(artifact, manifest, viewer, stored_results)}
         if mode == "viewer" and viewer:
             cached = self._with_refused_inputs(manifest, viewer, cached)
         missing = [
@@ -405,6 +406,11 @@ class LiveDataService:
                 from src.artifacts import fetch_live
 
                 entry.update(fetch_live.reader_fields(result))
+                kept = stored_results.get(query.name) or {}
+                if viewer and certified_entries.missing_columns(kept.get("evidence")):
+                    verification = self._viewer_verification(query, viewer, kept, result, now)
+                    if verification["missing_columns"]:
+                        entry["missing_columns"] = verification["missing_columns"]
             queries.append(entry)
         next_at = self.next_allowed_at(artifact, viewer)
         return {
@@ -481,13 +487,7 @@ class LiveDataService:
                 return None
             stamp = _viewer_refreshed_at(cached, result)
             refreshed = _aware_iso(stamp)
-            emptied = bool(stored.get("refreshed_at")) and not result.get("refreshed_at")
-            served = stored if result.get("result_id") == stored.get("result_id") and not emptied else result
-            verification = verified_metrics.evaluate(
-                manifest.get(name), mode="viewer", row=served, has_object=True, now=now
-            )
-            if over_inputs and result.get("error"):
-                verification = self._refused_input_verification(manifest.get(name), viewer, result, verification, now)
+            verification = self._viewer_verification(manifest.get(name), viewer, stored, result, now)
             withheld = verified_metrics.withholds_rows(verification)
             connection = result.get("error_connection") if result.get("error") else None
             from src.artifacts import fetch_live
@@ -2067,6 +2067,16 @@ class LiveDataService:
             checked[query.name] = self._viewer_superseded(query, held, kept, prior_refreshed_at, attempt)
         return checked
 
+    def _viewer_verification(
+        self, query: Any, viewer: dict, stored: dict[str, Any], shown: dict[str, Any], now: datetime
+    ) -> dict[str, Any]:
+        emptied = bool(stored.get("refreshed_at")) and not shown.get("refreshed_at")
+        row = stored if shown.get("result_id") == stored.get("result_id") and not emptied else shown
+        verification = verified_metrics.evaluate(query, mode="viewer", row=row, has_object=True, now=now)
+        if certified_entries.reads_inputs(query) and shown.get("error"):
+            return self._refused_input_verification(query, viewer, shown, verification, now)
+        return verification
+
     def _refused_input_verification(
         self, query: Any, viewer: dict, result: dict, verification: dict[str, Any], now: datetime
     ) -> dict[str, Any]:
@@ -2845,12 +2855,17 @@ class LiveDataService:
         self, artifact: dict, manifest: Manifest, viewer: dict, results: dict[str, Any]
     ) -> dict[str, Any]:
         filled = self._with_rows(artifact, viewer, self._entitled(artifact, manifest, viewer, results))
-        return {
-            name: entry
-            if entry is not None
-            else _viewer_carry_forward(None, None, _ROWS_GONE, (results.get(name) or {}).get("last_attempt_at"))
-            for name, entry in filled.items()
-        }
+        now = datetime.now(UTC)
+        served: dict[str, Any] = {}
+        for name, entry in filled.items():
+            stored = results.get(name) or {}
+            if entry is None:
+                entry = _viewer_carry_forward(None, None, _ROWS_GONE, stored.get("last_attempt_at"))
+            query = manifest.get(name)
+            if certified_entries.reads_inputs(query):
+                entry = {**entry, "verification": self._viewer_verification(query, viewer, stored, entry, now)}
+            served[name] = entry
+        return served
 
     def _viewer_cached_catalog(self, artifact: dict, viewer: dict | None) -> dict | None:
         if not viewer:

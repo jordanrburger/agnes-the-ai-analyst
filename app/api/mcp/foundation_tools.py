@@ -18712,7 +18712,9 @@ def register_foundation_tools(
         any number you quote from ``rows``. ``verification.status`` says whether
         the numbers come from an approved metric (``verified``), from SQL or
         data Agnes cannot vouch for (``unverified``) or from an approval that
-        no longer holds (``lapsed``); only quote a number as verified when it is. Mirrors
+        no longer holds (``lapsed``); only quote a number as verified when it is.
+        ``verification.missing_columns`` (``{input: [columns]}``) names input columns
+        of a certified query that no row of the caller's answer had. Mirrors
         ``GET /api/artifacts/{id}/data/{name}``. A first read in
         ``"viewer"`` mode may take a while (up to minutes): it runs the
         artifact's queries to compute the caller's own rows.

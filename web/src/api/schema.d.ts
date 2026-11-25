@@ -30636,6 +30636,9 @@ export interface components {
             last_error?: string | null;
             locked?: boolean | null;
             max_rows?: number | null;
+            missing_columns?: {
+                [key: string]: string[];
+            } | null;
             name: string;
             over?: string | null;
             parameters?: {
@@ -31882,6 +31885,9 @@ export interface components {
             locked?: boolean | null;
             metric_id?: string | null;
             metric_name?: string | null;
+            missing_columns?: {
+                [key: string]: string[];
+            } | null;
             reason?: string | null;
             result_id?: string | null;
             status: string;
@@ -43940,6 +43946,9 @@ export interface components {
             locked?: boolean | null;
             metric_id?: string | null;
             metric_name?: string | null;
+            missing_columns?: {
+                [key: string]: string[];
+            } | null;
             number_verified?: boolean | null;
             reason?: string | null;
             result_id?: string | null;

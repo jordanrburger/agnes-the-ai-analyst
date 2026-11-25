@@ -16799,6 +16799,24 @@
             ],
             "title": "Max Rows"
           },
+          "missing_columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
+            "title": "Missing Columns"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -26481,6 +26499,24 @@
               }
             ],
             "title": "Metric Name"
+          },
+          "missing_columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
+            "title": "Missing Columns"
           },
           "reason": {
             "anyOf": [
@@ -107767,6 +107803,23 @@
               }
             ],
             "title": "Metric Name"
+          },
+          "missing_columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Columns"
           },
           "number_verified": {
             "anyOf": [

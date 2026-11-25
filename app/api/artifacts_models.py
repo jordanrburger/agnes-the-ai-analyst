@@ -1193,6 +1193,10 @@ class ArtifactDataQuery(_Out):
     )
     stale: bool | None = Field(default=None, description="True when an earlier result is shown after a failed run.")
     run_date: str | None = Field(default=None, description="The UTC date the fetch arguments were resolved for.")
+    missing_columns: dict[str, list[str]] | None = Field(
+        default=None,
+        description="Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
+    )
     refusal: dict[str, Any] | None = Field(
         default=None,
         description="Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | "
@@ -1229,6 +1233,10 @@ class ArtifactVerification(_Out):
     )
     behind: bool | None = Field(
         default=None, description="The locked version is older than the newest certification or definition."
+    )
+    missing_columns: dict[str, list[str]] | None = Field(
+        default=None,
+        description="Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
     )
     data_as_of: str | None = None
     expires_at: str | None = None
