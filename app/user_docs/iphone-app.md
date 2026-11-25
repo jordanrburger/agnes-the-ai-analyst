@@ -371,8 +371,7 @@ continues later with what is missing. **What is not saved** names the others and
 not saved with it. A Space whose home is a written page is saved like any artifact; **Save its artifacts** in its menu saves the
 artifacts in it. On mobile data or in Low Data Mode the app asks first, and again when the artifacts need more than 500 MB.
 Saved artifacts of a Space are ordinary saved copies: removing the list removes only the list.
-**Remove its … saved artifacts** in the menu of a Space removes the artifacts directly in it that are saved by hand now, also the ones you saved
-separately or through another Space; the app asks first and says so. Without a connection it is offered only where the list of the Space is saved. A title you cannot open is kept in the list as a title only.
+Its artifacts stay until you remove them one by one, with a swipe, or with **Remove all** under **More** → **Offline**. A title you cannot open is kept in the list as a title only.
 Without a connection the Space opens its saved list; the artifacts that are not saved say so. The list is refreshed with the checks.
 A Space is never saved with its artifacts by itself; a written page you read in it is kept like any Page you read.
 

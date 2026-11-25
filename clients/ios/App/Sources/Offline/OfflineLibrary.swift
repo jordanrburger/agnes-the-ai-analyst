@@ -687,16 +687,6 @@ final class OfflineLibrary {
     shelves[origin]?.spaces[spaceID]?.phase = .stopped(nil)
   }
 
-  func savedMembers(_ members: [String], origin: String) -> [String] {
-    members.filter { shelves[origin]?.manifests[$0]?.kind == .manual }
-  }
-
-  func removeMembers(_ members: [String], of spaceID: String, origin: String) {
-    stopSpace(spaceID, origin: origin)
-    shelves[origin]?.spaces[spaceID] = nil
-    for id in savedMembers(members, origin: origin) { remove(id, origin: origin) }
-  }
-
   func saveSpace(_ spaceID: String, origin: String, accepting question: OfflineSpaceQuestion? = nil) {
     guard let shelf = shelves[origin], shelf.loaded, shelf.offered == true, spaceRuns[origin]?[spaceID] == nil else {
       return

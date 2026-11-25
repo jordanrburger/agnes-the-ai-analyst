@@ -101,8 +101,6 @@ enum OfflineText {
   static let notNow = "Not now"
   static let whatIsNotSaved = "What is not saved"
   static let removeList = "Remove the list from this phone"
-  static let removeMembersTitle = "Remove the saved artifacts of this Space from this phone?"
-  static let removeMembersMessage = "This also removes the ones you saved separately or through another Space. Nothing changes on the server."
   static let notSavedRow = "Not saved on this phone"
   static let cannotOpen = "You cannot open it."
   static let notSavedYet = "Not saved yet."
@@ -117,10 +115,6 @@ enum OfflineText {
   static func spaceRunning(_ saved: Int, of total: Int) -> String { "Saving \(saved) of \(total)" }
 
   static func spaceSaved(_ saved: Int, of total: Int) -> String { "\(saved) of \(total) saved on this phone" }
-
-  static func removeMembers(_ count: Int) -> String {
-    count == 1 ? "Remove its saved artifact" : "Remove its \(count) saved artifacts"
-  }
 
   static func listBanner(_ date: Date) -> String { "Saved list, \(checked(date))" }
 

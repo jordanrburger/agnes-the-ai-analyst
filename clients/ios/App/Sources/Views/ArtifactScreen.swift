@@ -22,8 +22,6 @@ struct ArtifactScreen: View {
   @State private var pinnedVersion: Int?
   @State private var homeIsIndex = false
   @State private var isSpace = false
-  @State private var members: [String]?
-  @State private var removingMembers = false
   @State private var shown: LoadKey?
   @State private var pageCheck: Task<Void, Never>?
   @State private var checking = false
@@ -209,16 +207,6 @@ struct ArtifactScreen: View {
     .sheet(isPresented: sheetShown, onDismiss: sheetClosed) {
       ArtifactCommentsSheet(panel: panel)
     }
-    .confirmationDialog(
-      OfflineText.removeMembersTitle, isPresented: $removingMembers, titleVisibility: .visible
-    ) {
-      Button(OfflineText.removeMembers(savedMembers.count), role: .destructive) {
-        if let offlineOrigin { app.offline.removeMembers(spaceMembers, of: route.id, origin: offlineOrigin) }
-      }
-      Button(PhoneText.cancel, role: .cancel) {}
-    } message: {
-      Text(OfflineText.removeMembersMessage)
-    }
     .onChange(of: panel.request) { _, request in
       guard let request else { return }
       panel.request = nil
@@ -305,15 +293,6 @@ struct ArtifactScreen: View {
     return refusal
   }
 
-  private var spaceMembers: [String] {
-    let listed = members ?? (offline.index ?? savedCopy?.manifest.index)?.members.map(\.id) ?? []
-    return listed.filter { $0 != route.id }
-  }
-
-  private var savedMembers: [String] {
-    offlineOrigin.map { app.offline.savedMembers(spaceMembers, origin: $0) } ?? []
-  }
-
   private var showsIndex: Bool {
     offline.index != nil || (homeIsIndex && pageID == nil && pinnedVersion == nil)
   }
@@ -397,9 +376,6 @@ struct ArtifactScreen: View {
           if isSpace, app.offline.offered(offlineOrigin) == true {
             Button(OfflineText.saveMembers) { app.offline.saveSpace(route.id, origin: offlineOrigin) }
           }
-        }
-        if !savedMembers.isEmpty {
-          Button(OfflineText.removeMembers(savedMembers.count), role: .destructive) { removingMembers = true }
         }
       }
       if let link = currentReaderLink {
@@ -870,7 +846,6 @@ struct ArtifactScreen: View {
         case .success(let home):
           isSpace = home != nil
           homeIsIndex = home?.homeMode == "index"
-          members = home?.groups.flatMap(\.items).filter { !$0.locked }.map(\.id) ?? []
         case .failure: break
         }
       }
