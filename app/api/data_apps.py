@@ -1348,20 +1348,15 @@ def _sleep_limits(cfg: dict) -> dict:
     }
 
 
-def _require_admin_for_sleep_setting(
-    user: dict,
-    cfg: dict,
-    idle_timeout_s: int | None,
-    sleep_mode: str | None,
-    *,
-    is_admin: bool | None = None,
-) -> None:
+def _require_admin_for_sleep_setting(user: dict, cfg: dict, idle_timeout_s: int | None, sleep_mode: str | None) -> None:
     limit = _owner_idle_timeout_limit(cfg)
     above_limit = idle_timeout_s is not None and idle_timeout_s > limit
     pause_refused = sleep_mode == "pause" and not _owner_pause_allowed()
     if not (above_limit or pause_refused):
         return
-    if is_admin if is_admin is not None else is_user_admin(user["id"]):
+    from app.auth.elevation import admin_reach
+
+    if admin_reach(user):
         return
     if above_limit:
         raise HTTPException(
@@ -3396,7 +3391,7 @@ async def create_data_app(
 
     cfg = _effective_config()
     if not linked:
-        _require_admin_for_sleep_setting(user, cfg, idle_timeout_s, payload.sleep_mode, is_admin=is_admin)
+        await run_in_threadpool(_require_admin_for_sleep_setting, user, cfg, idle_timeout_s, payload.sleep_mode)
     # Quota is admin-exempt, so the race this lease guards against (two
     # concurrent requests both observing count < max_apps_per_user) only
     # exists for non-admin callers — skip the lease entirely for Admin.
