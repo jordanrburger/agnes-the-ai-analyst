@@ -152,7 +152,7 @@ function Report({ report }: { report: QualityReport }) {
   const findings = report.findings ?? []
   const facts = report.facts ?? []
   return (
-    <div className="tw:flex tw:flex-col tw:gap-5">
+    <div className="tw:flex tw:flex-col tw:gap-4">
       {report.summary ? <p className="tw:m-0">{report.summary}</p> : null}
       {notice ? (
         <Note tone={noticeTone(notice.severity)} heading={notice.label}>
