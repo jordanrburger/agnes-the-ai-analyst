@@ -2,10 +2,19 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from functools import partial
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.ingest.embeddings import background_rest_seconds, embed_texts, embeds_on_cpu, embedding_source_available
+from src.ingest.embeddings import (
+    background_rest_seconds,
+    embed_texts,
+    embeds_on_cpu,
+    embedding_source_available,
+    promote_if_complete,
+    target_model_key,
+    transition_enabled,
+)
 from src.repositories import corpus_chunks_repo, jobs_repo
 
 
@@ -34,6 +43,9 @@ def backfill_missing_embeddings(
             "embedded": 0,
         }
     repo = corpus_chunks_repo()
+    target = target_model_key() if transition_enabled() else None
+    for_model = {} if target is None else {"model": target}
+    embed = embed_texts if target is None else partial(embed_texts, model_key=target)
     on_cpu = embeds_on_cpu()
     if batch_size is None:
         batch_size = CPU_BATCH_SIZE if on_cpu else BATCH_SIZE
@@ -42,8 +54,9 @@ def backfill_missing_embeddings(
     started_mid_table = after_id is not None
     embedded = 0
     while clock() < deadline:
-        rows = repo.list_missing_embeddings(after_id=after_id, limit=batch_size)
+        rows = repo.list_missing_embeddings(after_id=after_id, limit=batch_size, **for_model)
         if not rows:
+            promote_if_complete()
             return {
                 "status": "ok",
                 "reason": None,
@@ -51,13 +64,13 @@ def backfill_missing_embeddings(
                 "remaining": started_mid_table,
                 "after_id": None,
             }
-        vectors = embed_texts([row["text"] for row in rows])
+        vectors = embed([row["text"] for row in rows])
         if vectors is None or len(vectors) != len(rows):
             raise EmbeddingBackfillFailed(
                 f"embedder_degraded: the embedding model would not load or encode after {embedded} chunk(s); "
                 "restart the worker to recover"
             )
-        embedded += repo.set_missing_embeddings({row["id"]: vector for row, vector in zip(rows, vectors)})
+        embedded += repo.set_missing_embeddings({row["id"]: vector for row, vector in zip(rows, vectors)}, **for_model)
         after_id = rows[-1]["id"]
     rest_seconds = background_rest_seconds(clock() - started) if on_cpu else 0.0
     return {

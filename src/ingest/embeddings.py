@@ -32,6 +32,9 @@ DEFAULT_BUILTIN = "bge-m3"
 MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
 LEGACY_BUILTIN = "bge-small"
 CPU_PERCENT_DEFAULT = 25
+ALL_SOURCES = ("corpus_chunks", "knowledge_repository", "artifact_sections", "session_facets")
+TRANSITION_SOURCES = ("corpus_chunks",)
+SERVING_TTL_S = 30.0
 MAX_SEQ_LENGTH = 1024
 INDEX_TIMEOUT_S = 30.0
 _MAX_ENCODE_THREADS = 4
@@ -41,6 +44,7 @@ _model = None  # lazily loaded SentenceTransformer (or False once known-absent)
 _model_name = None
 _model_lock = threading.Lock()
 _mps_encode_lock = threading.Lock()
+_serving_cache: tuple[float, str] | None = None
 
 
 def _m3_default_on() -> bool:
@@ -64,8 +68,74 @@ def background_rest_seconds(busy_seconds: float) -> float:
     return max(0.0, cpu_seconds * 100 / background_cpu_percent() - busy_seconds)
 
 
+def transition_enabled() -> bool:
+    if set(TRANSITION_SOURCES) != set(ALL_SOURCES) or _endpoint_config() is not None:
+        return False
+    from src.repositories import use_pg
+
+    return use_pg()
+
+
+def reset_serving_cache() -> None:
+    global _serving_cache
+    _serving_cache = None
+
+
+def _stored_serving(target: str) -> str:
+    from src.repositories import corpus_chunks_repo, embedding_serving_repo
+
+    repo = embedding_serving_repo()
+    model = repo.get()
+    if model in BUILTIN_MODELS:
+        return model
+    stored = corpus_chunks_repo().stored_models()
+    chosen = LEGACY_BUILTIN if LEGACY_BUILTIN in stored else (next(iter(sorted(stored)), None) or target)
+    return repo.ensure(chosen)
+
+
+def serving_model_key() -> str:
+    global _serving_cache
+    target = target_model_key()
+    if not transition_enabled():
+        return target
+    cached = _serving_cache
+    if cached is not None and time.monotonic() - cached[0] < SERVING_TTL_S:
+        return cached[1]
+    try:
+        key = _stored_serving(target)
+    except Exception as exc:
+        logger.warning("embeddings: serving model unreadable, using the last known one: %s", exc)
+        return cached[1] if cached is not None else target
+    _serving_cache = (time.monotonic(), key)
+    return key
+
+
+def vector_model_key() -> str | None:
+    return serving_model_key() if transition_enabled() else None
+
+
+def promote_if_complete() -> bool:
+    if not transition_enabled():
+        return False
+    target = target_model_key()
+    if serving_model_key() == target:
+        return False
+    from src.repositories import corpus_chunks_repo, embedding_serving_repo
+
+    if corpus_chunks_repo().has_missing_embeddings(target):
+        return False
+    embedding_serving_repo().set(target)
+    reset_serving_cache()
+    logger.info("embeddings: every source has %s vectors, queries now use it", target)
+    return True
+
+
 def builtin_model_key() -> str:
-    """The active built-in model key (``bge-m3`` or ``bge-small``)."""
+    return serving_model_key()
+
+
+def target_model_key() -> str:
+    """The configured built-in model key (``bge-m3`` or ``bge-small``)."""
     try:
         from app.instance_config import get_value
 
@@ -98,18 +168,18 @@ def embeds_on_cpu() -> bool:
     return _endpoint_config() is None
 
 
-def embedding_dimension() -> int:
+def embedding_dimension(model_key: str | None = None) -> int:
     config = _endpoint_config()
-    return config.dimensions if config is not None else BUILTIN_MODELS[builtin_model_key()][1]
+    return config.dimensions if config is not None else BUILTIN_MODELS[model_key or builtin_model_key()][1]
 
 
 def _loaded_for_other_model(key: str) -> bool:
     return _model_name is not None and _model_name != key
 
 
-def _load_model():
+def _load_model(model_key: str | None = None):
     """Return a cached embedding model, or None if the extra isn't installed."""
-    key = builtin_model_key()
+    key = model_key or builtin_model_key()
     if _model is not None and not _loaded_for_other_model(key):
         return _model or None
     with _model_lock:
@@ -293,7 +363,7 @@ def embedding_source_available() -> bool:
     return _endpoint_config() is not None or embedding_extra_installed()
 
 
-def embed_texts(texts: list[str]) -> list[list[float]] | None:
+def embed_texts(texts: list[str], model_key: str | None = None) -> list[list[float]] | None:
     """Embed texts with the configured endpoint, else with the built-in model.
 
     ``search.embeddings.url`` and ``.model`` both set send the texts to that
@@ -309,10 +379,10 @@ def embed_texts(texts: list[str]) -> list[list[float]] | None:
     config = _endpoint_config()
     if config is not None:
         return _embed_endpoint(config, list(texts), INDEX_TIMEOUT_S)
-    return embed_builtin_texts(texts)
+    return embed_builtin_texts(texts, model_key)
 
 
-def embed_builtin_texts(texts: list[str]) -> list[list[float]] | None:
+def embed_builtin_texts(texts: list[str], model_key: str | None = None) -> list[list[float]] | None:
     """Embed texts → list of ``embedding_dimension()``-float vectors, or None when unavailable.
 
     Returning None (not raising) is deliberate: callers treat "no embeddings"
@@ -340,7 +410,7 @@ def embed_builtin_texts(texts: list[str]) -> list[list[float]] | None:
     """
     if not texts:
         return []
-    model = _load_model()
+    model = _load_model(model_key)
     if model is None:
         return None
     try:
