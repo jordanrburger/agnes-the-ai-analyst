@@ -356,8 +356,9 @@ def collections_prepare_calculation(
     """Prepare a private web result from an approved calculation listed by collection_get.
 
     Pass the Collection ID, the key in document_calculations and its exact revision.
-    If the entry describes a selection, pass the exact subject strings named by the person.
-    Otherwise omit where_values. The approved calculation supplies scope and units.
+    If the entry describes a selection, copy the person's complete subject strings into where_values.
+    Otherwise omit where_values. Pass only these arguments. This tool already creates a private card.
+    The approved calculation supplies scope and units.
     The card has no answer. Ask the person to open it to check access and completeness.
     """
     from cli.lib.document_query import private_approved_calculation_card

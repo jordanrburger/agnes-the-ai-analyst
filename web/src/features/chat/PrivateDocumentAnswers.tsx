@@ -178,7 +178,7 @@ function PrivateAnswer({
     <Card bordered padding="small" className="tw:flex tw:flex-col tw:gap-2">
       <strong>Private document result</strong>
       {'calculation_id' in recipe ? (
-        <p className="tw:text-sm">{recipe.calculation_id.replaceAll('_', ' ')}</p>
+        <p className="tw:text-sm">Approved calculation</p>
       ) : (
         <p className="tw:text-sm">
           {recipe.operation === 'sum' ? 'Total' : recipe.operation === 'join' ? 'Join' : 'List'} ·{' '}
