@@ -72,6 +72,29 @@ describe('ChatViewBlock', () => {
     expect(screen.getAllByRole('button', { name: 'Chosen Data app' }).length).toBeGreaterThan(0)
   })
 
+  it('shows the choice already sent in the conversation on any device', () => {
+    show(
+      source([
+        {
+          type: 'compare',
+          id: 'host',
+          options: [
+            { id: 'a', name: 'Artifact' },
+            { id: 'b', name: 'Data app' },
+          ],
+          choose: { label: 'Go with {choice}', prompt: 'Use {choice} for the dashboard.' },
+        },
+        {
+          type: 'actions',
+          items: [{ kind: 'ask', label: 'Plan it', prompt: 'Plan the rollout.' }],
+        },
+      ]),
+      { replied: 'Use Data app for the dashboard.' },
+    )
+    expect(screen.getAllByRole('button', { name: 'Chosen Data app' }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('button', { name: 'Choose Artifact' }).length).toBeGreaterThan(0)
+  })
+
   it('narrows a table with a control and says how many rows match', async () => {
     show(
       source([

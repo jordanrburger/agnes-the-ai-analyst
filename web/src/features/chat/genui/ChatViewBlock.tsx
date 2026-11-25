@@ -255,7 +255,7 @@ function ActionButton({ action, ctx }: { action: ViewAction; ctx: Ctx }) {
       : hasUnfilled(prompt)
         ? 'Pick an option first'
         : undefined
-  const sent = sentPrompts(ctx.values).includes(prompt)
+  const sent = sentPrompts(ctx.values).includes(prompt) || sameText(ctx.host?.replied, prompt)
   return (
     <Tooltip
       tooltip={reason ?? (sent ? 'Sent' : `Sends: ${prompt}`)}
@@ -516,6 +516,9 @@ const exportName = (title: string | undefined) =>
     .replace(/^-|-$/g, '') || 'agnes-table'
 
 const SENT_KEY = '__sent'
+
+const sameText = (a: string | undefined, b: string) =>
+  !!a && a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()
 
 const sentPrompts = (values: ViewValues): readonly string[] => {
   const sent = values[SENT_KEY]
@@ -1001,8 +1004,16 @@ function ProgressView({ block }: { block: ProgressBlock }) {
 }
 
 function Compare({ block, ctx }: { block: CompareBlock; ctx: Ctx }) {
-  const picked = comparePicked(block, valueOf(block, ctx.values, ctx.now))
   const choose = block.choose
+  const replied = choose
+    ? block.options.find((option) =>
+        sameText(
+          ctx.host?.replied,
+          fillPrompt(choose.prompt, ctx.view, ctx.values, { choice: option.name }, ctx.now),
+        ),
+      )
+    : undefined
+  const picked = replied?.id ?? comparePicked(block, valueOf(block, ctx.values, ctx.now))
   const ask = ctx.ask
   const criteria = block.criteria ?? []
   return (

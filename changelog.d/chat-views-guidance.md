@@ -19,4 +19,6 @@
 - **Slack and Teams list the answer's assumptions under a view**, so how its figures were worked out isn't lost.
 - **A view with only empty parts says there's nothing to show** instead of "couldn't be drawn", an empty list keeps
   its own empty state, and a card's figure tile is only left out when the view shows figures itself.
+- **A choice or a sent action in a view shows as done on any device.** "Chosen" and "Sent" now come from the
+  next message in the conversation, not only from this browser, so a reopened chat can't send the same choice twice by accident.
 - **`agnes chat` prints an interactive view as readable text** (headings, figures, tables) instead of raw JSON, with a chart's numbers as a table and code in a view's text intact.

@@ -19,6 +19,16 @@ export const questionBefore = (items: readonly TranscriptItem[], index: number) 
   return ''
 }
 
+export const replyAfter = (items: readonly TranscriptItem[], index: number) => {
+  for (let i = index + 1; i < items.length; i += 1) {
+    const item = items[i]
+    if (item?.kind !== 'message') continue
+    if (item.message.role !== 'user') return ''
+    return userBlocks(messageText(item.message.parts)).question.replace(/\s+/g, ' ').trim()
+  }
+  return ''
+}
+
 export const agentBrief = (question: string) =>
   question
     ? `An agent that answers this for me and tells me what changed since last time: ${question}`

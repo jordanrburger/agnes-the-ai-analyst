@@ -117,6 +117,7 @@ export const AssistantMessage = ({
   onFeedback,
   onAskAgain,
   question,
+  replyAfter = '',
   decisions,
   decisionHandlers,
   suggest,
@@ -147,6 +148,7 @@ export const AssistantMessage = ({
   onFeedback: SendFeedback
   onAskAgain: (() => void) | undefined
   question: string
+  replyAfter?: string
   decisions: Readonly<Record<string, DecisionCard>>
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
@@ -187,8 +189,9 @@ export const AssistantMessage = ({
       onAsk: viewSend,
       onFocusComposer: viewFocus,
       askBlockedReason: viewBlocked,
+      replied: replyAfter,
     }),
-    [chatId, message.id, viewSend, viewFocus, viewBlocked],
+    [chatId, message.id, viewSend, viewFocus, viewBlocked, replyAfter],
   )
   const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
   const all = segmentsOf(message.parts).filter(
