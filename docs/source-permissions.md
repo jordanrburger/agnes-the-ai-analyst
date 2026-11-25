@@ -145,8 +145,9 @@ Prerequisites:
    `/api/source-credentials` routes answer the typed `501
    requires_postgres_backend`. The stored Google grants are encrypted with
    `AGNES_VAULT_KEY`; without it the connect step stops before Google's
-   consent with `vault_key_not_configured` (the offer right after sign-in
-   returns the person to their page with it in the log only). The Terraform
+   consent with `vault_key_not_configured`, which only **Connect** on
+   `/settings/connections` shows; the offer right after sign-in silently
+   returns the person to their page. The Terraform
    module sets the key; a self-provisioned host sets it as in
    [`DEPLOYMENT.md`](DEPLOYMENT.md).
 2. **A Google OAuth client is configured** (`GOOGLE_CLIENT_ID` /
