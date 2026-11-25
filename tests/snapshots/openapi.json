@@ -9823,28 +9823,6 @@
         "title": "AgentRunPaymentsOut",
         "type": "object"
       },
-      "AgentRunRecentOut": {
-        "description": "Body of `GET /api/v1/agent-runs/recent` \u2014 the caller's agent runs since a moment.",
-        "properties": {
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/AgentRunOut"
-            },
-            "title": "Data",
-            "type": "array"
-          },
-          "since": {
-            "title": "Since",
-            "type": "string"
-          }
-        },
-        "required": [
-          "since",
-          "data"
-        ],
-        "title": "AgentRunRecentOut",
-        "type": "object"
-      },
       "AgentRunReviewOut": {
         "description": "The run review of the run's answer (`agents.run_review`), shown while the\n`llm_model_routing` switch is on. Never the reviewer's reasons.",
         "properties": {
@@ -301072,86 +301050,6 @@
           }
         },
         "summary": "Acknowledge Agent Run Attention",
-        "tags": [
-          "agent-runtime"
-        ]
-      }
-    },
-    "/api/v1/agent-runs/recent": {
-      "get": {
-        "description": "What your own agents did since a moment \u2014 the Agents page's \"Today\" digest.\n\nEvery run of an agent you own that started or finished at or after\n`since`, newest first, whatever started it except a chat turn (a person\ntyping at the agent is not work the agent did on its own). Scoped to\n`owner_user_id`, like `GET /agent-runs/attention`: an agent shared with\nyou reports to its owner. `since` without a timezone is read as UTC and\nis clamped to the last seven days. A person only: an agent's or a\nsandbox's credential gets `403 session_required`.",
-        "operationId": "list_recent_agent_runs_api_v1_agent_runs_recent_get",
-        "parameters": [
-          {
-            "description": "Start of the window, e.g. the caller's local midnight.",
-            "in": "query",
-            "name": "since",
-            "required": true,
-            "schema": {
-              "description": "Start of the window, e.g. the caller's local midnight.",
-              "format": "date-time",
-              "title": "Since",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 200,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentRunRecentOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Recent Agent Runs",
         "tags": [
           "agent-runtime"
         ]

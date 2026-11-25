@@ -2147,7 +2147,6 @@ READ_POSTURE: dict[str, str] = {
     # attention feed is scoped to `owner_user_id` — so `self` throughout,
     # same as `/usage` and `/schedules` beside it.
     "GET /api/v1/agent-runs/attention": "exempt:self",
-    "GET /api/v1/agent-runs/recent": "exempt:self",
     "GET /api/notifications": "exempt:self",
     "GET /api/notifications/unread-count": "exempt:self",
     "GET /api/notifications/{notification_id}": "exempt:self",

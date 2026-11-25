@@ -21391,22 +21391,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/agent-runs/recent": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_recent_agent_runs_api_v1_agent_runs_recent_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/agent-runs/{run_id}/cancel": {
         parameters: {
             query?: never;
@@ -29728,10 +29712,6 @@ export interface components {
             refused: number;
             remaining_exposure: components["schemas"]["AgentRunExposureOut"];
             reserved: components["schemas"]["AgentRunExposureOut"];
-        };
-        AgentRunRecentOut: {
-            data: components["schemas"]["AgentRunOut"][];
-            since: string;
         };
         AgentRunReviewOut: {
             cost_usd: number;
@@ -126663,50 +126643,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AttentionAcknowledgeOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_recent_agent_runs_api_v1_agent_runs_recent_get: {
-        parameters: {
-            query: {
-                since: string;
-                limit?: number;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentRunRecentOut"];
                 };
             };
             401: {
