@@ -122,6 +122,29 @@ result = sync_documents(source, collection_id)
 - Access is the collection's. A loader gives no per-document permissions.
 - Scheduling, credentials and creating the collection stay with the caller, as for every source.
 
+## Google Drive
+
+`connectors/google_drive/` connects one Drive folder to a Collection through a source connection of type `google_drive`.
+
+- Config: `folder_id`, `collection_id`, optional `recursive` (default false), `schedule` (default `every 6h`, at least
+  15 minutes apart, or `manual`) and `folder_name` (display only). The service account's JSON key is the connection's
+  vault secret, read on every run and never written to disk; only a key whose `token_uri` is
+  `https://oauth2.googleapis.com/token` is accepted.
+- The `gdrive` extra (`agnes[gdrive]`) carries LangChain's Google loader. Without it a connection cannot be created
+  (409) and a sync reports the missing packages.
+- `DriveFolderLoader` lists the folder through the Drive v3 API and follows `nextPageToken` (LangChain's own folder
+  walk does not page), keeps Google Docs only, then exports them in batches of 50 with LangChain's loader. `source`,
+  `title` and `when` come from the listing. LangChain's loader prints and swallows an export error, so a Doc whose
+  export fails arrives empty and is skipped as `EmptyDocument` (it keeps its stored text); a failure of the metadata
+  request or of the listing raises and stops the run before any delete.
+- `connectors/google_drive/sync.py::run_due` is the `document-source-sync` job, every 5 minutes. It syncs the connections
+  that are due (`config.sync.last_run_at` against `config.schedule`), oldest run first, at most 10 and 20 minutes per run.
+  Each connection uses the prefix `gdrive-<connection id>`, so two connections on one Collection never delete each other's
+  documents. A payload `connection_id` syncs that connection now; `force: true` bypasses the delete guard.
+- The server writes `config.sync` (`last_run_at`, `last_job_id`, `last_result`, `last_error`); an update of the connection
+  keeps it. Deleting a connection leaves its documents in the Collection. A Collection with a Google Drive connection is
+  managed like a SharePoint one: hand uploads into it are refused.
+
 ## Testing a source
 
 `tests/db_pg/test_document_source_sync_pg.py` drives the runner with an in-memory source. A new

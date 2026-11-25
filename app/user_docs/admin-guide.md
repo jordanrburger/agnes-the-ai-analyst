@@ -54,6 +54,7 @@ The flow offers:
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, one per site, library or folder you pick. What to ask IT for, which folders to connect, the read model and the first crawl: [Admin guide: connecting SharePoint](/documentation/admin-sharepoint) |
 | Claude Enterprise | Per-person token usage and activity from the Claude Enterprise Analytics API, with a data package where each person sees only their own rows. Only offered once **Claude Enterprise usage sync** is switched on in [Instance settings](/admin/server-config). Setup, the row rule and what the tables hold: [Admin guide: Claude Enterprise usage](/documentation/admin-claude-enterprise-usage) |
+| Google Drive | The Google Docs of one shared folder become documents in a Collection, kept current on a schedule. Setup, limits and what is synced: [Admin guide: Google Drive](/documentation/admin-google-drive) |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector. Upload the file in the [Library](/library) (**Add**, **Upload files**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 

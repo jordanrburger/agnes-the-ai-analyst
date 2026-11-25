@@ -138,7 +138,9 @@ from src.keboola_chat_tools import (
     merge_env,
 )
 from src.repositories import (
+    RequiresPostgresBackend,
     connection_secrets_repo,
+    file_corpora_repo,
     mcp_sources_repo,
     per_user_secrets_repo,
     resource_grants_repo,
@@ -146,6 +148,7 @@ from src.repositories import (
     source_connections_repo,
     table_registry_repo,
     tool_registry_repo,
+    use_pg,
 )
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -923,9 +926,10 @@ def _validate_config_for_source_type(source_type: str, config: dict[str, Any] | 
             raise HTTPException(status_code=400, detail=message) from exc
         return cfg
     try:
-        return validate_connection_config(source_type, cfg)
+        validated = validate_connection_config(source_type, cfg)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return validated
 
 
 def _record_project_identity(connection_id: str, row: dict[str, Any], payload: dict[str, Any]) -> None:
@@ -1202,6 +1206,23 @@ def list_connections(
     return _with_secret_status_many(source_connections_repo().list(source_type=source_type))
 
 
+def _require_google_drive_ready() -> None:
+    from connectors.google_drive.loader import google_drive_dependencies
+
+    if not use_pg():
+        raise RequiresPostgresBackend("google_drive")
+    available, message = google_drive_dependencies()
+    if not available:
+        raise HTTPException(status_code=409, detail={"error": "google_drive_dependencies_missing", "message": message})
+
+
+def _require_existing_collection(config: dict[str, Any]) -> None:
+    collection_id = str(config.get("collection_id") or "")
+    collection = file_corpora_repo().get(collection_id) if collection_id else None
+    if collection is None or collection.get("deleted_at") is not None:
+        raise HTTPException(status_code=400, detail="config.collection_id does not name an existing Collection")
+
+
 @router.post("", status_code=201, response_model=SourceConnection)
 async def create_connection(
     body: CreateConnectionBody,
@@ -1216,6 +1237,8 @@ async def create_connection(
     ``confirm_connection_change: true`` to apply. See
     :func:`_guard_default_repoint`.
     """
+    if body.source_type == "google_drive":
+        await run_in_threadpool(_require_google_drive_ready)
     repo = await run_in_threadpool(source_connections_repo)
     if await run_in_threadpool(repo.get_by_name, body.name) is not None:
         raise HTTPException(status_code=409, detail="connection_name_exists")
@@ -1230,6 +1253,8 @@ async def create_connection(
     # already checked here. Now it is. (Devin Review on this PR.)
     _validate_stack_url(body.config, required=False, resolve=False)
     config = _validate_config_for_source_type(body.source_type, body.config)
+    if body.source_type == "google_drive" and config:
+        await run_in_threadpool(_require_existing_collection, config)
     if body.source_type == "bigquery":
         config = _normalize_bigquery_enforcement_mode(config)
     _reject_disallowed_config_token_envs(body.source_type, config)
@@ -1391,6 +1416,8 @@ def _update_connection_under_lease(
     top_level_mode = _top_level_enforcement_mode(existing_row, body)
     if config is not None:
         config = _validate_config_for_source_type(existing_row.get("source_type"), config)
+        if existing_row.get("source_type") == "google_drive" and config:
+            _require_existing_collection(config)
         if existing_row.get("source_type") == "bigquery":
             stored_mode = (existing_row.get("config") or {}).get("enforcement_mode")
             config = _normalize_bigquery_enforcement_mode(config)
@@ -1477,6 +1504,9 @@ def _update_connection_under_lease(
             # tuple here would. Same "explicit wins" contract as
             # `project_id`/`project_name` above: an explicit `scopes: []`
             # (or the wizard's own DELETE endpoint) still empties it.
+            elif existing_row.get("source_type") == "google_drive":
+                if isinstance(old_config.get("sync"), dict):
+                    config = {**config, "sync": old_config["sync"]}
             elif existing_row.get("source_type") == "sharepoint":
                 from app.api.admin_sharepoint import SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS
 
@@ -1997,6 +2027,13 @@ async def _store_connection_secret(connection_id: str, row: dict[str, Any], valu
                 reason = validate_certificate_material(value)
                 if reason:
                     raise HTTPException(status_code=400, detail=f"sharepoint_pem_invalid: {reason}")
+        elif row.get("source_type") == "google_drive":
+            from connectors.google_drive.loader import ServiceAccountInvalid, parse_service_account
+
+            try:
+                parse_service_account(value)
+            except ServiceAccountInvalid as exc:
+                raise HTTPException(status_code=400, detail=f"google_drive_key_invalid: {exc}") from None
         key = connection_id
 
     try:
@@ -2839,6 +2876,47 @@ async def _test_claude_enterprise_connection(row: dict[str, Any]) -> dict[str, A
     return {"ok": True}
 
 
+_GOOGLE_DRIVE_PROBE_TIMEOUT_S = 30.0
+
+
+async def _test_google_drive_connection(row: dict[str, Any]) -> dict[str, Any]:
+    from connectors.google_drive.loader import (
+        FOLDER_MIME,
+        ServiceAccountInvalid,
+        drive_error_reason,
+        google_drive_dependencies,
+        parse_service_account,
+        probe_folder,
+    )
+
+    available, message = await run_in_threadpool(google_drive_dependencies)
+    if not available:
+        return {"ok": False, "status": "dependency_missing", "detail": message}
+    folder_id = str((row.get("config") or {}).get("folder_id") or "")
+    if not folder_id:
+        return {"ok": False, "error": "This connection has no folder id yet."}
+    raw = await run_in_threadpool(connection_secrets_repo().get, row["id"])
+    if not raw:
+        return {"ok": False, "error": "No service account key is stored for this connection yet."}
+    try:
+        info = parse_service_account(raw)
+    except ServiceAccountInvalid as exc:
+        return {"ok": False, "error": f"The stored key is unusable: {exc}."}
+    email = info["client_email"]
+    try:
+        folder = await asyncio.wait_for(
+            run_in_threadpool(probe_folder, info, folder_id), timeout=_GOOGLE_DRIVE_PROBE_TIMEOUT_S
+        )
+    except TimeoutError:
+        return {"ok": False, "error": "Google Drive did not answer in time. Try again."}
+    except Exception as exc:
+        logger.warning("google_drive connection probe failed (%s)", type(exc).__name__)
+        return {"ok": False, "error": f"{drive_error_reason(exc)}. Share the folder with {email}."}
+    if folder.get("mimeType") != FOLDER_MIME:
+        return {"ok": False, "error": "That id is not a folder."}
+    return {"ok": True, "detail": f"Folder '{folder.get('name') or folder_id}' is readable by {email}."}
+
+
 async def _test_databricks_connection(connection_id: str, row: dict[str, Any]) -> dict[str, Any]:
     """Connectivity check for a ``source_type='databricks'`` row.
 
@@ -3005,6 +3083,8 @@ async def test_connection(
         return await _test_databricks_connection(connection_id, row)
     if source_type == "claude_enterprise":
         return await _test_claude_enterprise_connection(row)
+    if source_type == "google_drive":
+        return await _test_google_drive_connection(row)
     if source_type != "keboola":
         named = source_type or "unknown"
         logger.info("connection test for %s: unsupported source_type %s", connection_id, named)

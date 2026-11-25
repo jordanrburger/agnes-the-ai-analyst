@@ -30,6 +30,10 @@ claudeAnalytics = softwareSystem "Claude Enterprise Analytics API" "Anthropic RE
     tags "Vendor" "DataSource"
 }
 
+googleDrive = softwareSystem "Google Drive" "Drive v3 REST API read with an admin-provided service account key: the Google Docs of one shared folder, exported as plain text." {
+    tags "Vendor" "DataSource"
+}
+
 jira = softwareSystem "Atlassian Jira" "HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks." {
     tags "Vendor" "DataSource"
 }

@@ -275,6 +275,9 @@ server = [
     "linkify-it-py>=2.0.0",
     "markdownify>=1.2.0",
 ]
+gdrive = [
+    "langchain-google-community[drive]>=5.1.1,<6",
+]
 embeddings = [
     # Self-hosted semantic embeddings for Collections retrieval (bge-small).
     # HEAVY — pulls torch — so opt-in only; imported lazily in

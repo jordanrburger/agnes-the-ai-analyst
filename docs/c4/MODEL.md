@@ -25,6 +25,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `databricks` Databricks — Warehouse materialization and per-query remote execution
   - → `snowflake` Snowflake — Remote rows and materialized SQL
   - → `claudeAnalytics` Claude Enterprise Analytics API — Per-user token usage and engagement
+  - → `googleDrive` Google Drive — Lists a shared folder and exports its Google Docs as text
   - → `jira` Atlassian Jira — Fetches issues, SLA fields and organizations
   - → `sharepoint` Microsoft SharePoint — Delta crawl, permissions and change subscriptions
   - → `entra` Microsoft Entra ID — Signs users in; group sync; app-only Graph tokens
@@ -1018,6 +1019,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
   - ← `sharepoint` Microsoft SharePoint — Change notifications [HTTPS]
   - ← `entra` Microsoft Entra ID — Change notifications on /groups and /users (Membership Change Tracking) [HTTPS]
   - ← `wkRuntime` Job runtime — collections-purge runs the derived-table purge [in-process]
+  - ← `wkDriveSync` Google Drive document sync — Purges documents that left the folder [in-process]
   - ← `wkCrawler` SharePoint crawler — Upserts and purges corpus file rows and sweeps fact orphans [in-process]
   - ← `wkFacts` Fact extraction — Ships facts through the facts ingest core [in-process]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — Collections and the fact graph [HTTPS]
@@ -1043,6 +1045,7 @@ ingest_file routes one file: tabular files become parquet published atomically u
   - ← `apiCollectionsApi` Collections and fact graph API — Ingests uploads when the process holds the worker role [in-process]
   - ← `gwChatApi` Chat API — Saves a session file or chat upload to the Library [in-process]
   - ← `wkRuntime` Job runtime — collections-purge re-ingests the file [in-process]
+  - ← `wkDriveSync` Google Drive document sync — Ingests each exported document [in-process]
   - ← `wkCrawler` SharePoint crawler — Ingests the converted document [in-process]
 
 ##### Knowledge search — `apiKnowledgeSearch`
@@ -2926,6 +2929,18 @@ Pulls daily per-user token usage and engagement from the Claude Enterprise Analy
   - → `appState` App state — Connection secrets and table_registry [SQL]
   - → `wkExtractContract` Extract contract and remote-attach gate — Atomic publish and connection resolution [in-process]
 
+##### Google Drive document sync — `wkDriveSync`
+
+*Component · Python, LangChain*
+
+The document-source-sync job: every few minutes it syncs each due Google Drive connection into its Collection. It lists the connection's folder with paging, exports each Google Doc as plain text through a LangChain loader, and hands the documents to the shared document-source runner, which adds, updates and removes them. A listing that would remove most of a Collection's synced documents is refused unless the job is forced. Reads the service account key from the connection vault slot at call time and keeps it in memory.
+
+- Uses:
+  - → `googleDrive` Google Drive — Lists a folder and exports its Google Docs as text [HTTPS REST]
+  - → `apiCollectionsIngest` Collections ingestion — Ingests each exported document [in-process]
+  - → `apiCollectionsApi` Collections and fact graph API — Purges documents that left the folder [in-process]
+  - → `appState` App state — Connection state, service account key and corpus tables [SQL]
+
 ##### SyncOrchestrator — `wkOrchestrator`
 
 *Component · Python, DuckDB*
@@ -3858,6 +3873,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkDatabricks` Databricks connector — table_registry and source_connections [SQL]
   - ← `wkSnowflake` Snowflake connector — Connection secrets and table_registry [SQL]
   - ← `wkClaudeEnterprise` Claude Enterprise connector — Connection secrets and table_registry [SQL]
+  - ← `wkDriveSync` Google Drive document sync — Connection state, service account key and corpus tables [SQL]
   - ← `wkOrchestrator` SyncOrchestrator — sync_state, view ownership and the rebuild advisory lease [SQL]
   - ← `wkExtractContract` Extract contract and remote-attach gate — source_connections, connection secrets and remote table_registry rows [SQL]
   - ← `wkProfiler` Data profiler — Reads the metric-to-table map [SQL]
@@ -4360,6 +4376,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Databricks** — `databricks`: SQL warehouse through the Statement Execution API; Unity Catalog metric views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkDatabricks`, `wkOrchestrator`.
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
 - **Claude Enterprise Analytics API** — `claudeAnalytics`: Anthropic REST API read with an Analytics API key: per-user token usage and engagement of a Claude Enterprise organization; no prompt content. Linked to: `agnes`, `wkClaudeEnterprise`.
+- **Google Drive** — `googleDrive`: Drive v3 REST API read with an admin-provided service account key: the Google Docs of one shared folder, exported as plain text. Linked to: `agnes`, `wkDriveSync`.
 - **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`, `apiWorkflows`.
 - **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
 - **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.

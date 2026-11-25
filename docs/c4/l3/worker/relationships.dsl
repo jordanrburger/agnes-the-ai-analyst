@@ -137,6 +137,11 @@ wkClaudeEnterprise -> extracts "data/*.parquet and extract.duckdb views" "File"
 wkClaudeEnterprise -> appState "Connection secrets and table_registry" "SQL"
 wkClaudeEnterprise -> wkExtractContract "Atomic publish and connection resolution" "in-process"
 
+wkDriveSync -> googleDrive "Lists a folder and exports its Google Docs as text" "HTTPS REST"
+wkDriveSync -> apiCollectionsIngest "Ingests each exported document" "in-process"
+wkDriveSync -> apiCollectionsApi "Purges documents that left the folder" "in-process"
+wkDriveSync -> appState "Connection state, service account key and corpus tables" "SQL"
+
 wkOrchestrator -> extracts "Scans and attaches every extract.duckdb read-only; hashes parquet parts" "DuckDB"
 wkOrchestrator -> analytics "Rebuilds master views, or copy-ingests into DuckLake" "DuckDB / DuckLake"
 wkOrchestrator -> appState "sync_state, view ownership and the rebuild advisory lease" "SQL"
