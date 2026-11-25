@@ -124,13 +124,13 @@ async def _google_token(client_id: str, credential: dict[str, str]) -> str:
 
 
 def _provider_documents(source: _SnapshotSource, progress: _SnapshotProgress) -> Iterator[IncomingDocument]:
-    seen: set[str] = set()
-    downloaded: dict[str, str | None] = {}
+    announced: dict[str, SourceChange] = {}
+    downloaded: set[str] = set()
     reusable = progress.previous.reusable()
     for change in source.changes(progress.previous.cursor):
-        if change.stable_id in seen:
+        if change.stable_id in announced:
             raise ManagedDocumentSyncError("Provider document identity was repeated")
-        seen.add(change.stable_id)
+        announced[change.stable_id] = change
         if change.deleted:
             continue
         staged = progress.previous.staged.get(change.stable_id)
@@ -139,17 +139,18 @@ def _provider_documents(source: _SnapshotSource, progress: _SnapshotProgress) ->
         document = source.download(change.stable_id)
         if document.stable_id != change.stable_id:
             raise ManagedDocumentSyncError("Provider document identity changed")
-        downloaded[change.stable_id] = change.fingerprint
+        downloaded.add(change.stable_id)
         progress.fingerprint = change.fingerprint
         yield document
         progress.fingerprint = None
     cursor, inventory = source.completed_checkpoint()
     if len(inventory) > MAX_DOCUMENTS or any(
-        key not in inventory or (fingerprint is not None and fingerprint != inventory[key])
-        for key, fingerprint in downloaded.items()
+        (key in inventory if change.deleted else key not in inventory)
+        or (change.fingerprint is not None and change.fingerprint != inventory.get(key))
+        for key, change in announced.items()
     ):
         raise ManagedDocumentSyncError("The source inventory is oversized or inconsistent")
-    for stable_id in inventory.keys() - downloaded.keys():
+    for stable_id in inventory.keys() - downloaded:
         known = reusable.get(stable_id)
         if known is None or known.fingerprint != inventory[stable_id]:
             raise ManagedDocumentSyncError("The source did not report a changed document")
