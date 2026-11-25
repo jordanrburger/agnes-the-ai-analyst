@@ -1001,6 +1001,17 @@ def _telemetry_identity_watch_schedule() -> "str | None":
     return "every 1h"
 
 
+def _document_reader_schedule() -> str | None:
+    from src.ingest.document_source_config import available_document_source_types
+    from src.repositories import use_pg
+
+    try:
+        return "every 1m" if use_pg() and available_document_source_types() else None
+    except Exception:
+        logger.exception("scheduler: unable to resolve document reader schedules")
+        return None
+
+
 def _data_app_jobs_due_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -2574,6 +2585,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["service-account-token-expiry"],
             )
+        )
+
+    reader_schedule = _document_reader_schedule()
+    if reader_schedule:
+        jobs.append(
+            ("document-reader-schedules", reader_schedule, "/api/admin/document-reader-schedules/run-due", "POST", 60)
         )
 
     jobs_due_sched = _data_app_jobs_due_schedule()

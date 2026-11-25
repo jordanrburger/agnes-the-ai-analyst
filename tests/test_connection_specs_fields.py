@@ -42,6 +42,18 @@ COMPLETE_CONFIGS: dict[str, dict] = {
         "warehouse": "WH_S",
     },
     "sharepoint": {"tenant_id": "tenant-1", "client_id": "client-1"},
+    "google_drive": {"collection_id": "col_docs", "client_id": "client", "root_id": "docs"},
+    "confluence": {"collection_id": "col_docs", "site_url": "https://example.atlassian.net", "space_ids": ["17"]},
+    "domino": {
+        "collection_id": "col_docs",
+        "origin": "https://notes.example.org",
+        "data_source": "library",
+        "view": "Approved",
+        "form": "Policy",
+        "mode": "default",
+        "title_field": "Title",
+        "body_field": "Body",
+    },
     "claude_enterprise": {},
 }
 
@@ -62,7 +74,8 @@ def test_the_sample_is_exactly_the_declared_required_set(source_type):
     to prevent. Since the sample is minimal by construction, requiring the two
     sets to be EQUAL closes that direction.
     """
-    assert set(COMPLETE_CONFIGS[source_type]) == set(connection_spec(source_type).required)
+    alternative_scope = {"root_id"} if source_type == "google_drive" else set()
+    assert set(COMPLETE_CONFIGS[source_type]) == set(connection_spec(source_type).required) | alternative_scope
 
 
 @pytest.mark.parametrize("source_type", connection_source_types())
@@ -177,3 +190,25 @@ class TestResolverUsesDefaultOnlyMatchesTheCode:
                 f"{'does' if actual else 'does not'} resolve via resolve_source_connection(). "
                 "A wrong True tells an operator their working connection is unreachable."
             )
+
+
+def test_document_source_scope_accepts_only_supported_coordinates():
+    drive = {**COMPLETE_CONFIGS["google_drive"]}
+    drive["drive_id"] = drive.pop("root_id")
+    assert validate_connection_config("google_drive", drive) == drive
+    del drive["drive_id"]
+    with pytest.raises(ValueError, match="root_id"):
+        validate_connection_config("google_drive", drive)
+    conf = {**COMPLETE_CONFIGS["confluence"], "download_hosts": ["Approved.cdn.example.org"]}
+    assert validate_connection_config("confluence", conf)["download_hosts"] == ["approved.cdn.example.org"]
+    for source_type, field, value in (
+        ("confluence", "download_hosts", ["*.cdn.example.org"]),
+        ("confluence", "download_hosts", ["user@cdn.example.org/file"]),
+        ("confluence", "site_url", "https://tenant.atlassian.net.example.org"),
+        ("confluence", "space_ids", []),
+        ("domino", "origin", "https://user@notes.example.org"),
+        ("domino", "unexpected", "value"),
+        ("domino", "include_attachments", "false"),
+    ):
+        with pytest.raises(ValueError):
+            validate_connection_config(source_type, {**COMPLETE_CONFIGS[source_type], field: value})

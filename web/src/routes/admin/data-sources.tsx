@@ -73,6 +73,7 @@ function AdminDataSourcesRoute() {
     if (overview.error) toast('Failed to load sources: ' + humanError(overview.error), 'error')
   }, [overview.error])
 
+  const documentTypes = overview.data?.available_document_source_types ?? []
   const canAdd = overview.data?.can_store_secrets ?? false
   const fromPackageBuilder = search.from === 'package-builder'
   const selected = search.source
@@ -92,7 +93,9 @@ function AdminDataSourcesRoute() {
       header={{
         eyebrow: 'Data',
         title: 'Sources',
-        subtitle: (
+        subtitle: documentTypes.length ? (
+          'Manage the sources for your tables and searchable documents.'
+        ) : (
           <>
             Where the tables come from — the sources {bootstrap.instance.brand || 'Agnes'} pulls
             from, what it registered, and how those tables reach people. Looking to connect an MCP
@@ -186,6 +189,7 @@ function AdminDataSourcesRoute() {
           }}
           client={client}
           sources={overview.data?.sources ?? []}
+          availableDocumentSources={documentTypes}
           initial={initialChoice(search.add === undefined ? undefined : String(search.add))}
           brand={bootstrap.instance.brand || 'Agnes'}
           uploadsShared={overview.data?.admin_uploads_shared ?? false}
@@ -208,6 +212,7 @@ function AdminDataSourcesRoute() {
       )}
       {canAdd && (
         <SharePointPanel
+          documentPreparation={documentTypes.length > 0}
           open={search.sharepoint !== undefined}
           onOpenChange={(open) => {
             if (open) return

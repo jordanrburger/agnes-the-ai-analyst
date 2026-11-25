@@ -25,6 +25,13 @@ _DOCUMENT_READ = re.compile(r"collection|knowledge|graph")
 
 FENCED_TOOLS: dict[str, dict[str, Any]] = {
     "collections_search": {"query": "q"},
+    "collections_exhaustive_query": {
+        "collection_id": "col_1",
+        "operation": "list",
+        "table": "t",
+        "key": "k",
+        "field": "f",
+    },
     "collection_file_read": {"collection_id": "col_1", "file_id": "cf_1"},
     "knowledge_search": {"query": "q"},
     "knowledge_repository_search": {"query": "q"},
@@ -60,6 +67,7 @@ FENCED_AGAINST_POSTGRES: dict[str, str] = {
 
 CLI_READS = [
     ["collections", "search", "q"],
+    ["collections", "exhaustive-query", "col_1", "list", "--table", "t", "--key", "k", "--field", "f"],
     ["collections", "cat", "col_1", "cf_1"],
     ["search", "q"],
     ["knowledge-repo", "search", "q"],
@@ -145,6 +153,17 @@ _GRAPH = {
 
 def _respond(request: httpx.Request) -> httpx.Response:
     path = request.url.path
+    if path.endswith("/exhaustive-query"):
+        return httpx.Response(
+            200,
+            json={
+                "status": "complete",
+                "items": [
+                    {"values": [PLANTED], "citations": [{"file_id": "f", "line": 1, "revision": "r", "quote": PLANTED}]}
+                ],
+            },
+            request=request,
+        )
     if path.startswith("/api/graph/"):
         return httpx.Response(200, json=_GRAPH, request=request)
     body = _SEARCH if path.endswith("/search") else _LINKS if path.endswith("/links") else _READ

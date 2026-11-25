@@ -194,6 +194,7 @@ from app.auth.access import require_admin, require_graph_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
 from src.collection_sources import SPLIT_PART_NAME_RE
+from src.ingest.document_preparation import PreparationProfile
 from app.api.facts_run_options import FactsExtractionRunOptions, audit_facts_run, facts_run_plan
 from src.audit_helpers import log_safe
 from connectors.sharepoint.access.gates import ExtractionOutcome, all_drives_content_managed
@@ -291,6 +292,7 @@ class ConfirmScopeBody(BaseModel):
     source_scope_id: str = Field(..., min_length=1)
     display_path: str = Field(..., min_length=1)
     anonymize: bool = False
+    preparation_profile: PreparationProfile | None = None
     # SharePoint ACL mirroring (2026-08-30 plan, Task 5). ``manual`` (the
     # default) is today's behavior unchanged; ``mirrored`` opts this scope
     # into the ``sharepoint-acl-sync`` job's per-scope group/grant
@@ -1013,6 +1015,7 @@ def _scope_out(
         "source_scope_id": scope.get("source_scope_id"),
         "display_path": scope.get("display_path"),
         "anonymize": anonymize,
+        "preparation_profile": scope.get("preparation_profile") or "default",
         # The checkbox above only RECORDS an admin's intent — this field is
         # the honest other half: whether the producer's LAST ingest run
         # actually declared this collection anonymized. `anonymize=true,
@@ -1995,6 +1998,11 @@ def confirm_scope(
     # is `None` for a brand-new scope, whose freshly appended dict is the
     # last entry of `scopes`).
     target_scope = existing if existing is not None else scopes[-1]
+    if body.preparation_profile is not None and body.preparation_profile != (
+        target_scope.get("preparation_profile") or "default"
+    ):
+        target_scope["preparation_profile"] = body.preparation_profile
+        target_scope["preparation_revision"] = uuid4().hex
     if body.audience_classes is not None:
         target_scope["audience_classes"] = [
             {"name": cls.name, "group_ids": list(cls.group_ids)} for cls in body.audience_classes
@@ -2643,6 +2651,10 @@ def _foreign_connection_referencing(collection_id: str, *, exclude_connection_id
     consolidate, or the whole family for ``include_split_siblings: true``
     (folding siblings TOGETHER is exactly the point; a sibling's own scope
     routing to a collection is never "foreign" to its own family)."""
+    from src.ingest.document_source_access import reserved_connection_id
+
+    if (reserved := reserved_connection_id(collection_id)) is not None:
+        return reserved
     excluded = {exclude_connection_ids} if isinstance(exclude_connection_ids, str) else set(exclude_connection_ids)
     for connection in source_connections_repo().list(source_type="sharepoint"):
         if connection.get("id") in excluded:
@@ -3606,6 +3618,10 @@ def _foreign_connection_referencing_any(collection_id: str, *, excluded_connecti
     merged) rather than just one — a scope on ANY connection inside the
     merge group routing to ``collection_id`` is not "foreign", it is
     exactly what this merge is folding together."""
+    from src.ingest.document_source_access import reserved_connection_id
+
+    if (reserved := reserved_connection_id(collection_id)) is not None:
+        return reserved
     for connection in source_connections_repo().list(source_type="sharepoint"):
         if connection.get("id") in excluded_connection_ids:
             continue

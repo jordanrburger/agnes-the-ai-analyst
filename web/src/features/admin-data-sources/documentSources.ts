@@ -1,0 +1,169 @@
+export const DOCUMENT_SOURCES = {
+  google_drive: { name: 'Google Drive', description: 'Documents and files from a Drive folder' },
+  confluence: {
+    name: 'Confluence Cloud',
+    description: 'Pages and attachments from selected spaces',
+  },
+  domino: {
+    name: 'HCL Domino (Lotus Notes)',
+    description: 'Documents and attachments from a Domino view',
+  },
+} as const
+
+export type DocumentSourceType = keyof typeof DOCUMENT_SOURCES
+
+export function isDocumentSource(value: string): value is DocumentSourceType {
+  return Object.hasOwn(DOCUMENT_SOURCES, value)
+}
+
+interface Field {
+  key: string
+  label: string
+  hint?: string
+  optional?: boolean
+}
+
+export const DOCUMENT_FIELDS: Record<DocumentSourceType, readonly Field[]> = {
+  google_drive: [
+    {
+      key: 'root_id',
+      label: 'Drive folder',
+      optional: true,
+      hint: 'Paste a folder link or ID, or leave empty to use the whole shared drive.',
+    },
+    {
+      key: 'drive_id',
+      label: 'Shared drive ID',
+      hint: 'Enter the drive ID when connecting a shared drive.',
+      optional: true,
+    },
+    {
+      key: 'client_id',
+      label: 'Google OAuth client ID',
+      hint: 'Use the client ID configured for delegated Drive access.',
+    },
+  ],
+  confluence: [
+    {
+      key: 'site_url',
+      label: 'Confluence site URL',
+      hint: 'For example, https://your-site.atlassian.net.',
+    },
+    {
+      key: 'space_ids',
+      label: 'Space IDs',
+      hint: 'Use each numeric ID from the space details or its space settings URL, separated by commas.',
+    },
+  ],
+  domino: [
+    {
+      key: 'origin',
+      label: 'Domino REST API origin',
+      hint: 'Enter the HTTPS address, including the port if required.',
+    },
+    {
+      key: 'data_source',
+      label: 'Database scope',
+      hint: 'Use the scope name published by your Domino administrator.',
+    },
+    { key: 'view', label: 'View name' },
+    { key: 'form', label: 'Form name' },
+    {
+      key: 'mode',
+      label: 'Read mode',
+      hint: 'Use the read mode published for this form in the Domino REST schema.',
+    },
+    { key: 'title_field', label: 'Title field' },
+    { key: 'body_field', label: 'Body field' },
+  ],
+}
+
+export const PREPARATION_PROFILES = [
+  { value: 'default', label: 'Standard' },
+  { value: 'docling-cpu', label: 'Docling on CPU' },
+  { value: 'docling-cuda', label: 'Docling on GPU (CUDA)' },
+] as const
+
+export function preparationProfile(value: unknown) {
+  return PREPARATION_PROFILES.find((profile) => profile.value === value) ?? PREPARATION_PROFILES[0]
+}
+
+export const DOCUMENT_SCHEDULES = [
+  { value: 'manual', label: 'Manually' },
+  { value: 'every 2m', label: 'Every 2 minutes' },
+  { value: 'every 5m', label: 'Every 5 minutes' },
+  { value: 'every 15m', label: 'Every 15 minutes' },
+  { value: 'every 1h', label: 'Every hour' },
+]
+
+export interface DocumentDraft {
+  name: string
+  collection_id: string
+  fields: Record<string, string>
+}
+
+export const emptyDocumentDraft: DocumentDraft = { name: '', collection_id: '', fields: {} }
+
+function driveFolder(value: string): string {
+  if (!value.startsWith('https://')) return value
+  try {
+    const url = new URL(value)
+    if (url.origin === 'https://drive.google.com')
+      return url.pathname.match(/\/folders\/([\w-]+)\/?$/)?.[1] ?? ''
+  } catch {
+    return ''
+  }
+  return ''
+}
+
+export function documentDraftErrors(kind: DocumentSourceType, draft: DocumentDraft) {
+  const errors: Record<string, string> = {}
+  if (!draft.name.trim()) errors.name = 'Enter a connection name.'
+  if (!draft.collection_id) errors.collection_id = 'Choose a destination collection.'
+  for (const field of DOCUMENT_FIELDS[kind]) {
+    const value = (draft.fields[field.key] || '').trim()
+    if (!field.optional && !value) errors[field.key] = `Enter the ${field.label.toLowerCase()}.`
+    else if (field.key === 'root_id' && value && !/^[\w-]{1,256}$/.test(driveFolder(value)))
+      errors.root_id = 'Use a Google Drive folder link or ID.'
+    else if (field.key === 'drive_id' && value && !/^[\w-]{1,256}$/.test(value))
+      errors.drive_id = 'Enter a shared drive ID.'
+    else if (field.key === 'space_ids' && !/^\d{1,32}(?:[\s,]+\d{1,32})*$/.test(value))
+      errors.space_ids = 'Enter numeric space IDs separated by commas.'
+    else if (
+      field.key === 'site_url' &&
+      !/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net\/?$/.test(value)
+    )
+      errors.site_url = 'Enter the HTTPS address of your Atlassian site.'
+    else if (field.key === 'origin' && value) {
+      try {
+        const url = new URL(value)
+        if (url.protocol !== 'https:' || url.origin !== value.replace(/\/$/, ''))
+          errors.origin = 'Enter the HTTPS origin without a path, password or query.'
+      } catch {
+        errors.origin = 'Enter a valid HTTPS origin.'
+      }
+    }
+  }
+  if (kind === 'google_drive' && !draft.fields.root_id?.trim() && !draft.fields.drive_id?.trim())
+    errors.root_id = 'Choose a Drive folder or enter a shared drive ID.'
+  return errors
+}
+
+export function draftSettings(kind: DocumentSourceType, draft: DocumentDraft) {
+  const config: Record<string, string | string[]> = { collection_id: draft.collection_id.trim() }
+  for (const field of DOCUMENT_FIELDS[kind]) {
+    const value = (draft.fields[field.key] || '').trim()
+    if (!value) continue
+    config[field.key] =
+      field.key === 'root_id'
+        ? driveFolder(value)
+        : field.key === 'space_ids'
+          ? [...new Set(value.split(/[,\s]+/).filter(Boolean))]
+          : value
+  }
+  if (draft.fields.preparation_profile && draft.fields.preparation_profile !== 'default')
+    config.preparation_profile = preparationProfile(draft.fields.preparation_profile).value
+  if (draft.fields.schedule && draft.fields.schedule !== 'manual')
+    config.schedule = draft.fields.schedule
+  return { name: draft.name.trim(), source_type: kind, config }
+}

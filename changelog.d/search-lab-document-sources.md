@@ -1,2 +1,6 @@
-### Internal
-- Added document preparation, delegated document readers and revision-bound access records for the document-source pilot.
+### Added
+- Document source pilots can connect Google Drive, Confluence Cloud and Domino to Collections, with each reader's access verified against their source account.
+- Pilot Collections can return cited lists, totals and joins from complete sets of authorized tables.
+
+### Changed
+- SharePoint can use a document preparation profile for an individual scope where the optional Docling runtime is installed.

@@ -225,3 +225,11 @@ edgeIdentityProxy = softwareSystem "Identity-aware edge proxy" "A proxy such as 
 mcpClients = softwareSystem "MCP client" "An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT." {
     tags "Vendor"
 }
+
+confluenceCloud = softwareSystem "Confluence Cloud" "Pages and attachments in configured workspaces." {
+    tags "Vendor" "DataSource"
+}
+
+domino = softwareSystem "HCL Domino" "Authorized Notes views, document fields and attachments exposed through Domino REST API." {
+    tags "Vendor" "DataSource"
+}

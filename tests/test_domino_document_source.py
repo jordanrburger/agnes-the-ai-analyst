@@ -113,12 +113,37 @@ def test_bound_domino_origin_and_subject_are_required_before_reading_documents()
 def test_interruptions_and_unsupported_evidence_do_not_complete_a_domino_snapshot():
     api = Domino()
     api.fail_final_page = True
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(DominoSourceError, match="HTTP 503"):
         list(_reader(api).documents())
     api.fail_final_page = False
     api.revise_during_attachment = True
     with pytest.raises(DominoSourceError, match="changed during preparation"):
-        list(_reader(api).documents())
+        next(_reader(api).documents())
     api.attachments = ["../denied.txt"]
     with pytest.raises(DominoSourceError, match="path component"):
-        list(_reader(api).documents())
+        next(_reader(api).documents())
+
+
+def test_changed_authorization_or_invalid_bearer_never_yields_or_exposes_credentials():
+    api = Domino()
+
+    def revoke_during_attachment(request):
+        response = api(request)
+        if "/attachments/" in request.url.path:
+            api.denied.add((ALICE, ONE))
+        return response
+
+    with pytest.raises(DominoSourceError, match="HTTP 403") as failure:
+        next(_reader(revoke_during_attachment).documents())
+    assert failure.value.__context__ is None
+    for token in ("secret\nheader", "private-token\r", "Bearer secret", "secret☃"):
+        with pytest.raises(DominoSourceError, match="Invalid Domino delegated access token") as failure:
+            _reader(api, token=token)
+        assert token not in str(failure.value)
+
+    def disconnect(request):
+        raise httpx.RemoteProtocolError(str(request.headers["Authorization"]), request=request)
+
+    with pytest.raises(DominoSourceError, match="could not complete") as failure:
+        next(_reader(disconnect).documents())
+    assert "reader-one" not in str(failure.value) and failure.value.__context__ is None

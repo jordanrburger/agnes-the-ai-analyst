@@ -71,6 +71,8 @@ flowchart TB
   e_e2b["E2B<br/>[Software System]"]
   e_clientApp["Client application<br/>[Software System]"]
   e_mcpClients["MCP client<br/>[Software System]"]
+  e_confluenceCloud["Confluence Cloud<br/>[Software System]"]
+  e_domino["HCL Domino<br/>[Software System]"]
   e_agnes["Agnes<br/>[Software System]"]
   e_workstation["Analyst workstation<br/>[Software System]"]
   e_analyst -->|"Pulls governed data, queries, publishes findings"| e_agnes
@@ -95,6 +97,8 @@ flowchart TB
   e_agnes -->|"Remote rows and materialized SQL"| e_snowflake
   e_agnes -->|"Per-user token usage and engagement"| e_claudeAnalytics
   e_agnes -->|"Fetches issues, SLA fields and organizations"| e_jira
+  e_agnes -->|"Reads pages and attachments under delegated source identities"| e_confluenceCloud
+  e_agnes -->|"Reads Notes documents and attachments under delegated Domino reader identities"| e_domino
   e_agnes -->|"Delta crawl, permissions and change subscriptions"| e_sharepoint
   e_agnes -->|"Signs users in; group sync; app-only Graph tokens"| e_entra
   e_agnes -->|"Signs users in; group sync; passthrough OAuth"| e_googleWorkspace
@@ -144,7 +148,7 @@ flowchart TB
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_sensitivityProvider,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_voiceModel,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_googleChat,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_issueConnector,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_sensitivityProvider,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_voiceModel,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_googleChat,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_issueConnector,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients,e_confluenceCloud,e_domino external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -1505,6 +1509,7 @@ flowchart LR
   e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
   e_wkOrchestrator["SyncOrchestrator<br/>[Component in role: worker: Python, DuckDB]"]
   e_wkCrawler["SharePoint crawler<br/>[Component in role: worker: Python, Microsoft Graph]"]
+  e_wkDocumentSources["Document source synchronization<br/>[Component in role: worker: Python, HTTPS, PostgreSQL]"]
   e_wkConvert["Document conversion<br/>[Component in role: worker: Python]"]
   e_wkFacts["Fact extraction<br/>[Component in role: worker: Python, LLM]"]
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
@@ -1597,6 +1602,7 @@ flowchart LR
   e_gwWorkspace -->|"Corporate memory as .claude/rules/km_*.md [in-process]"| e_apiKnowledgeApi
   e_gwWorkspace -->|"Active company decisions as .claude/rules/km_decisions.md [in-process]"| e_apiDecisions
   e_gwChatManager -->|"Renews the writer lease of a live sandbox every minute, frees one whose run…"| e_apiKnowledgeRepository
+  e_wkDocumentSources -->|"Indexes prepared document projections [in-process]"| e_apiCollectionsIngest
   e_wkRuntime -->|"collections-purge runs the derived-table purge [in-process]"| e_apiCollectionsApi
   e_wkRuntime -->|"collections-purge re-ingests the file [in-process]"| e_apiCollectionsIngest
   e_wkCrawler -->|"Ingests the converted document [in-process]"| e_apiCollectionsIngest
@@ -1624,7 +1630,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiIdentityApi,e_apiRepositories,e_apiSourceConnections,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiSharedKnowledge,e_apiKnowledgeRepository,e_apiBroker,e_apiMcp,e_apiWorkflows,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkKnowledgeRepositoryIndex,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
+  class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiIdentityApi,e_apiRepositories,e_apiSourceConnections,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiSharedKnowledge,e_apiKnowledgeRepository,e_apiBroker,e_apiMcp,e_apiWorkflows,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkDocumentSources,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkKnowledgeRepositoryIndex,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
   class e_sharepoint,e_entra external
   class e_coordination infra
@@ -3116,6 +3122,7 @@ flowchart LR
   e_wkCrawler["SharePoint crawler<br/>[Component in role: worker: Python, Microsoft Graph]"]
   e_wkSpPermissions["SharePoint permission store<br/>[Component in role: worker: Python, Microsoft Graph, SharePoint REST]"]
   e_wkSpFreshness["SharePoint freshness<br/>[Component in role: worker: Python, Microsoft Graph]"]
+  e_wkDocumentSources["Document source synchronization<br/>[Component in role: worker: Python, HTTPS, PostgreSQL]"]
   e_wkFacts["Fact extraction<br/>[Component in role: worker: Python, LLM]"]
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
   e_wkMonitoring["Indicator evaluation<br/>[Component in role: worker: Python, LLM]"]
@@ -3174,6 +3181,7 @@ flowchart LR
   e_wkRuntime -->|"data-refresh runs the _run_sync body [in-process]"| e_apiManifest
   e_wkRuntime -->|"analytics-rebuild, analytics-migrate, jira-refresh, ducklake-maintenance…"| e_wkOrchestrator
   e_wkRuntime -->|"distribution-mirror after every successful data-refresh [in-process]"| e_wkMirror
+  e_wkRuntime -->|"Runs delegated reader refresh jobs [in-process]"| e_wkDocumentSources
   e_wkRuntime -->|"corpus-extraction, folder reindex, ACL sync [in-process]"| e_wkCrawler
   e_wkRuntime -->|"sharepoint-facts-extraction [in-process]"| e_wkFacts
   e_wkRuntime -->|"marketplaces-sync [in-process]"| e_wkMarketplaceSync
@@ -3266,7 +3274,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiEgressSafety,e_apiAuthProviders,e_apiPeople,e_apiCatalog,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiWorkflows,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiDataAppTables,e_apiInstanceAdmin,e_apiOnboarding,e_apiLlmObservability,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentExchanges,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkPush,e_wkProductEventsJobs,e_wkOpsExport,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkFacts,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs component
+  class e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiEgressSafety,e_apiAuthProviders,e_apiPeople,e_apiCatalog,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiWorkflows,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiDataAppTables,e_apiInstanceAdmin,e_apiOnboarding,e_apiLlmObservability,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentExchanges,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkPush,e_wkProductEventsJobs,e_wkOpsExport,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkDocumentSources,e_wkFacts,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs component
   class e_appState datastore
   class e_keboola,e_anthropic,e_vertex,e_llmGateway,e_slack,e_googleChat,e_telegram,e_apns,e_smtpRelay,e_webhookReceivers,e_supportTracker,e_usageReceiver,e_evmChain,e_x402Network external
   class e_appsRunner,e_coordination infra
@@ -3427,11 +3435,14 @@ Components of `worker` in the group Document path.
 flowchart LR
   e_sharepoint["Microsoft SharePoint<br/>[Software System]"]
   e_entra["Microsoft Entra ID<br/>[Software System]"]
+  e_googleWorkspace["Google Workspace<br/>[Software System]"]
   e_anthropic["Anthropic API<br/>[Software System]"]
   e_vertex["Google Vertex AI<br/>[Software System]"]
   e_geminiApi["Google Gemini API<br/>[Software System]"]
   e_openaiApi["OpenAI API<br/>[Software System]"]
   e_openaiCompat["OpenAI-compatible endpoint<br/>[Software System]"]
+  e_confluenceCloud["Confluence Cloud<br/>[Software System]"]
+  e_domino["HCL Domino<br/>[Software System]"]
   e_apiEgressSafety["Egress allowlists and outbound safety<br/>[Component in role: api: Python]"]
   e_apiAudit["Audit log<br/>[Component in role: api: Python]"]
   e_apiGrants["Grant resolution<br/>[Component in role: api: Python]"]
@@ -3466,6 +3477,7 @@ flowchart LR
         e_wkCrawler["SharePoint crawler<br/>[Component: Python, Microsoft Graph]"]
         e_wkSpPermissions["SharePoint permission store<br/>[Component: Python, Microsoft Graph, SharePoint REST]"]
         e_wkSpFreshness["SharePoint freshness<br/>[Component: Python, Microsoft Graph]"]
+        e_wkDocumentSources["Document source synchronization<br/>[Component: Python, HTTPS, PostgreSQL]"]
         e_wkConvert["Document conversion<br/>[Component: Python]"]
         e_wkAnonymize["Anonymization<br/>[Component: Python]"]
         e_wkFacts["Fact extraction<br/>[Component: Python, LLM]"]
@@ -3488,6 +3500,13 @@ flowchart LR
   e_apiWalletPayments -->|"Purchase-intent consistency check [in-process]"| e_wkLlmClient
   e_gwFileIntake -->|"Converts a deck to PDF with LibreOffice [in-process]"| e_wkConvert
   e_gwGuardRailGate -->|"Judges a use and drafts invitation guard rails on the instance's own model…"| e_wkLlmClient
+  e_wkRuntime -->|"Runs delegated reader refresh jobs [in-process]"| e_wkDocumentSources
+  e_wkDocumentSources -->|"Reads a delegated reader’s Google Drive inventory, file versions and exports…"| e_googleWorkspace
+  e_wkDocumentSources -->|"Reads a delegated reader’s pages and attachment revisions [HTTPS]"| e_confluenceCloud
+  e_wkDocumentSources -->|"Reads a delegated reader’s authorized view, notes and attachments [HTTPS]"| e_domino
+  e_wkDocumentSources -->|"Prepares authorized documents and attachments [in-process]"| e_wkConvert
+  e_wkDocumentSources -->|"Indexes prepared document projections [in-process]"| e_apiCollectionsIngest
+  e_wkDocumentSources -->|"Reads scoped vault secrets and publishes revision-bound reader access [SQL]"| e_appState
   e_wkRuntime -->|"corpus-extraction, folder reindex, ACL sync [in-process]"| e_wkCrawler
   e_wkRuntime -->|"sharepoint-facts-extraction [in-process]"| e_wkFacts
   e_wkProductJobs -->|"Voice-call summary [in-process]"| e_wkLlmClient
@@ -3551,9 +3570,9 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiEgressSafety,e_apiAudit,e_apiGrants,e_apiPolicies,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiBuilders,e_apiArtifacts,e_apiArtifactsService,e_apiStore,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiWalletPayments,e_gwGuardRailGate,e_gwFileIntake,e_wkRuntime,e_wkProductJobs,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_cliAdminData component
+  class e_apiEgressSafety,e_apiAudit,e_apiGrants,e_apiPolicies,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiBuilders,e_apiArtifacts,e_apiArtifactsService,e_apiStore,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiWalletPayments,e_gwGuardRailGate,e_gwFileIntake,e_wkRuntime,e_wkProductJobs,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkDocumentSources,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_cliAdminData component
   class e_appState,e_stateDisk datastore
-  class e_sharepoint,e_entra,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat external
+  class e_sharepoint,e_entra,e_googleWorkspace,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_confluenceCloud,e_domino external
   class e_coordination infra
 ```
 

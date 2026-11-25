@@ -1477,6 +1477,10 @@ server:
 
 `server.host` was dropped: nothing read it.
 
+### Document source catalog
+
+`document_sources.available_types` lists the document connectors an administrator can configure in Data sources. The supported values are `google_drive`, `confluence`, and `domino`. The default is an empty list. Saving a connection defines its Collection and upstream scope. Each reader needs a delegated provider credential for that scope. SharePoint continues through its existing configuration.
+
 ### Data Source
 
 ```yaml

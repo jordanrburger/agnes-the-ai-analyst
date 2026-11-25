@@ -110,6 +110,7 @@ from src.repositories import (
     user_store_installs_repo,
     users_repo,
 )
+from src.ingest.document_source_config import available_document_source_types, validate_available_types
 from src.scheduler import (
     effective_sync_schedule,
     is_valid_schedule,
@@ -5355,6 +5356,7 @@ def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
 # A typo'd section in the request body is still rejected loudly rather than
 # being merged into the YAML root.
 _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
+    "document_sources",
     "instance",
     "session_telemetry",
     "data_source",
@@ -5764,6 +5766,7 @@ def _danger_fields_touched(current: dict, sections: dict[str, dict[str, Any]]) -
 # in-process instance.yaml cache on every save, so any consumer that calls
 # `get_value`/`load_instance_config()` fresh sees the new value immediately).
 _SECTION_BASELINE_EFFECT: dict[str, str] = {
+    "document_sources": "live",
     # --- live: every consumer found reads the section fresh per call/run;
     # no module-level or app.state object caches the pre-save value past
     # the `reset_cache()` every save triggers.
@@ -6106,6 +6109,14 @@ def _chat_config_default(name: str):
 
 
 _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
+    "document_sources": {
+        "available_types": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": "Document connectors available for setup on this instance: google_drive, confluence, domino.",
+        },
+    },
     "session_telemetry": {
         "required_for_groups": {
             "kind": "array",
@@ -16333,6 +16344,11 @@ def update_server_config(
     _validate_backup_section(request.sections)
     _validate_mcp_edge_identity_section(request.sections)
     _validate_graph_section(request.sections)
+    if "available_types" in request.sections.get("document_sources", {}):
+        try:
+            validate_available_types(request.sections["document_sources"]["available_types"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     _validate_search_section(request.sections)
     _validate_certified_queries_section(request.sections)
     _validate_access_requests_section(request.sections)
@@ -27204,6 +27220,7 @@ class DataSourcesOverview(BaseModel):
 
     can_store_secrets: bool
     admin_uploads_shared: bool = False
+    available_document_source_types: list[str] = Field(default_factory=list)
     sources: list[DataSourceCard]
 
 
@@ -27360,6 +27377,7 @@ def get_data_sources_overview(
     return DataSourcesOverview(
         can_store_secrets=can_store_secrets(),
         admin_uploads_shared=bool(switch_value("library_auto_share_admin_uploads")),
+        available_document_source_types=available_document_source_types(),
         sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
     )
 

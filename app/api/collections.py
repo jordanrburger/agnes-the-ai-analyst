@@ -238,7 +238,7 @@ def _files_out(rows: list[dict], scope: ReadScope) -> list[dict]:
 
 
 def _file_out(row: dict, source_url: str | None = None) -> dict:
-    turn_marks.note_files([row["id"]])
+    turn_marks.note_file_revisions([(row["id"], row["sha256"])])
     return {
         "file_id": row["id"],
         "corpus_id": row["corpus_id"],
@@ -594,7 +594,9 @@ async def search_collections(
         # is this codebase's established offload idiom for exactly this
         # (e.g. `app/api/mcp/foundation_tools.py`'s
         # `graph_repo().count_visible_nodes_by_type` call).
-        meta = await asyncio.to_thread(search_with_meta, scope, q, k=k, path_prefix=path_prefix)
+        meta = await asyncio.to_thread(
+            search_with_meta, scope, q, k=k, path_prefix=path_prefix, document_pilot=bool(corpus_id)
+        )
     except SearchQueryTooBroad as exc:
         raise HTTPException(
             status_code=422,
@@ -1121,20 +1123,31 @@ def delete_collection(
         raise HTTPException(status_code=404, detail="collection_not_found")
     if not admin_override and row.get("created_by") != user["id"]:
         raise HTTPException(status_code=403, detail="collection_not_owned")
-    from app.resource_types import ResourceType
-    from src.repositories import resource_grants_repo
+    from contextlib import nullcontext
 
-    with _corpus_file_write_lock:
-        if file_corpora_repo().get(collection_id) is None:
-            raise HTTPException(status_code=404, detail="collection_not_found")
-        file_corpora_repo().soft_delete(collection_id)
-    try:
-        _schedule_derived_purge(collection_id)
-        _schedule_content_purge(collection_id)
-    except Exception:
-        file_corpora_repo().restore(collection_id)
-        raise
-    resource_grants_repo().delete_by_resource(ResourceType.COLLECTION.value, collection_id)
+    from app.resource_types import ResourceType
+    from src.ingest.document_source_access import reserved_connection_id
+    from src.repositories import document_reader_access_repo, resource_grants_repo
+
+    managed_connection = reserved_connection_id(collection_id)
+    managed = document_reader_access_repo() if managed_connection is not None else None
+    lease = managed.collection_lock(collection_id, shared=False) if managed is not None else nullcontext(True)
+    with lease as acquired:
+        if not acquired:
+            raise HTTPException(status_code=409, detail="document_source_refresh_in_progress")
+        with _corpus_file_write_lock:
+            if file_corpora_repo().get(collection_id) is None:
+                raise HTTPException(status_code=404, detail="collection_not_found")
+            if managed is not None:
+                managed.revoke_connection(managed_connection)
+            file_corpora_repo().soft_delete(collection_id)
+        try:
+            _schedule_derived_purge(collection_id)
+            _schedule_content_purge(collection_id)
+        except Exception:
+            file_corpora_repo().restore(collection_id)
+            raise
+        resource_grants_repo().delete_by_resource(ResourceType.COLLECTION.value, collection_id)
     logger.info("collection deleted id=%s by=%s", collection_id, user.get("email"))
 
 
@@ -1493,6 +1506,22 @@ def _upsert_corpus_file_serialized(
 
 
 def _upsert_corpus_file(
+    collection_id: str, *, managed_connection_id: str | None = None, **fields: Any
+) -> tuple[str, bool, int]:
+    from src.repositories import document_reader_access_repo, use_pg
+
+    if not use_pg():
+        if managed_connection_id is not None:
+            raise HTTPException(status_code=409, detail="collection_source_managed")
+        return _write_corpus_file(collection_id, **fields)
+    policies = document_reader_access_repo()
+    with policies.collection_lock(collection_id, shared=True) as acquired:
+        if not acquired or policies.reservation_for(collection_id) != managed_connection_id:
+            raise HTTPException(status_code=409, detail="collection_source_managed")
+        return _write_corpus_file(collection_id, **fields)
+
+
+def _write_corpus_file(
     collection_id: str,
     *,
     path: str | None,
@@ -1789,7 +1818,12 @@ def source_managing_connection(collection_id: str, *, fail_soft: bool = False) -
     source notice, and any write the user then attempts still meets the
     fail-closed default on the API. A mutation caller never passes it.
     """
+    from src.ingest.document_source_access import reserved_connection_id
+
     try:
+        managed_id = reserved_connection_id(collection_id)
+        if managed_id is not None:
+            return {"id": managed_id, "name": "Document source"}
         feeding = connections_for_collection(collection_id)
     except Exception as exc:  # any repository failure: refuse, never wave through
         if fail_soft:
@@ -1809,6 +1843,13 @@ def source_managing_connection(collection_id: str, *, fail_soft: bool = False) -
             },
         ) from exc
     return feeding[0] if feeding else None
+
+
+def _refuse_managed_document_change(collection_id: str) -> None:
+    from src.ingest.document_source_access import reserved_connection_id
+
+    if reserved_connection_id(collection_id) is not None:
+        raise HTTPException(status_code=409, detail="collection_source_managed")
 
 
 def _refuse_source_managed(connection: dict, *, operation: str = "upload") -> None:
@@ -2456,6 +2497,8 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
     if not can_user_edit_collection(user, collection_id):
         raise collection_edit_refusal(collection_id)
 
+    _refuse_managed_document_change(collection_id)
+
     target = fc_repo.get(target_id)
     if not target:
         raise HTTPException(status_code=404, detail="target_not_found")
@@ -2612,6 +2655,7 @@ def delete_file(
     if not row or row.get("corpus_id") != collection_id:
         raise HTTPException(status_code=404, detail="file_not_found")
     _require_sp_readable_file(file_id, user)
+    _refuse_managed_document_change(collection_id)
     # Read BEFORE the purge cascades corpus_file_sources' own mapping row away.
     source_stable_id = _resolve_source_stable_id(file_id)
     with _corpus_file_write_lock:
@@ -2690,6 +2734,7 @@ def reingest_file(
     if not row or row.get("corpus_id") != collection_id:
         raise HTTPException(status_code=404, detail="file_not_found")
     _require_sp_readable_file(file_id, user)
+    _refuse_managed_document_change(collection_id)
 
     # Reject while a run is already in flight so two near-simultaneous
     # requests (second admin tab, direct API caller) don't schedule racing
@@ -2840,15 +2885,15 @@ def _document_text_visible(caller: Any, collection_id: str) -> bool:
     return collection_id not in text_withheld_collection_ids(caller, [collection_id])
 
 
-def _require_sp_readable_file(file_id: str, user: dict) -> None:
-    if not read_scope_for_request(user).sp_allows_file(file_id):
+def _require_sp_readable_file(file_id: str, user: dict, *, revision: str | None = None) -> None:
+    if not read_scope_for_request(user).sp_allows_file(file_id, revision=revision):
         raise HTTPException(status_code=404, detail="file_not_found")
 
 
 def _readable_file_or_404(collection_id: str, file_id: str, user: dict) -> dict:
     row = _collection_or_grant_file_or_404(collection_id, file_id, user)
-    _require_sp_readable_file(file_id, user)
-    turn_marks.note_files([file_id])
+    _require_sp_readable_file(file_id, user, revision=row.get("sha256"))
+    turn_marks.note_file_revisions([(file_id, row["sha256"])])
     return row
 
 
@@ -3218,6 +3263,9 @@ async def raw_file(
     path = _blob_path_or_404(row)
     display_name = row.get("filename") or "file"
     inline_media = _PREVIEW_INLINE_MEDIA.get(ext)
+    from src.ingest.document_source_access import reserved_connection_id
+
+    managed = reserved_connection_id(collection_id) is not None
     if inline_media and not download:
         return DisconnectAwareFileResponse(
             path=str(path),
@@ -3225,7 +3273,7 @@ async def raw_file(
             headers={
                 "Content-Disposition": f'inline; filename="{_safe_download_name(row)}"',
                 "X-Content-Type-Options": "nosniff",
-                "Cache-Control": "private, max-age=60",
+                "Cache-Control": "private, no-store" if managed else "private, max-age=60",
                 "X-Frame-Options": "SAMEORIGIN",
                 "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
             },
@@ -3278,6 +3326,7 @@ def publish_collection_file(
     from src.artifacts.errors import ArtifactError
 
     row = _readable_file_or_404(collection_id, file_id, user)
+    _refuse_managed_document_change(collection_id)
     if not _document_text_visible(user, collection_id):
         # Same 404 shape a non-readable file gets elsewhere in this module.
         raise HTTPException(status_code=404, detail="file_not_found")

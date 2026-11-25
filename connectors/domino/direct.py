@@ -109,7 +109,9 @@ class DominoReader:
             raise DominoSourceError("Domino page size must be between 1 and 1000")
         self.scope = scope
         self.view = _segment(scope.view)
-        self.token = _text(token, "delegated access token")
+        if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token):
+            raise DominoSourceError("Invalid Domino delegated access token")
+        self.token = token
         self.expected_subject = _text(expected_subject, "delegated reader identity")
         self.transport = transport
         self.prepare = prepare
@@ -121,6 +123,16 @@ class DominoReader:
             return json.loads(b"".join(_chunks(response, 16 * 1024 * 1024)))
 
     def documents(self) -> Iterator[IncomingDocument]:
+        try:
+            yield from self._documents()
+            return
+        except httpx.HTTPStatusError as exc:
+            detail = f"Domino returned HTTP {exc.response.status_code}"
+        except httpx.HTTPError:
+            detail = "Domino could not complete the authorized request"
+        raise DominoSourceError(detail)
+
+    def _documents(self) -> Iterator[IncomingDocument]:
         transport = self.transport or SSRFGuardTransport(https_only=True, private_networks=self.private_networks)
         with httpx.Client(
             base_url=self.origin + "/api/v1/",
@@ -215,7 +227,7 @@ class DominoReader:
             + "?"
             + urlencode({"dataSource": self.scope.data_source, "mode": self.scope.mode})
         )
-        yield IncomingDocument(
+        parent = IncomingDocument(
             source_id,
             source_id.split(":")[1] + "/" + name + ".md",
             name + ".md",
@@ -223,8 +235,16 @@ class DominoReader:
             source_url=source_url,
             modified_at=changed,
         )
+        pending = [parent]
+        remaining = MAX_UPLOAD_BYTES - len(markdown.encode())
+        if remaining < 0:
+            raise DominoSourceError("Domino record exceeds the byte limit")
         if self.scope.include_attachments:
-            yield from self._attachments(client, unid, source_id, changed, source_url)
+            for attachment in self._attachments(client, unid, source_id, changed, source_url):
+                remaining -= len(attachment.markdown.encode())
+                if remaining < 0:
+                    raise DominoSourceError("Domino record exceeds the byte limit")
+                pending.append(attachment)
         current = _object(self._get(client, route, **params))
         if current != row:
             current_meta = _object(current.get("@meta"))
@@ -237,6 +257,7 @@ class DominoReader:
                 or any(current.get(field) != row.get(field) for field in fields)
             ):
                 raise DominoSourceError("Domino document changed during preparation")
+        yield from pending
 
     def _attachments(
         self, client: httpx.Client, unid: str, source_id: str, modified_at: datetime, source_url: str
@@ -247,6 +268,7 @@ class DominoReader:
         if not isinstance(names, list):
             raise DominoSourceError("Domino attachment inventory is incomplete")
         seen = set()
+        remaining = MAX_UPLOAD_BYTES
         for name in names:
             encoded = _segment(name)
             if encoded in seen:
@@ -259,7 +281,8 @@ class DominoReader:
                 filename = Path(tmp) / ("attachment" + extension)
                 with client.stream("GET", f"attachments/{unid}/{encoded}", params=params) as response:
                     with filename.open("wb") as destination:
-                        destination.writelines(_chunks(response, MAX_UPLOAD_BYTES))
+                        destination.writelines(_chunks(response, remaining))
+                    remaining -= filename.stat().st_size
                     mime = response.headers.get("Content-Type", "application/octet-stream")
                 result = self.prepare(filename, mime, source_path=name)
             markdown = _text(result.markdown, "attachment text")

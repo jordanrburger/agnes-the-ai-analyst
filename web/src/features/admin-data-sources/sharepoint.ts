@@ -339,7 +339,12 @@ export function scopeBody(
   sourceScopeId: string,
   displayPath: string,
   existing: SpScope | undefined,
-  patch: Partial<Pick<SpScopeBody, 'anonymize' | 'group_ids' | 'min_modified' | 'drive_id'>> = {},
+  patch: Partial<
+    Pick<
+      SpScopeBody,
+      'anonymize' | 'group_ids' | 'min_modified' | 'drive_id' | 'preparation_profile'
+    >
+  > = {},
 ): SpScopeBody {
   return {
     source_scope_id: sourceScopeId,
@@ -350,6 +355,7 @@ export function scopeBody(
     ...((patch.drive_id ?? existing?.drive_id)
       ? { drive_id: patch.drive_id ?? existing?.drive_id }
       : {}),
+    ...(patch.preparation_profile ? { preparation_profile: patch.preparation_profile } : {}),
     ...(patch.group_ids !== undefined ? { group_ids: patch.group_ids } : {}),
     ...('min_modified' in patch
       ? { min_modified: patch.min_modified }

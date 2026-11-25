@@ -2985,6 +2985,20 @@ def convert_to_markdown(path: Path, mime: str, *, source_path: Optional[str] = N
     return prepare_document(path, mime, source_path=source_path)
 
 
+def _convert_with_profile(path: Path, mime: str, source_path: str | None, profile: str) -> Any:
+    if profile == "default":
+        return convert_to_markdown(path, mime, source_path=source_path)
+    from src.ingest.document_preparation import preparation_with_docling
+
+    if profile == "docling-cpu":
+        prepare = preparation_with_docling("cpu")
+    elif profile == "docling-cuda":
+        prepare = preparation_with_docling("cuda")
+    else:
+        raise CrawlError("Unknown SharePoint document preparation profile")
+    return prepare(path, mime, source_path=source_path)
+
+
 def anonymize_markdown(text: str, *, key: bytes, detector: Any = None) -> Any:
     """``src.anonymization.anonymize_markdown`` — the seam.
 
@@ -3428,6 +3442,14 @@ class _ScopeContext:
     #: ever updated on success.
     legacy_ctags: Mapping[str, str] = field(default_factory=dict)
     stored_ctag_matches: Optional[Callable[[str, str, str], bool]] = None
+    preparation_profile: str = "default"
+    preparation_revision: str = ""
+
+    @property
+    def preparation_stamp(self) -> str:
+        if self.preparation_revision:
+            return f"{self.preparation_profile}:{self.preparation_revision}"
+        return self.preparation_profile
 
     def candidate_collection_ids(self, drive_id: str) -> List[str]:
         """This scope's own collection, then every zone collection this
@@ -4169,10 +4191,12 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
             return
         if task is None:  # shutdown sentinel
             return
-        tmp_path_str, mime, source_path = task
         try:
+            tmp_path_str, mime, source_path, *profile = task
             with process_tree.converting():
-                converted = convert_to_markdown(Path(tmp_path_str), mime, source_path=source_path)
+                converted = _convert_with_profile(
+                    Path(tmp_path_str), mime, source_path, profile[0] if profile else "default"
+                )
             markdown = str(getattr(converted, "markdown", "") or "")
             rescue = str(getattr(converted, "rescue", "") or "")
             image_count = int(getattr(converted, "image_count", 0) or 0)
@@ -4480,6 +4504,7 @@ class _ConvertProcessPool:
         *,
         source_path: Optional[str] = None,
         timeout_s: Optional[float] = None,
+        preparation_profile: str = "default",
     ) -> _ConvertOutcome:
         """Blocking. Runs ``tmp_path`` through slot ``slot``'s dedicated
         worker and returns its outcome, or raises :class:`_ConvertCrashed`
@@ -4515,7 +4540,8 @@ class _ConvertProcessPool:
         effective_timeout_s = self._timeout_s if timeout_s is None else max(0.0, timeout_s)
         try:
             baseline = _child_rss_bytes(getattr(proc, "pid", None)) if self._max_rss_bytes > 0 else None
-            conn.send((str(tmp_path), mime, source_path))
+            task = (str(tmp_path), mime, source_path)
+            conn.send(task if preparation_profile == "default" else (*task, preparation_profile))
             reply = self._await_reply(slot, proc, conn, effective_timeout_s, baseline)
         except (EOFError, OSError):
             detail = self._exit_detail(proc)
@@ -4925,6 +4951,7 @@ def _prepare_document(
     detector: Any,
     convert_pool: Optional[_ConvertProcessPool] = None,
     convert_slot: int = 0,
+    preparation_profile: str = "default",
 ) -> _PreparedDocument:
     """Hash, convert and (for an anonymize-marked scope) anonymize one file —
     its BODY, and (see :func:`_anonymize_identity`) its filename and path.
@@ -5016,7 +5043,14 @@ def _prepare_document(
             except OSError:
                 tmp_size = 0
             timeout_s = conversion_budget_seconds(tmp_size, base_seconds=_item_timeout_seconds())
-            outcome = convert_pool.convert(convert_slot, tmp_path, mime, source_path=path, timeout_s=timeout_s)
+            outcome = convert_pool.convert(
+                convert_slot,
+                tmp_path,
+                mime,
+                source_path=path,
+                timeout_s=timeout_s,
+                preparation_profile=preparation_profile,
+            )
             if not outcome.ok:
                 if outcome.detail_type == "MemoryError":
                     detail = "exceeded its own memory limit"
@@ -5036,7 +5070,7 @@ def _prepare_document(
             rescue = outcome.rescue
             image_count = outcome.image_count
         else:
-            converted = convert_to_markdown(tmp_path, mime, source_path=path)
+            converted = _convert_with_profile(tmp_path, mime, path, preparation_profile)
             markdown = str(getattr(converted, "markdown", "") or "")
             rescue = str(getattr(converted, "rescue", "") or "")
             image_count = int(getattr(converted, "image_count", 0) or 0)
@@ -5449,6 +5483,8 @@ async def _process_item(
     ctag = item.get("cTag") or item.get("eTag")
     if not ctag:
         raise _tagless_file_violation(item, target=target, ctx=ctx, name=name, path=path)
+    if ctx.preparation_stamp != "default":
+        ctag = f"{ctx.preparation_stamp}\n{ctag}"
     with _state_lock:
         # `ctx.legacy_ctags` (empty on the inline path) is a READ-ONLY seed
         # from the connection-level state, consulted only when THIS shard's
@@ -5613,6 +5649,7 @@ async def _process_item(
                 name=name,
                 anonymize=ctx.anonymize,
                 anonymization_key=anonymization_key,
+                preparation_profile=ctx.preparation_profile,
                 detector=detector,
                 convert_pool=convert_pool,
                 convert_slot=convert_slot,
@@ -6404,6 +6441,9 @@ async def _crawl_drive(
     governor = governor or _ConcurrencyGovernor(1)
     delta_links: Dict[str, Any] = state["delta_links"]
     base = f"{target.delta_url}?$top={_DELTA_PAGE_SIZE}"
+    previous_stamp = state.get("preparation_profiles", {}).get(ctx.source_scope_id, {}).get(target.state_key, "default")
+    profile_changed = previous_stamp != ctx.preparation_stamp
+    force_reprocess = force_reprocess or profile_changed
     url: Optional[str] = base if force_reprocess else (delta_links.get(target.state_key) or base)
     resynced = False
     stats.add(drives=1)
@@ -6567,6 +6607,10 @@ async def _crawl_drive(
             # enforced by the lock, not by an argument about who is running.
             with _state_lock:
                 delta_links[target.state_key] = _require_graph_url(str(delta_link))
+                if profile_changed:
+                    state.setdefault("preparation_profiles", {}).setdefault(ctx.source_scope_id, {})[target.state_key] = (
+                        ctx.preparation_stamp
+                    )
                 _save()
             url = None
             reached_delta_link = True
@@ -7477,6 +7521,8 @@ async def _run_crawl_async(
                     source_scope_id=source_scope_id,
                     collection_id=str(scope["collection_id"]),
                     anonymize=bool(scope.get("anonymize")),
+                    preparation_profile=scope.get("preparation_profile") or "default",
+                    preparation_revision=scope.get("preparation_revision") or "",
                     exclusions=exclusions,
                     zone_routes_by_drive=zone_routes,
                     min_modified=min_modified,
@@ -9027,6 +9073,8 @@ async def crawl_scopes(
                 source_scope_id=str(scope.get("source_scope_id") or ""),
                 collection_id=str(scope["collection_id"]),
                 anonymize=bool(scope.get("anonymize")),
+                preparation_profile=scope.get("preparation_profile") or "default",
+                preparation_revision=scope.get("preparation_revision") or "",
                 exclusions=_exclusion_index_with_extra_prefixes(base_exclusions, extra_exclude_prefixes),
                 zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
                 min_modified=min_modified,

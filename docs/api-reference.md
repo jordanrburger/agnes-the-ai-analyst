@@ -9795,6 +9795,8 @@ of the latest clean reindex of the folder or a folder above it.
 - /api/collections/{collection_id}/files/{file_id}/publish
 - /api/collections/{collection_id}/files/{file_id}/raw
 - /api/collections/{collection_id}/files/{file_id}/reingest
+- /api/admin/document-reader-schedules/run-due
+- /api/collections/{collection_id}/exhaustive-query
 - /api/collections/{collection_id}/folder-reindex
 - /api/collections/{collection_id}/folder-reindex/{job_id}
 

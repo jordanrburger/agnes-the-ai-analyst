@@ -2591,6 +2591,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/document-reader-schedules/run-due": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["dispatch_due_document_readers_api_admin_document_reader_schedules_run_due_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/google-chat": {
         parameters: {
             query?: never;
@@ -7727,6 +7743,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/source-connections/{connection_id}/document-readers/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__get"];
+        put: operations["set_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__put"];
+        post?: never;
+        delete: operations["delete_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/source-connections/{connection_id}/document-readers/{user_id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["refresh_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/source-connections/{connection_id}/secret": {
         parameters: {
             query?: never;
@@ -12669,6 +12717,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["update_collection_api_collections__collection_id__patch"];
+        trace?: never;
+    };
+    "/api/collections/{collection_id}/exhaustive-query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["exhaustive_query_api_collections__collection_id__exhaustive_query_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/collections/{collection_id}/files": {
@@ -34681,6 +34745,7 @@ export interface components {
             group_ids?: string[] | null;
             include_excluded_subtrees: boolean;
             min_modified?: string | null;
+            preparation_profile?: ("default" | "docling-cpu" | "docling-cuda") | null;
             source_scope_id: string;
         };
         ConflictItemOut: {
@@ -36642,6 +36707,7 @@ export interface components {
         };
         DataSourcesOverview: {
             admin_uploads_shared: boolean;
+            available_document_source_types?: string[];
             can_store_secrets: boolean;
             sources: components["schemas"]["DataSourceCard"][];
         };
@@ -37657,6 +37723,24 @@ export interface components {
             name: string;
             url: string;
         };
+        DocumentQueryRequest: {
+            additional_collection_ids?: string[];
+            query: components["schemas"]["ExhaustiveQuery"];
+        };
+        DocumentReaderCredential: {
+            credential: {
+                [key: string]: string;
+            };
+            subject: string;
+        };
+        DocumentReaderRefreshJob: {
+            job_id: string;
+        };
+        DocumentReaderStatus: {
+            has_credential: boolean;
+            status: "unconfigured" | "awaiting_refresh" | "refreshing" | "ready" | "expired";
+            verified_until?: string | null;
+        };
         DocumentSnapshot: {
             excluded?: ("code" | "diagrams" | "images" | "link_targets" | "embedded" | "rest_of_document")[];
             markdown: string;
@@ -38128,6 +38212,16 @@ export interface components {
             secret: string;
             url?: string | null;
         };
+        EvidenceCitation: {
+            file_id: string;
+            line: number;
+            quote: string;
+            revision: string;
+        };
+        EvidenceItem: {
+            citations: components["schemas"]["EvidenceCitation"][];
+            values: string[];
+        };
         ExchangeAnswerBody: {
             text: string;
         };
@@ -38269,6 +38363,24 @@ export interface components {
             effective: components["schemas"]["EffectiveExecutionProfile"] | null;
             policy: components["schemas"]["ExecutionPolicyOut"];
             profile: components["schemas"]["StoredExecutionProfile"] | null;
+        };
+        ExhaustiveQuery: {
+            field: string;
+            join_field?: string | null;
+            join_key?: string | null;
+            join_table?: string | null;
+            key: string;
+            operation: "list" | "sum" | "join";
+            table: string;
+            unit?: string | null;
+            version_field?: string | null;
+        };
+        ExhaustiveResult: {
+            items: components["schemas"]["EvidenceItem"][];
+            reason?: string | null;
+            status: "complete" | "incomplete";
+            total?: string | null;
+            unit?: string | null;
         };
         ExposureSection: {
             as_of: string;
@@ -50349,6 +50461,7 @@ export interface components {
             include_excluded_subtrees: boolean;
             min_modified?: components["schemas"]["ScopeMinModified"] | null;
             no_group_warning: boolean;
+            preparation_profile: "default" | "docling-cpu" | "docling-cuda";
             source_scope_id?: string | null;
             tiered: boolean;
         } & {
@@ -63521,6 +63634,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dispatch_due_document_readers_api_admin_document_reader_schedules_run_due_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: number;
+                    };
                 };
             };
             401: {
@@ -81712,6 +81868,182 @@ export interface operations {
             };
         };
     };
+    get_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentReaderStatus"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentReaderCredential"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentReaderRefreshJob"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_connection_secret_api_admin_source_connections__connection_id__secret_put: {
         parameters: {
             query?: never;
@@ -98756,6 +99088,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    exhaustive_query_api_collections__collection_id__exhaustive_query_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentQueryRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExhaustiveResult"];
                 };
             };
             401: {

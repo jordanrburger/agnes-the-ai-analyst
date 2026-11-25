@@ -5,15 +5,11 @@ section: Working with data
 order: 12
 ---
 
-This page helps you decide how a set of files gets into {{ brand }}: where
-the files belong, what {{ brand }} does with them, which files are worth
-indexing and how to set up who can read them. It applies to files you upload
-and to documents from SharePoint. To connect SharePoint itself, an admin
-follows [Admin guide: connecting SharePoint](/documentation/admin-sharepoint).
+This page explains where files belong, which files are worth indexing and
+how to decide who can read them. An admin can connect SharePoint by following
+[the SharePoint admin guide](/documentation/admin-sharepoint).
 
 ## How files get into {{ brand }}
-
-There are two ways:
 
 - **Upload them yourself.** Add files to a collection in the
   [Library](/library), or attach a file to a chat. The copy in {{ brand }}
@@ -23,13 +19,19 @@ There are two ways:
   changes in SharePoint arrive without anyone uploading them. Optionally,
   the admin can also make {{ brand }} follow the SharePoint permissions:
   each person then sees only the documents they can open in SharePoint.
+- **Connect a pilot document source.** Where enabled, an admin can connect
+  Google Drive, Confluence Cloud or Domino under **Admin → Data Sources**.
+  A reader needs access to both the collection and the source documents.
+  The source reader's documents appear after a successful verification and
+  disappear when verification expires or is withdrawn. The admin can see
+  the current verification status under **Reader access**.
 
 ## Best practices in short
 
-- **Decide who reads what before you upload.** The collection is the unit of
-  access. Everyone who can read a collection can read every document in it.
-  If two groups must not see the same files, put the files in two
-  collections.
+- **Decide who reads what before you upload.** People with access to an
+  ordinary collection can read its uploaded files unless file access is
+  restricted. Connected sources may also require source permissions. If
+  two groups need separate sets of uploads, use separate collections.
 - **Grants only add up.** There is no "everyone except" rule. To keep a
   file from one group, put it in a collection that group does not get.
 - **Index what people ask about.** Good candidates are policies, handbooks,
@@ -323,3 +325,13 @@ agnes collections search "<words>"                   # search their text
 agnes admin grant create <group> collection <collection id>               # admin: share as Reader
 agnes admin grant create <group> collection <collection id> --level edit  # admin: share as Editor
 ```
+
+
+### Cited lists and totals from complete pilot tables
+
+For pilot Collections with a verified source inventory, use
+`agnes collections exhaustive-query` or the MCP tool `collections_exhaustive_query`
+with your own account. It can list distinct values, sum amounts in one unit
+or join related records and cites the source lines and revisions.
+Mixed units, unprocessed files, free-form prose or a change in access can
+produce an incomplete answer. A partial total is withheld in that case.

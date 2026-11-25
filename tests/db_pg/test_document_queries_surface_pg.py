@@ -1,0 +1,120 @@
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+
+pytestmark = pytest.mark.pg_only
+
+
+def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_both, cli_client_both, monkeypatch):
+    import src.repositories as repos
+    from app.api.mcp import foundation_tools
+    from cli.mcp.server import collections_exhaustive_query
+    from mcp.server.mcpserver import MCPServer
+    from tests.db_pg.test_exhaustive_snapshot_pg import _add
+
+    user = "admin1"
+    collection_id = repos.file_corpora_repo().create(
+        name="Test pilot", slug="query-pilot", description=None, created_by=user
+    )
+    repos.source_connections_repo().create(id="query-source", name="Source", source_type="test", config={})
+    access = repos.document_reader_access_repo()
+    assert access.reserve_collection("query-source", collection_id)
+    file_id, blob = _add(repos, collection_id, "sample")
+    assert access.bind("query-source", user, collection_id, "subject")
+    refresh = access.begin_refresh("query-source", user, "subject")
+    assert access.publish(
+        refresh, {file_id: blob.sha256}, "cursor", verified_at=datetime.now(UTC), lifetime=timedelta(minutes=5)
+    )
+
+    params = {"operation": "list", "table": "records", "key": "key", "field": "name"}
+    client = seeded_app_both["client"]
+    headers = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    path = f"/api/collections/{collection_id}/exhaustive-query"
+    canonical = client.post(path, headers=headers, json={"query": params})
+    assert canonical.status_code == 200, canonical.text
+    expected = canonical.json()
+    assert expected["status"] == "complete" and expected["items"][0]["values"] == ["sample"]
+    assert expected["items"][0]["citations"][0]["file_id"] == file_id
+
+    invoked = cli_client_both["invoke"](
+        [
+            "collections",
+            "exhaustive-query",
+            collection_id,
+            "list",
+            "--table",
+            "records",
+            "--key",
+            "key",
+            "--field",
+            "name",
+            "--json",
+        ]
+    )
+    assert invoked.exit_code == 0, invoked.output
+    stdio = collections_exhaustive_query(collection_id, **params)
+    server = MCPServer("test")
+    foundation_tools.register_foundation_tools(server, base_url="http://testserver", headers_fn=lambda: headers)
+    monkeypatch.setattr(
+        foundation_tools, "_self_call_client", lambda: httpx.AsyncClient(transport=httpx.ASGITransport(app=client.app))
+    )
+    foundation = server._tool_manager.get_tool("collections_exhaustive_query").fn
+    remote = asyncio.run(foundation(collection_id, **params))
+    for payload in (json.loads(invoked.stdout), stdio, remote):
+        assert payload["untrusted"] is True
+        assert payload["status"] == expected["status"]
+        (item,) = payload["items"]
+        assert item["values"][0].splitlines()[1:-1] == ["sample"]
+        (citation,) = item["citations"]
+        assert citation["file_id"] == file_id and citation["revision"] == blob.sha256
+        assert citation["quote"].splitlines()[1:-1] == [expected["items"][0]["citations"][0]["quote"]]
+
+    from app.auth.access import mint_session_jwt
+    from app.chat.persistence import ChatRepository
+    from app.chat.session_export import chat_transcript_exportable
+    from app.chat.types import Surface
+    from src.sharepoint_access import dependencies, turn_marks
+    from src.sharepoint_access.manifest import manifest_readable
+    from src.sharepoint_access.scope import read_scope_for_user
+    from src.source_access.session_audience import hidden_ids_under_view_as
+    from tests.db_pg.test_sharepoint_turn_marks_pg import _open_turn
+
+    person = repos.users_repo().get_by_id(user)
+    sessions = repos.chat_session_repo()
+    protected = sessions.create_session(user_email=person["email"], surface=Surface.WEB)
+    ordinary = sessions.create_session(user_email=person["email"], surface=Surface.WEB)
+    monkeypatch.setitem(client.app.state._state, "chat_repo", ChatRepository(None))
+    chat_token = mint_session_jwt(person["email"], ordinary.id)
+    blocked = client.post(path, headers={"Authorization": f"Bearer {chat_token}"}, json={"query": params})
+    assert blocked.status_code == 200, blocked.text
+    assert blocked.json()["status"] == "incomplete" and blocked.json()["items"] == []
+    _open_turn(protected.id, "managed-turn")
+    repos.chat_message_repo().append_message(
+        session_id=protected.id, role="user", content="find records", turn_id="managed-turn"
+    )
+    repos.chat_message_repo().append_message(
+        session_id=protected.id, role="assistant", content="protected result", turn_id="managed-turn"
+    )
+    with turn_marks.collecting(session_id=protected.id) as collector:
+        turn_marks.note_managed_file_revisions([(file_id, blob.sha256)])
+        with pytest.raises(turn_marks.ManagedDocumentChatUnavailable):
+            turn_marks.flush(collector)
+    assert dependencies.file_rows(dependencies.SubjectKind.CHAT_TURN, ["managed-turn"]) == [(file_id, blob.sha256)]
+    assert dependencies.managed_session_files([protected.id, ordinary.id])[protected.id].files == {
+        (file_id, blob.sha256)
+    }
+    assert not chat_transcript_exportable(protected, person)
+    transcript = f"/api/chat/sessions/{protected.id}/messages"
+    assert client.get(transcript, headers=headers).status_code == 200
+    assert not hidden_ids_under_view_as([protected, ordinary], person)
+    access.revoke("query-source", user)
+    assert client.get(transcript, headers=headers).status_code == 404
+    assert client.get(f"/api/chat/sessions/{ordinary.id}/messages", headers=headers).status_code == 200
+    assert hidden_ids_under_view_as([protected, ordinary], person) == {protected.id}
+    assert manifest_readable(read_scope_for_user(person), dependencies.SubjectKind.CHAT_TURN, ["managed-turn"]) == set()
+    withheld = client.post(path, headers=headers, json={"query": params})
+    assert withheld.status_code == 200, withheld.text
+    assert withheld.json()["status"] == "incomplete" and withheld.json()["items"] == []

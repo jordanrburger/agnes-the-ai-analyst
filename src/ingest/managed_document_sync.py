@@ -1,0 +1,256 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import time
+from collections.abc import Generator, Iterator, Mapping
+from contextlib import ExitStack
+from dataclasses import replace
+from datetime import timedelta
+from functools import partial
+from pathlib import PurePosixPath
+from typing import Any, Protocol
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
+
+from src.ingest.document_preparation import DocumentPreparer, preparation_with_docling, prepare_document
+from src.ingest.document_source_config import (
+    DOCUMENT_SOURCE_CONFIGS,
+    ConfluenceConfig,
+    DominoConfig,
+    DriveConfig,
+    available_document_source_types,
+)
+from src.ingest.source_sync import CollectionSink, IncomingDocument, SourceChange
+from src.repositories import document_reader_access_repo, source_connections_repo, system_secrets_repo, users_repo
+
+MAX_DOCUMENTS = 500
+ACCESS_LIFETIME = timedelta(minutes=5)
+
+
+class ManagedDocumentSyncError(RuntimeError):
+    pass
+
+
+class _SnapshotSource(Protocol):
+    def changes(self, cursor: str | None) -> Iterator[SourceChange]: ...
+    def download(self, stable_id: str) -> IncomingDocument: ...
+    def completed_checkpoint(self) -> tuple[str | None, Mapping[str, str]]: ...
+
+
+class _ReaderSecret(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    subject: str = Field(min_length=1, max_length=256)
+    binding: str = Field(min_length=64, max_length=64)
+    credential: dict[str, SecretStr]
+
+
+def reader_secret_name(connection_id: str, user_id: str) -> str:
+    if any(not part or "/" in part for part in (connection_id, user_id)):
+        raise ValueError("Invalid document reader identity")
+    return f"document_sources/{connection_id}/{user_id}"
+
+
+def connection_binding(source_type: str, config: Mapping[str, Any]) -> str:
+    encoded = json.dumps([source_type, config], separators=(",", ":"), sort_keys=True).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _prepare(profile: str) -> DocumentPreparer:
+    if profile == "default":
+        return partial(prepare_document, page_ocr=lambda *_: {})
+    if profile == "docling-cpu":
+        return preparation_with_docling("cpu")
+    if profile == "docling-cuda":
+        return preparation_with_docling("cuda")
+    raise ManagedDocumentSyncError("Unknown document preparation profile")
+
+
+def _secret_fields(secret: _ReaderSecret, fields: set[str]) -> dict[str, str]:
+    values = {key: value.get_secret_value() for key, value in secret.credential.items()}
+    if set(values) != fields or any(not value.strip() for value in values.values()):
+        raise ManagedDocumentSyncError("Incomplete delegated document reader credential")
+    return values
+
+
+async def _google_token(client_id: str, credential: dict[str, str]) -> str:
+    from connectors.mcp.oauth_client import build_oauth_http_client, refresh_access_token
+
+    async with build_oauth_http_client() as client:
+        tokens = await refresh_access_token(
+            token_endpoint="https://oauth2.googleapis.com/token",
+            client_id=client_id,
+            client_secret=credential["client_secret"],
+            refresh_token=credential["refresh_token"],
+            client=client,
+        )
+    return tokens.access_token
+
+
+def _provider_documents(source: _SnapshotSource) -> Iterator[IncomingDocument]:
+    for change in source.changes(None):
+        if not change.deleted:
+            document = source.download(change.stable_id)
+            if document.stable_id != change.stable_id:
+                raise ManagedDocumentSyncError("Provider document identity changed")
+            yield document
+    source.completed_checkpoint()
+
+
+def _documents(
+    connection_id: str,
+    config: DriveConfig | ConfluenceConfig | DominoConfig,
+    secret: _ReaderSecret,
+) -> Generator[IncomingDocument, None, None]:
+    from src.net.ssrf_safe_client import build_client
+
+    prepare = _prepare(config.preparation_profile)
+    if isinstance(config, DriveConfig):
+        from connectors.google_drive.document_source import GoogleDriveSource
+
+        credentials = _secret_fields(secret, {"client_secret", "refresh_token"})
+        token = asyncio.run(_google_token(config.client_id, credentials))
+        with build_client(
+            https_only=True, follow_redirects=False, headers={"Authorization": f"Bearer {token}"}
+        ) as client:
+            yield from _provider_documents(
+                GoogleDriveSource(
+                    client,
+                    connection_id=connection_id,
+                    reader_permission_id=secret.subject,
+                    known_files={},
+                    root_id=config.root_id,
+                    drive_id=config.drive_id,
+                    prepare=prepare,
+                    profile=config.preparation_profile,
+                )
+            )
+    elif isinstance(config, ConfluenceConfig):
+        from connectors.confluence.source import ConfluenceDocumentSource
+        from src.net.ssrf_safe_client import SSRFGuardTransport
+
+        credentials = _secret_fields(secret, {"email", "api_token"})
+        with httpx.Client(
+            transport=SSRFGuardTransport(https_only=True),
+            auth=httpx.BasicAuth(credentials["email"], credentials["api_token"]),
+            follow_redirects=False,
+            trust_env=False,
+        ) as client:
+            yield from _provider_documents(
+                ConfluenceDocumentSource(
+                    client,
+                    config.site_url,
+                    connection_id,
+                    config.space_ids,
+                    reader_account_id=secret.subject,
+                    preparation_profile=config.preparation_profile,
+                    download_hosts=getattr(config, "download_hosts", ()),
+                    prepare=prepare,
+                )
+            )
+    else:
+        from connectors.domino.direct import DominoReader, DominoScope
+
+        credentials = _secret_fields(secret, {"access_token"})
+        scope = DominoScope(
+            origin=config.origin,
+            data_source=config.data_source,
+            view=config.view,
+            form=config.form,
+            mode=config.mode,
+            title_field=config.title_field,
+            body_field=config.body_field,
+            business_key_field=config.business_key_field,
+            metadata_fields=tuple(config.metadata_fields),
+            include_attachments=config.include_attachments,
+        )
+        yield from DominoReader(
+            scope,
+            credential_origin=config.origin,
+            token=credentials["access_token"],
+            expected_subject=secret.subject,
+            prepare=prepare,
+        ).documents()
+
+
+def _project(connection_id: str, user_id: str, document: IncomingDocument) -> IncomingDocument:
+    key = hashlib.sha256(f"{connection_id}\0{user_id}\0{document.stable_id}".encode()).hexdigest()
+    base = PurePosixPath(document.path).name or document.markdown_filename
+    markdown_hash = hashlib.sha256(document.markdown.encode()).hexdigest()
+    return replace(document, stable_id=key, path=f"{base}~{key[:16]}", source_sha256=markdown_hash)
+
+
+def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, int | str]:
+    repo = document_reader_access_repo()
+    with ExitStack() as locks:
+        if not locks.enter_context(repo.refresh_lock(connection_id, user_id)):
+            return {"status": "already_running"}
+
+        repo.note_refresh_attempt(connection_id, user_id)
+        row = source_connections_repo().get(connection_id)
+        source_type = row.get("source_type") if row else None
+        person = users_repo().get_by_id(user_id)
+        if not row or not person or not person.get("active") or source_type not in available_document_source_types():
+            repo.revoke(connection_id, user_id)
+            raise ManagedDocumentSyncError("Document reader connection is unavailable")
+
+        try:
+            model = DOCUMENT_SOURCE_CONFIGS[source_type].model_validate(row["config"])
+            secret_name = reader_secret_name(connection_id, user_id)
+            vault = system_secrets_repo()
+            value = vault.get(secret_name)
+            secret = _ReaderSecret.model_validate_json(value or "")
+        except (ValidationError, KeyError, ValueError):
+            repo.revoke(connection_id, user_id)
+            raise ManagedDocumentSyncError("Document reader connection or credential is invalid") from None
+
+        if not isinstance(model, (DriveConfig, ConfluenceConfig, DominoConfig)):
+            repo.revoke(connection_id, user_id)
+            raise ManagedDocumentSyncError("Unsupported document source configuration")
+        if secret.binding != connection_binding(source_type, row["config"]):
+            repo.revoke(connection_id, user_id)
+            raise ManagedDocumentSyncError("Document reader credential needs to be renewed for the current scope")
+        if not locks.enter_context(repo.collection_lock(model.collection_id, shared=True)):
+            return {"status": "collection_busy"}
+        from src.repositories import corpus_files_repo, file_corpora_repo
+
+        if file_corpora_repo().get(model.collection_id) is None:
+            repo.revoke(connection_id, user_id)
+            raise ManagedDocumentSyncError("Document reader collection is unavailable")
+        refresh = repo.begin_refresh(connection_id, user_id, secret.subject, credential_name=secret_name)
+        if refresh is None or refresh.collection_id != model.collection_id:
+            raise ManagedDocumentSyncError("Document reader has not been bound to this collection")
+
+        deadline = time.monotonic() + ACCESS_LIFETIME.total_seconds()
+        revisions: dict[str, str] = {}
+        sink = CollectionSink(managed_connection_id=connection_id)
+        files = corpus_files_repo()
+        iterator = _documents(connection_id, model, secret)
+        try:
+            for raw in iterator:
+                if len(revisions) == MAX_DOCUMENTS or time.monotonic() >= deadline:
+                    raise ManagedDocumentSyncError("Reader snapshot exceeded its pilot size or duration limit")
+                document = _project(connection_id, user_id, raw)
+                result = sink.ingest(refresh.collection_id, document)
+                current = files.get(result.file_id)
+                if (
+                    current is None
+                    or current["sha256"] != document.content_hash
+                    or current["processing_status"] != "indexed"
+                ):
+                    raise ManagedDocumentSyncError("The prepared document revision was not indexed")
+                revisions[result.file_id] = current["sha256"]
+            current_connection = source_connections_repo().get(connection_id)
+            if current_connection != row or vault.get(secret_name) != value:
+                raise ManagedDocumentSyncError("Document reader configuration changed during synchronization")
+            if not repo.publish(refresh, revisions, None, verified_at=refresh.started_at, lifetime=ACCESS_LIFETIME):
+                raise ManagedDocumentSyncError("The document reader snapshot expired or was superseded")
+        except Exception:
+            repo.fail_refresh(refresh)
+            raise ManagedDocumentSyncError("The document reader snapshot could not be verified") from None
+        finally:
+            iterator.close()
+    return {"status": "ready", "indexed": len(revisions)}

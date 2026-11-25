@@ -2823,3 +2823,36 @@ class TestSharePointScopesSurviveOrdinaryEdits:
         )
         assert r.status_code == 200, r.text
         assert r.json()["config"].get("split") is None
+
+
+def test_managed_document_connection_catalog_gates_setup_and_rejects_shared_credentials(seeded_app):
+    import uuid
+
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["admin_token"])
+
+    def select_catalog(values):
+        return client.post(
+            "/api/admin/server-config",
+            json={"sections": {"document_sources": {"available_types": values}}},
+            headers=headers,
+        )
+
+    config = {"collection_id": "col_docs", "client_id": "test-client", "root_id": "sample"}
+    body = {"name": "documents-" + uuid.uuid4().hex, "source_type": "google_drive", "config": config}
+    assert client.post(BASE, headers=headers, json=body).status_code == 403
+    assert select_catalog(["unregistered"]).status_code == 422
+    assert select_catalog(["google_drive"]).status_code == 200
+    overview = client.get("/api/admin/data-sources/overview", headers=headers)
+    assert overview.status_code == 200
+    assert overview.json()["available_document_source_types"] == ["google_drive"]
+    assert client.post(BASE, headers=headers, json={**body, "config": {}}).status_code == 400
+    created = client.post(BASE, headers=headers, json=body)
+    assert created.status_code == 201, created.text
+    path = BASE + "/" + created.json()["id"]
+    assert created.json()["config"] == config
+    rejected = client.put(path + "/secret", headers=headers, json={"value": "placeholder"})
+    assert rejected.status_code == 422 and rejected.json()["detail"] == "document_source_requires_reader_credentials"
+    assert select_catalog([]).status_code == 200
+    assert client.put(path, headers=headers, json={"config": config}).status_code == 403
+    assert client.delete(path, headers=headers).status_code in (200, 204)

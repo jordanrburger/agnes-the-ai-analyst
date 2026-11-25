@@ -45388,6 +45388,22 @@
             ],
             "title": "Min Modified"
           },
+          "preparation_profile": {
+            "anyOf": [
+              {
+                "enum": [
+                  "default",
+                  "docling-cpu",
+                  "docling-cuda"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preparation Profile"
+          },
           "source_scope_id": {
             "minLength": 1,
             "title": "Source Scope Id",
@@ -58541,6 +58557,13 @@
             "title": "Admin Uploads Shared",
             "type": "boolean"
           },
+          "available_document_source_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Document Source Types",
+            "type": "array"
+          },
           "can_store_secrets": {
             "title": "Can Store Secrets",
             "type": "boolean"
@@ -66011,6 +66034,105 @@
         "title": "DocEntry",
         "type": "object"
       },
+      "DocumentQueryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "additional_collection_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 7,
+            "title": "Additional Collection Ids",
+            "type": "array"
+          },
+          "query": {
+            "$ref": "#/components/schemas/ExhaustiveQuery"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "DocumentQueryRequest",
+        "type": "object"
+      },
+      "DocumentReaderCredential": {
+        "additionalProperties": false,
+        "properties": {
+          "credential": {
+            "additionalProperties": {
+              "format": "password",
+              "type": "string",
+              "writeOnly": true
+            },
+            "maxProperties": 2,
+            "minProperties": 1,
+            "title": "Credential",
+            "type": "object"
+          },
+          "subject": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "credential"
+        ],
+        "title": "DocumentReaderCredential",
+        "type": "object"
+      },
+      "DocumentReaderRefreshJob": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "DocumentReaderRefreshJob",
+        "type": "object"
+      },
+      "DocumentReaderStatus": {
+        "properties": {
+          "has_credential": {
+            "title": "Has Credential",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "unconfigured",
+              "awaiting_refresh",
+              "refreshing",
+              "ready",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "verified_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Until"
+          }
+        },
+        "required": [
+          "has_credential",
+          "status"
+        ],
+        "title": "DocumentReaderStatus",
+        "type": "object"
+      },
       "DocumentSnapshot": {
         "properties": {
           "excluded": {
@@ -69072,6 +69194,58 @@
         "title": "EventWebhookSecretOut",
         "type": "object"
       },
+      "EvidenceCitation": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "quote": {
+            "title": "Quote",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id",
+          "revision",
+          "line",
+          "quote"
+        ],
+        "title": "EvidenceCitation",
+        "type": "object"
+      },
+      "EvidenceItem": {
+        "properties": {
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceCitation"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "values",
+          "citations"
+        ],
+        "title": "EvidenceItem",
+        "type": "object"
+      },
       "ExchangeAnswerBody": {
         "properties": {
           "text": {
@@ -70106,6 +70280,152 @@
           "policy"
         ],
         "title": "ExecutionProfileResponse",
+        "type": "object"
+      },
+      "ExhaustiveQuery": {
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "join_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Join Field"
+          },
+          "join_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Join Key"
+          },
+          "join_table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Join Table"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "operation": {
+            "enum": [
+              "list",
+              "sum",
+              "join"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "table": {
+            "title": "Table",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "version_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Field"
+          }
+        },
+        "required": [
+          "operation",
+          "table",
+          "key",
+          "field"
+        ],
+        "title": "ExhaustiveQuery",
+        "type": "object"
+      },
+      "ExhaustiveResult": {
+        "properties": {
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EvidenceItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "complete",
+              "incomplete"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ExhaustiveResult",
         "type": "object"
       },
       "ExposureSection": {
@@ -150231,6 +150551,16 @@
             "title": "No Group Warning",
             "type": "boolean"
           },
+          "preparation_profile": {
+            "default": "default",
+            "enum": [
+              "default",
+              "docling-cpu",
+              "docling-cuda"
+            ],
+            "title": "Preparation Profile",
+            "type": "string"
+          },
           "source_scope_id": {
             "anyOf": [
               {
@@ -197759,6 +198089,65 @@
         ]
       }
     },
+    "/api/admin/document-reader-schedules/run-due": {
+      "post": {
+        "operationId": "dispatch_due_document_readers_api_admin_document_reader_schedules_run_due_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "title": "Response Dispatch Due Document Readers Api Admin Document Reader Schedules Run Due Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dispatch Due Document Readers",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/google-chat": {
       "get": {
         "description": "Whether a service account key is stored and usable, and the service account's email. Never the key.",
@@ -227259,6 +227648,290 @@
         ]
       }
     },
+    "/api/admin/source-connections/{connection_id}/document-readers/{user_id}": {
+      "delete": {
+        "operationId": "delete_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Document Reader",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "operationId": "get_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentReaderStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Document Reader",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "operationId": "set_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentReaderCredential"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Document Reader",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/source-connections/{connection_id}/document-readers/{user_id}/refresh": {
+      "post": {
+        "operationId": "refresh_document_reader_api_admin_source_connections__connection_id__document_readers__user_id__refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentReaderRefreshJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Document Reader",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/source-connections/{connection_id}/secret": {
       "delete": {
         "description": "Clear the vault secret for a connection (idempotent).\n\n``kind`` is a query param: ``storage`` (default), ``master``, or\n``passphrase`` (a Snowflake key-pair passphrase).\n\nDeliberately more permissive than the PUT about the connection's TYPE\n(Devin Review on #2438's PR noted the asymmetry): PUT refuses\n``master`` off a Keboola row and ``passphrase`` off a Snowflake one,\nbecause storing a secret nothing will ever read is a mistake worth\nnaming. A DELETE of a slot that cannot exist is a no-op \u2014 refusing it\nwould turn idempotent cleanup into an error the caller has to\nspecial-case by source type, and grant nothing in exchange. ``master``\nhas worked this way since it was added; ``passphrase`` follows it rather\nthan introducing a second rule.",
@@ -255710,6 +256383,80 @@
           }
         },
         "summary": "Update Collection",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
+    "/api/collections/{collection_id}/exhaustive-query": {
+      "post": {
+        "operationId": "exhaustive_query_api_collections__collection_id__exhaustive_query_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentQueryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExhaustiveResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Exhaustive Query",
         "tags": [
           "collections"
         ]

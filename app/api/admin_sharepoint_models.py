@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from src.ingest.document_preparation import PreparationProfile
+
 
 class ScopeCollectionRef(BaseModel):
     """The collection a scope maps to — same trio ``_scope_out`` projects."""
@@ -84,6 +86,7 @@ class SharePointScope(BaseModel):
     source_scope_id: str | None = None
     display_path: str | None = None
     anonymize: bool = False
+    preparation_profile: PreparationProfile = "default"
     anonymization_declared: bool = False
     collection_id: str | None = None
     collection: ScopeCollectionRef | None = None

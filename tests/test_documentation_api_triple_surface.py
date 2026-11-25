@@ -292,6 +292,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/collections/search": ("collections search", "collections_search"),
     # Collections re-ingest (status-honesty, spec 2026-07-08).
     "/api/collections/{collection_id}/files/{file_id}/reingest": ("collections reingest", "collections_reingest"),
+    "/api/collections/{collection_id}/exhaustive-query": ("collections exhaustive-query", "collections_exhaustive_query"),
     "/api/collections/{collection_id}/folder-reindex": ("collections reindex-folder", "collection_folder_reindex"),
     # Config-surface introspection (built-in marketplace spec Phase 1).
     "/api/admin/config-surface": ("admin config-surface", "admin_config_surface"),
@@ -4815,6 +4816,7 @@ _EXEMPT: dict[str, str] = {
         "per-run resync/force_reprocess options without a browser) but deliberately "
         "not MCP-exposed, same cost-surface reasoning as facts-extract below"
     ),
+    "/api/admin/document-reader-schedules/run-due": "Internal authenticated scheduler dispatch. Operators refresh one configured reader through the connection.",
     "/api/admin/sharepoint/extraction/run-due": (
         "scheduler-driven sweep firing corpus-extraction for every due SharePoint "
         "connection — admin/scheduler maintenance op, mirrors the "

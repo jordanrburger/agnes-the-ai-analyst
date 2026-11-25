@@ -4772,6 +4772,19 @@ FIELDS: dict[str, _Field] = {
         "Only the person who owns a session can download it.",
         "control": "toggle",
     },
+    "document_sources.available_types": {
+        "label": "Available document sources",
+        "area": "data",
+        "group": "Data source",
+        "tier": "advanced",
+        "help": "Choose which document sources administrators can set up on this instance.",
+        "control": "checks",
+        "option_labels": {
+            "google_drive": ["Google Drive", "Folders and shared drives"],
+            "confluence": ["Confluence Cloud", "Pages and attachments in selected spaces"],
+            "domino": ["HCL Domino", "Documents from a Domino REST view"],
+        },
+    },
     "data_source.type": {
         "label": "Main data source",
         "area": "data",

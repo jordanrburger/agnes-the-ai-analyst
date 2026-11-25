@@ -91,3 +91,69 @@ instance `sync_documents` stops when it builds its sink, before it reads a chang
 `tests/db_pg/test_document_source_sync_pg.py` drives the runner with an in-memory source. A new
 source tests its own listing, paging and conversion, and can reuse that file's fake source to prove
 the contract end to end.
+
+
+### Cited lists, totals and joins in the pilot
+
+Use `agnes collections exhaustive-query COL sum --table invoices --key invoice_id
+--field amount --unit USD` for complete tables across a reader's published
+pilot scope. A Markdown heading such as `## invoices` names a pipe table
+whose columns include `invoice_id`, `amount` and `amount_unit`. A sum
+deduplicates records by key. When the source carries integer revisions, pass
+`--version-field` to select the highest one. `list` returns distinct field
+values. `join` uses the field as a foreign key into `--join-table` on
+`--join-key` and returns `--join-field`, citing both source rows.
+Use `--also COL2` to include another published pilot Collection.
+
+The MCP tool `collections_exhaustive_query` and
+`POST /api/collections/{collection_id}/exhaustive-query` use the same reader
+scope. POST a JSON object with a `query` object (operation, table, key,
+field and the optional parameters above) and optional `additional_collection_ids`.
+A complete response includes source file IDs, content revisions, line numbers
+and quotes. Missing coverage, non-tabular prose, inconsistent units, a
+conflicting record or a changed permission during calculation produce an
+incomplete response without an amount or items. A single request covers up
+to eight Collections and 256 visible documents. Use your own interactive
+credentials in the web interface, CLI, or MCP client to read these sources.
+Chat sessions and agent credentials omit managed documents from search and
+return incomplete coverage on exhaustive queries. A saved protected
+conversation becomes unavailable when its source access expires or is revoked.
+
+
+### Recurring reader refresh
+
+Set the connection's `schedule` explicitly to enable recurring refresh.
+An empty schedule or `manual` leaves refresh under operator control. The
+scheduler checks due readers once per minute on a Postgres instance with
+an enabled document provider. It enqueues at most one active refresh per
+connection and reader. A newly scheduled reader with no previous attempt
+is due on the first check. An explicit `on_change` schedule asks the
+worker to check the source on every tick. The worker suspends the old reader publication
+while refreshing and publishes a new inventory only after verification.
+
+The access lease is five minutes. A longer cadence or a slow refresh can
+leave an interval in which the reader sees no current publication.
+Selecting a more frequent schedule does not extend the access lease.
+A changed credential binding requires renewed reader credentials.
+
+### Retiring a pilot before an image rollback
+
+Withdraw the managed provider types on the lab instance before stopping the
+reader schedules. Remove the affected reader credentials and retire only the
+dedicated pilot Collections using the normal Collection delete operation. A
+busy refresh causes a conflict and leaves the Collection in place. Wait for
+the refresh to finish and retry the retirement. Wait for both Collection
+purge jobs to succeed before proceeding.
+
+Confirm the retired Collection IDs have no remaining file, source or chunk
+rows and no downloadable knowledge packages. Deleting the configuration or
+expiring the access lease on its own is insufficient because an older image
+does not recognize document-reader leases. The upstream source remains the
+authority for a subsequent rebuild of those Collections.
+
+A pre-pilot binary expects its own Alembic revision. Rehearse the rollback on
+a disposable copy first. For an image at revision `0654_issue_comment_automated`
+and a candidate at `0655_document_reader_access`, use the candidate's migrator
+to downgrade the retired copy to `0654_issue_comment_automated`, then start the
+older image. Check health and access to a preserved legacy Collection before
+using the same procedure in the fleet environment.

@@ -77,6 +77,7 @@ class TestRegisterAllKinds:
     #: ``webhook-deliver`` (V1b Task 6) joined this set because it's a plain
     #: outbound HTTP POST with no dependency on the chat event loop.
     _ALWAYS_REGISTERED = {
+        "document-reader-refresh",
         "data-refresh",
         "marketplaces-sync",
         "session-collector",

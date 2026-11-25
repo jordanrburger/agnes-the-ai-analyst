@@ -115,7 +115,18 @@ import { responseWarnings } from '../admin-tables/register'
 import { toast } from '../../patterns/toast'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
+import {
+  DOCUMENT_SOURCES,
+  draftSettings,
+  documentDraftErrors,
+  emptyDocumentDraft,
+  isDocumentSource,
+  type DocumentSourceType,
+} from './documentSources'
+import { DocumentSourceFields } from './DocumentSourceFields'
+
 type Family =
+  | DocumentSourceType
   | 'keboola'
   | 'bigquery'
   | 'snowflake'
@@ -177,6 +188,7 @@ export interface AddSourcePanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   client: AdminDataSourcesClient
+  availableDocumentSources?: readonly string[]
   sources: readonly DataSource[]
   initial: Choice
   brand: string
@@ -374,6 +386,7 @@ export function AddSourcePanel({
   onOpenChange,
   client,
   sources,
+  availableDocumentSources = [],
   initial,
   brand,
   uploadsShared,
@@ -384,6 +397,17 @@ export function AddSourcePanel({
 }: AddSourcePanelProps) {
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<Choice>(initial)
+  const [documentDraft, setDocumentDraft] = useState(emptyDocumentDraft)
+  const [validateDraft, setValidateDraft] = useState(false)
+  const [savedDocument, setSavedDocument] = useState<string | null>(null)
+  const documentKinds = fromPackageBuilder ? [] : availableDocumentSources.filter(isDocumentSource)
+  const documentKind =
+    isDocumentSource(choice) && documentKinds.includes(choice) ? choice : undefined
+  const destinations = useQuery({
+    queryKey: ['admin-data-sources', 'document-destinations'],
+    queryFn: client.documentDestinations,
+    enabled: open && !!documentKind,
+  })
   const [form, setForm] = useState<KeboolaForm>(EMPTY_KEBOOLA_FORM)
   const [savedId, setSavedId] = useState<string | null>(null)
   const [failure, setFailure] = useState<ConnectError | null>(null)
@@ -437,6 +461,9 @@ export function AddSourcePanel({
     if (open) {
       setChoice(initial)
       setForm(EMPTY_KEBOOLA_FORM)
+      setDocumentDraft(emptyDocumentDraft)
+      setValidateDraft(false)
+      setSavedDocument(null)
       setSavedId(null)
       setFailure(null)
       setConnected(null)
@@ -1129,6 +1156,12 @@ export function AddSourcePanel({
         </p>
       ),
     },
+    ...documentKinds.map((kind) => ({
+      value: kind,
+      title: DOCUMENT_SOURCES[kind].name,
+      description: DOCUMENT_SOURCES[kind].description,
+      leading: <LogoOrMonogram name={DOCUMENT_SOURCES[kind].name} seed={kind} size={24} />,
+    })),
     ...(claudeEnterprise
       ? [
           {
@@ -1171,6 +1204,11 @@ export function AddSourcePanel({
           items={sourceItems}
           value={choice}
           onChange={(next) => {
+            if (next !== choice) {
+              setDocumentDraft(emptyDocumentDraft)
+              setValidateDraft(false)
+              setSavedDocument(null)
+            }
             setChoice(next)
             setPicks(new Map())
             setEarlier(NOTHING_REGISTERED)
@@ -1504,8 +1542,29 @@ export function AddSourcePanel({
     choice === 'databricks' ||
     chosenProject !== null
   const packageSteps = fromPackageBuilder ? [] : [bundleStep, shareStep]
-  const steps: PanelStep[] =
-    choice === 'keboola'
+  const documentStep: PanelStep | undefined = documentKind
+    ? {
+        label: 'Scope and destination',
+        clearsError: (message) =>
+          message === 'Check the highlighted fields.' &&
+          Object.keys(documentDraftErrors(documentKind, documentDraft)).length === 0,
+        body: (
+          <DocumentSourceFields
+            kind={documentKind}
+            value={documentDraft}
+            onChange={setDocumentDraft}
+            collections={destinations.data ?? []}
+            loading={destinations.isPending}
+            failed={destinations.isError}
+            errors={validateDraft ? documentDraftErrors(documentKind, documentDraft) : {}}
+            retry={() => void destinations.refetch()}
+          />
+        ),
+      }
+    : undefined
+  const steps: PanelStep[] = documentStep
+    ? [sourceStep, documentStep]
+    : choice === 'keboola'
       ? [sourceStep, connectStep, tablesStep, ...packageSteps]
       : choice === 'bigquery'
         ? [sourceStep, bqConnectStep, tablesStep, ...packageSteps]
@@ -1524,19 +1583,35 @@ export function AddSourcePanel({
                 ]
               : [sourceStep]
 
-  const finishLabel = tableFlow
-    ? fromPackageBuilder
-      ? 'Register & back to the package'
-      : created > 0
-        ? 'Share & finish'
-        : 'Finish'
-    : choice === 'csv'
-      ? 'Upload a file'
-      : choice === 'sharepoint' || choice === 'claude_enterprise'
-        ? 'Continue'
-        : 'Close'
+  const finishLabel = documentKind
+    ? 'Save draft'
+    : tableFlow
+      ? fromPackageBuilder
+        ? 'Register & back to the package'
+        : created > 0
+          ? 'Share & finish'
+          : 'Finish'
+      : choice === 'csv'
+        ? 'Upload a file'
+        : choice === 'sharepoint' || choice === 'claude_enterprise'
+          ? 'Continue'
+          : 'Close'
 
   const onFinish = (): Promise<string | null> | null => {
+    if (documentKind) {
+      setValidateDraft(true)
+      if (Object.keys(documentDraftErrors(documentKind, documentDraft)).length)
+        return Promise.resolve('Check the highlighted fields.')
+      if (!destinations.data?.some((option) => option.value === documentDraft.collection_id))
+        return Promise.resolve('Choose an available destination collection.')
+      return client
+        .createDocumentDraft(draftSettings(documentKind, documentDraft))
+        .then((connection) => {
+          setSavedDocument(connection.id)
+          void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+          return null
+        })
+    }
     if (tableFlow && fromPackageBuilder)
       return register().then((error) => {
         if (!error) window.location.assign(PACKAGE_BUILDER_HREF)
@@ -1634,16 +1709,43 @@ export function AddSourcePanel({
       onOpenChange={onOpenChange}
       title="Add source"
       subtitle={
-        fromPackageBuilder
-          ? 'Connect a project and choose its tables for your package.'
-          : 'Connect a project, choose its tables, bundle them, share them — stop after any step.'
+        documentKind
+          ? 'Save the connection settings before configuring reader access.'
+          : documentKinds.length > 0
+            ? 'Choose a table or document source.'
+            : fromPackageBuilder
+              ? 'Connect a project and choose its tables for your package.'
+              : 'Connect a project, choose its tables, bundle them, share them — stop after any step.'
       }
       label="Add source steps"
       steps={steps}
       finishLabel={finishLabel}
-      busyLabel={fromPackageBuilder ? 'Registering…' : 'Sharing…'}
+      busyLabel={documentKind ? 'Saving draft…' : fromPackageBuilder ? 'Registering…' : 'Sharing…'}
       onFinish={onFinish}
-      {...(tableFlow ? { result: { label: 'Done', body: result } } : {})}
+      {...(documentKind
+        ? {
+            result: {
+              label: 'Saved',
+              body: (
+                <>
+                  <p>
+                    Draft saved. Open the connection and add a credential for each team member who
+                    needs access.
+                  </p>
+                  {savedDocument && (
+                    <AppLink
+                      href={`/admin/data-sources?source=${encodeURIComponent(savedDocument)}`}
+                    >
+                      Open connection settings
+                    </AppLink>
+                  )}
+                </>
+              ),
+            },
+          }
+        : tableFlow
+          ? { result: { label: 'Done', body: result } }
+          : {})}
     />
   )
 }

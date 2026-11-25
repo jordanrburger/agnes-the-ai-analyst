@@ -341,6 +341,36 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
 
 
 @tool(read_only=True)
+def collections_exhaustive_query(
+    collection_id: str,
+    operation: Literal["list", "sum", "join"],
+    table: str,
+    key: str,
+    field: str,
+    unit: str | None = None,
+    join_table: str | None = None,
+    join_key: str | None = None,
+    join_field: str | None = None,
+    version_field: str | None = None,
+    additional_collection_ids: list[str] | None = None,
+) -> dict:
+    """List distinct values, sum amounts with one unit, or join two complete named evidence tables in pilot Collections. key identifies records, field is the value or foreign key, and join_key and join_field name the target table's key and output. Revisions use the highest integer version_field. Each result cites source lines. An incomplete result cannot answer the question. Ordinary prose is unsupported."""
+    from cli.lib.document_query import document_query_payload, protect_document_query_result
+
+    payload = document_query_payload(
+        operation, table, key, field, unit, join_table, join_key, join_field, version_field, additional_collection_ids
+    )
+    from cli.v2_client import V2ClientError, api_post_json
+
+    try:
+        return protect_document_query_result(
+            api_post_json(f"/api/collections/{encode_segment(collection_id)}/exhaustive-query", payload)
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error("collections_exhaustive_query", exc)) from exc
+
+
+@tool(read_only=True)
 def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
     """Hybrid search across your accessible file Collections (RBAC-filtered). Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 

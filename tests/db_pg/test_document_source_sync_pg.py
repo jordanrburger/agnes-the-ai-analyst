@@ -6,6 +6,7 @@ import pytest
 import sqlalchemy as sa
 
 from src.ingest.source_sync import (
+    CollectionSink,
     IncomingDocument,
     IngestIncomplete,
     IngestRejected,
@@ -347,7 +348,9 @@ def test_a_mapped_document_that_moves_onto_a_hand_upload_never_loses_its_chunks_
     assert repos.corpus_files_repo().get(manual_id)["sha256"] == "manual"
 
 
-def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(repos, indexed, pg_engine_at_head):
+def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
+    repos, indexed, pg_engine_at_head, monkeypatch
+):
     with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO users (id, email) VALUES ('first', 'a@example.org'), ('second', 'b@example.org')")
@@ -366,7 +369,7 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(r
     wiki = Wiki()
     wiki.edit(_doc("first", "One"))
     wiki.edit(_doc("second", "Two"))
-    assert sync_documents(wiki, CORPUS_ID).failed == {}
+    assert sync_documents(wiki, CORPUS_ID, sink=CollectionSink(managed_connection_id="source")).failed == {}
     first_file, second_file = indexed
     files = repos.corpus_files_repo()
     revisions = {file_id: files.get(file_id)["sha256"] for file_id in indexed}
@@ -390,6 +393,48 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(r
     assert readers.visible_file_ids("source", "first") == {first_file}
     assert readers.visible_file_ids("source", "second") == {second_file}
 
+    from fastapi import HTTPException
+
+    from app.api.collections import _readable_file_or_404
+    from src.sharepoint_access.scope import read_scope_for_request
+
+    from src.ingest import retrieval
+    from src.ingest.embeddings import embedding_dimension
+
+    vector = [1.0] + [0.0] * (embedding_dimension() - 1)
+    monkeypatch.setattr(retrieval, "embed_query", lambda _: vector)
+    chunks = repos.corpus_chunks_repo()
+    chunks.add_many(
+        [
+            {
+                "corpus_id": CORPUS_ID,
+                "file_id": file_id,
+                "ordinal": 0,
+                "text": "common facts",
+                "embedding": vector,
+            }
+            for file_id in indexed
+        ]
+    )
+    for user, allowed, denied in (("first", first_file, second_file), ("second", second_file, first_file)):
+        from dataclasses import replace
+
+        scope = replace(
+            read_scope_for_request({"id": user}).narrowed([CORPUS_ID]), known_readable=frozenset({CORPUS_ID})
+        )
+        assert scope.sp_allows_file(allowed)
+        assert not scope.sp_allows_file(denied)
+        assert {row["file_id"] for row in chunks.search_candidates(scope, "common", limit=20)} == {allowed}
+        assert retrieval.search_with_meta(scope, "dissimilar vocabulary")["results"] == []
+        hits = retrieval.search_with_meta(scope, "dissimilar vocabulary", document_pilot=True)["results"]
+        assert {hit["file_id"] for hit in hits} == {allowed}
+
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("UPDATE file_corpora SET created_by = 'first' WHERE id = :id"), {"id": CORPUS_ID})
+    assert _readable_file_or_404(CORPUS_ID, first_file, {"id": "first"})["id"] == first_file
+    with pytest.raises(HTTPException, match="file_not_found"):
+        _readable_file_or_404(CORPUS_ID, second_file, {"id": "first"})
+
     first = readers.begin_refresh("source", "first", "subject-one")
     assert first.cursor == "cursor"
     assert readers.visible_file_ids("source", "first") == set()
@@ -409,3 +454,118 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(r
         conn.execute(sa.text("DELETE FROM source_connections WHERE id = 'source'"))
     assert readers.is_reserved(CORPUS_ID)
     assert readers.visible_file_ids("source", "first") == set()
+
+
+def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed, monkeypatch, pg_engine_at_head):
+    import json
+
+    from cryptography.fernet import Fernet
+
+    from src.ingest import managed_document_sync
+    from src.sharepoint_access.scope import read_scope_for_request
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    config = {"collection_id": CORPUS_ID, "client_id": "client", "root_id": "folder"}
+    monkeypatch.setattr(managed_document_sync, "available_document_source_types", lambda: ["google_drive"])
+
+    repos.source_connections_repo().create(id="managed", name="Managed", source_type="google_drive", config=config)
+    repo = repos.document_reader_access_repo()
+    assert repo.reserve_collection("managed", CORPUS_ID)
+    vault = repos.system_secrets_repo()
+    for user in ("u", "other"):
+        repos.users_repo().create(user, f"{user}@example.org", user)
+        assert repo.set_reader("managed", user, CORPUS_ID, f"upstream-{user}")
+        vault.upsert(
+            managed_document_sync.reader_secret_name("managed", user),
+            json.dumps(
+                {
+                    "subject": f"upstream-{user}",
+                    "binding": managed_document_sync.connection_binding("google_drive", config),
+                    "credential": {"client_secret": "fixture", "refresh_token": "fixture"},
+                }
+            ),
+        )
+
+    def documents(connection_id, config, secret):
+        assert connection_id == "managed"
+        assert config.root_id == "folder"
+        yield _doc("shared-name", f"# Projection for {secret.subject}")
+
+    monkeypatch.setattr(managed_document_sync, "_documents", documents)
+    for user in ("u", "other"):
+        assert managed_document_sync.run_document_reader_refresh("managed", user) == {"status": "ready", "indexed": 1}
+    my_file, other_file = indexed
+    mine = read_scope_for_request({"id": "u"})
+    assert mine.managed_snapshot_complete(CORPUS_ID)
+    assert mine.sp_allows_file(my_file)
+    assert not mine.sp_allows_file(other_file)
+
+    replacement = json.dumps(
+        {
+            "subject": "upstream-u",
+            "binding": managed_document_sync.connection_binding("google_drive", config),
+            "credential": {"client_secret": "fixture", "refresh_token": "rotated"},
+        }
+    )
+    vault.upsert(managed_document_sync.reader_secret_name("managed", "u"), replacement)
+    assert not mine.sp_allows_file(my_file)
+    assert not mine.managed_snapshot_complete(CORPUS_ID)
+    assert repo.reader_status("managed", "u")["status"] == "expired"
+    assert repo.visible_file_ids("managed", "other") == {other_file}
+
+    def interrupted(connection_id, config, secret):
+        yield _doc("shared-name", "# A partially refreshed projection")
+        raise OSError("provider page failed")
+
+    monkeypatch.setattr(managed_document_sync, "_documents", interrupted)
+    with pytest.raises(managed_document_sync.ManagedDocumentSyncError, match="could not be verified"):
+        managed_document_sync.run_document_reader_refresh("managed", "u")
+    assert repo.reader_status("managed", "u")["status"] == "awaiting_refresh"
+    assert not mine.sp_allows_file(my_file)
+    assert repo.visible_file_ids("managed", "other") == {other_file}
+
+
+def test_managed_collection_retirement_waits_for_projection_writers_and_drains_legacy_index(
+    repos, indexed, monkeypatch, pg_engine_at_head
+):
+    from fastapi import HTTPException
+
+    from app.api import collections
+    from app.worker.kinds import _run_collections_purge
+
+    repos.users_repo().create("u", "owner@example.org", "Owner")
+    repos.source_connections_repo().create(id="managed", name="Managed", source_type="google_drive", config={})
+    access = repos.document_reader_access_repo()
+    assert access.reserve_collection("managed", CORPUS_ID)
+    assert access.bind("managed", "u", CORPUS_ID, "source-owner")
+    wiki = Wiki()
+    wiki.edit(_doc("p1", "A unique rollback fixture"))
+    assert sync_documents(wiki, CORPUS_ID, sink=CollectionSink(managed_connection_id="managed")).failed == {}
+    file_id = indexed[0]
+    chunks = repos.corpus_chunks_repo()
+    chunks.add_many([{"corpus_id": CORPUS_ID, "file_id": file_id, "ordinal": 0, "text": "rollback fixture"}])
+    file = repos.corpus_files_repo().get(file_id)
+    refresh = access.begin_refresh("managed", "u", "source-owner")
+    assert access.publish(
+        refresh, {file_id: file["sha256"]}, None, verified_at=datetime.now(UTC), lifetime=timedelta(minutes=5)
+    )
+
+    def drain(collection_id, mode="all"):
+        _run_collections_purge({"corpus_id": collection_id, "purge_content": mode})
+
+    monkeypatch.setattr(collections, "_schedule_derived_purge", lambda *_: None)
+    monkeypatch.setattr(collections, "_schedule_content_purge", drain)
+    monkeypatch.setattr(collections, "_purge_derived_tabular_row_for_file", lambda *_: None)
+    with access.collection_lock(CORPUS_ID, shared=True) as acquired:
+        assert acquired
+        with pytest.raises(HTTPException, match="document_source_refresh_in_progress"):
+            collections.delete_collection(CORPUS_ID, {"id": "u"})
+        assert access.visible_file_ids("managed", "u") == {file_id}
+
+    collections.delete_collection(CORPUS_ID, {"id": "u"})
+    assert access.visible_file_ids("managed", "u") == set()
+    assert repos.file_corpora_repo().get(CORPUS_ID) is None
+    assert repos.corpus_files_repo().get(file_id) is None
+    assert chunks.list_for_corpus(CORPUS_ID) == []
+    with pg_engine_at_head.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM corpus_file_sources")).scalar_one() == 0

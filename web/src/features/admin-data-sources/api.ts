@@ -5,6 +5,7 @@ import type {
   ConnectionTables,
   ConnectionTest,
   DataSourcesOverview,
+  DocumentReaderStatus,
   ImportedConnection,
   Group,
   PackageOption,
@@ -23,7 +24,9 @@ import type {
   SpTreeLevel,
   SpTreeSearch,
 } from './types'
+import { syncApi } from '../sync/api'
 import { semanticSourcesApi } from '../semantic-sources/api'
+import type { draftSettings } from './documentSources'
 import type { Confirmations } from './snowflake'
 import type { CrawlConfigPatch, FactsConfigPatch } from './spSettings'
 import type { ConsolidateBody, SplitApplyBody, splitPlanQuery } from './spLegacy'
@@ -80,6 +83,54 @@ export function adminDataSourcesApi(api: ApiClient) {
       ),
     connections: (source_type: string): Promise<SourceConnection[]> =>
       unwrap(api.GET('/api/admin/source-connections', { params: { query: { source_type } } })),
+    documentDestinations: async () => {
+      const { items } = await unwrap(api.GET('/api/collections'))
+      return items.map(({ id, name }) => ({ value: id, label: name }))
+    },
+    documentReader: (connection_id: string, user_id: string): Promise<DocumentReaderStatus> =>
+      unwrap(
+        api.GET('/api/admin/source-connections/{connection_id}/document-readers/{user_id}', {
+          params: { path: { connection_id, user_id } },
+        }),
+      ),
+    saveDocumentReader: (
+      connection_id: string,
+      user_id: string,
+      subject: string,
+      credential: Record<string, string>,
+    ) =>
+      unwrap(
+        api.PUT('/api/admin/source-connections/{connection_id}/document-readers/{user_id}', {
+          params: { path: { connection_id, user_id } },
+          body: { subject, credential },
+        }),
+      ),
+    removeDocumentReader: (connection_id: string, user_id: string) =>
+      unwrap(
+        api.DELETE('/api/admin/source-connections/{connection_id}/document-readers/{user_id}', {
+          params: { path: { connection_id, user_id } },
+        }),
+      ),
+    documentReaderJob: syncApi(api).job,
+    refreshDocumentReader: (connection_id: string, user_id: string) =>
+      unwrap(
+        api.POST(
+          '/api/admin/source-connections/{connection_id}/document-readers/{user_id}/refresh',
+          { params: { path: { connection_id, user_id } } },
+        ),
+      ),
+    createDocumentDraft: (body: ReturnType<typeof draftSettings>): Promise<SourceConnection> =>
+      unwrap(
+        api.POST('/api/admin/source-connections', {
+          body: {
+            ...body,
+            is_default: false,
+            seed_from_instance_credentials: false,
+            confirm_widen: false,
+            confirm_connection_change: false,
+          },
+        }),
+      ),
     createConnection: (name: string, stackUrl: string): Promise<SourceConnection> =>
       unwrap(
         api.POST('/api/admin/source-connections', {

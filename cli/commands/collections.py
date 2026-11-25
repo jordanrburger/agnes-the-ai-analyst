@@ -190,6 +190,51 @@ def list_collections(
 # ---------------------------------------------------------------------------
 
 
+@collections_app.command("exhaustive-query")
+def exhaustive_query(
+    collection_id: str = typer.Argument(..., help="Primary pilot Collection ID."),
+    operation: str = typer.Argument(..., help="list, sum, or join"),
+    table: str = typer.Option(..., help="Named evidence table."),
+    key: str = typer.Option(..., help="Unique record key in that table."),
+    field: str = typer.Option(..., help="Value to list, sum, or resolve in the other table."),
+    unit: str | None = typer.Option(None, help="Required for sum, e.g. USD."),
+    join_table: str | None = typer.Option(None),
+    join_key: str | None = typer.Option(None),
+    join_field: str | None = typer.Option(None),
+    version_field: str | None = typer.Option(None, help="Integer record revision column."),
+    as_json: bool = typer.Option(False, "--json", help="Print the complete machine-readable result."),
+    additional_collection_ids: list[str] | None = typer.Option(
+        None, "--also", help="Include a second pilot Collection. Repeat as needed."
+    ),
+):
+    """Compute a cited list, sum or relationship across complete evidence tables."""
+    from cli.lib.document_query import document_query_payload, protect_document_query_result
+    from src.mcp_tooling import fence_knowledge_text
+
+    payload = document_query_payload(
+        operation, table, key, field, unit, join_table, join_key, join_field, version_field, additional_collection_ids
+    )
+    try:
+        result = api_post_json(f"/api/collections/{encode_segment(collection_id)}/exhaustive-query", payload)
+    except V2ClientError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1)
+    if as_json:
+        typer.echo(json_lib.dumps(protect_document_query_result(result), ensure_ascii=False, indent=2))
+        return
+    if result["status"] != "complete":
+        typer.echo(f"Incomplete ({result['reason']}).")
+        return
+    if result.get("total") is not None:
+        typer.echo(f"Total: {result['total']} {result['unit']}")
+    if not result["items"]:
+        typer.echo("No matching records.")
+    for item in result["items"]:
+        values = json_lib.dumps(item["values"], ensure_ascii=False)
+        citations = ", ".join(f"{c['file_id']}:{c['line']} @ {c['revision']}" for c in item["citations"])
+        typer.echo(f"{fence_knowledge_text(values)}  {citations}")
+
+
 @collections_app.command("search")
 def search_collections(
     query: str = typer.Argument(..., help="Search query"),

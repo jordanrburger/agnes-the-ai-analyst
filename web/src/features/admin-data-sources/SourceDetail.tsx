@@ -1,3 +1,6 @@
+import { isDocumentSource } from './documentSources'
+import { DocumentReaderAccess } from './DocumentReaderAccess'
+import { DocumentScopeSummary } from './DocumentSourceFields'
 import { Button, ButtonInline, Switch } from '@keboola/design'
 import type { ReactNode } from 'react'
 import {
@@ -324,6 +327,41 @@ export function SourceDetail({
 }) {
   const next = source.feeds?.next
   const connection = actions.connection
+  if (isDocumentSource(source.source_type))
+    return (
+      <>
+        <SidePanelSection title="Document source settings">
+          {connection ? (
+            <DocumentScopeSummary
+              kind={source.source_type}
+              config={configOf(connection)}
+              client={client}
+            />
+          ) : (
+            <StateView
+              action={
+                actions.connectionState.isError ? (
+                  <ButtonInline onClick={actions.connectionState.retry}>Try again</ButtonInline>
+                ) : undefined
+              }
+              state={actions.connectionState.isError ? 'failed' : 'loading'}
+              message={
+                actions.connectionState.isError
+                  ? 'Could not load the connection.'
+                  : 'Loading connection settings…'
+              }
+            />
+          )}
+        </SidePanelSection>
+        <DocumentReaderAccess
+          key={source.id}
+          kind={source.source_type}
+          connectionId={source.id}
+          client={client}
+          api={api}
+        />
+      </>
+    )
   return (
     <>
       {actions.mismatch && (

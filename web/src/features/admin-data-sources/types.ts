@@ -1,6 +1,7 @@
 import type { components } from '../../api/schema'
 
 export type DataSourcesOverview = components['schemas']['DataSourcesOverview']
+export type DocumentReaderStatus = components['schemas']['DocumentReaderStatus']
 export type DataSource = components['schemas']['DataSourceCard']
 export type SourceConnection = components['schemas']['SourceConnection']
 export type ConnectionTest = components['schemas']['SourceConnectionTestResult']

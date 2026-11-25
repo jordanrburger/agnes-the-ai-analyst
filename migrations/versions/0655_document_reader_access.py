@@ -28,7 +28,12 @@ def upgrade() -> None:
         sa.Column("collection_id", sa.String(), sa.ForeignKey("file_corpora.id", ondelete="CASCADE"), nullable=False),
         sa.Column("subject", sa.String(), nullable=False),
         sa.Column("refresh_id", sa.Uuid()),
+        sa.Column("last_attempt_at", sa.DateTime(timezone=True)),
         sa.Column("verified_until", sa.DateTime(timezone=True)),
+        sa.Column("connection_config", sa.Text()),
+        sa.Column("credential_name", sa.String()),
+        sa.Column("credential_updated_at", sa.DateTime(timezone=True)),
+        sa.Column("verified_count", sa.Integer(), nullable=False, server_default=sa.text("0")),
         sa.Column("cursor", sa.String()),
         sa.PrimaryKeyConstraint("connection_id", "user_id"),
         sa.ForeignKeyConstraint(

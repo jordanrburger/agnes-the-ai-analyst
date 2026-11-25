@@ -728,6 +728,21 @@ CATALOG: dict[str, AuditEvent] = {
         "request whose handler wrote no audit row of its own.",
     ),
     # Task 7 (F2e — secrets, admin config, distribution channels, ingress)
+    "source_connection.document_reader.sweep": AuditEvent(
+        "source_connection.document_reader.sweep", "mutation", "The due delegated document reader schedules were checked."
+    ),
+    "source_connection.document_reader.set": AuditEvent(
+        "source_connection.document_reader.set", "mutation", "A delegated document reader credential was set."
+    ),
+    "source_connection.document_reader.remove": AuditEvent(
+        "source_connection.document_reader.remove", "mutation", "A delegated document reader credential and access were removed."
+    ),
+    "source_connection.document_reader.refresh": AuditEvent(
+        "source_connection.document_reader.refresh", "mutation", "A document reader refresh was queued."
+    ),
+    "source_connection.document_reader.status": AuditEvent(
+        "source_connection.document_reader.status", "read", "A document reader credential status was inspected."
+    ),
     "source_connection.create": AuditEvent(
         "source_connection.create", "mutation", "A named data-source connection was created."
     ),

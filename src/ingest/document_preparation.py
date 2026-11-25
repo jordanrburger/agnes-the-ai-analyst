@@ -5,6 +5,7 @@ from src.ingest.convert import ConvertResult, PageOcr
 
 DOCLING_RUNTIME = Path("/opt/agnes/docling")
 OCRDevice = Literal["cpu", "cuda"]
+PreparationProfile = Literal["default", "docling-cpu", "docling-cuda"]
 
 
 class DocumentPreparer(Protocol):

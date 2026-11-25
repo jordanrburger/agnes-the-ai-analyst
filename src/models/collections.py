@@ -257,7 +257,12 @@ class DocumentReaderAccess(Base):
     collection_id: Mapped[str] = mapped_column(ForeignKey("file_corpora.id", ondelete="CASCADE"), nullable=False)
     subject: Mapped[str] = mapped_column(String, nullable=False)
     refresh_id: Mapped[UUID | None] = mapped_column(sa.Uuid(), nullable=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     verified_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    connection_config: Mapped[str | None] = mapped_column(sa.Text(), nullable=True)
+    credential_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    credential_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verified_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=_text("0"))
     cursor: Mapped[str | None] = mapped_column(String, nullable=True)
 
 

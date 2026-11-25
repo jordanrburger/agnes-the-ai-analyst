@@ -1,3 +1,4 @@
+import { isDocumentSource } from './documentSources'
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -34,7 +35,7 @@ type Confirmable = (confirm: Partial<Confirmations>) => Promise<void>
 
 export interface SourceActions {
   connection: SourceConnection | undefined
-  connectionState: { isError: boolean; error: Error | null }
+  connectionState: { isError: boolean; error: Error | null; retry: () => void }
   mismatch: string | null
   busy: boolean
   menu: OverflowMenuItem[]
@@ -79,7 +80,7 @@ const DEFAULT_ONLY_WIZARDS = new Set(['bigquery', 'snowflake', 'databricks'])
 
 export function addTablesHref(source: DataSource): string | null {
   const base = `/admin/data-sources?source=${encodeURIComponent(source.id)}&add=`
-  if (source.source_type === 'sharepoint') return null
+  if (source.source_type === 'sharepoint' || isDocumentSource(source.source_type)) return null
   if (source.source_type === 'keboola' && !source.derived)
     return base + encodeURIComponent(`project:${source.id}`)
   if (!source.derived && !source.is_default && DEFAULT_ONLY_WIZARDS.has(source.source_type))
@@ -415,7 +416,9 @@ export function useSourceActions(
               setDialog({ kind: 'rename' })
             },
           },
-          { label: 'Test connection', onSelect: test, disabled: busy },
+          ...(isDocumentSource(source.source_type)
+            ? []
+            : [{ label: 'Test connection', onSelect: test, disabled: busy }]),
           ...(source.source_type === 'sharepoint'
             ? [{ label: 'Open fleet view', href: '/admin/extraction' }]
             : []),
@@ -609,7 +612,11 @@ export function useSourceActions(
 
   return {
     connection,
-    connectionState: { isError: connectionQuery.isError, error: connectionQuery.error },
+    connectionState: {
+      isError: connectionQuery.isError,
+      error: connectionQuery.error,
+      retry: () => void connectionQuery.refetch(),
+    },
     mismatch,
     busy,
     menu,

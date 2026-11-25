@@ -1675,8 +1675,15 @@ def _live_agent(resource_id: str) -> dict | None:
 
 
 def _grantable_corpus_file(resource_id: str) -> dict | None:
+    from src.ingest.document_source_access import reserved_connection_id
+
     row = corpus_files_repo().get(resource_id)
-    return None if row is None or is_anchor_collection(str(row.get("corpus_id"))) else row
+    if row is None:
+        return None
+    corpus_id = str(row.get("corpus_id"))
+    if is_anchor_collection(corpus_id) or reserved_connection_id(corpus_id) is not None:
+        return None
+    return row
 
 
 def _registered_marketplace(resource_id: str) -> dict | None:

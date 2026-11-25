@@ -1093,6 +1093,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "collections_list",
     "collection_get",
     "collections_search",
+    "collections_exhaustive_query",
     "collection_file_read",
     # The ONE collection WRITE tool (editable metadata only). Triple-surface
     # with PATCH /api/collections/{id} + `agnes collections edit`. Deliberately
@@ -3725,6 +3726,45 @@ def register_foundation_tools(
         more_remains = total > (effective_offset + len(kept_files))
         result["files_next_offset"] = (effective_offset + len(kept_files)) if more_remains else None
         return result
+
+    @tool(read_only=True)
+    async def collections_exhaustive_query(
+        collection_id: str,
+        operation: Literal["list", "sum", "join"],
+        table: str,
+        key: str,
+        field: str,
+        unit: str | None = None,
+        join_table: str | None = None,
+        join_key: str | None = None,
+        join_field: str | None = None,
+        version_field: str | None = None,
+        additional_collection_ids: list[str] | None = None,
+    ) -> dict:
+        """List distinct values, sum amounts with one unit, or join two complete named evidence tables in pilot Collections. key identifies records, field is the value or foreign key, and join_key and join_field name the target table's key and output. Revisions use the highest integer version_field. Each result cites source lines. An incomplete result cannot answer the question. Ordinary prose is unsupported."""
+        from cli.lib.document_query import document_query_payload, protect_document_query_result
+
+        payload = document_query_payload(
+            operation,
+            table,
+            key,
+            field,
+            unit,
+            join_table,
+            join_key,
+            join_field,
+            version_field,
+            additional_collection_ids,
+        )
+        async with _self_call_client() as client:
+            response = await client.post(
+                f"{base_url}/api/collections/{_path_segment(collection_id)}/exhaustive-query",
+                headers=headers_fn(),
+                json=payload,
+                timeout=60,
+            )
+            _raise_for_status_with_detail(response)
+            return protect_document_query_result(response.json())
 
     @tool(read_only=True)
     async def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
