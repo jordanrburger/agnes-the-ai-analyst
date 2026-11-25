@@ -90,11 +90,16 @@ def _dict_text(detail: Mapping[str, Any]) -> str:
         return _REASON_TEXT[reason]
     if reason in REASONS:
         return _refusal_text(reason, _str(detail, "hint"))
-    message = _str(detail, "message")
-    if message and not _RAW_UPSTREAM.search(_first_line(message)):
-        return one_line(message)
-    hint = _str(detail, "hint")
-    return one_line(hint) if hint else _UPSTREAM
+    message = _first_line(_str(detail, "message"))
+    hint = _first_line(_str(detail, "hint"))
+    if _RAW_UPSTREAM.search(message):
+        message = "" if hint else _UPSTREAM
+    text = " ".join(_sentence(part) for part in (message, hint) if part)
+    return _clip(text) if text else _UPSTREAM
+
+
+def _sentence(text: str) -> str:
+    return text if text.endswith((".", "!", "?")) else f"{text}."
 
 
 def _refusal_text(reason: str, hint: str | None) -> str:
