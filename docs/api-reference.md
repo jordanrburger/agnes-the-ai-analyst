@@ -2860,7 +2860,9 @@ A connection's `name`, on `POST` and on a `PUT` rename, is at most 200 character
 plain text (no line break, tab, control or invisible formatting character), otherwise
 `422` with a string `detail`; a blank name is `400`. Surrounding spaces are stripped.
 Names stored before this rule are listed as they are, and a `PUT` that sends a
-connection's stored name back unchanged keeps it.
+connection's stored name back unchanged, or differing only in surrounding
+spaces, keeps it, even when it breaks this rule or is longer than four times
+the limit.
 `GET …/{connection_id}/tables` lists the project's buckets with nested tables (admin-UI
 discovery helper for the /admin/data-sources add-project wizard, #755).
 
@@ -10380,7 +10382,8 @@ U+202E and U+2066 among them), anywhere in the name, is `422` with a string
 long, surrounding spaces included, is refused with the same `422` before it is
 read further; the same holds for every other name that follows this rule (agent
 tokens, service accounts, source connections) and for display names (four
-times 120). Names stored before
+times 120), except that a source connection `PUT` keeps a stored name sent back
+unchanged (see Source connections). Names stored before
 this rule are still listed as they are. CLI: `agnes auth token create`. A
 personal access token whose stored scope is anything else (minted before this
 route was restricted), or a person's `telemetry` token that has an expiry, is
