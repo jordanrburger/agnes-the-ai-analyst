@@ -153,9 +153,11 @@ Prerequisites:
    Workspace domain, mark the app **Trusted** and exempt it from Google
    Cloud session control, so reauthentication does not end the refresh
    tokens. An instance whose people sign in through Entra or another single
-   sign-on can keep Google off the login page by leaving `google` out of
-   `auth.providers` (and `AGNES_AUTH_PROVIDERS`, which wins when set); the
-   connect step does not depend on it. Details:
+   sign-on can keep Google off the login page with an explicit provider
+   list that leaves `google` out (`auth.providers`, or
+   `AGNES_AUTH_PROVIDERS`, which wins when set); an unset or empty list
+   offers every configured provider, Google included. The connect step does
+   not depend on the list. Details:
    [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
 3. **Every person who will query a passthrough table has a Google identity
    with the same email address as their Agnes account.** The connect step accepts only a Google
