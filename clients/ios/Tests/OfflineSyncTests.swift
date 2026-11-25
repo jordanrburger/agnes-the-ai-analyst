@@ -355,6 +355,57 @@ final class OfflineSyncTests: XCTestCase {
     }
   }
 
+  func testABudgetRefusalAfterANewerOpeningIsTriedAgainAtOnce() async throws {
+    let library = await begun(makeLibrary(limits: OfflineShelfLimits(bytes: 2 * size)))
+    serve(nil, version: 3, body: "aaa1")
+    await read(library, "art_1")
+    clock.advance(1)
+    serve(nil, version: 3, body: "aaa2" + String(repeating: "x", count: size / 2))
+    let latch = Latch()
+    defer { latch.open() }
+    let reads = backend.reads
+    backend.onRead { if $0 == reads + 1 { await latch.wait() } }
+    clock.advance(OfflineLibrary.recentInterval)
+    backend.setTime(clock.now)
+    list(("art_2", day))
+    library.enterForeground()
+    try await until { latch.arrivals == 1 }
+    clock.advance(OfflineLibrary.recentInterval + 1)
+    backend.setTime(clock.now)
+    list(("art_2", 1))
+    library.enterForeground()
+    await library.waitForRecent()
+    latch.open()
+    await settle(library)
+    XCTAssertEqual(ids(library), ["art_2"])
+  }
+
+  func testARefusalOfAMemberWhoseRowChangedDuringTheRunIsNotKept() async throws {
+    func space(_ updatedAt: String) -> OfflineSpace {
+      let item = SpaceIndexItem(
+        id: "a1", title: "a1", summary: nil, coverURL: nil, updatedAt: updatedAt, locked: false, requestAccessURL: nil)
+      return OfflineSpace(
+        homeIsIndex: true,
+        index: OfflineSpaceIndex(title: "Space", groups: [SpaceIndexGroup(label: "All", items: [item])], more: false))
+    }
+    backend.setSpace("sp", space("1"))
+    backend.refuse("a1", OfflineRefusal.password)
+    let library = await begun()
+    let latch = Latch()
+    defer { latch.open() }
+    let backend = backend
+    backend.onRead { _ in if backend.ids.last == "a1" { await latch.wait() } }
+    library.save("sp", origin: origin)
+    try await until { latch.arrivals == 1 }
+    backend.setSpace("sp", space("2"))
+    _ = await library.verify("sp", origin: origin)
+    latch.open()
+    await library.waitForSpaces()
+    library.dismissSpace("sp", origin: origin)
+    XCTAssertEqual(library.copy("sp", origin: origin)?.manifest.settledMembers ?? [:], [:])
+    XCTAssertTrue(library.isIncomplete("sp", origin: origin))
+  }
+
   func testRefusedMembersOfASavedListSurviveARelaunchUntilTheirRowChanges() async throws {
     func item(_ id: String, updatedAt: String = "1") -> SpaceIndexItem {
       SpaceIndexItem(

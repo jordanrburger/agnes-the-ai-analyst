@@ -1062,8 +1062,11 @@ final class OfflineLibrary {
       manifest.index != nil
     else { return }
     var settled = manifest.settledMembers ?? [:]
+    let asked = Dictionary(save.index?.items.map { ($0.id, $0) } ?? [], uniquingKeysWith: { first, _ in first })
+    let listed = Dictionary(manifest.index?.items.map { ($0.id, $0) } ?? [], uniquingKeysWith: { first, _ in first })
     for (id, state) in save.states {
       settled[id] = nil
+      guard let row = asked[id], row == listed[id] else { continue }
       if case .refused(let refusal) = state, OfflineSpaceSave.settles(refusal) { settled[id] = refusal }
     }
     guard manifest.settledMembers ?? [:] != settled else { return }
@@ -1339,6 +1342,7 @@ final class OfflineLibrary {
         : fetcher()
     defer { fetcher.finish() }
     let clock = OfflineServerClock(uptime: device.uptime)
+    let openedBefore = shelf.scope.dates?.opened[artifactID] ?? job.listed?.phone ?? job.opened ?? .distantPast
     let arrival = job.listed?.arrival ?? job.read.map { _ in .read(job.opened ?? device.now()) }
     let promotes = !job.isAutomatic && base?.kind == .automatic && base?.suspended == false
     let capture = OfflineCapture(
@@ -1396,8 +1400,15 @@ final class OfflineLibrary {
         if !metered { shelves[origin]?.restUntil[artifactID] = device.now().addingTimeInterval(Self.checkInterval) }
       }
       if job.isAutomatic {
-        if failure == .refused(.budget) { note(needed: room + 1, artifactID, openedAt: job.listed?.openedAt, origin: origin) }
-        rest(job, after: failure, metered: metered, reach: reach, origin: origin)
+        let reopened = failure == .refused(.budget) && grew(artifactID, since: openedBefore, room: room, origin: origin)
+        if reopened {
+          again(job, origin: origin)
+        } else {
+          if failure == .refused(.budget) {
+            note(needed: room + 1, artifactID, openedAt: job.listed?.openedAt, origin: origin)
+          }
+          rest(job, after: failure, metered: metered, reach: reach, origin: origin)
+        }
       } else {
         let quiet = failure == .refused(.lessComplete) && !job.asked
         shelves[origin]?.activity[artifactID] = quiet ? nil : failure.refusal.map(OfflineActivity.refused)
@@ -1407,6 +1418,19 @@ final class OfflineLibrary {
       if failure == .refused(.notOffered) { await heard(nil, ask) }
       resumeWaiting()
       resumeSync()
+    }
+  }
+
+  private func grew(_ artifactID: String, since opened: Date, room: Int, origin: String) -> Bool {
+    guard let shelf = shelves[origin], let now = shelf.scope.dates?.opened[artifactID], now > opened else { return false }
+    return self.room(artifactID, openedOnPhone: now, shelf: shelf) > room
+  }
+
+  private func again(_ job: Job, origin: String) {
+    if let wanted = waiting(job) {
+      wait(wanted, origin: origin)
+    } else if let shelf = shelves[origin] {
+      startCapture(job, shelf: shelf)
     }
   }
 
