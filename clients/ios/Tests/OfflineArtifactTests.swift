@@ -791,7 +791,7 @@ final class OfflineArtifactTests: XCTestCase {
     let reads = backend.reads
     backend.onRead { if $0 == reads + 1 { await latch.wait() } }
     library.save("art_4", origin: origin)
-    while backend.reads == reads { await Task.yield() }
+    try await until { backend.reads > reads }
     backend.set("offline_copies", .bool(false))
     let off = await library.verify("art_2", origin: origin)
     XCTAssertEqual(off, .turnedOff)
@@ -1335,7 +1335,7 @@ final class OfflineArtifactTests: XCTestCase {
     let reads = backend.reads
     backend.onRead { if $0 == reads + 1 { await latch.wait() } }
     async let older = library.verify("art_1", origin: origin)
-    while backend.reads == reads { await Task.yield() }
+    try await until { backend.reads > reads }
     await library.suspend("art_1", origin: origin)
     backend.fail(OfflineFailure.unavailable)
     let confirming = await library.verify("art_1", origin: origin)
@@ -1357,7 +1357,7 @@ final class OfflineArtifactTests: XCTestCase {
     let before = backend.reads
     backend.onRead { if $0 == before + 2 { await hold.wait() } }
     library.save("art_1", origin: origin)
-    while backend.reads < before + 2 { await Task.yield() }
+    try await until { backend.reads >= before + 2 }
     await library.suspend("art_1", origin: origin)
     hold.open()
     await library.waitForCaptures()
@@ -1384,15 +1384,20 @@ final class OfflineArtifactTests: XCTestCase {
     await begin(library)
     blocked.value = true
     let scope = store.scope(for: session())
-    let holder = Task.detached { _ = try? scope.load() }
-    while !entered.value { await Task.yield() }
+    let held = expectation(description: "holder")
+    DispatchQueue(label: "holder").async {
+      _ = try? scope.load()
+      held.fulfill()
+    }
+    defer { gate.signal() }
+    try await until { entered.value }
     let first = Task { await library.suspend("art_1", origin: origin) }
-    while library.copy("art_1", origin: origin)?.access != .suspended { await Task.yield() }
+    try await until { library.copy("art_1", origin: origin)?.access == .suspended }
     let second = Task { await library.suspend("art_1", origin: origin) }
     for _ in 0..<20 { await Task.yield() }
     blocked.value = false
     gate.signal()
-    await holder.value
+    await fulfillment(of: [held], timeout: 30)
     await first.value
     await second.value
     let relaunched = makeLibrary()

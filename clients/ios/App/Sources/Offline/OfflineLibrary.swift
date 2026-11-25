@@ -337,12 +337,14 @@ final class OfflineLibrary {
     guard let shelf = shelves[origin], let manifest = shelf.manifests[artifactID], manifest.kind == .automatic else {
       return nil
     }
-    let opened = shelf.scope.dates?.opened[artifactID] ?? manifest.savedAt
+    let dates = shelf.scope.dates
+    let since = dates?.since[artifactID]
+    let opened = since ?? dates?.opened[artifactID] ?? manifest.savedAt
     let now = device.now()
     if opened > now { return .undated }
     let until = opened.addingTimeInterval(limits.keep)
     if until > now { return .until(until) }
-    return shelf.scope.dates?.unanchored.contains(artifactID) == false ? .nextConnection : .undated
+    return since == nil ? .undated : .nextConnection
   }
 
   func apply(_ network: OfflineNetwork) {
@@ -516,7 +518,7 @@ final class OfflineLibrary {
   private func heardTime(_ shelf: Shelf, _ time: Date?) {
     guard let time else { return }
     shelf.clock.note(time)
-    guard shelf.scope.dates?.unanchored.isEmpty == false else { return }
+    guard shelf.scope.dates?.isAnchored == false else { return }
     shelf.scope.change(saving: true) { $0.anchor(to: time) }
     revision += 1
   }
@@ -971,13 +973,14 @@ final class OfflineLibrary {
     let fetcher: any OfflineFetching =
       job.isAutomatic ? OfflineBudget(fetcher(), limit: total, expensive: metered) : fetcher()
     defer { fetcher.finish() }
+    let clock = OfflineServerClock()
     let promotes = !job.isAutomatic && base?.kind == .automatic && base?.suspended == false
     let capture = OfflineCapture(
       artifactID: artifactID, origin: origin, kind: job.kind, base: base, reuse: job.reuse || promotes,
       scope: shelf.scope, backend: backend(shelf.api), fetcher: fetcher, device: device,
       replay: metered ? { _ in .unfinished } : replay, total: total, read: job.read, nested: job.nested,
       asksForSpaces: job.asked && !job.ofSpace,
-      savedBySpace: base.map { $0.spaces(addedBy: job.spaceID, asked: job.asked) } ?? job.spaceID.map { [$0] }, fence: fence,
+      savedBySpace: base.map { $0.spaces(addedBy: job.spaceID, asked: job.asked) } ?? job.spaceID.map { [$0] }, fence: fence, clock: clock,
       policy: shelf.scope.policy(artifactID))
     let outcome: Result<OfflineManifest, Error>
     do {
@@ -988,7 +991,8 @@ final class OfflineLibrary {
     guard current(shelf) else { return }
     switch outcome {
     case .success(let manifest):
-      await publish(manifest, job: job, shelf: shelf, ask: ask, isNew: base == nil, policy: capture.policy)
+      await publish(manifest, job: job, shelf: shelf, ask: ask, isNew: base == nil, policy: capture.policy,
+        time: clock.time)
       finished(job, id: id, origin: origin)
     case .failure(let error):
       if error is OfflineIsSpace {
@@ -1002,6 +1006,7 @@ final class OfflineLibrary {
       }
       let failure = OfflineFailure.of(error)
       let cancelled = Task.isCancelled
+      heardTime(shelf, clock.time)
       if !cancelled { finished(job, id: id, origin: origin) }
       if failure == .refused(.turnedOff) { await heard(false, ask) }
       guard !cancelled, current(shelf) else { return }
@@ -1060,7 +1065,7 @@ final class OfflineLibrary {
   }
 
   private func publish(
-    _ manifest: OfflineManifest, job: Job, shelf: Shelf, ask: OfflineAsk, isNew: Bool, policy: Int
+    _ manifest: OfflineManifest, job: Job, shelf: Shelf, ask: OfflineAsk, isNew: Bool, policy: Int, time: Date?
   ) async {
     let origin = shelf.account.origin
     let scope = shelf.scope
@@ -1092,6 +1097,7 @@ final class OfflineLibrary {
       }
       if let read = job.read, manifest.document(pageID: read.pageID)?.gaps.isEmpty == false { rest(job, origin: origin) }
     }
+    heardTime(shelf, time)
     if generation != policy { await suspend(id, origin: origin) } else { refreshComments(id, origin: origin) }
     await trim(shelf)
   }

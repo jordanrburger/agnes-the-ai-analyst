@@ -301,6 +301,7 @@ The app also saves what you read by itself. When a Page loaded from the server a
 for 5 seconds, it is kept on the phone under **Recently read**, below **Saved by you**. Only the Page you read is kept, not
 the whole artifact: other Pages are added when you read them, and until then they open only with a connection. An artifact you opened a moment ago,
 or read for less than 5 seconds, may not be saved yet, and the app does not say when it could not save one.
+The version saved is the current one, so it can be newer than the one you read if a new version came out in between.
 What cannot be saved by you is not saved by itself either.
 
 - On Wi-Fi the size limits are the ones named below. On mobile data only while the saved copy is
@@ -309,7 +310,7 @@ What cannot be saved by you is not saved by itself either.
 - A recently read artifact is kept for 14 days after you last opened it, with or without a connection;
   every opening starts the 14 days again, and its row says until when, for example **kept until 9 Dec**. It is removed at the next connection after 14 days without opening:
   the days are counted by the server's clock, so a wrong clock on the phone removes nothing early, and without a connection nothing is removed
-  for its age. The days after an opening count from the app's next check with the server, so an artifact you opened without a connection stays up to 14 days after the phone connects again. The date in the row is the phone's estimate.
+  for its age. The days after an opening count from the app's next check or save with the server, so an artifact you opened without a connection stays up to 14 days after the phone connects again. The date in the row is the phone's estimate.
   For each server and person at most 1 GB is kept: above that, the one you have not opened for the longest
   time goes first. One you are reading from the phone and one you saved are never removed this way.
 - It is checked with the server like any saved copy, so after 7 days without a check it is locked, says so in its row, and opens again after the next check.

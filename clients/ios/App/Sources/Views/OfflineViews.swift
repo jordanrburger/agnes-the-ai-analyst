@@ -471,6 +471,16 @@ struct OfflineRowActions: ViewModifier {
           button(action, asks: asks)
         }
       }
+      .confirmationDialog(
+        OfflineText.removeTitle(copy?.manifest.facts.title ?? ""),
+        isPresented: Binding(get: { removing == artifactID }, set: { if !$0, removing == artifactID { removing = nil } }),
+        titleVisibility: .visible
+      ) {
+        Button(OfflineText.remove, role: .destructive) { app.offline.remove(artifactID, origin: origin) }
+        Button(PhoneText.cancel, role: .cancel) {}
+      } message: {
+        Text(OfflineText.removeMessage)
+      }
       .contextMenu {
         ForEach(actions, id: \.self) { action in button(action, asks: asks).tint(nil) }
       }
