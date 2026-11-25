@@ -6,14 +6,14 @@ const PROBE_TIMEOUT_MS = 5_000
 let waiting = false
 
 const answers = async (): Promise<boolean> => {
+  const abort = new AbortController()
+  const timer = window.setTimeout(() => abort.abort(), PROBE_TIMEOUT_MS)
   try {
-    const response = await sessionFetch('/api/version', {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-    })
-    return response.ok
+    return (await sessionFetch('/api/version', { cache: 'no-store', signal: abort.signal })).ok
   } catch {
     return false
+  } finally {
+    window.clearTimeout(timer)
   }
 }
 

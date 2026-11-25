@@ -1,7 +1,7 @@
 import { MutationCache, QueryClient } from '@tanstack/react-query'
 import { toast } from '../patterns/toast'
 import { humanError } from './errorMessages'
-import { ApiError } from './errors'
+import { ApiError, errorCode } from './errors'
 
 declare module '@tanstack/react-query' {
   interface Register {
@@ -26,11 +26,13 @@ function successToastsOn(): boolean {
 
 const UNAVAILABLE_RETRIES = 12
 
+const PROXY_RESTART_CODE = 'server_upgrading'
 const FETCH_FAILED = /failed to fetch|networkerror|load failed/i
 
 export const serverUnavailable = (error: unknown): boolean =>
   error instanceof ApiError
-    ? [502, 503, 504].includes(error.status) && typeof error.body === 'string'
+    ? [502, 503, 504].includes(error.status) &&
+      (typeof error.body === 'string' || errorCode(error.body) === PROXY_RESTART_CODE)
     : error instanceof TypeError && FETCH_FAILED.test(error.message)
 
 export const retryWhileServerIsAway = (failures: number, error: unknown): boolean =>

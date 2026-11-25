@@ -38,8 +38,8 @@ def _person(user_id: str, email: str) -> dict[str, Any]:
     return person
 
 
-def _context(session_id: str, person: dict[str, Any]) -> offers.ChatContext:
-    context = offers.chat_context(session_id, person)
+def _context(session_id: str, person: dict[str, Any], *, own_credential: bool = False) -> offers.ChatContext:
+    context = offers.chat_context(session_id, person, own_credential=own_credential)
     if context is None:
         raise _err("not_your_session", 403)
     return context
@@ -47,13 +47,13 @@ def _context(session_id: str, person: dict[str, Any]) -> offers.ChatContext:
 
 def _caller_context(request: Request, session: str | None, user: Any) -> offers.ChatContext:
     if session and not isinstance(user, AgentPrincipal) and isinstance(user, dict):
-        return _context(session, _person(str(user["id"]), str(user.get("email") or "")))
+        return _context(session, _person(str(user["id"]), str(user.get("email") or "")), own_credential=True)
     session_id, user_id, email = require_posting_session(request, user)
     return _context(session_id, _person(user_id, email))
 
 
 def _browser_context(session: str, user: dict[str, Any]) -> offers.ChatContext:
-    return _context(session, _person(str(user["id"]), str(user.get("email") or "")))
+    return _context(session, _person(str(user["id"]), str(user.get("email") or "")), own_credential=True)
 
 
 def _agent_context(agent_id: str, user: dict[str, Any]) -> offers.ChatContext:
@@ -63,7 +63,7 @@ def _agent_context(agent_id: str, user: dict[str, Any]) -> offers.ChatContext:
         raise _err("session_required", 422)
     person = _person(str(user["id"]), str(user.get("email") or ""))
     agent = _load_agent(agent_id, user, None, require_owner=False)
-    return offers.ChatContext(session_id="", user=person, agent=agent)
+    return offers.ChatContext(session_id="", user=person, agent=agent, own_credential=True)
 
 
 def _target_context(session: str | None, agent: str | None, user: dict[str, Any]) -> offers.ChatContext:
@@ -149,7 +149,8 @@ def chat_connection_card(
     use it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),
     `request_access` (ask an admin; with `admin` true the person is an admin who can approve their own request
     now, which leaves out an admin who paused Admin mode in this browser, and `href` is then set when the
-    connection's member access or tools have to be set up first), `requested`, or
+    connection's member access or tools have to be set up first; `admin` is only ever set for the person's own
+    credential, never for the chat's, which cannot know the browser's Admin mode), `requested`, or
     `not_registered` (no such service; `admin` says whether the person can add it at `href`). The state is the
     one the chat has: a chat acts without the person's admin rights, so an admin needs access through a group
     like everyone else. Called by the `connection_offer` tool and by the card itself in the browser with
@@ -190,7 +191,9 @@ def attach_chat_connection(
         raise _err("not_granted", 403)
     offers.attach(context, source_id)
     refreshed = (
-        offers.chat_context(session, context.user) if session else _agent_context(agent or "", user)
+        offers.chat_context(session, context.user, own_credential=True)
+        if session
+        else _agent_context(agent or "", user)
     ) or context
     return offers.card(refreshed, _reachable_offer(refreshed, source_id), "")
 

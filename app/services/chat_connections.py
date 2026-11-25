@@ -21,13 +21,14 @@ class ChatContext:
     session_id: str
     user: dict[str, Any]
     agent: dict[str, Any] | None
+    own_credential: bool = False
 
     @property
     def owns_agent(self) -> bool:
         return self.agent is not None and str(self.agent.get("owner_user_id")) == str(self.user["id"])
 
 
-def chat_context(session_id: str, user: dict[str, Any]) -> ChatContext | None:
+def chat_context(session_id: str, user: dict[str, Any], *, own_credential: bool = False) -> ChatContext | None:
     from src.repositories import agents_repo, chat_session_repo
 
     session = chat_session_repo().get_session(session_id)
@@ -37,7 +38,7 @@ def chat_context(session_id: str, user: dict[str, Any]) -> ChatContext | None:
     agent = agents_repo().get_by_id(agent_id) if agent_id else None
     if agent is not None and agent.get("deleted_at") is not None:
         agent = None
-    return ChatContext(session_id=session_id, user=user, agent=agent)
+    return ChatContext(session_id=session_id, user=user, agent=agent, own_credential=own_credential)
 
 
 def conversation_path(session_id: str) -> str:
@@ -257,7 +258,7 @@ def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> di
         return {**common, "kind": "attach" if context.owns_agent else "not_in_agent"}
     if offer["state"] == REQUESTED:
         return {**common, "kind": "requested"}
-    if not _can_approve_now(context.user):
+    if not context.own_credential or not _can_approve_now(context.user):
         return {**common, "kind": "request_access"}
     if approvable(offer["source_id"]):
         return {**common, "kind": "request_access", "admin": True}

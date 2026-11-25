@@ -6315,12 +6315,13 @@ def register_foundation_tools(
         Pass `source_id` from `connections_list`, or the service's name as `service` (for example "Gmail") when it
         may not be registered. The card fits the case: "Connect X" signs them in and brings them back to this chat,
         and this agent then uses it at once; "Use X in this agent" when they are signed in already; "Ask an admin
-        for access to X" when it is not shared with them (one click files the request, the admin approves it in
-        their Inbox; a person who is an admin gets "Give me access" instead, or a link to turn on the connection's
-        member access when it is shared with nobody); and for a service nobody registered, a note that only an
-        admin can add it, with a link for an admin. Call it instead of telling the person to go to a settings
-        page. In your reply, say in one short sentence what the card does, going by the `kind` and `admin` it
-        returned (never promise an approval the card does not ask for); never repeat its link.
+        for access to X" when it is not shared with them (one click files the request, an admin approves it in
+        their Inbox; for a person who is an admin the card in their browser may instead let them in at once or
+        link to the connection's setup); and for a service nobody registered, a note that only an admin can add
+        it, with a link for an admin. Call it instead of telling the person to go to a settings page. In your
+        reply, say in one short sentence what the card does, going by the `kind` it returned; for
+        `request_access` say only that the card gets them access, never who approves it or how fast, because
+        the card decides that in the person's browser. Never repeat its link.
 
         Mirrors ``GET /api/v1/chat-connections/card``.
         """
