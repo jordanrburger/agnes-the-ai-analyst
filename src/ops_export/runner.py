@@ -20,6 +20,8 @@ BACKOFF_MAX_S = 12 * 3600
 PAUSE_AFTER_FAILED_RUNS = 5
 OVERDUE_GRACE_H = 2
 JITTER_SPAN_S = 3600
+DAY_S = 86400
+DAILY_SLOT_OFFSET_S = 600
 
 
 class RunAborted(Exception):
@@ -60,12 +62,18 @@ def due_at(state: dict[str, Any], cfg: dict[str, Any]) -> datetime | None:
     last = state.get("last_attempt_at")
     if last is None:
         return None
+    attempted = _utc(last).astimezone(UTC)
     failures = int(state.get("consecutive_failures") or 0)
     if failures > 0:
-        delay = min(BACKOFF_MAX_S, BACKOFF_BASE_S * 2 ** (failures - 1))
-    else:
-        delay = max(0, cfg["interval_hours"] * 3600 - 3600) + jitter_s(cfg["instance_slug"])
-    return _utc(last) + timedelta(seconds=delay)
+        return attempted + timedelta(seconds=min(BACKOFF_MAX_S, BACKOFF_BASE_S * 2 ** (failures - 1)))
+    interval_s = cfg["interval_hours"] * 3600
+    jitter = jitter_s(cfg["instance_slug"])
+    if interval_s < DAY_S:
+        return attempted + timedelta(seconds=max(0, interval_s - 3600) + jitter)
+    earliest = attempted + timedelta(seconds=interval_s - DAY_S)
+    midnight = earliest.replace(hour=0, minute=0, second=0, microsecond=0)
+    slot = midnight + timedelta(seconds=DAILY_SLOT_OFFSET_S + jitter)
+    return slot if slot > earliest else slot + timedelta(days=1)
 
 
 def _token() -> str | None:

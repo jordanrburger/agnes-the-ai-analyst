@@ -11,7 +11,8 @@ the same operating numbers the operator can read through maintainer access and
 writes them to one Keboola Storage bucket that the operator chose, so the people
 who run the instance can see how it is doing: LLM spend and errors, sessions,
 tool and action counts, extraction runs, issue counts, counts of people, and the
-health of the company-memory loop. For everything else {{ brand }} keeps about
+health of the company-memory loop. The daily run starts between 00:10 and
+about 02:10 UTC, so the previous day is complete when it is sent. For everything else {{ brand }} keeps about
 your work, see [Privacy and your data](/documentation/privacy-and-your-data).
 
 ## What is sent
