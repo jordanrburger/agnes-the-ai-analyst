@@ -7,6 +7,8 @@ struct ArtifactScreen: View {
   @Environment(AppModel.self) private var app
   @Environment(\.pushArtifact) private var push
   @Environment(\.commentsColumn) private var column
+  @Environment(\.spaceBeside) private var spaceBeside
+  @Environment(\.spaceListBeside) private var spaceListBeside
   let route: ArtifactRoute
   let api: AgnesAPI
 
@@ -22,6 +24,7 @@ struct ArtifactScreen: View {
   @State private var opener = ArtifactLinkOpener()
   @State private var pinnedVersion: Int?
   @State private var homeIsIndex = false
+  @State private var homeRead = false
   @State private var shown: LoadKey?
   @State private var pageCheck: Task<Void, Never>?
   @State private var checking = false
@@ -81,7 +84,11 @@ struct ArtifactScreen: View {
               manifest: savedCopy.manifest, pageID: nil,
               offersUpdate: opening.updateOffered || app.offline.network.reachable, onUpdate: updateSaved, isList: true)
           }
-          SpaceIndexScreen(spaceID: route.id, api: api, stored: savedCopy?.manifest.index ?? index)
+          if SpaceBeside.shows(route.id, beside: spaceBeside, listed: spaceListBeside, needsList: true) {
+            SpaceBesideNote()
+          } else {
+            SpaceIndexScreen(spaceID: route.id, api: api, stored: savedCopy?.manifest.index ?? index)
+          }
         }
       } else if case .locked(let access) = opening.phase {
         ListMessage(title: nil, message: OfflineText.locked(access), actionTitle: PhoneText.tryAgain) { attempt += 1 }
@@ -94,7 +101,11 @@ struct ArtifactScreen: View {
           title: nil, message: failure ?? closedText, tone: Paper.dangerInk, actionTitle: PhoneText.tryAgain
         ) { attempt += 1 }
       } else if homeIsIndex, pageID == nil, pinnedVersion == nil {
-        SpaceIndexScreen(spaceID: route.id, api: api)
+        if SpaceBeside.shows(route.id, beside: spaceBeside, listed: spaceListBeside, needsList: false) {
+          SpaceBesideNote()
+        } else {
+          SpaceIndexScreen(spaceID: route.id, api: api)
+        }
       } else if let failure {
         ListMessage(title: nil, message: failure, tone: Paper.dangerInk, actionTitle: PhoneText.tryAgain) {
           attempt += 1
@@ -160,11 +171,22 @@ struct ArtifactScreen: View {
       }
       if !Task.isCancelled, comments == nil { closeComments() }
     }
-    .onChange(of: readsOnline ? route.id : nil, initial: true) { _, read in
-      guard openings.counts(read) else { return }
+    .onChange(of: readsOnline ? route.id : listedHere, initial: true) { _, opened in
+      guard openings.counts(opened) else { return }
       let api = api
       let id = route.id
-      app.offline.reportOpening(id, origin: offlineOrigin) { try await api.artifactOpened(id: id) }
+      let openings = app.openings
+      let origin = offlineOrigin
+      app.offline.reportOpening(id, origin: origin) {
+        try await api.artifactOpened(id: id)
+        if let origin { await openings.reported(id, origin: origin) }
+      }
+    }
+    .onChange(of: openedHere, initial: true) { _, opened in
+      guard opened, let offlineOrigin else { return }
+      app.openings.note(
+        route.id, title: info?.title ?? savedCopy?.manifest.facts.title ?? route.title,
+        isSpace: homeIsIndex || offline.index != nil, online: readsOnline || listedHere != nil, origin: offlineOrigin)
     }
     .task(id: readHere) {
       if let readHere, let offlineOrigin { await app.offline.stayed(readHere, origin: offlineOrigin) }
@@ -291,6 +313,15 @@ struct ArtifactScreen: View {
     else { return nil }
     return OfflineRead(artifactID: route.id, pageID: pageID, version: version)
   }
+
+  private var listedHere: String? {
+    guard app.sceneActive, homeRead, homeIsIndex, pageID == nil, pinnedVersion == nil, opening.phase == .online,
+      failure == nil, shown == loadKey
+    else { return nil }
+    return route.id
+  }
+
+  private var openedHere: Bool { readsOnline || listedHere != nil || savedContent != nil || offline.index != nil }
 
   private var closedText: String {
     offlineOrigin.flatMap { app.offline.offered($0) } == false ? OfflineText.turnedOff : OfflineText.closed
@@ -855,6 +886,7 @@ struct ArtifactScreen: View {
         switch await mode {
         case .success(let home):
           homeIsIndex = home?.homeMode == "index"
+          homeRead = true
         case .failure: break
         }
       }

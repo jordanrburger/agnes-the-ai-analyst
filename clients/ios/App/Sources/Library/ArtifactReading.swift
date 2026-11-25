@@ -258,6 +258,10 @@ struct ArtifactOpenings: Equatable {
 enum RelativeStamp {
   static func text(_ iso: String?, now: Date = Date(), calendar: Calendar = .current) -> String? {
     guard let iso, let date = parse(iso) else { return nil }
+    return text(date: date, now: now, calendar: calendar)
+  }
+
+  static func text(date: Date, now: Date = Date(), calendar: Calendar = .current) -> String? {
     let seconds = now.timeIntervalSince(date)
     if seconds < 60 { return PhoneText.justNow }
     if seconds < 3600 { return PhoneText.minutesAgo(Int(seconds / 60)) }

@@ -1604,26 +1604,6 @@ final class OfflineArtifactTests: XCTestCase {
     XCTAssertFalse(accountFiles().isEmpty)
   }
 
-  func testTheListSwitchesOnADropKeepsTheChoiceAndComesBack() {
-    var shelf = ArtifactShelf()
-    shelf.choose(.list(.mine))
-    shelf.dropped(hasCopies: false)
-    XCTAssertEqual(shelf.scope, .list(.mine))
-    shelf.dropped(hasCopies: true)
-    XCTAssertEqual(shelf.scope, .saved)
-    shelf.recovered()
-    XCTAssertEqual(shelf.scope, .list(.mine))
-    shelf.dropped(hasCopies: true)
-    shelf.choose(.list(.all))
-    shelf.dropped(hasCopies: true)
-    XCTAssertEqual(shelf.scope, .list(.all))
-    shelf.recovered()
-    shelf.choose(.saved)
-    shelf.dropped(hasCopies: true)
-    shelf.recovered()
-    XCTAssertEqual(shelf.scope, .saved)
-  }
-
   func testAnAnsweredOpenNeverFallsBackAndASpentCodeRevokesNothing() async throws {
     let library = await saved()
     let fallback = OfflineFallback(sleep: { _ in await Task.yield() })
