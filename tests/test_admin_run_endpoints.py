@@ -436,10 +436,7 @@ class TestRunKnowledgePackaging:
         assert detail["error"] == "knowledge_packaging_already_in_progress"
         assert detail["job_id"] == first_job_id
 
-    def test_no_worker_role_fails_clean_with_typed_501(self, seeded_app, monkeypatch):
-        """An instance/process with no worker role has no loop that will
-        ever claim the job — enqueueing anyway would leave it queued
-        forever with no visible error. Fail clean instead."""
+    def test_an_api_replica_enqueues_for_the_worker_plane(self, seeded_app, monkeypatch):
         from app.roles import reset_roles_cache
 
         c = seeded_app["client"]
@@ -451,8 +448,9 @@ class TestRunKnowledgePackaging:
         finally:
             monkeypatch.delenv("AGNES_ROLE", raising=False)
             reset_roles_cache()
-        assert resp.status_code == 501, resp.text
-        assert resp.json()["detail"]["error"] == "requires_worker_role"
+        assert resp.status_code == 202, resp.text
+        assert resp.json()["status"] == "queued"
+        assert resp.json()["job_id"]
 
     def test_enqueue_is_audited_with_job_id(self, seeded_app):
         from src.db import get_system_db
