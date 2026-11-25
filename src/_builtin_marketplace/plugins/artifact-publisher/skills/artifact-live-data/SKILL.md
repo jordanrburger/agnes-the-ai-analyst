@@ -303,7 +303,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Read only on load. One query's result: { columns, rows, row_count,
   // refreshed_at, stale_seconds, truncated, generation, last_error }. A
   // successful call does NOT mean the query succeeded: check last_error and
-  // whether rows is present (see below). In viewer mode a reader's first
+  // whether rows is present (see below). last_error is one plain sentence
+  // written for readers; show it as it is. In viewer mode a reader's first
   // read runs the queries for them first.
   const rev = await Agnes.data("revenue_by_region");
 
@@ -399,7 +400,7 @@ async function renderDashboard() {
     drawn[name] = true;
     const stamp = new Date(result.refreshed_at).toLocaleString();
     note(selector, result.last_error
-      ? `Last refresh failed (${result.last_error}); showing data from ${stamp}.`
+      ? `Showing data from ${stamp}. Last refresh failed: ${result.last_error}`
       : result.truncated ? `Showing the first ${result.rows.length} rows only.` : "");
   }
 }
@@ -718,7 +719,7 @@ function fetchNote(result) {
     return "Daily limit reached for these numbers.";
   if (result.refusal) return `No access to ${result.refusal.source} for these numbers.`;
   if (result.last_error) return result.stale
-    ? `Last refresh failed (${result.last_error}); showing earlier numbers.`
+    ? `Showing earlier numbers. Last refresh failed: ${result.last_error}`
     : `Data unavailable: ${result.last_error}`;
   if (result.complete === false) return "Numbers may be incomplete.";
   return "";

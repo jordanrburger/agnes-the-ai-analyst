@@ -551,6 +551,25 @@ def test_missing_readsessions_create_names_the_read_session_role():
     assert "roles/bigquery.readSessionUser" in detail["hint"]
 
 
+SERVICEUSAGE_MESSAGE = (
+    "403 POST https://bigquery.googleapis.com/bigquery/v2/projects/billing-proj/jobs?prettyPrint=false: "
+    "Caller does not have required permission to use project billing-proj. Grant the caller the "
+    "roles/serviceusage.serviceUsageConsumer role, or a custom role with the serviceusage.services.use "
+    "permission, by visiting https://console.developers.google.com/iam-admin/iam/admin?project=billing-proj "
+    "and then retry. Propagation of new permission may take a few minutes to take effect."
+)
+
+
+def test_missing_serviceusage_on_the_quota_project_names_the_project_and_role():
+    exc = gexc.Forbidden(SERVICEUSAGE_MESSAGE, errors=[{"reason": "forbidden", "message": SERVICEUSAGE_MESSAGE}])
+    detail = sa_bq.map_bigquery_error(exc).to_detail()
+    assert detail["reason"] == "protected_in_source"
+    assert detail["object"] == "billing-proj"
+    assert detail["required_role"] == "roles/serviceusage.serviceUsageConsumer"
+    assert "billing-proj" in detail["hint"] and "roles/serviceusage.serviceUsageConsumer" in detail["hint"]
+    assert "SA" not in detail["hint"].split() and "service account" not in detail["hint"].lower()
+
+
 SCOPE_GRPC_MESSAGE = (
     'Request had insufficient authentication scopes. [reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" '
     'domain: "googleapis.com" metadata { key: "service" value: "bigquerystorage.googleapis.com" } '

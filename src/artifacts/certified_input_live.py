@@ -539,6 +539,8 @@ def _compute(
     except Exception as exc:
         refused = input_refusal(getattr(exc, "detail", None))
         message = str(refused.get("message") or refused["error"]) if refused else live._error_text(exc)
-        log.warning("artifacts: certified query %s of %s failed: %s", query.name, run.artifact["id"], message)
+        log.warning(
+            "artifacts: certified query %s of %s failed: %s", query.name, run.artifact["id"], live._error_detail(exc)
+        )
         return Failure("sql", "query_failed", message, source=refused_connection(exc))
     return entry, lines

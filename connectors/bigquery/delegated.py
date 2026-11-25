@@ -184,7 +184,13 @@ _PROJECT_PERMISSION_RE = re.compile(
     r"'?bigquery\.(jobs|readsessions)\.create'? permission (?:in|for) "
     r"(?:project )?'?(?:projects/)?([A-Za-z0-9_\-.:]{1,256}?)'?\.?(?=[\s;,]|$)"
 )
+_QUOTA_PROJECT_RE = re.compile(
+    r"(?:Caller does not have required permission to use project|"
+    r"does not have serviceusage\.services\.use access to the Google Cloud project) "
+    r"'?([A-Za-z0-9_\-.:]{1,256}?)'?\.?(?=[\s;,]|$)"
+)
 _PROJECT_ROLE = {"jobs": "roles/bigquery.jobUser", "readsessions": "roles/bigquery.readSessionUser"}
+_SERVICE_USAGE_ROLE = "roles/serviceusage.serviceUsageConsumer"
 _SCOPE_INSUFFICIENT = "ACCESS_TOKEN_SCOPE_INSUFFICIENT"
 _SCOPE_INSUFFICIENT_TEXT = "insufficient authentication scopes"
 _SCOPE_HINT = (
@@ -233,6 +239,20 @@ def _reasons_and_messages(exc) -> tuple[list[str], list[str]]:
 def _project_permission(messages: list[str], user_id: str | None) -> SourceAccessRefusal | None:
     try:
         for text in messages:
+            quota = _QUOTA_PROJECT_RE.search(text)
+            if quota:
+                project = quota.group(1)
+                return SourceAccessRefusal(
+                    "protected_in_source",
+                    connection=_CONNECTION,
+                    user_id=user_id,
+                    hint=(
+                        f"You need permission to use project {project} for BigQuery "
+                        f"(role {_SERVICE_USAGE_ROLE}). Ask your BigQuery administrator."
+                    ),
+                    object=project,
+                    required_role=_SERVICE_USAGE_ROLE,
+                )
             found = _PROJECT_PERMISSION_RE.search(text)
             if found:
                 project, role = found.group(2), _PROJECT_ROLE[found.group(1)]

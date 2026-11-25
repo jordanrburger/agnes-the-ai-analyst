@@ -1773,6 +1773,42 @@ def test_a_refresh_the_audience_rule_no_longer_allows_runs_nothing(svc, repos, l
     assert runner.calls == []
 
 
+def test_a_failed_query_reads_as_one_plain_sentence(svc, repos, live, runner):
+    from fastapi import HTTPException
+
+    from src.source_access.refusals import SourceAccessRefusal
+
+    google = (
+        "403 POST https://bigquery.googleapis.com/bigquery/v2/projects/billing-proj/jobs?prettyPrint=false: "
+        "Caller does not have required permission to use project billing-proj. Grant the caller the "
+        "roles/serviceusage.serviceUsageConsumer role, or a custom role with the serviceusage.services.use "
+        "permission, by visiting https://console.developers.google.com/iam-admin/iam/admin?project=billing-proj "
+        "and then retry. Propagation of new permission may take a few minutes to take effect."
+    )
+    runner.results["SELECT 1 AS n FROM orders"] = HTTPException(
+        status_code=502,
+        detail={
+            "kind": "cross_project_forbidden",
+            "message": google,
+            "billing_project": "billing-proj",
+            "data_project": "data-proj",
+            "hint": "Grant the SA roles/serviceusage.serviceUsageConsumer on the billing project billing-proj.",
+        },
+    )
+    runner.results["SELECT 2 AS n FROM orders"] = SourceAccessRefusal(
+        "protected_in_source", hint="You need permission to run BigQuery jobs in project billing-proj."
+    )
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+
+    text = live.snapshot(pub, "revenue")["last_error"]
+    assert "{" not in text and "googleapis.com" not in text and "\n" not in text
+    assert "billing-proj" in text and text.endswith(".")
+    assert live.snapshot(pub, "regions")["last_error"] == (
+        "You need permission to run BigQuery jobs in project billing-proj."
+    )
+
+
 # -- an authorization failure is not a transient one (review #7) ---------
 
 

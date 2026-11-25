@@ -663,7 +663,7 @@ class FilteredRuns:
             return entry
         except Exception as exc:  # noqa: BLE001
             message = self.live._error_text(exc)
-            log.warning("artifacts: filtered run of %s failed: %s", artifact["id"], message)
+            log.warning("artifacts: filtered run of %s failed: %s", artifact["id"], self.live._error_detail(exc))
             entry = {
                 "status": "failed",
                 "artifact_id": artifact["id"],
