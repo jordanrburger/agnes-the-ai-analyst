@@ -230,7 +230,7 @@ class CorpusFileSourcesPgRepository:
         return [r[0] for r in rows]
 
     def pending_extraction_candidates(
-        self, corpus_ids: list[str], *, excluded_path_likes: Sequence[str] = ()
+        self, corpus_ids: list[str], *, excluded_path_likes: Sequence[str] = (), source_anchored: bool = True
     ) -> list[dict[str, Any]]:
         """Every indexed, source-anchored file across ``corpus_ids``,
         projected to ``{file_id, sha256}`` — ONE query, regardless of how
@@ -255,10 +255,15 @@ class CorpusFileSourcesPgRepository:
                         "SELECT cf.id AS file_id, cf.sha256 AS sha256, cf.path AS path, cf.filename AS filename, "
                         "cfs.source_modified_at AS source_modified_at, cfs.source_doc_id AS source_doc_id "
                         "FROM corpus_files cf "
-                        "JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
+                        + ("JOIN" if source_anchored else "LEFT JOIN")
+                        + " corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
                         "WHERE cf.corpus_id = ANY(:corpus_ids) "
-                        "AND cf.processing_status = 'indexed' "
-                        "AND cfs.source_doc_id IS NOT NULL"
+                        "AND cf.processing_status = 'indexed'"
+                        + (
+                            " AND cfs.source_doc_id IS NOT NULL"
+                            if source_anchored
+                            else " AND cf.parent_file_id IS NULL"
+                        )
                         + (" AND (cf.path IS NULL OR NOT cf.path ILIKE ANY(:likes))" if excluded_path_likes else "")
                     ),
                     {"corpus_ids": list(corpus_ids), "likes": list(excluded_path_likes)},
@@ -267,6 +272,32 @@ class CorpusFileSourcesPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def anchor_documents(self, corpus_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corpus_file_sources "
+                    "(corpus_file_id, corpus_id, source_stable_id, source_doc_id, source_sha256) "
+                    "SELECT cf.id, cf.corpus_id, 'upload:' || cf.id, cf.id, cf.sha256 "
+                    "FROM corpus_files cf "
+                    "LEFT JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
+                    "WHERE cf.corpus_id = :corpus_id AND cf.processing_status = 'indexed' "
+                    "AND cf.parent_file_id IS NULL AND cfs.corpus_file_id IS NULL AND cf.sha256 <> '' "
+                    "ON CONFLICT (corpus_file_id) DO NOTHING"
+                ),
+                {"corpus_id": corpus_id},
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE corpus_file_sources cfs SET source_doc_id = cf.id "
+                    "FROM corpus_files cf "
+                    "WHERE cf.id = cfs.corpus_file_id AND cf.corpus_id = :corpus_id "
+                    "AND cf.processing_status = 'indexed' AND cf.parent_file_id IS NULL "
+                    "AND cfs.source_doc_id IS NULL AND cf.sha256 <> ''"
+                ),
+                {"corpus_id": corpus_id},
+            )
 
     def db_now(self) -> datetime:
         with self._engine.connect() as conn:

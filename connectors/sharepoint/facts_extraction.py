@@ -4742,10 +4742,10 @@ def run_facts_extraction(
 
     Returns the pass report (see :meth:`_Report.render`).
     """
-    from src.repositories import corpus_file_sources_repo, corpus_files_repo, source_connections_repo
+    from src.facts.collection_scope import resolve_scope
+    from src.repositories import corpus_file_sources_repo, corpus_files_repo
 
-    connection = source_connections_repo().get(connection_id)
-    if connection is None or connection.get("source_type") != "sharepoint":
+    if (connection := resolve_scope(connection_id)) is None:
         raise FactsExtractionUnavailable(
             f"facts extraction: connection {connection_id!r} not found or not a sharepoint connection"
         )

@@ -63,6 +63,40 @@ def stats_rebuild(
         typer.echo(f"Rebuilt SharePoint ACL-set membership for {acl_rebuilt} collection(s).")
 
 
+collection_app = typer.Typer(help="Build the Knowledge Graph from a Collection's documents.")
+admin_graph_app.add_typer(collection_app, name="collection")
+
+
+@collection_app.command("extract")
+def collection_extract(
+    collection_id: str = typer.Argument(..., help="Collection id"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Extract facts from the documents of a Collection.
+
+    For a Collection that no SharePoint connection feeds. Enqueues the same fact-extraction job a SharePoint connection uses, over
+    the Collection's indexed documents: a document that is new or changed
+    since its last extraction is read, the rest is skipped. Needs
+    `extraction.facts.enabled` and `graph.enabled`, and stops at the daily
+    spend cap. A Collection that a SharePoint connection feeds is refused:
+    use `agnes admin sharepoint facts-extract` for it.
+
+    Needs a full admin credential: the token a plain `agnes login` issues is
+    narrowed and is refused. Use a full-surface personal access token, or run
+    `agnes init --as-admin --server-url <url>` (add `--force` in a workspace
+    that is already set up).
+    """
+    resp = api_post(f"/api/admin/graph/collections/{collection_id}/extract")
+    if resp.status_code != 202:
+        typer.echo(render_error(resp.status_code, resp.json()), err=True)
+        raise typer.Exit(1)
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2))
+        return
+    typer.echo(f"Enqueued fact extraction for {collection_id}: job {data.get('job_id')} ({data.get('status')}).")
+
+
 records_app = typer.Typer(help="Fill the Knowledge Graph from Source Records.")
 admin_graph_app.add_typer(records_app, name="records")
 

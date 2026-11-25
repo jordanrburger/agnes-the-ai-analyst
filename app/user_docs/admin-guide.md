@@ -1236,6 +1236,19 @@ the stored answers to see that ceiling, then read a few of the disagreeing
 conversations before you route the task. Only `session_facets`
 can be compared.
 
+## Build the knowledge graph from a Collection
+
+The graph can be built from the documents of any Collection, not only from a
+SharePoint connection. Turn on **Extract facts from documents** and the knowledge
+graph in **Server configuration**, save an ontology, then run
+`agnes admin graph collection extract <collection-id>`. Only documents that are
+new or changed since the last run are read, a plain upload counts as a document,
+and the daily spend cap still applies. A Collection that a SharePoint connection
+feeds is refused: use `agnes admin sharepoint facts-extract` for it. The command needs a
+full admin credential: the token a plain `agnes login` issues is refused. Use a
+full-surface personal access token, or run `agnes init --as-admin --server-url <url>`
+(add `--force` in a workspace that is already set up).
+
 ## Merge duplicate entities in the knowledge graph
 
 The knowledge graph can hold one client under several spellings, or fuse two

@@ -245,6 +245,7 @@ POSTURE: dict[str, str] = {
     # were rebuilt and whether the call was scoped — more than the fallback
     # middleware could say (it never sees the response body).
     "POST /api/admin/graph/stats/rebuild": "graph.stats.rebuild",
+    "POST /api/admin/graph/collections/{collection_id}/extract": "graph.collection.extract",
     "POST /api/admin/graph/alias-provenance/rebuild": "graph.alias_provenance.rebuild",
     "POST /api/admin/graph/merges/apply": "graph.merge.apply",
     "POST /api/admin/graph/merges/{merge_id}/undo": "graph.split",
