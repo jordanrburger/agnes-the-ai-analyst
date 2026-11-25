@@ -80,7 +80,7 @@ def private_approved_calculation_card(
             "status": "unavailable",
             "hint": (
                 "Start collections_list again for the requested operation. "
-                "Copy the Collection ID, calculation ID and revision from the same entry."
+                "Copy the Collection's id and the calculation_id and revision fields from the same entry."
             ),
         }
     requires_names = approved.get("selection") is not None
@@ -105,9 +105,12 @@ def _protect_calculations(calculations: dict) -> dict:
 
     return {
         name: {
-            **calculation,
+            "calculation_id": name,
+            "revision": calculation["revision"],
+            "operation": calculation["operation"],
+            "selection_required": calculation["selection"] is not None,
             "title": fence_untrusted(calculation["title"]),
-            "selection": fence_untrusted(calculation["selection"]) if calculation["selection"] else None,
+            "selection": fence_untrusted(calculation["selection"]) if calculation["selection"] is not None else None,
         }
         for name, calculation in calculations.items()
     }

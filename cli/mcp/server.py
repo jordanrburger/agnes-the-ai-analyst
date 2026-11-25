@@ -273,19 +273,20 @@ def collections_list(
     document_calculations_after: str | None = "",
     document_calculations_operation: Literal["list", "sum", "join"] | None = None,
 ) -> dict:
-    """List the file Collections you can access (RBAC-filtered). Discover Approved Calculations for complete lists, totals and relationships.
+    """Discover Approved Calculations and list the Collections you can access.
+    Use "join" to find a related record, such as an owner on a date, even for one subject.
+    Use "list" for a complete list and "sum" only to add numeric amounts.
 
-    For a total, use ``document_calculations_operation="sum"``.
-    Use ``"list"`` for a complete list and ``"join"`` for a relationship.
+    Set ``document_calculations_operation`` to ``"join"``, ``"list"`` or ``"sum"`` as described above.
     With an operation this returns only matching approved calculations.
     Follow ``document_calculations_next_after`` with the same operation, even
     on an empty page. Stop at a null cursor. Omit the cursor to start a new search.
-    When a calculation matches, call ``collections_prepare_calculation`` with its
-    Collection ID, key and revision from this page. For a selection, pass the
-    question's full subject strings as ``where_values``. With no match, keep the
-    requested operation and use a typed calculation only if its approved table
-    and columns are known. To list Collections without calculations, pass a null
-    cursor and omit the operation.
+    When a calculation matches, call ``collections_prepare_calculation`` with
+    the Collection's ``id`` and the entry's ``calculation_id`` and ``revision`` fields.
+    When ``selection_required`` is true, pass the question's full subject strings as ``where_values``.
+    With no match, keep the requested operation and use a typed calculation
+    only if its approved table and columns are known. To list Collections
+    without calculations, pass a null cursor and omit the operation.
     Use ``collection_get`` for the files in one Collection.
     """
     from cli.lib.document_query import collection_listing_params, compact_collection_listing
@@ -323,7 +324,7 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
     keys and columns for ``collections_exhaustive_query``. It contains planning
     metadata and gives no assurance of file access or answer completeness.
     Prefer a matching ``document_calculations`` entry for a private web result.
-    Pass its map key as ``calculation_id`` and its ``revision`` as
+    Pass its ``calculation_id`` and use its ``revision`` as
     ``calculation_revision`` to ``collections_prepare_calculation``.
 
     Args:
@@ -370,10 +371,11 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
 def collections_prepare_calculation(
     collection_id: str, calculation_id: str, calculation_revision: str, where_values: list[str] | None = None
 ) -> dict:
-    """Prepare a private web result from an Approved Calculation found in collections_list or collection_get.
+    """Prepare a private web result using the Collection id and the calculation_id and revision fields from collections_list or collection_get.
 
-    Pass the Collection ID, the key in document_calculations and its exact revision.
-    If the entry describes a selection, copy the person's complete subject strings into where_values.
+    Copy the Collection's id to collection_id and the entry's calculation_id and revision to
+    calculation_id and calculation_revision. The fenced title and selection are labels for reading.
+    If selection_required is true, copy the person's complete subject strings into where_values.
     Otherwise omit where_values. Pass only these arguments. This tool already creates a private card.
     The approved calculation supplies scope and units.
     If status is unavailable, follow the hint before retrying.

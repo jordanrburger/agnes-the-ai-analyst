@@ -21,3 +21,4 @@
 - Access administration excludes reader-specific files from previews and searches for grantable resources.
 - Private document results show the original fields of a combined record identifier.
 - Chat can find approved calculations for the operation requested in the question.
+- Chat gets the exact approved calculation ID and whether names are required when it prepares a private result.

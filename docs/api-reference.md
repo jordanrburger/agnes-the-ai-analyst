@@ -9820,7 +9820,9 @@ Collection detail can also return `document_calculations`, a map from approved c
 relationship, pass `document_calculations_operation=list`, `sum` or `join` to the Collection list or
 the MCP tool `collections_list`. The filtered page includes only Collections with matching approved
 calculations. Keep the operation when passing `document_calculations_next_after` back as
-`document_calculations_after`, including when the current page is empty. In web chat,
+`document_calculations_after`, including when the current page is empty. The MCP tools `collections_list`
+and `collection_get` include an explicit `calculation_id` and a `selection_required` boolean in each
+calculation entry. The `title` and `selection` labels remain fenced. In web chat,
 `collections_prepare_calculation` checks the caller can read the Collection and the approved calculation
 matches its current revision and selection requirements before creating a private result card. When the entry
 is unavailable, the tool asks the caller to find the current entry again. Preparation returns no calculated
