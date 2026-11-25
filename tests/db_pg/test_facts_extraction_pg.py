@@ -2040,6 +2040,39 @@ def _mark_job_done(job_id: str) -> None:
         conn.execute(sa.text("UPDATE jobs SET status = 'done' WHERE id = :id"), {"id": job_id})
 
 
+def test_facts_preflight_refuses_managed_collection_before_reading_documents(pg_env):
+    from connectors.sharepoint.facts_extraction import FactsExtractionUnavailable, facts_document_counts
+    from src.db_pg import get_engine
+    from src.repositories import document_reader_access_repo, source_connections_repo
+
+    connection_id = "managed-documents"
+    _seed_collection()
+    source_connections_repo().create(id=connection_id, name="Managed", source_type="google_drive", config={})
+    assert document_reader_access_repo().reserve_collection(connection_id, CORPUS_A)
+    _seed_connection()
+    _seed_ontology()
+    _seed_document(file_id="cf_managed", doc_id="managed-doc", text="The managed engagement starts in March.")
+
+    reads: list[str] = []
+
+    def record_reads(conn, cursor, statement, parameters, context, executemany):
+        if "corpus_file" in statement or "corpus_chunks" in statement:
+            reads.append(statement)
+
+    engine = get_engine()
+    extractor = _ScriptedExtractor([])
+    sa.event.listen(engine, "before_cursor_execute", record_reads)
+    try:
+        with pytest.raises(FactsExtractionUnavailable, match="managed Collections require a reader-scoped producer"):
+            _run(extractor)
+        assert facts_document_counts(CONNECTION_ID) == (0, 0)
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record_reads)
+
+    assert reads == []
+    assert extractor.seen == []
+
+
 def test_count_pending_documents_counts_never_attempted_documents(pg_env):
     from connectors.sharepoint.facts_extraction import count_pending_documents
 

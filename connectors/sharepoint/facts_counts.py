@@ -14,6 +14,7 @@ from connectors.sharepoint.facts_exclusions import (
 from connectors.sharepoint.facts_ledger import is_current_version, is_up_to_date
 from connectors.sharepoint.facts_ontology import ontology_vocabulary, render_ontology
 from connectors.sharepoint.facts_pass_limits import facts_reread_cost_estimate
+from src.sharepoint_access.graph_ingest import has_managed_document_collections
 
 logger = logging.getLogger(__name__)
 
@@ -74,10 +75,13 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
         _ontology_models,
         load_state,
     )
-    from src.repositories import corpus_file_sources_repo, source_connections_repo
+    from src.repositories import corpus_file_sources_repo, source_connections_repo, use_pg
 
     connection = source_connections_repo().get(connection_id)
     if connection is None or connection.get("source_type") != "sharepoint":
+        return 0, 0
+    corpus_ids = collection_ids_for(connection)
+    if use_pg() and has_managed_document_collections(corpus_ids):
         return 0, 0
 
     ontology_models = _ontology_models()
@@ -106,7 +110,6 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
     since = None if wanted is not None else resolve_extract_since(connection)
     pending = 0
     older_version = 0
-    corpus_ids = collection_ids_for(connection)
     for row in sources_repo.pending_extraction_candidates(corpus_ids, **excluded_path_filter(connection)):
         if wanted is not None and str(row.get("source_doc_id")) not in wanted:
             continue

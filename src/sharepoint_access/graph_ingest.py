@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 import sqlalchemy as sa
@@ -11,11 +11,17 @@ class IngestManagedDocumentScope(RuntimeError):
     pass
 
 
-def require_supported_corpora(documents: Sequence[Mapping[str, Any]]) -> None:
+def has_managed_document_collections(collection_ids: Collection[str]) -> bool:
     from src.repositories import document_reader_access_repo
 
+    if not collection_ids:
+        return False
+    return not document_reader_access_repo().reserved_collection_ids().isdisjoint(collection_ids)
+
+
+def require_supported_corpora(documents: Sequence[Mapping[str, Any]]) -> None:
     supplied = {corpus for doc in documents if isinstance(corpus := doc.get("corpus_id"), str)}
-    if supplied and not supplied.isdisjoint(document_reader_access_repo().reserved_collection_ids()):
+    if has_managed_document_collections(supplied):
         raise IngestManagedDocumentScope("This graph producer cannot ingest managed document Collections")
 
 

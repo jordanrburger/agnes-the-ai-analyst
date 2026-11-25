@@ -4742,13 +4742,13 @@ def run_facts_extraction(
 
     Returns the pass report (see :meth:`_Report.render`).
     """
-    from src.repositories import corpus_file_sources_repo, corpus_files_repo, source_connections_repo
-
+    from src.repositories import corpus_file_sources_repo, corpus_files_repo, source_connections_repo, use_pg
+    from src.sharepoint_access.graph_ingest import has_managed_document_collections
     connection = source_connections_repo().get(connection_id)
     if connection is None or connection.get("source_type") != "sharepoint":
-        raise FactsExtractionUnavailable(
-            f"facts extraction: connection {connection_id!r} not found or not a sharepoint connection"
-        )
+        raise FactsExtractionUnavailable(f"facts extraction: unknown SharePoint connection {connection_id!r}")
+    if use_pg() and has_managed_document_collections(collection_ids_for(connection)):
+        raise FactsExtractionUnavailable("facts extraction: managed Collections require a reader-scoped producer")
 
     ontology_models = _ontology_models()
     if not ontology_models:

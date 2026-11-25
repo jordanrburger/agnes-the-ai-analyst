@@ -80,7 +80,8 @@ instance `sync_documents` stops when it builds its sink, before it reads a chang
 
 - The knowledge graph is built from collection files through the existing SharePoint crawler
   (`run_facts_extraction`). The managed source pilot makes its documents available for search and
-  cited calculations. Graph ingest refuses managed Collections until a consumer can enforce the same reader scope.
+  cited calculations. The current Graph producer excludes managed Collections before loading
+  documents, and Graph ingest refuses them until a consumer can enforce the same reader scope.
 - The shared ontology builder samples ordinary Collections. Managed pilot Collections require
   per-reader access and stay outside the builder's document previews and proposals.
 - Chunking is 3200 characters with 400 overlap, with no awareness of headings or table rows, and
@@ -138,6 +139,21 @@ request appears in the conversation history. The displayed answer clears after
 the source permissions. Shared chats, delegates and general agent credentials
 cannot read the protected document content.
 
+### Handoff to a reader-scoped Graph producer
+
+Use the prepared file reference `(collection_id, file_id, prepared_sha256)`
+within an authenticated reader's verified snapshot. The Graph `source_doc_id`
+can match several reader projections of identical prepared text. The prepared
+reference identifies the file that supplied the exact content. Source metadata
+and workbook evidence carry citations when available.
+
+Before sending prepared content to an extraction model, check the current
+reader snapshot and file revision through `ReadScope`. Before publishing
+derived facts, check that the reader still has that same file revision. A
+future producer also needs to carry evidence access into every fact, alias,
+relationship and citation it publishes. The general Collection producer
+is tracked in [TEAG-2045](https://linear.app/keboola/issue/TEAG-2045).
+
 
 ### Delegated SharePoint pilot
 
@@ -189,8 +205,8 @@ Selecting a more frequent schedule does not extend the access lease.
 
 The Docling profile requires the isolated CPU companion described below.
 The separate first-batch runner can use a CUDA-enabled binary and a GPU.
-Both OCR runtimes use the pinned native binary and model bundle without
-network access.
+Both OCR runtimes use Docling.rs 2.86.14 and the pinned model bundle without
+network access. The CPU bundle includes the pinned CPU binary.
 
 ### First PDF OCR batch
 
@@ -215,6 +231,56 @@ CPU OCR. The connector still reads and verifies the current source revision
 and publishes through the same reader or SharePoint path. Retire the staged
 originals and the result when the batch finishes or expires.
 
+### CUDA runtime for the first batch
+
+The upstream CUDA CLI release supplies a Linux AMD64 image with CUDA 13.0.3
+and cuDNN 9.14.0.64. Verify its attested index and import the AMD64 manifest
+into an approved private registry for the runner build. The upstream digests
+are pinned below. [Docling.rs CUDA release](https://github.com/docling-project/docling.rs/pkgs/container/docling-rs-cuda)
+
+```text
+index  sha256:f6099ee264c807e8dbbe90e5c22019ae70c8a1418c21e44f5d60acb82951f298
+amd64  sha256:7c612a345cc57a573e39077040c382f2b51628d53bb16495f1bb4a1a558f1e40
+```
+
+```bash
+gh attestation verify 'oci://ghcr.io/docling-project/docling-rs-cuda@sha256:f6099ee264c807e8dbbe90e5c22019ae70c8a1418c21e44f5d60acb82951f298' \
+  --repo docling-project/docling.rs --format json
+```
+
+The private runner needs the Agnes revision being tested, the CUDA CLI at
+`/opt/agnes/docling/docling-rs`, and both ONNX Runtime provider libraries
+beside it. Preserve the CUDA and cuDNN runtime dependencies of the source
+image. Supply models under `/opt/agnes/docling/models` from the verified
+Agnes bundle. Check that `docling-rs --version` reports `2.86.14` with the
+`cuda` feature and that the GPU host runs NVIDIA driver 580 or newer.
+[CUDA runtime requirements](https://github.com/docling-project/docling.rs/blob/v2.86.14/docs/MODELS.md#gpu-execution-providers-optional-off-by-default)
+
+Use the approved private runner digest and a single assigned GPU. The
+input directory contains the manifest and approved PDFs. The output is a
+separate directory. Both directories belong to UID 999 and have mode
+`0700`. Only the two batch directories and the read-only model bundle are
+shared with the runner.
+
+```bash
+docker run --rm --pull never --gpus "device=${DOC_SOURCE_GPU}" \
+  --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --user 999:999 \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m \
+  --mount "type=bind,src=${DOC_SOURCE_GPU_INPUT},dst=/batch/input,readonly" \
+  --mount "type=bind,src=${DOC_SOURCE_GPU_OUTPUT},dst=/batch/output" \
+  --mount "type=bind,src=${DOCLING_BUNDLE}/models,dst=/opt/agnes/docling/models,readonly" \
+  --entrypoint python "${AGNES_CUDA_RUNNER_DIGEST}" \
+  -m src.ingest.docling_batch --device cuda \
+  --manifest /batch/input/manifest.json --output /batch/output/result.json
+```
+
+Run a one-page synthetic batch before admitting pilot files. Compare CPU
+and CUDA with the same PDFs, page selections and model bundle. Record
+wall time including transfer, peak device memory, any changed evidence
+and whether every manifest page was produced. Plan GPU time with the
+operator. The ONNX Runtime arena limit applies to each session separately.
+
 ### Ongoing CPU OCR in an instance
 
 An instance can give the worker an isolated CPU companion for PDFs that
@@ -238,6 +304,9 @@ Once the host has the image and the bundle, the companion can run from the
 same application build. Here `AGNES_IMAGE_DIGEST` names the private application
 image by digest, `DOC_SOURCE_SHARE` is the instance's `docling-offline`
 directory and `DOCLING_BUNDLE` contains `docling-rs` and `models/`.
+The Fleet host-mount layout uses `/data/docling-offline`. Use mode `0700`
+and the ingestion UID. On a Linux AMD64 host, check that `/proc/cpuinfo`
+lists `avx2` before bringing up the companion.
 
 Prepare the native CPU bundle on a build machine with internet access. Choose
 the Linux architecture of the worker. Both commands validate the binary,
@@ -261,6 +330,11 @@ docker run -d --name agnes-docling-cpu --restart unless-stopped --pull never \
   --entrypoint python "${AGNES_IMAGE_DIGEST}" \
   -m src.ingest.docling_cpu_worker --directory /ocr-share
 ```
+
+Docker restarts the companion after a host reboot. Recreate it after
+Fleet replaces the VM and before enabling CPU OCR for a pilot source.
+Verify a synthetic selected-page request over the socket with the actual
+ingest UID before admitting documents.
 
 ### Comparing with the graph reference
 
