@@ -2538,9 +2538,9 @@ Google credential instead of the service identity. What it changes and every ref
   step reads `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` directly and does not
   check `auth.providers`. To keep the Google button off the login page,
   leave `google` out of the effective provider list, keeping whichever
-  provider the instance already signs in with: `auth.providers:
-  [sso, password]`, or `AGNES_AUTH_PROVIDERS=sso,password` where that
-  override is set, since it wins; the
+  provider the instance already signs in with: `providers: [sso, password]`
+  under `auth:` in `instance.yaml`, or `AGNES_AUTH_PROVIDERS=sso,password`
+  where that override is set, since it wins; the
   Google sign-in routes then answer `404`, and only
   `/api/source-credentials/callback` is needed on the client, not
   `/auth/google/callback`. With `google` in the effective list (or no list

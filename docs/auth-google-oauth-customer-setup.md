@@ -98,9 +98,9 @@ gate it. On the operator side, step 3 and the sign-in checks under *Verify*
 do not apply, and step 2 changes nothing for passthrough (keep an existing
 `auth.allowed_domain` where the native `microsoft` provider relies on it).
 The effective provider list leaves `google` out while keeping the
-instance's own sign-in provider: `auth.providers: [sso, password]`, or
-`AGNES_AUTH_PROVIDERS=sso,password` where that override is set, since it
-wins. Then the login page shows no Google button and `/auth/google/login`
+instance's own sign-in provider: `providers: [sso, password]` under
+`auth:` in `instance.yaml`, or `AGNES_AUTH_PROVIDERS=sso,password` where
+that override is set, since it wins. Then the login page shows no Google button and `/auth/google/login`
 answers `404`. Once a BigQuery connection or table is `passthrough`, the
 check is that a person not connected yet signs in through the single
 sign-on in a fresh browser session, passes Google's consent screen and
@@ -111,7 +111,10 @@ sign-in here: with a rotated secret people land unconnected and
 **Connect** on `/settings/connections` shows the token-exchange error until
 the new secret is stored and the app restarted; with a deleted client
 Google shows its own error page on the connect step, and only a restored
-client or a replacement client id, secret and redirect URI fixes it.
+client or a replacement client id, secret and redirect URI fixes it. A
+replacement needs the same Workspace API controls for its new client id,
+and everyone connected before reconnects on `/settings/connections`,
+because their stored grants belong to the old client.
 Details:
 [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
 
@@ -164,9 +167,11 @@ Then walk all three refusals, because they fail in different places:
 ## Ongoing ownership
 
 - **The client is theirs.** They can rotate the secret, change the audience,
-  or delete it; on a client that serves Google sign-in the first symptom is
-  `/login?error=oauth_failed` for every user, with the real reason only in
-  the app log (a client used only for BigQuery is described above). Google client secrets do not
+  or delete it. On a client that serves Google sign-in, a secret that no
+  longer works shows as `/login?error=oauth_failed` for every user, with
+  the real reason only in the app log; a deleted client or a narrowed
+  audience stops people on Google's own page before Agnes sees them. A
+  client used only for BigQuery is described above. Google client secrets do not
   expire on their own (unlike Entra's), so there is no rotation date to
   calendar — but a rotation on their side is an outage until the new value is
   stored and the app restarted. Say so in the handover, and keep the
