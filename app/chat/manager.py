@@ -187,6 +187,8 @@ from src.repositories.chat_turns_pg import FINALIZE_ALREADY, FINALIZE_APPLIED, F
 from src.sharepoint_access.turn_marks import TurnMarksUnavailable
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
+from src.source_access.outside_text import ENV_FLAG as OUTSIDE_TEXT_ENV
+from src.source_access.outside_text import session_id_is_outside_text, session_is_outside_text
 from src.source_access.session_origin import inherited_origin
 from src.standing_instructions import capture as standing_capture
 
@@ -5409,7 +5411,9 @@ class ChatManager:
             )
             early_admission.mark_startup("resolve_persona_done")
         claude_md_override = None
-        if agent_row and prof is None:
+        from src.source_access.channel_reach import is_channel_session
+
+        if (agent_row or is_channel_session(session)) and prof is None:
             claude_md_override = self._workdir_mgr.agent_workspace_prompt_override(session, agent_row)
         previously_profiled = prof is None and bool(getattr(session, "profile", None))
         early_admission.mark_startup("prepare_session_dir_begin")
@@ -8068,6 +8072,10 @@ class ChatManager:
             env["AGNES_FOUNDATION_MCP"] = "0"
             env.pop("AGNES_GIT_BROKER", None)
             env.pop("AGNES_KNOWLEDGE_REPOSITORY", None)
+        if session_is_outside_text(session):
+            env[OUTSIDE_TEXT_ENV] = "1"
+            env.pop("AGNES_GIT_BROKER", None)
+            env.pop("AGNES_KNOWLEDGE_REPOSITORY", None)
         if getattr(session, "channel_thread_id", None):
             env["AGNES_FOUNDATION_MCP"] = "0"
             env.pop("AGNES_GIT_BROKER", None)
@@ -8185,6 +8193,8 @@ class ChatManager:
         extra = {"sandbox_template": sandbox_template} if sandbox_template else {}
         server_url = agnes_server_url()
         browser = await asyncio.to_thread(computer_browser_env, computer, getattr(session, "agent_id", None))
+        if session_is_outside_text(session):
+            browser = {}
         browser_missing = False
         if browser:
             from src.computers.screens import image_has_browser
@@ -8224,6 +8234,7 @@ class ChatManager:
             self._computer_provider is None
             or getattr(session, "channel_thread_id", None)
             or is_action_mode_session(session)
+            or session_is_outside_text(session)
             or self._current_runtime() != "docker"
         ):
             return None
@@ -12081,6 +12092,8 @@ class ChatManager:
             or request_id in live.slack_post_approvals
         ):
             return False
+        if await asyncio.to_thread(session_id_is_outside_text, live.chat_id):
+            return False
         if is_designer_session(live) and not await self._designer_still_allowed(live):
             return False
         if is_artifact_profile(live.profile):
@@ -12668,6 +12681,8 @@ class ChatManager:
     async def _unattended_level_grant(self, live: LiveSession, frame: dict) -> str | bool | None:
         if not approval_level.enabled():
             return None
+        if await asyncio.to_thread(session_id_is_outside_text, live.chat_id):
+            return False
         if str(frame.get("request_id") or "") in live.critical_approvals:
             return False
         actor = self._level_actor(live)
@@ -12686,6 +12701,8 @@ class ChatManager:
         if is_action_mode_session(live) or live.approvals_shadowed:
             return False
         if not request_id or live.handle is None or frame.get("plan") or request_id in live.slack_post_approvals:
+            return False
+        if await asyncio.to_thread(session_id_is_outside_text, live.chat_id):
             return False
         engine = self._is_kai_session(live) is True
         if is_artifact_profile(live.profile):

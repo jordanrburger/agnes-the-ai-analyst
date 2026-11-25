@@ -3146,6 +3146,13 @@ CHAT_CLAIMS = [pytest.param({"scope": "chat", "chat_session_id": "s1"}, id="nati
 
 
 class TestChatSessionGetsRelayUrlNotCredential:
+    @pytest.fixture(autouse=True)
+    def _chat_session(self, api_env):
+        from app.chat.types import Surface
+        from src.repositories import chat_session_repo
+
+        chat_session_repo().create_session(user_email="owner@test.local", surface=Surface.WEB, session_id="s1")
+
     @pytest.mark.parametrize("claims", CHAT_CLAIMS)
     def test_create_draft_mints_nothing_and_returns_relay_url(
         self, api_env, seeded_repo_with_commit, monkeypatch, claims

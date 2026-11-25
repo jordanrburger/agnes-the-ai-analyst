@@ -4,7 +4,7 @@ import { handoffPermissionsApi } from '../../features/agent-handoffs/permissions
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { runReadingOn } from '../../patterns/runReading'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
 import { agentReachKey } from '../../features/agents-list/agentQueries'
 import { agentsListApi, type AgentTemplate } from '../../features/agents-list/api'
@@ -70,6 +70,8 @@ import { useReadOnOpen } from '../../features/agents-list/useReadOnOpen'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { conversationApi } from '../../features/agent-conversation/api'
 import { prefetchMainHistory } from '../../features/chat/historyCache'
+import type { RailConversation } from '../../features/chat/api'
+import { useIdleAgentHistories } from '../../features/agents-list/useIdleAgentHistories'
 import type { TopicItem } from '../../features/agent-conversation/model'
 import { startTopic } from '../../features/agent-conversation/startTopic'
 import { AgentsWelcome } from '../../features/agents-list/AgentsWelcome'
@@ -424,6 +426,10 @@ function AgentsRoute() {
     api,
     simpleList || (bootstrap.switches?.compact_agent_panel ?? false),
   )
+  const railRows = useQuery<RailConversation[]>({ queryKey: ['chat', 'rail'], enabled: false }).data
+  const mainSessionOf = (ref: string): string | undefined =>
+    mainSessions.get(ref) ??
+    railRows?.find((row) => row.agent_id === ref || row.agent_slug === ref)?.session_id
   const prefetchSession =
     search.open &&
     !search.session &&
@@ -431,11 +437,29 @@ function AgentsRoute() {
     !search.schedule &&
     !search.drawer &&
     search.view !== 'templates'
-      ? mainSessions.get(search.open)
+      ? mainSessionOf(search.open)
       : undefined
   useEffect(() => {
     if (prefetchSession) void prefetchMainHistory(queryClient, api, prefetchSession)
   }, [prefetchSession, queryClient, api])
+  const [historyPainted, setHistoryPainted] = useState(false)
+  const onHistoryPainted = useCallback(() => {
+    setHistoryPainted(true)
+    releasePaint()
+  }, [releasePaint])
+  const agentSessions = useMemo(
+    () =>
+      mainSessions.size > 0
+        ? [...mainSessions.values()]
+        : (railRows ?? []).map((row) => row.session_id),
+    [mainSessions, railRows],
+  )
+  useIdleAgentHistories(
+    api,
+    agentSessions,
+    search.open ? mainSessionOf(search.open) : undefined,
+    historyPainted && bootstrap.user.can_chat === true,
+  )
   const agnesHere = simpleList && conversations === true
   const agnesPending = simpleList && conversations === undefined
   const runActivity = useMemo(
@@ -1532,7 +1556,7 @@ function AgentsRoute() {
           schedules: schedulesByAgent.get(openAgent.id) ?? NO_SCHEDULES,
           topicsVersion,
         }}
-        onHistoryPainted={releasePaint}
+        onHistoryPainted={onHistoryPainted}
         question={search.ask}
         fullScreen={narrow}
         panelOpen={agentPanel.open}
@@ -1599,7 +1623,7 @@ function AgentsRoute() {
       bootstrap={bootstrap}
       agentId={search.open}
       agentName=""
-      onHistoryPainted={releasePaint}
+      onHistoryPainted={onHistoryPainted}
       sessionId={search.session}
       question={search.ask}
       fullScreen={narrow}

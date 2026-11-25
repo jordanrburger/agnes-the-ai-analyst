@@ -16783,6 +16783,31 @@
         "title": "ArtifactDataHeld",
         "type": "object"
       },
+      "ArtifactDataMissingColumn": {
+        "properties": {
+          "column": {
+            "description": "`<input>.<column>` of a certified query's MCP input, absent from every row.",
+            "title": "Column",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          }
+        },
+        "required": [
+          "column"
+        ],
+        "title": "ArtifactDataMissingColumn",
+        "type": "object"
+      },
       "ArtifactDataPanel": {
         "properties": {
           "backing_accounts": {
@@ -17027,6 +17052,24 @@
               }
             ],
             "title": "Max Rows"
+          },
+          "missing_columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
+            "title": "Missing Columns"
           },
           "name": {
             "title": "Name",
@@ -17567,6 +17610,14 @@
                 "type": "null"
               }
             ]
+          },
+          "missing_columns": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactDataMissingColumn"
+            },
+            "title": "Missing Columns",
+            "type": "array"
           },
           "mode": {
             "enum": [
@@ -26710,6 +26761,24 @@
               }
             ],
             "title": "Metric Name"
+          },
+          "missing_columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
+            "title": "Missing Columns"
           },
           "reason": {
             "anyOf": [
@@ -107997,6 +108066,23 @@
             ],
             "title": "Metric Name"
           },
+          "missing_columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Columns"
+          },
           "number_verified": {
             "anyOf": [
               {
@@ -162152,6 +162238,11 @@
               }
             ],
             "title": "Note"
+          },
+          "outside_text": {
+            "default": false,
+            "title": "Outside Text",
+            "type": "boolean"
           },
           "result_message_id": {
             "anyOf": [

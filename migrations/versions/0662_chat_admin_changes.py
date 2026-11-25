@@ -1,7 +1,7 @@
 """chat admin changes, outside content marks and outside values
 
-Revision ID: 0661_chat_admin_changes
-Revises: 0660_query_input_fingerprints
+Revision ID: 0662_chat_admin_changes
+Revises: 0661_agent_task_outside_origin
 Create Date: 2026-11-19
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0661_chat_admin_changes"
-down_revision: str | Sequence[str] | None = "0660_query_input_fingerprints"
+revision: str = "0662_chat_admin_changes"
+down_revision: str | Sequence[str] | None = "0661_agent_task_outside_origin"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

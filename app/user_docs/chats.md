@@ -858,9 +858,13 @@ questions there too:
    `/agnes-status` shows your active sessions with a link to the web chat.
 4. **In channels.** In channels your admin has enabled, mention the app in
    a message to get an answer in the thread. Everyone in the channel can read
-   the answer. When a channel is connected to an agent, the agent answers,
-   using your own access; each person who mentions it in a thread gets their
-   own conversation with it.
+   the answer, so a channel answer uses only data that you can read and that
+   everyone on your instance can read. Data limited to certain people, such
+   as a table with a row policy or a SharePoint collection read by document
+   permission, is not used there; the app offers to answer in a direct
+   message instead. When a channel is connected to an agent, the agent
+   answers with the data it is allowed to use, under the same rule; each
+   person who mentions it in a thread gets their own conversation with it.
 
 ### Answers as cards in Slack
 

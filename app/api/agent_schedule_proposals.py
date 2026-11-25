@@ -16,7 +16,7 @@ from app.api.agent_schedules import (
     _validate_timezone,
     validate_schedule_terms,
 )
-from app.api.agent_topics import require_posting_session
+from app.api.agent_topics import require_posting_session, require_reporting_session
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import require_human_credential, require_session_token
 from src.audit_helpers import log_safe
@@ -449,7 +449,7 @@ def propose_schedule(
 
 
 @router.get("/agent-schedule-proposals/schedules", response_model=AgentScheduleListOut)
-def list_agent_schedules(principal: tuple[str, str, str] = Depends(require_posting_session)) -> dict:
+def list_agent_schedules(principal: tuple[str, str, str] = Depends(require_reporting_session)) -> dict:
     """This agent's own schedules (id, name, cadence, time zone, prompt, paused or not, next and last run) and its recent schedule proposals with their state (`pending`, `applied`, `declined`, `expired`, `superseded`), for the agent to read before it proposes any change, so it uses the real `schedule_id`. Admitted exactly like `POST /api/v1/agent-schedule-proposals`: the agent's owner in an open turn of their own web chat; `409 schedule_management_disabled` while the autonomous agent switch is off."""
     caller_user_id = str(principal[1])
     _session_id, agent_id, agent = _admit(principal, "list")

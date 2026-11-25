@@ -165,6 +165,18 @@ def with_data_app_slug(params: dict, user) -> dict:
     return params
 
 
+def _channel_mentioner(user) -> tuple | None:
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal
+
+    if isinstance(user, ChannelAnswerPrincipal):
+        ids = getattr(user, "participant_user_ids", None) or []
+        emails = getattr(user, "participant_emails", None) or []
+        return (ids[0] if ids else None), (emails[0] if emails else None)
+    if isinstance(user, AgentPrincipal) and user.channel_answer and user.caller_user_id:
+        return user.caller_user_id, user.caller_email
+    return None
+
+
 def identity_for_audit(user) -> tuple:
     """``(user_id, email)`` for audit-log rows and quota-key bookkeeping
     only — NEVER for an authorization decision (a narrowed principal must
@@ -182,6 +194,9 @@ def identity_for_audit(user) -> tuple:
     if user is None:
         return None, None
     if not isinstance(user, dict):
+        named = _channel_mentioner(user)
+        if named is not None:
+            return named
         return (
             getattr(user, "viewer_user_id", None)
             or getattr(user, "owner_user_id", None)
