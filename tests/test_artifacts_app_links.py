@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import urlencode
 
 import pytest
 
@@ -46,7 +47,11 @@ def _opens_app(path: str, query: dict[str, str] | None = None) -> bool:
     assert payload is not None
     for component in payload["applinks"]["details"][0]["components"]:
         wanted = component.get("?", {})
-        if _glob(component["/"], path) and all(_glob(v, (query or {}).get(k, "")) for k, v in wanted.items()):
+        if isinstance(wanted, str):
+            matches = _glob(wanted, urlencode(query or {}))
+        else:
+            matches = all(_glob(v, (query or {}).get(k, "")) for k, v in wanted.items())
+        if _glob(component["/"], path) and matches:
             return not component.get("exclude", False)
     return False
 
@@ -95,7 +100,9 @@ def test_every_reader_get_route_is_a_document_or_stays_in_the_browser(shared_app
         if getattr(route, "path", "").startswith(prefix) and "GET" in (getattr(route, "methods", None) or ())
     }
     assert DOCUMENT_ROUTES <= routes
-    leaking = sorted(path for path in routes - DOCUMENT_ROUTES if _opens_app(_concrete(path)))
+    leaking = sorted(
+        path for path in routes - DOCUMENT_ROUTES if _opens_app(_concrete(path)) or _opens_app(_concrete(path) + "/")
+    )
     assert not leaking, f"add these to app.artifacts.app_links.BROWSER_PATHS: {leaking}"
     for path in DOCUMENT_ROUTES:
         assert _opens_app(_concrete(path)), path
@@ -105,6 +112,9 @@ def test_browser_intent_campaign_and_access_queries_stay_in_the_browser(apns):
     for key, value in (
         ("reader", "once"),
         ("reader", "1"),
+        ("reader", ""),
+        ("utm_id", "x"),
+        ("utm_anything", "x"),
         ("utm_source", "mail"),
         ("utm_campaign", "x"),
         ("c", "code"),

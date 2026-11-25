@@ -176,7 +176,7 @@ enum PhoneText {
     switch question {
     case .leave(let title): "\(title) replaces what is on screen. Anything you have not sent there may be lost."
     case .choose: "More than one of your servers has this link."
-    case .noAccount: "No server you are signed in to in this app has this artifact. You can read it in the browser."
+    case .noAccount: "This app is not signed in to a server that has this artifact. You can open it in the browser."
     case .signInAgain(let origin, _): serverSessionEnded(ServerDisplay.host(origin))
     case .unreachable(let message): message
     }

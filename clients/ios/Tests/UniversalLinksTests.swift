@@ -72,6 +72,7 @@ final class UniversalLinksTests: XCTestCase {
     let resolver: LinkResolver
     let store: FakeAccountStore
     let clock: TestClock
+    let handOffs: HandOffs
   }
 
   private func session(_ origin: String, token: String = "tok") -> AuthSession {
@@ -81,13 +82,17 @@ final class UniversalLinksTests: XCTestCase {
   }
 
   private func makeHarness(
-    accounts: [String], readers: [String: String], locked: Bool = false, active: Bool = true
+    accounts: [String], readers: [String: String], locked: Bool = false, active: Bool = true,
+    lifetime: TimeInterval = UniversalLinks.lifetime,
+    shelfReady: @escaping UniversalLinks.ShelfReady = { _, _ in },
+    savedRoute: @escaping UniversalLinks.SavedRoute = { _, _, _ in nil }
   ) -> Harness {
     let store = FakeAccountStore(sessions: accounts.map { session($0) }, selected: accounts.first)
     store.locked = locked
     let surface = FakeLinkSurface()
     let resolver = LinkResolver()
     let clock = TestClock()
+    let handOffs = HandOffs(hosts: ["reader.invalid"], now: { clock.date })
     let push = PushRegistrar(
       system: FakePushSystem(status: .denied), makeBackend: { _ in FakePushBackend() }, store: FakePushStore(),
       environment: "sandbox", defaults: UserDefaults(suiteName: "UniversalLinksTests-\(UUID().uuidString)")!,
@@ -100,9 +105,10 @@ final class UniversalLinksTests: XCTestCase {
       pendingUnregisters: FakePendingStore(),
       links: UniversalLinks(
         surface: surface, hosts: ["reader.invalid"], resolve: { link, _ in try await resolver.resolve(link) },
-        now: { clock.date }))
+        shelfReady: shelfReady, savedRoute: savedRoute, handOffs: handOffs, lifetime: lifetime, now: { clock.date }),
+      webSignIn: { _, _ in throw WebSignIn.Failure.cancelled })
     model.sceneActive = active
-    return Harness(model: model, surface: surface, resolver: resolver, store: store, clock: clock)
+    return Harness(model: model, surface: surface, resolver: resolver, store: store, clock: clock, handOffs: handOffs)
   }
 
   private func link(_ path: String) -> URL { URL(string: "\(reader)\(path)")! }
@@ -226,15 +232,119 @@ final class UniversalLinksTests: XCTestCase {
     XCTAssertEqual(h.model.session?.origin, originB)
   }
 
-  func testADeniedLinkGoesToTheBrowserMarkedSoItStaysThere() async {
+  func testADeniedLinkGoesToTheBrowserAndOneBounceFromSafariIsSentBack() async {
     let h = makeHarness(accounts: [originA], readers: [originA: reader])
     h.resolver.routes["s1"] = .failure(.server(status: 403, code: nil, message: nil))
     h.model.links.receive(link("/p/s1/review?v=2#rv-thread-t1"))
 
     let left = await eventually { !h.surface.browsed.isEmpty }
     XCTAssertTrue(left)
-    XCTAssertEqual(h.surface.browsed, [link("/p/s1/review?v=2&reader=once#rv-thread-t1")])
+    let original = link("/p/s1/review?v=2#rv-thread-t1")
+    XCTAssertEqual(h.surface.browsed, [original])
     XCTAssertFalse(h.model.links.isHolding)
+
+    h.resolver.routes["s1"] = nil
+    h.model.links.receive(link("/p/s1"))
+    let returned = await eventually { h.surface.browsed == [original, self.link("/p/s1")] }
+    XCTAssertTrue(returned)
+    XCTAssertTrue(h.surface.questions.isEmpty)
+    XCTAssertEqual(h.resolver.asked, ["s1"])
+
+    h.model.links.receive(link("/p/s1"))
+    let opened = await eventually { self.shown(h.model) == ["art_s1"] }
+    XCTAssertTrue(opened)
+  }
+
+  func testAHandOffIsForgottenAfterTwoMinutesAndAfterSignInOrSignOut() async {
+    let h = makeHarness(accounts: [originA], readers: [originA: reader])
+    h.handOffs.note(link("/p/s1"))
+    h.clock.date += HandOffs.lifetime
+    XCTAssertFalse(h.handOffs.take(link("/p/s1")))
+    h.handOffs.note(link("/p/s1"))
+    h.model.adopt(session(originB))
+    XCTAssertFalse(h.handOffs.take(link("/p/s1")))
+    h.handOffs.note(link("/p/s1"))
+    await h.model.signOut()
+    XCTAssertFalse(h.handOffs.take(link("/p/s1")))
+    h.handOffs.note(URL(string: "https://elsewhere.invalid/p/s1")!)
+    XCTAssertFalse(h.handOffs.take(link("/p/s1")))
+  }
+
+  func testACancelledBrowserLinkOpensNothingAndLeavesTheNewestAlone() async {
+    let h = makeHarness(accounts: [originA], readers: [originA: reader])
+    h.model.links.receive(link("/p/s1/raw"))
+    h.model.links.receive(link("/p/s2"))
+    let opened = await eventually { self.shown(h.model) == ["art_s2"] }
+    XCTAssertTrue(opened)
+    h.model.links.receive(link("/p/s1/raw"))
+    await h.model.signOut()
+    await settle()
+    XCTAssertTrue(h.surface.browsed.isEmpty)
+  }
+
+  func testAnAnswerAfterTheLinkExpiredNavigatesNowhere() async {
+    let h = makeHarness(accounts: [originA], readers: [originA: reader])
+    h.surface.covered = true
+    h.model.links.receive(link("/p/s1"))
+    let asked = await eventually { h.surface.questions.count == 1 }
+    XCTAssertTrue(asked)
+    h.clock.date += UniversalLinks.lifetime
+    h.surface.reply(.open)
+    XCTAssertEqual(h.surface.uncovered, 0)
+    XCTAssertTrue(shown(h.model).isEmpty)
+    XCTAssertFalse(h.model.links.isHolding)
+
+    let short = makeHarness(accounts: [], readers: [:], lifetime: 0.05)
+    short.model.links.receive(link("/p/s1"))
+    let dropped = await eventually { !short.model.links.isHolding }
+    XCTAssertTrue(dropped)
+    XCTAssertFalse(short.surface.asking)
+  }
+
+  func testACancelledSignInFromSignedOutDropsTheLinkForGood() async {
+    let h = makeHarness(accounts: [], readers: [originB: reader])
+    h.model.links.receive(link("/p/s1"))
+    let asked = await eventually { h.surface.questions.count == 1 }
+    XCTAssertTrue(asked)
+    h.surface.reply(.signIn)
+    h.model.typedInstance = originB
+    await h.model.signIn()
+    XCTAssertFalse(h.model.links.isHolding)
+
+    h.model.adopt(session(originB))
+    await settle()
+    XCTAssertTrue(shown(h.model).isEmpty)
+  }
+
+  func testASignInToAnotherServerRetriesOnceAndOffersNoSecondSignIn() async {
+    let h = makeHarness(accounts: [], readers: [originB: reader])
+    h.model.links.receive(link("/p/s1"))
+    let asked = await eventually { h.surface.questions == [.noAccount(offersSignIn: true)] }
+    XCTAssertTrue(asked)
+    h.surface.reply(.signIn)
+    h.model.adopt(session(originA))
+    let again = await eventually { h.surface.questions.last == .noAccount(offersSignIn: false) }
+    XCTAssertTrue(again)
+    XCTAssertEqual(h.surface.questions.count, 2)
+  }
+
+  func testASavedCopyStillLoadingIsWaitedForBeforeTheServerIsAsked() async {
+    var loaded = false
+    let saved = ArtifactRoute(id: "art_saved", title: "Saved")
+    let h = makeHarness(
+      accounts: [originA], readers: [originA: reader],
+      shelfReady: { _, _ in
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        loaded = true
+      },
+      savedRoute: { _, _, _ in loaded ? saved : nil })
+    await h.model.refreshReaderOrigins()
+    h.resolver.routes["s1"] = .failure(.transport("offline"))
+    h.model.links.receive(link("/p/s1"))
+    let opened = await eventually { self.shown(h.model) == ["art_saved"] }
+    XCTAssertTrue(opened)
+    XCTAssertTrue(h.resolver.asked.isEmpty)
+    XCTAssertTrue(h.surface.questions.isEmpty)
   }
 
   func testAFailedConnectionNeverBouncesAndCanBeTriedAgain() async {
@@ -343,9 +453,11 @@ final class UniversalLinksTests: XCTestCase {
     }
     h.model.links.receive(link("/p/s1?utm_source=mail"))
     h.model.links.receive(link("/p/s1?utm_source=mail"))
-    let left = await eventually { h.surface.browsed == [self.link("/p/s1?utm_source=mail&reader=once")] }
+    let left = await eventually { h.surface.browsed == [self.link("/p/s1?utm_source=mail")] }
     XCTAssertTrue(left)
     XCTAssertTrue(h.resolver.asked.isEmpty)
-    XCTAssertEqual(BrowserLink.marked(link("/p/s1?reader=1")), link("/p/s1?reader=once"))
+    XCTAssertTrue(BrowserLink.wantsBrowser(link("/p/s1?utm_id=1")))
+    XCTAssertTrue(BrowserLink.wantsBrowser(link("/p/s1?reader=")))
+    XCTAssertFalse(BrowserLink.wantsBrowser(link("/p/s1?v=2")))
   }
 }

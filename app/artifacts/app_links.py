@@ -13,9 +13,12 @@ CACHE_CONTROL = "public, max-age=300"
 _TEAM_ID_RE = re.compile(r"[A-Z0-9]{10}")
 _BUNDLE_ID_RE = re.compile(r"(?=.{3,155}\Z)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 
+BROWSER_QUERIES: tuple[str, ...] = (f"*{STAY}=*", "*utm_*")
+
 BROWSER_QUERY_KEYS: tuple[str, ...] = (
     STAY,
     *UTM_PARAMS,
+    "utm_id",
     "c",
     "latest",
     "next",
@@ -71,7 +74,9 @@ def association() -> dict[str, Any] | None:
     identifier = app_id()
     if identifier is None:
         return None
-    components: list[dict[str, Any]] = [{"/": path, "exclude": True} for path in BROWSER_PATHS]
+    paths = [*BROWSER_PATHS, *(f"{path}/" for path in BROWSER_PATHS if not path.endswith("*"))]
+    components: list[dict[str, Any]] = [{"/": path, "exclude": True} for path in paths]
+    components += [{"/": "/p/*", "?": query, "exclude": True} for query in BROWSER_QUERIES]
     components += [{"/": "/p/*", "?": {key: "?*"}, "exclude": True} for key in BROWSER_QUERY_KEYS]
     components.append({"/": "/p/*"})
     return {"applinks": {"details": [{"appIDs": [identifier], "components": components}]}}

@@ -105,7 +105,7 @@ final class AppModel {
 
   typealias Teardown = @Sendable (AuthSession, PushBinding?) async -> TeardownResult
 
-  @ObservationIgnored private let webSignIn = WebSignIn()
+  @ObservationIgnored private let webSignIn: @MainActor (URL, String) async throws -> URL
   @ObservationIgnored private let store: AccountStoring
   @ObservationIgnored private let teardown: Teardown
   @ObservationIgnored private let openExternal: @MainActor (URL) -> Void
@@ -148,8 +148,15 @@ final class AppModel {
     deviceCheck: (any DeviceOwnerChecking)? = nil, pushInbox: ((AgnesAPI) -> any PushInboxBackend)? = nil,
     dismissSheets: (@MainActor () -> Void)? = nil, conversationLookup: ((AgnesAPI) -> any ConversationLookup)? = nil,
     commentDrafts: CommentDraftStore? = nil, offline: OfflineLibrary? = nil, defaults: UserDefaults = .standard,
-    servers: ServerWatch? = nil, links: UniversalLinks? = nil
+    servers: ServerWatch? = nil, links: UniversalLinks? = nil,
+    webSignIn: (@MainActor (URL, String) async throws -> URL)? = nil
   ) {
+    if let webSignIn {
+      self.webSignIn = webSignIn
+    } else {
+      let session = WebSignIn()
+      self.webSignIn = { try await session.run(url: $0, callbackScheme: $1) }
+    }
     self.links = links ?? UniversalLinks()
     self.servers = servers ?? ServerWatch()
     let push = push ?? PushRegistrar.live()
@@ -161,7 +168,7 @@ final class AppModel {
     self.reconciler = reconciler ?? NotificationReconciler(tray: SystemPushCenter())
     self.store = accounts ?? AccountStore()
     self.teardown = teardown ?? Self.networkTeardown
-    self.openExternal = openExternal ?? { UIApplication.shared.open($0) }
+    self.openExternal = openExternal ?? { HandOffs.shared.open($0) }
     self.needsYouBackend = needsYouBackend ?? { $0 }
     self.fetchReaderOrigin = readerOrigin ?? Self.networkReaderOrigin
     self.pendingStore = pendingUnregisters ?? PendingUnregisterKeychain()
@@ -341,9 +348,13 @@ final class AppModel {
       return
     }
     signingIn = true
-    defer { signingIn = false }
+    var adopted = false
+    defer {
+      if !adopted { links.signInFailed() }
+      signingIn = false
+    }
     do {
-      let callback = try await webSignIn.run(url: url, callbackScheme: SignInCallback.scheme)
+      let callback = try await webSignIn(url, SignInCallback.scheme)
       let code: String
       switch SignInCallback.code(from: callback, attempt: attempt) {
       case .success(let value): code = value
@@ -360,6 +371,7 @@ final class AppModel {
         signInError = PhoneText.signInFailed
         return
       }
+      adopted = true
       UserDefaults.standard.set(origin.canonical, forKey: Self.lastInstanceKey)
       Task { await push.refresh() }
       Task { await refreshReaderOrigins() }
@@ -484,7 +496,7 @@ final class AppModel {
       say(PhoneText.signOutFailed(account.session.displayHost), kind: .signOutFailed(origin: account.origin))
       return
     }
-    links.drop()
+    links.signedOut()
     unregistering.insert(pending.key)
     commentDrafts.purge(origin: account.origin)
     let binding = removeLocally(account)
@@ -1186,7 +1198,7 @@ final class AppModel {
       } catch {
         guard stillCurrent() else { return }
         clearNotice()
-        openExternal(BrowserLink.marked(url))
+        openExternal(url)
         opened(item)
       }
     case .web(let url):

@@ -298,7 +298,7 @@ final class ArtifactLinkOpener {
 
   func open(
     _ url: URL, app: AppModel, push: @escaping (ArtifactRoute) -> Void,
-    openOutside: @escaping @MainActor (URL) -> Void = { UIApplication.shared.open($0) }
+    openOutside: @escaping @MainActor (URL) -> Void = { HandOffs.shared.open($0) }
   ) {
     task?.cancel()
     generation += 1
@@ -331,7 +331,7 @@ final class ArtifactLinkOpener {
       case .signIn:
         return
       case .refused, .unreachable:
-        openOutside(BrowserLink.marked(url))
+        openOutside(url)
       }
     }
   }
@@ -377,6 +377,7 @@ private struct ArtifactLinkHandling: ViewModifier {
         \.openURL,
         OpenURLAction { url in
           guard let push, app.linkTarget(for: url) != nil else {
+            HandOffs.shared.note(url)
             return .systemAction
           }
           opener.open(url, app: app, push: push)

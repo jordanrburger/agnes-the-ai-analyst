@@ -95,7 +95,7 @@ struct ArtifactScreen: View {
         ListMessage(title: nil, message: OfflineText.locked(access), actionTitle: PhoneText.tryAgain) { attempt += 1 }
       } else if protected {
         ListMessage(title: nil, message: PhoneText.artifactProtected, actionTitle: PhoneText.openInSafari) {
-          if let link = currentReaderLink { UIApplication.shared.open(BrowserLink.marked(link)) }
+          if let link = currentReaderLink { HandOffs.shared.open(link) }
         }
       } else if opening.phase == .closed {
         ListMessage(
@@ -438,7 +438,7 @@ struct ArtifactScreen: View {
         Section {
           ShareLink(item: link) { Label(PhoneText.share, systemImage: "square.and.arrow.up") }
           Button {
-            UIApplication.shared.open(link)
+            HandOffs.shared.open(link)
           } label: {
             Label(PhoneText.openInSafari, systemImage: "safari")
           }
@@ -510,7 +510,7 @@ struct ArtifactScreen: View {
       }
       push(route)
     case .outside(let url):
-      UIApplication.shared.open(url)
+      HandOffs.shared.open(url)
     case .notSaved:
       passageNotice = OfflineText.pageNotSaved
     }
@@ -820,7 +820,7 @@ struct ArtifactScreen: View {
     if let push {
       opener.open(url, app: app, push: push)
     } else {
-      UIApplication.shared.open(url)
+      HandOffs.shared.open(url)
     }
   }
 
@@ -1248,7 +1248,7 @@ struct ReaderWebView: UIViewRepresentable {
         if let link = routesInApp(target) {
           onArtifact(link, target, leave)
         } else {
-          UIApplication.shared.open(target, options: [:], completionHandler: nil)
+          HandOffs.shared.open(target)
         }
       }
     }
@@ -1258,7 +1258,7 @@ struct ReaderWebView: UIViewRepresentable {
         guard let self, let view = self.view, view.navigationDelegate === self, self.loaded == document,
           case .confirm = self.gate.resolve(.openOutside(url), matchesTouchedLink: false)
         else { return }
-        self.confirm(url, in: view) { _ in UIApplication.shared.open(url) }
+        self.confirm(url, in: view) { _ in HandOffs.shared.open(url) }
       }
     }
 

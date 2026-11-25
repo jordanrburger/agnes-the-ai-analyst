@@ -295,10 +295,13 @@ already on screen in the same version gets the Page, section or comment and
 keeps its reader; otherwise the reader is pushed onto the Agents tab. A presented
 sheet, an unsent chat message or an open conversation that a server switch would
 drop is left only after **Open**. A refusal opens the browser; a failed
-connection or a server that is away offers **Try again**. Every URL the app hands
-to the browser as a fallback carries `reader=once`, which the reader keeps
-through sign-in and the association file excludes, so Safari does not bounce it
-back. Nothing is stored on disk, and the custom scheme never navigates.
+connection or a server that is away offers **Try again**. The browser always gets the original URL.
+So that Safari's sign-in does not bounce it back, `HandOffs` remembers in memory
+for two minutes that the app sent that share to the browser; a universal link
+for it then goes straight back, once. Every place that opens a URL outside goes
+through it; a sign-in or sign-out clears it. A held link expires also at a
+dialog's answer; a cancelled or failed sign-in started from the dialog drops it
+and a successful one retries it once. Nothing is stored on disk, and the custom scheme never navigates.
 
 ### Sign-in
 

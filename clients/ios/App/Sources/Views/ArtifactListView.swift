@@ -533,7 +533,7 @@ struct ArtifactListView: View {
 
   private func openContinued(_ entry: RecentEntry) {
     if !offline, let link = entry.publicLink {
-      UIApplication.shared.open(link)
+      HandOffs.shared.open(link)
     } else {
       browse.open(route(entry))
     }
@@ -543,7 +543,7 @@ struct ArtifactListView: View {
   private func continueRow(_ entry: RecentEntry, key: String, brief: Bool = false) -> some View {
     if !offline, let link = entry.publicLink {
       Button {
-        UIApplication.shared.open(link)
+        HandOffs.shared.open(link)
       } label: {
         RecentRowView(entry: entry, loader: loader, brief: brief, copy: nil, activity: nil, space: nil)
           .contentShape(Rectangle())

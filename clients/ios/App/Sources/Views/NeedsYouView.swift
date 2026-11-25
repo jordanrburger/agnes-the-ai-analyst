@@ -141,7 +141,7 @@ struct NeedsYouView: View {
     case .artifact(_, let url):
       opener.open(url, app: app) { route in path = [.artifact(route)] }
     case .web(let url):
-      UIApplication.shared.open(url)
+      HandOffs.shared.open(url)
     case .conversation(let sessionID, let requestID):
       let webURL = item.url.flatMap(api.resolve)
       Task { await app.openConversation(sessionID: sessionID, requestID: requestID, webURL: webURL) }

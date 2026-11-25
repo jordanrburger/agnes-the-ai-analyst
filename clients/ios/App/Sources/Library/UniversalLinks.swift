@@ -3,28 +3,52 @@ import Observation
 import SwiftUI
 import UIKit
 
+@MainActor
+final class HandOffs {
+  static let shared = HandOffs()
+  nonisolated static let lifetime: TimeInterval = 120
+
+  private let hosts: Set<String>
+  private let now: () -> Date
+  private var leftAt: [String: Date] = [:]
+
+  init(hosts: Set<String> = UniversalLinks.associatedHosts, now: @escaping () -> Date = Date.init) {
+    self.hosts = hosts
+    self.now = now
+  }
+
+  func open(_ url: URL) {
+    note(url)
+    UIApplication.shared.open(url)
+  }
+
+  func note(_ url: URL) {
+    guard let share = share(of: url) else { return }
+    leftAt[share] = now()
+  }
+
+  func take(_ url: URL) -> Bool {
+    guard let share = share(of: url), let left = leftAt.removeValue(forKey: share) else { return false }
+    return now().timeIntervalSince(left) < Self.lifetime
+  }
+
+  func clear() { leftAt = [:] }
+
+  private func share(of url: URL) -> String? {
+    guard let host = url.host?.lowercased(), hosts.contains(host),
+      case .share(let share) = ArtifactLink.classify(url, origin: nil)?.ref
+    else { return nil }
+    return share
+  }
+}
+
 enum BrowserLink {
-  static let queryKeys: Set<String> = [
-    "reader", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "c", "latest", "next", "raw",
-    "refresh", "representation", "t",
-  ]
+  static let queryKeys: Set<String> = ["reader", "c", "latest", "next", "raw", "refresh", "representation", "t"]
 
   static func wantsBrowser(_ url: URL) -> Bool {
-    items(url).contains { queryKeys.contains($0.name) && $0.value?.isEmpty == false }
-  }
-
-  static func marked(_ url: URL) -> URL {
-    let parts = url.path.split(separator: "/")
-    guard parts.count >= 2, parts[0] == "p",
-      var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-    else { return url }
-    let kept = (components.percentEncodedQueryItems ?? []).filter { $0.name != "reader" }
-    components.percentEncodedQueryItems = kept + [URLQueryItem(name: "reader", value: "once")]
-    return components.url ?? url
-  }
-
-  private static func items(_ url: URL) -> [URLQueryItem] {
-    URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).contains {
+      queryKeys.contains($0.name) || $0.name.hasPrefix("utm_")
+    }
   }
 }
 
@@ -94,12 +118,17 @@ final class UniversalLinks {
   ]
   nonisolated static let lifetime: TimeInterval = 600
   nonisolated static let discoveryLimit: TimeInterval = 5
+  nonisolated static let shelfLimit: Duration = .seconds(2)
 
   typealias Resolve = (ArtifactLink, AgnesAPI) async throws -> ArtifactRoute
+  typealias ShelfReady = @MainActor (OfflineLibrary, String) async -> Void
+  typealias SavedRoute = @MainActor (OfflineLibrary, ArtifactLink, String) -> ArtifactRoute?
 
   private struct Held {
     let url: URL
     let receivedAt: Date
+    let returns: Bool
+    var retried = false
   }
 
   private(set) var opening = false
@@ -109,7 +138,12 @@ final class UniversalLinks {
   @ObservationIgnored private let surface: LinkSurface
   @ObservationIgnored private let hosts: Set<String>
   @ObservationIgnored private let resolve: Resolve
+  @ObservationIgnored private let shelfReady: ShelfReady
+  @ObservationIgnored private let savedRoute: SavedRoute
+  @ObservationIgnored private let handOffs: HandOffs
+  @ObservationIgnored private let lifetime: TimeInterval
   @ObservationIgnored private let now: () -> Date
+  @ObservationIgnored private var expiry: Task<Void, Never>?
   @ObservationIgnored private var held: Held?
   @ObservationIgnored private var landing: (route: ArtifactRoute, account: Account)?
   @ObservationIgnored private var generation = 0
@@ -119,8 +153,15 @@ final class UniversalLinks {
   init(
     surface: LinkSurface? = nil, hosts: Set<String> = UniversalLinks.associatedHosts,
     resolve: @escaping Resolve = { try await ArtifactLinkResolver.route(for: $0, api: $1) },
+    shelfReady: @escaping ShelfReady = { await $0.ready($1, within: UniversalLinks.shelfLimit) },
+    savedRoute: @escaping SavedRoute = { $0.route(for: $1, origin: $2) },
+    handOffs: HandOffs? = nil, lifetime: TimeInterval = UniversalLinks.lifetime,
     now: @escaping () -> Date = Date.init
   ) {
+    self.shelfReady = shelfReady
+    self.savedRoute = savedRoute
+    self.handOffs = handOffs ?? .shared
+    self.lifetime = lifetime
     self.surface = surface ?? SystemLinkSurface()
     self.hosts = hosts
     self.resolve = resolve
@@ -134,15 +175,19 @@ final class UniversalLinks {
     if held?.url == url, task != nil || (question != nil && surface.asking) { return }
     drop()
     app?.forgetPendingTap()
-    held = Held(url: url, receivedAt: now())
+    held = Held(url: url, receivedAt: now(), returns: handOffs.take(url))
+    expiry = Task { [weak self, lifetime] in
+      try? await Task.sleep(for: .seconds(lifetime))
+      if !Task.isCancelled { self?.drop() }
+    }
     wake()
   }
 
   func wake() {
     guard let held else { return }
-    guard now().timeIntervalSince(held.receivedAt) < Self.lifetime else { return drop() }
+    guard !expired(held) else { return drop() }
     guard let app, app.phase != .locked, app.sceneActive, !app.signingIn, !app.push.explainerVisible else { return }
-    if question != nil, !surface.asking || (asksForAccount && app.linkMatch(for: held.url) != .none) { unask() }
+    if question != nil, !surface.asking || nowAnswers(held.url, app: app) { unask() }
     guard task == nil, question == nil, !awaitingSignIn else { return }
     run(held.url)
   }
@@ -153,13 +198,22 @@ final class UniversalLinks {
     task = nil
     opening = false
     if question != nil { unask() }
-    held = nil
-    landing = nil
-    awaitingSignIn = false
+    clearHeld()
   }
 
   func signedIn() {
+    handOffs.clear()
+    if awaitingSignIn { held?.retried = true }
     awaitingSignIn = false
+  }
+
+  func signInFailed() {
+    if awaitingSignIn { drop() }
+  }
+
+  func signedOut() {
+    handOffs.clear()
+    drop()
   }
 
   func signInClosed() {
@@ -176,9 +230,26 @@ final class UniversalLinks {
     reader.release()
   }
 
-  private var asksForAccount: Bool {
-    if case .noAccount = question { return true }
-    return false
+  private func clearHeld() {
+    expiry?.cancel()
+    expiry = nil
+    held = nil
+    landing = nil
+    awaitingSignIn = false
+  }
+
+  private func expired(_ held: Held) -> Bool {
+    now().timeIntervalSince(held.receivedAt) >= lifetime
+  }
+
+  private func nowAnswers(_ url: URL, app: AppModel) -> Bool {
+    switch question {
+    case .noAccount: return app.linkMatch(for: url) != .none
+    case .unreachable:
+      guard let target = app.linkTarget(for: url) else { return false }
+      return savedRoute(app.offline, target.link, target.account.origin) != nil
+    default: return false
+    }
   }
 
   private func accepts(_ url: URL) -> Bool {
@@ -207,7 +278,11 @@ final class UniversalLinks {
   }
 
   private func work(_ url: URL, chosen: Account?, current: Int) async {
-    guard let app else { return }
+    guard let app, let held, isLive(current) else { return }
+    if held.returns {
+      drop()
+      return surface.browse(url)
+    }
     guard !BrowserLink.wantsBrowser(url), ArtifactLink.classify(url, origin: nil) != nil else { return browse(url) }
     let account: Account
     if let chosen {
@@ -215,7 +290,7 @@ final class UniversalLinks {
       account = chosen
     } else {
       let match = await match(url, app: app, current: current)
-      guard generation == current else { return }
+      guard isLive(current) else { return }
       switch match {
       case .match(let origin):
         guard let found = app.accounts.first(where: { $0.origin == origin }) else { return ask(noAccount) }
@@ -226,16 +301,19 @@ final class UniversalLinks {
     }
     guard let api = AppModel.api(for: account), let link = ArtifactLink.classify(url, origin: account.session.originURL)
     else { return browse(url) }
-    if let route = app.offline.route(for: link, origin: account.origin) {
-      return land(route, in: account, moved: false)
-    }
     let revision = app.loginRevision
+    await shelfReady(app.offline, account.origin)
+    guard isLive(current) else { return }
+    guard app.isCurrent(account) else { return ask(noAccount) }
+    if let route = savedRoute(app.offline, link, account.origin) {
+      return land(route, in: account, moved: app.loginRevision != revision)
+    }
     let outcome = await ArtifactLinkResolver.outcome(for: link, api: api, resolve: resolve)
-    guard generation == current else { return }
+    guard isLive(current) else { return }
     if case .signIn = outcome {
       app.expire(rejecting: api)
-      guard generation == current else { return }
-      return ask(.signInAgain(origin: account.origin, offersSignIn: !surface.covered))
+      guard isLive(current) else { return }
+      return ask(.signInAgain(origin: account.origin, offersSignIn: offersSignIn))
     }
     guard app.isCurrent(account) else { return ask(noAccount) }
     switch outcome {
@@ -249,16 +327,20 @@ final class UniversalLinks {
   private func match(_ url: URL, app: AppModel, current: Int) async -> LinkMatch {
     var found = app.linkMatch(for: url)
     guard found == .none else { return found }
-    for account in app.accounts { await app.offline.ready(account.origin) }
-    guard generation == current else { return .none }
+    for account in app.accounts { await shelfReady(app.offline, account.origin) }
+    guard isLive(current) else { return .none }
     found = app.linkMatch(for: url)
     guard found == .none, !app.accounts.isEmpty else { return found }
     await app.discoverReaderOrigins(within: Self.discoveryLimit)
-    guard generation == current else { return .none }
+    guard isLive(current) else { return .none }
     return app.linkMatch(for: url)
   }
 
-  private var noAccount: LinkQuestion { .noAccount(offersSignIn: !surface.covered) }
+  private var offersSignIn: Bool { !surface.covered && held?.retried == false }
+
+  private var noAccount: LinkQuestion { .noAccount(offersSignIn: offersSignIn) }
+
+  private func isLive(_ current: Int) -> Bool { generation == current && !Task.isCancelled }
 
   private func reader(for route: ArtifactRoute, in account: Account) -> ReaderHandle? {
     guard account.origin == app?.session?.origin, let reader = readers.last, reader.origin == account.origin,
@@ -268,7 +350,7 @@ final class UniversalLinks {
   }
 
   private func land(_ route: ArtifactRoute, in account: Account, moved: Bool) {
-    guard let app else { return }
+    guard let app, let held, !expired(held) else { return drop() }
     let switches = account.origin != app.session?.origin
     if surface.covered || moved || (switches && app.switchLosesText) {
       landing = (route, account)
@@ -280,8 +362,7 @@ final class UniversalLinks {
 
   private func arrive(_ route: ArtifactRoute, in account: Account) {
     let reader = reader(for: route, in: account)
-    held = nil
-    landing = nil
+    clearHeld()
     if let reader {
       reader.land(route)
     } else {
@@ -303,7 +384,8 @@ final class UniversalLinks {
   }
 
   private func answered(_ answer: LinkAnswer, to asked: LinkQuestion) {
-    guard let url = held?.url, let app else { return drop() }
+    guard let held, !expired(held), let app else { return drop() }
+    let url = held.url
     switch answer {
     case .cancel: drop()
     case .browser: browse(url)
@@ -329,7 +411,8 @@ final class UniversalLinks {
 
   private func browse(_ url: URL) {
     drop()
-    surface.browse(BrowserLink.marked(url))
+    handOffs.note(url)
+    surface.browse(url)
   }
 }
 
