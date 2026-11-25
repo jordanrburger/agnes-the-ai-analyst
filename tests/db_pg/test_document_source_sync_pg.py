@@ -81,7 +81,7 @@ def test_delegated_sharepoint_lease_requires_live_parent_scope_and_entra_binding
     users.create("other", "other@example.org", "Other reader")
     admin_group = repos.user_groups_repo().create(SYSTEM_ADMIN_GROUP, is_system=True)
     repos.user_group_members_repo().add_member("u", admin_group["id"], source="system_seed")
-    assert admin_reach("u", rolling_out=True)
+    assert admin_reach("u")
     original = repos.file_corpora_repo().create(
         name="Original", slug="source-folder", description=None, created_by="other"
     )
@@ -959,7 +959,7 @@ def test_sharepoint_reader_proves_the_bound_tenant_before_rotating_or_publishing
     assert withheld_join.status == "incomplete" and withheld_join.items == ()
 
 
-@pytest.mark.parametrize("raw_csv", [False, True], ids=["native-sheet", "raw-csv"])
+@pytest.mark.parametrize("raw_csv", [False, True], ids=["raw-xlsx", "raw-csv"])
 def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation(repos, indexed, monkeypatch, raw_csv):
     import hashlib
     import io
@@ -971,10 +971,9 @@ def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation
     from src.ingest import managed_document_sync as sync
     from src.ingest.exhaustive import ExhaustiveQuery
     from src.ingest.exhaustive_snapshot import run_exhaustive_for_collections
-    from tests.test_google_drive_document_source import DriveFixture, item
+    from tests.test_google_drive_document_source import XLSX, DriveFixture, item
 
     openpyxl = pytest.importorskip("openpyxl")
-    native_sheet = "application/vnd.google-apps.spreadsheet"
 
     def workbook(title, rows):
         xlsx = openpyxl.Workbook()
@@ -1001,27 +1000,22 @@ def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation
         else workbook("Client list", [("Client ID", "Name", "Revision"), ("00007", "Synthetic Client", 1)])
     )
 
-    class Sheets(DriveFixture):
+    class Workbooks(DriveFixture):
         def __init__(self):
             super().__init__()
             self.interrupt = False
-            self.child = item("doc", "Invoices", native_sheet, parents=("source-root",))
-            title, mime = ("Client list.csv", "text/csv") if raw_csv else ("Clients", native_sheet)
+            self.child = item("doc", "Invoices.xlsx", XLSX, parents=("source-root",))
+            title, mime = ("Client list.csv", "text/csv") if raw_csv else ("Clients.xlsx", XLSX)
             self.refused = item("clients", title, mime, parents=("source-root",))
 
         def __call__(self, request):
             path = request.url.path
             if path.endswith("/changes") and request.url.params["pageToken"] == "last":
                 return httpx.Response(200, json={"changes": [], "newStartPageToken": "last"})
-            if path.endswith("/export"):
-                assert request.url.params["mimeType"].endswith("spreadsheetml.sheet")
-                if self.interrupt and path.endswith("/doc/export"):
-                    return httpx.Response(503)
-                body = invoices if path.endswith("/doc/export") else clients
-                return httpx.Response(self.export_status, content=body)
+            if path.endswith("/files/doc") and request.url.params.get("alt") == "media":
+                return httpx.Response(503) if self.interrupt else httpx.Response(self.export_status, content=invoices)
             if path.endswith("/files/clients"):
                 if request.url.params.get("alt") == "media":
-                    assert raw_csv
                     return httpx.Response(200, content=clients)
                 return httpx.Response(200, json=self.refused)
             return super().__call__(request)
@@ -1029,7 +1023,7 @@ def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation
     async def token(*args):
         return "synthetic-access"
 
-    endpoint = Sheets()
+    endpoint = Workbooks()
     monkeypatch.setattr(
         "src.net.ssrf_safe_client.build_client", lambda **_: httpx.Client(transport=httpx.MockTransport(endpoint))
     )

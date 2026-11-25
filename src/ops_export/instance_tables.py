@@ -189,6 +189,13 @@ def _search_index_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     return _columns(row), [row]
 
 
+def _fast_path_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from src.corporate_memory.fast_path_report import fast_path_daily
+
+    first_day = datetime.now(UTC).date() - timedelta(days=GRAPH_READS_WINDOW_DAYS - 1)
+    return _listed(fast_path_daily(since=datetime.combine(first_day, time.min, tzinfo=UTC)))
+
+
 def _graph_reads_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     from src.repositories import ops_export_repo
 
@@ -234,6 +241,8 @@ def read_instance_table(
         return _graph_size_table()
     if table == "graph_reads_daily":
         return _graph_reads_table()
+    if table == "fast_path_daily":
+        return _fast_path_table()
     if table == "search_index":
         return _search_index_table()
     if table in change_events.TABLES:

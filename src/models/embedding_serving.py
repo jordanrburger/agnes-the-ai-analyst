@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import REAL, DateTime, ForeignKey, String, text
+from sqlalchemy import REAL, BigInteger, DateTime, ForeignKey, String, text
 from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -20,8 +20,16 @@ class EmbeddingServing(Base):
 class CorpusChunkVector(Base):
     __tablename__ = "corpus_chunk_vectors"
 
-    chunk_id: Mapped[str] = mapped_column(
-        String, ForeignKey("corpus_chunks.id", ondelete="CASCADE"), primary_key=True
+    chunk_id: Mapped[str] = mapped_column(String, ForeignKey("corpus_chunks.id", ondelete="CASCADE"), primary_key=True)
+    model: Mapped[str] = mapped_column(String, primary_key=True)
+    embedding: Mapped[list[float]] = mapped_column(PG_ARRAY(REAL), nullable=False)
+
+
+class KnowledgeRepositoryChunkVector(Base):
+    __tablename__ = "knowledge_repository_chunk_vectors"
+
+    chunk_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("knowledge_repository_chunks.id", ondelete="CASCADE"), primary_key=True
     )
     model: Mapped[str] = mapped_column(String, primary_key=True)
     embedding: Mapped[list[float]] = mapped_column(PG_ARRAY(REAL), nullable=False)

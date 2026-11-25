@@ -344,7 +344,7 @@ def readable_artifact_ids(user: Any) -> frozenset[str] | None:
         ids, agent_id = restricted
         owner_id = human_id(user) if agent_id else None
         return frozenset(artifacts_repo().live_ids_for_principal(ids, agent_id, owner_id))
-    if admin_sees_every_artifact(user) and admin_reach(user, rolling_out=True):
+    if admin_sees_every_artifact(user) and admin_reach(user):
         return None
     uid = human_id(user)
     return frozenset(

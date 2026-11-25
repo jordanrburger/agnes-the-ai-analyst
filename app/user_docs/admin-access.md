@@ -299,13 +299,9 @@ ID or an email), attach an access policy to the table.
   seeing a filtered slice, so they don't mistake it for the whole table.
 - **Admins are not filtered** when they use the browser. An admin's own CLI
   workspace token usually is filtered, like an analyst's.
-- **Previews and snapshots of live tables.** With
-  `features.access_policy_remote_surfaces` on in [Instance
-  settings](/admin/server-config), **Preview data** in the catalog and
+- **Previews and snapshots of live tables.** **Preview data** in the catalog and
   `agnes snapshot create` apply the policy on a live (`remote`) BigQuery or
   Databricks table, and a snapshot estimate prices the filtered statement.
-  With it off, those two surfaces refuse a policied live table for everyone
-  except admins; `agnes query` applies the policy either way.
 
 - **Readers see the restriction.** With `features.package_access_requests` on in
   [Instance settings](/admin/server-config), a data package page marks a table the
@@ -521,7 +517,20 @@ is a JSON list:
 Run these from your own terminal. Your chat agent works without admin
 rights: it can read admin lists such as `agnes admin group list` or
 `agnes admin grant list`, but it cannot make admin changes, and it sees data
-only through the grants of your other groups.
+only through the grants of your other groups. It still knows you are an
+admin: `whoami` in a chat reports `person_is_admin`, and a refusal tells you
+the chat acted without your admin rights rather than that you are not an
+admin.
+
+Where your administrator has turned on admin reads in chat, your own web
+chat reads with your admin rights: its tools and the `agnes` command in the
+chat read admin lists and settings the way your own `agnes` login does, and
+`whoami` reports the chat as admin. Changes that need admin rights, such as
+creating a data app when only your admin role allows Build apps, are still
+yours to make in the web app or from your own terminal.
+Conversations you share with other people, agent conversations other than
+your own unrestricted agent, and Slack or Teams conversations keep working
+without admin rights.
 
 ## Best practices
 

@@ -58,7 +58,7 @@ def test_crawl_and_facts_kinds_never_collide(pg_env):
     state_store.put("crawl", "conn-a", {"delta_links": {"x": "1"}})
     state_store.put("facts", "conn-a", {"docs": {"f1": {"status": "done"}}})
     assert state_store.get("crawl", "conn-a") == {"delta_links": {"x": "1"}}
-    assert state_store.get("facts", "conn-a") == {"docs": {"f1": {"status": "done"}}}
+    assert state_store.get("facts", "conn-a") == {"version": 1, "docs": {"f1": {"status": "done"}}}
 
 
 # ---------------------------------------------------------------------------
@@ -391,17 +391,6 @@ def test_get_doc_entry_on_the_duckdb_file_backend(pg_env, monkeypatch):
     assert state_store.get_doc_entry("facts", "conn-none", "f1") is None
 
 
-@pytest.fixture
-def ledger_rows(monkeypatch):
-    import app.instance_config as ic
-
-    def _set(enabled: bool) -> None:
-        monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": {"ledger_rows_enabled": enabled}}})
-
-    _set(True)
-    return _set
-
-
 def _row_docs(engine, connection_id):
     import sqlalchemy as sa
 
@@ -425,22 +414,20 @@ def _blob(engine, connection_id):
         ).scalar()
 
 
-def test_ledger_moves_to_rows_on_first_read_and_round_trips(pg_env, ledger_rows):
+def test_ledger_moves_to_rows_on_first_read_and_round_trips(pg_env):
     from connectors.sharepoint import state_store
 
-    ledger_rows(False)
     legacy = {"version": 1, "docs": {"a": {"status": "done"}, "b": {"status": "failed"}}, "facts_continuation_chain": 3}
-    state_store.put("facts", "conn-r", legacy)
+    state_store._pg_repo().put("conn-r", "facts", legacy)
     assert "docs" in _blob(pg_env, "conn-r")
 
-    ledger_rows(True)
     loaded = state_store.get("facts", "conn-r")
     assert loaded == legacy
     assert _row_docs(pg_env, "conn-r") == legacy["docs"]
     assert _blob(pg_env, "conn-r") == {"version": 1, "facts_continuation_chain": 3, "docs_in_rows": True}
 
 
-def test_checkpoint_writes_only_changed_documents_and_stays_on_rows_when_switched_off(pg_env, ledger_rows):
+def test_checkpoint_writes_only_changed_documents(pg_env):
     import sqlalchemy as sa
     from connectors.sharepoint import state_store
 
@@ -452,7 +439,6 @@ def test_checkpoint_writes_only_changed_documents_and_stays_on_rows_when_switche
     state["docs"]["b"] = {"n": 2}
     state["docs"].pop("c")
     state["docs"]["d"] = {"n": 1}
-    ledger_rows(False)
     state_store.put("facts", "conn-r", state)
 
     assert _row_docs(pg_env, "conn-r") == {"a": {"n": 1}, "b": {"n": 2}, "d": {"n": 1}}
@@ -464,7 +450,7 @@ def test_checkpoint_writes_only_changed_documents_and_stays_on_rows_when_switche
     assert state_store.get("facts", "conn-r")["docs"] == {"a": {"n": 1}, "b": {"n": 2}, "d": {"n": 1}}
 
 
-def test_cold_put_replaces_the_whole_ledger(pg_env, ledger_rows):
+def test_cold_put_replaces_the_whole_ledger(pg_env):
     from connectors.sharepoint import state_store
 
     state_store.put("facts", "conn-r", {"docs": {"a": {"n": 1}, "gone": {"n": 1}}})
@@ -472,23 +458,17 @@ def test_cold_put_replaces_the_whole_ledger(pg_env, ledger_rows):
     assert _row_docs(pg_env, "conn-r") == {"a": {"n": 2}}
 
 
-def test_merge_docs_and_doc_entry_follow_the_ledger_mode(pg_env, ledger_rows):
+def test_merge_docs_converts_a_legacy_ledger_and_doc_entry_reads_the_rows(pg_env):
     from connectors.sharepoint import state_store
 
-    ledger_rows(False)
-    state_store.put("facts", "conn-legacy", {"docs": {"a": {"n": 1}}})
-    state_store.merge_docs("facts", "conn-legacy", set_entries={"b": {"n": 2}}, removed=["a"])
-    assert _blob(pg_env, "conn-legacy")["docs"] == {"b": {"n": 2}}
-    assert _row_docs(pg_env, "conn-legacy") == {}
-
-    ledger_rows(True)
+    state_store._pg_repo().put("conn-legacy", "facts", {"version": 1, "docs": {"a": {"n": 1}, "b": {"n": 2}}})
     state_store.merge_docs("facts", "conn-legacy", set_entries={"c": {"n": 3}}, removed=["b"])
-    assert _row_docs(pg_env, "conn-legacy") == {"c": {"n": 3}}
+    assert _row_docs(pg_env, "conn-legacy") == {"a": {"n": 1}, "c": {"n": 3}}
     assert state_store.get_doc_entry("facts", "conn-legacy", "c") == {"n": 3}
     assert state_store.get_doc_entry("facts", "conn-legacy", "b") is None
 
 
-def test_delete_drops_the_ledger_rows(pg_env, ledger_rows):
+def test_delete_drops_the_ledger_rows(pg_env):
     from connectors.sharepoint import state_store
 
     state_store.put("facts", "conn-r", {"docs": {"a": {"n": 1}}})
@@ -497,7 +477,7 @@ def test_delete_drops_the_ledger_rows(pg_env, ledger_rows):
     assert state_store.get("facts", "conn-r") is None
 
 
-def test_a_stale_put_never_reverts_a_document_another_pass_merged(pg_env, ledger_rows):
+def test_a_stale_put_never_reverts_a_document_another_pass_merged(pg_env):
     from connectors.sharepoint import state_store
 
     state_store.put("facts", "conn-r", {"docs": {"a": {"n": 1}, "b": {"n": 1}}})
@@ -508,7 +488,7 @@ def test_a_stale_put_never_reverts_a_document_another_pass_merged(pg_env, ledger
     assert _row_docs(pg_env, "conn-r") == {"a": {"n": 2}}
 
 
-def test_a_blob_rewritten_by_an_older_release_wins_over_earlier_rows(pg_env, ledger_rows):
+def test_a_blob_rewritten_by_an_older_release_wins_over_earlier_rows(pg_env):
     from connectors.sharepoint import state_store
 
     state_store.put("facts", "conn-r", {"docs": {"a": {"n": 1}, "gone": {"n": 1}}})
@@ -517,14 +497,12 @@ def test_a_blob_rewritten_by_an_older_release_wins_over_earlier_rows(pg_env, led
     assert _row_docs(pg_env, "conn-r") == {"a": {"n": 5}, "new": {"n": 1}}
 
 
-def test_concurrent_partition_merges_lose_no_document_and_convert_once(pg_env, ledger_rows):
+def test_concurrent_partition_merges_lose_no_document_and_convert_once(pg_env):
     from concurrent.futures import ThreadPoolExecutor
 
     from connectors.sharepoint import state_store
 
-    ledger_rows(False)
-    state_store.put("facts", "conn-r", {"docs": {"seed": {"n": 0}}})
-    ledger_rows(True)
+    state_store._pg_repo().put("conn-r", "facts", {"version": 1, "docs": {"seed": {"n": 0}}})
 
     def partition(index: int) -> None:
         for step in range(25):
@@ -539,7 +517,7 @@ def test_concurrent_partition_merges_lose_no_document_and_convert_once(pg_env, l
     assert "docs" not in _blob(pg_env, "conn-r")
 
 
-def test_concurrent_put_and_merge_on_one_connection_do_not_deadlock(pg_env, ledger_rows):
+def test_concurrent_put_and_merge_on_one_connection_do_not_deadlock(pg_env):
     from concurrent.futures import ThreadPoolExecutor
 
     from connectors.sharepoint import state_store
@@ -565,10 +543,9 @@ def test_concurrent_put_and_merge_on_one_connection_do_not_deadlock(pg_env, ledg
     assert len(_row_docs(pg_env, "conn-r")) == 300
 
 
-def test_a_first_merge_after_another_pass_converted_the_ledger_lands_in_rows(pg_env, ledger_rows):
+def test_a_first_merge_after_another_pass_converted_the_ledger_lands_in_rows(pg_env):
     from connectors.sharepoint import state_store
 
-    ledger_rows(True)
     state_store.merge_docs("facts", "conn-new", set_entries={"a": {"n": 1}}, removed=[])
     state_store._pg_repo().merge_docs("conn-new", "facts", set_entries={"late": {"n": 2}}, removed=[])
     state_store.merge_docs("facts", "conn-new", set_entries={"b": {"n": 3}}, removed=[])

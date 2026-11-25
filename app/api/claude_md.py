@@ -19,6 +19,7 @@ from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from src.chat_icons import CHAT_INLINE_ICON_NAMES
 from src.claude_md import build_claude_md_context, compute_default_claude_md, render_claude_md
+from src.how_to_talk import HOW_TO_TALK
 from src.prompt_render import make_prompt_env
 from src.repositories import (
     claude_md_template_repo,
@@ -48,8 +49,9 @@ _VALIDATION_STUB_CONTEXT = {
     "ontology": {"terms": []},
     "cant_answer_reports": {"enabled": True},
     "metric_governance": {"enabled": True},
-    "short_answers": {"enabled": True},
-    "texting_style": {"enabled": True},
+    "how_to_talk": HOW_TO_TALK,
+    "short_answers": {"enabled": False},
+    "texting_style": {"enabled": False},
     "data_app_agent_access": {"enabled": True},
     "answer_card": {"enabled": True},
     "quick_choices": {"enabled": True},

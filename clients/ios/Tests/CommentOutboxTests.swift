@@ -505,4 +505,211 @@ final class CommentOutboxTests: XCTestCase {
     await run(after: 3600)
     XCTAssertEqual(scope.waiting, [])
   }
+
+  private let anchor = PassageAnchor(exact: "Costs fall")
+
+  private func model(_ target: CommentTarget, offline: Bool = true, for session: AuthSession? = nil) -> ArtifactCommentsModel {
+    let model = ArtifactCommentsModel(
+      target: target, backend: offline ? OfflineCommentsBackend() : fake,
+      drafts: drafts.scope(for: session ?? self.session()), readSaved: offline ? { nil } : nil,
+      marksShownVersion: offline, onUnauthorized: {})
+    model.wasPosted = { [unowned self] in outbox.sent.contains($0) }
+    return model
+  }
+
+  private func shown(_ version: Int = 3, page: String? = nil) -> CommentTarget {
+    CommentTarget(artifactID: "a1", artifactTitle: "Plan", pageID: page, pageTitle: "Home Page", version: version)
+  }
+
+  private func sendOffline(_ model: ArtifactCommentsModel, _ text: String = "Since when?") -> CommentComposer {
+    online = false
+    let composer = model.composer(threadID: nil, anchor: anchor)
+    composer.edit(text)
+    composer.sendLater()
+    online = true
+    return composer
+  }
+
+  private func ids(_ model: ArtifactCommentsModel) -> [String]? { model.passageMarks.map(\.id) }
+
+  func testOnlyASentPassageCommentOfThisPageVersionAndAccountIsMarked() async {
+    let offline = model(shown())
+    await offline.reload()
+    let typed = offline.composer(threadID: nil, anchor: anchor)
+    typed.edit("Half a thou")
+    typed.flush()
+    offline.outboxChanged()
+    XCTAssertEqual(ids(offline), [])
+    let turn = drafts.turn
+    typed.edit("Since when?")
+    online = false
+    typed.sendLater()
+    XCTAssertGreaterThan(drafts.turn, turn)
+    offline.outboxChanged()
+    XCTAssertEqual(offline.passageMarks.map(\.isWaiting), [true])
+    XCTAssertEqual(offline.passageMarks.map(\.anchor), [anchor])
+    XCTAssertEqual(ids(offline).flatMap(\.first).flatMap(offline.waiting(markID:))?.text, "Since when?")
+    queue("On the document")
+    queue("A reply", threadID: "t1")
+    relaunch()
+    for (other, count) in [(shown(), 1), (shown(4), 0), (shown(page: "pg_1"), 0)] {
+      let model = model(other)
+      await model.reload()
+      XCTAssertEqual(ids(model)?.count, count)
+      XCTAssertEqual(model.waiting.count, 3)
+    }
+    let stranger = model(shown(), for: session("b@example.com"))
+    await stranger.reload()
+    XCTAssertEqual(ids(stranger), [])
+    let edited = model(shown())
+    await edited.reload()
+    let composer = edited.composer(threadID: nil, anchor: anchor)
+    composer.restore()
+    composer.edit("Since when, exactly?")
+    edited.outboxChanged()
+    XCTAssertEqual(ids(edited), [])
+    composer.sendLater()
+    edited.outboxChanged()
+    XCTAssertEqual(ids(edited)?.count, 1)
+    edited.discard(edited.waiting.first { $0.anchor != nil }!)
+    XCTAssertEqual(ids(edited), [])
+    XCTAssertEqual(edited.leaving, [])
+  }
+
+  func testARefusedOrUnconfirmedCommentStaysMarkedAndOneTheServerListsIsNotMarkedTwice() async {
+    let live = model(shown(), offline: false)
+    await live.reload()
+    _ = sendOffline(model(shown()))
+    fake.postError = lost
+    await run()
+    live.outboxChanged()
+    XCTAssertEqual(live.waiting.map(\.state), [.unconfirmed(nil)])
+    XCTAssertEqual(ids(live)?.count, 1)
+    fake.listing.threads.append(Make.thread("late", body: "Since when?", quote: "Costs fall", mine: true))
+    await live.reload()
+    XCTAssertEqual(ids(live), ["late"])
+    fake.listing.threads.removeAll { $0.id == "late" }
+    XCTAssertTrue(scope.discard(CommentDraftKey(artifactID: "a1", pageID: nil, threadID: nil, anchor: anchor)))
+    fake.postError = APIError.server(status: 403, code: "insufficient_level", message: nil)
+    _ = sendOffline(model(shown()))
+    await run()
+    await live.reload()
+    XCTAssertEqual(live.waiting.map(\.state), [.refused(CommentText.closed)])
+    XCTAssertEqual(live.passageMarks.map(\.isWaiting), [true])
+  }
+
+  func testAPostedCommentKeepsItsMarkUntilTheListShowsTheOrdinaryOne() async {
+    let live = model(shown(), offline: false)
+    await live.reload()
+    _ = sendOffline(model(shown()))
+    live.outboxChanged()
+    let waiting = ids(live)
+    XCTAssertEqual(waiting?.count, 1)
+    await run()
+    live.outboxChanged()
+    XCTAssertEqual(live.waiting, [])
+    XCTAssertEqual(ids(live), waiting)
+    await live.reload()
+    XCTAssertEqual(ids(live), ["new1"])
+    XCTAssertEqual(live.leaving, [])
+
+    let byHand = model(shown(), offline: false)
+    fake.listing.threads = []
+    await byHand.reload()
+    _ = sendOffline(model(shown()), "By hand")
+    byHand.outboxChanged()
+    let composer = byHand.composer(threadID: nil, anchor: anchor)
+    composer.restore()
+    composer.send()
+    await composer.work?.value
+    XCTAssertEqual(ids(byHand), ["new2"])
+  }
+
+  func testTheLastWaitingMarkIsClearedWhileTheListWasNeverRead() async {
+    fake.readError = lost
+    let live = model(shown(), offline: false)
+    _ = sendOffline(model(shown()))
+    await live.reload()
+    XCTAssertNil(live.listing)
+    let script = FakePassageScript()
+    script.read = FakePassageScript.snapshot("Intro. Costs fall.")
+    script.answers[PassageScript.mark] = NSNumber(value: true)
+    let reader = PassageReader(markDelays: [.zero])
+    reader.attach(script)
+    await reader.mark(live.passageMarks)
+    XCTAssertEqual(reader.places.count, 1)
+    live.discard(live.waiting[0])
+    XCTAssertEqual(live.passageMarks, [])
+    await reader.mark(live.passageMarks)
+    XCTAssertEqual(script.calls.last?.body, PassageScript.clear)
+  }
+
+  func testAPostedMarkOpensTheCommentsWhileTheListCannotBeRead() async throws {
+    let live = model(shown(), offline: false)
+    await live.reload()
+    _ = sendOffline(model(shown()))
+    live.outboxChanged()
+    let mark = try XCTUnwrap(ids(live)?.first)
+    XCTAssertEqual(live.path(markID: mark), [.passage(PassageSelection(anchor: anchor))])
+    await run()
+    live.outboxChanged()
+    fake.readError = lost
+    await live.reload()
+    guard case .failed = live.phase else { return XCTFail("not failed") }
+    XCTAssertEqual(ids(live), [mark])
+    XCTAssertEqual(live.path(markID: mark), [])
+    XCTAssertNil(live.path(markID: "waiting/other"))
+    fake.readError = nil
+    await live.reload()
+    XCTAssertEqual(ids(live), ["new1"])
+    XCTAssertNil(live.path(markID: mark))
+  }
+
+  func testTheReturnOfTheServerReadsOnlyAFailedLiveListAndReplacesTheKeptMark() async {
+    let live = model(shown(), offline: false)
+    await live.reload()
+    _ = sendOffline(model(shown()))
+    live.outboxChanged()
+    await run()
+    live.outboxChanged()
+    fake.readError = APIError.normalize(status: 503, body: Data(#"{"error":"server_upgrading"}"#.utf8), retryAfter: nil)
+    await live.reload()
+    XCTAssertEqual(live.passageMarks.map(\.isWaiting), [true])
+    fake.readError = nil
+    await live.serverReturned()
+    XCTAssertEqual(ids(live), ["new1"])
+    XCTAssertEqual(live.phase, .loaded)
+    let reads = fake.reads
+    await live.serverReturned()
+    let saved = model(shown())
+    await saved.reload()
+    await saved.serverReturned()
+    XCTAssertEqual(fake.reads, reads)
+    XCTAssertEqual(fake.posted.count, 1)
+  }
+
+  func testAReadPendingWhenTheServerReturnsIsTriedOnceMoreWhenItFails() async {
+    for fails in [true, false] {
+      let live = model(shown(), offline: false)
+      fake.readError = nil
+      fake.holdsReads = true
+      fake.heldRead = nil
+      let before = fake.reads
+      let reading = Task { await live.reload() }
+      while fake.heldRead == nil { await Task.yield() }
+      await live.serverReturned()
+      XCTAssertEqual(fake.reads, before + 1)
+      if fails { fake.readError = lost }
+      fake.holdsReads = false
+      fake.heldRead?.resume()
+      await reading.value
+      XCTAssertEqual(fake.reads, before + (fails ? 2 : 1))
+      XCTAssertEqual(live.isStale, fails)
+      fake.readError = nil
+      await live.serverReturned()
+      XCTAssertEqual(live.phase, .loaded)
+      XCTAssertFalse(live.isStale)
+      XCTAssertEqual(fake.reads, before + (fails ? 3 : 1))
+    }
+  }
 }

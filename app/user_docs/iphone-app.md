@@ -89,6 +89,13 @@ Safari.
 If you used the app before this version, you stay signed in to your server
 and keep its notifications after the update.
 
+## When the server is updating
+
+While a server restarts for an update, the app says **{{ brand }} is updating. This usually takes about a minute.** and waits. What you
+see stays on the screen with a short line at the bottom; a screen that had nothing yet shows only that message. The app checks by itself and refreshes
+the screen when the server is back. You stay signed in. Artifacts that are saved on the phone open meanwhile, and a message or comment you are writing
+is kept. After about five minutes the app says that it is taking longer than usual and offers **Try again**.
+
 ## Notifications
 
 After your first sign-in the app explains what notifications are for and then
@@ -385,6 +392,7 @@ it says **Sends when you are online**: the app posts it by itself, oldest first,
 and you are signed in as the same person on the same server, also when you have since removed the saved copy. What you only typed, and what an older version of
 the app saved for later, says **Not sent** and is posted only after you press **Send** or **Post**. One comment is kept for the whole document, one for each
 passage and one reply for each comment. It is posted on the version you wrote it on. A short notice says when it was posted, and the comment shows among the others.
+A passage comment you sent is marked in the text at once, also offline, with a lighter mark and a dashed underline until it is posted; tap it to open the comment. The comments button at the top changes while something waits.
 
 Until then you can change or discard a waiting comment: open it, or swipe its row or hold it. A changed one waits for **Send** again
 and keeps its place in the order. While the app is posting it you cannot change or discard it. Waiting comments are listed in the

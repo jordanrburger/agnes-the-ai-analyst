@@ -409,3 +409,19 @@ def test_people_group_lists_recognise_a_stored_group_id(seeded_app):
 def test_directory_sync_settings_are_shown_with_the_people_switch():
     for key in ("directory.sync.enabled", "directory.sync.departure_grace_days", "directory.sources"):
         assert only_when(key) == {"key": "features.people", "values": [True]}
+
+
+def test_apps_per_person_is_saved_from_admin_and_bounded(seeded_app):
+    client = seeded_app["client"]
+    auth = _auth(seeded_app)
+    sections = {"data_apps": {"max_apps_per_user": 20}}
+    response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
+    assert response.status_code == 200, response.text
+    assert response.json()["restart_required"] is False
+    assert _settings(seeded_app)["data_apps.max_apps_per_user"]["value"] == 20
+    from app.api.data_apps import _effective_config
+
+    assert _effective_config()["max_apps_per_user"] == 20
+    sections = {"data_apps": {"max_apps_per_user": 0}}
+    response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
+    assert response.status_code == 422

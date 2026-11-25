@@ -6,6 +6,7 @@ import openpyxl
 import pytest
 
 from connectors.google_drive.document_source import DriveSyncError, GoogleDriveSource
+from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
 from src.ingest.source_sync import sync_documents
 
 
@@ -100,6 +101,7 @@ def make_source(client, *, known=None, admit=None, reader="alice"):
         root_id="source-root",
         admit=admit or (lambda file: file.id != "refused"),
         known_files=known or {},
+        prepare=preparation_with_table_evidence(prepare_document),
     )
 
 

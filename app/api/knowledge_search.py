@@ -233,7 +233,7 @@ def _accessible_plugins(user) -> list[dict[str, Any]]:
         user_id = user.get("id")
         if not user_id:
             return []
-        if admin_reach(user_id, rolling_out=True):
+        if admin_reach(user_id):
             return _live(marketplace_plugins_repo().list_all())
         granted = set(resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.MARKETPLACE_PLUGIN.value))
         if not granted:

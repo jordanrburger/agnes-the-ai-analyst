@@ -390,7 +390,7 @@ A pre-pilot binary refuses to start against an unknown Alembic revision. The
 candidate's downgrade also refuses to remove document-reader enforcement while
 protected file, source or chunk rows remain. Rehearse on a disposable copy and
 leave the revision check enabled. For an image at `0654_issue_comment_automated`
-and a candidate at `0656_document_reader_workbooks`, use the candidate's
+and a candidate at `0658_document_reader_workbooks`, use the candidate's
 migrator to downgrade the drained copy to `0654_issue_comment_automated` before
 starting the older image. Check health and access to a preserved legacy
 Collection before using the same procedure in the fleet environment.

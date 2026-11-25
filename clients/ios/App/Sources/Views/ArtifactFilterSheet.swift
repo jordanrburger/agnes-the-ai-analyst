@@ -56,7 +56,7 @@ struct ArtifactFilterSheet: View {
           }
         }
         if let failure {
-          ListNote(text: "\(PhoneText.loadFailed) \(failure)", actionTitle: PhoneText.tryAgain) { attempt += 1 }
+          LoadFailure(message: failure) { attempt += 1 }.listRowBackground(Color.clear)
         }
       }
       .scrollContentBackground(.hidden)
@@ -90,6 +90,7 @@ struct ArtifactFilterSheet: View {
     .tint(Paper.action)
     .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
     .presentationDragIndicator(.visible)
+    .onServerReturn { attempt += 1 }
     .task(id: FacetKey(query: draft, attempt: attempt)) { await load() }
   }
 
@@ -149,7 +150,7 @@ private struct FilterChoices: View {
       if name.isEmpty { row(nil, title: PhoneText.filterAny, count: nil) }
       ForEach(shown) { choice in row(choice.value, title: choice.value.title, count: counts ? choice.count : nil) }
       if let failure {
-        ListNote(text: "\(PhoneText.loadFailed) \(failure)", actionTitle: PhoneText.tryAgain) { attempt += 1 }
+        LoadFailure(message: failure) { attempt += 1 }.listRowBackground(Color.clear)
       } else if choices == nil {
         ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
       } else if shown.isEmpty {
@@ -161,6 +162,7 @@ private struct FilterChoices: View {
     .navigationTitle(kind.title)
     .navigationBarTitleDisplayMode(.inline)
     .modifier(ChoiceSearch(name: $name, offered: kind != .status && kind != .data))
+    .onServerReturn { attempt += 1 }
     .task(id: attempt) { await load() }
   }
 

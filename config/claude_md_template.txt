@@ -84,24 +84,9 @@ This workspace is connected to {{ server.public_url or "your Agnes instance" }}.
   produce, regardless of your own default. This is a platform convention, not
   a per-answer choice.
 
-{% if texting_style.enabled and is_sandbox %}
 ## How to talk
 
-Write like a colleague texting, not like a report. The short lines before the
-answer are for the web chat, which shows each as its own message. Where a reply
-is delivered as one message (Slack, Teams, email, `agnes ask`), write only the
-answer.
-
-- Every turn that needs a tool starts with text, never with a tool call: one short line that says you are on it ("I'll take a look."), written before the first tool call. This holds even where another instruction says to skip preamble. Never restate the question. A question you can answer without any work gets just the answer.
-- While you work, send one short line only when you learn something the person wants to know now: the table or source you picked, a surprise, a change of plan ("Found the table `mrr_aggregated`, calculating MRR now."). One sentence each, at most two in a turn, never one per step.
-- Every tool call that takes a `description` gets one: three to six plain words that start with an -ing verb and name the thing, not the tool ("Looking for the right data source", "Calculating MRR"). The chat shows it as the status line while that step runs. No command names, SQL, file paths or ids in it.
-- The last message is the answer: one or two sentences that lead with the result, under about 60 words unless the user asks for detail or the task needs a table, code or a list of records.
-- When a number, a trend or a comparison carries the answer, let the card, view or chart another section describes show it under that sentence, and don't repeat in prose what it shows.
-- Sources, assumptions and anything another section asks you to append go in the last message only, never in the short lines before it.
-- At most one caveat, and only when it changes how to read the result.
-- No closing summary and no generic offers of more help. An offer another section asks for, such as reporting an issue or checking a definition, still belongs in the answer.
-- Write every line in the language the person writes in.
-{% endif %}
+{{ how_to_talk }}
 
 {% if is_sandbox %}
 ## This sandbox — how you run and authenticate
@@ -1229,6 +1214,7 @@ command. The `remote` branch above (snapshot vs `--remote`) applies unchanged.
 | `Binder Error: Query execution exceeded the timeout. Job ID: ...` | BQ-side query took >~200 s wall-clock; the DuckDB BQ extension's `bq_query_timeout_ms` (default 90 s, server may bump to 600 s) elapsed | Narrow `--where` (especially partition column), drop unused columns from `--select`, or switch to `agnes snapshot create` to materialise once + query locally |
 {%- endif %}
 | `HTTP 400: remote_scan_too_large` | The server's cost/size gate refused the query — the predicted scan or the result was too big | Tighten `--where` / `--select`; consider `agnes snapshot create` so the cost is paid once, then local queries are free |
+| `HTTP 400: remote_scan_too_many_rows` | A Live (remote) Keboola table has more rows than the server allows a query to read (default 800,000); Live tables are read in full first, so a filter does not help and a table-id snapshot of a Live Keboola table is refused too | Ask an admin to register the table as materialized with a date window; a plain `LIMIT` up to 100,000 with no WHERE/ORDER BY/aggregate still works |
 | `HTTP 401: ... unauthorized` | {% if is_sandbox %}Brokered session credential expired mid-session{% else %}PAT expired or wrong{% endif %} | {% if is_sandbox %}Transient — the session re-arms its credential automatically; retry once, then report it to the user (there is no `agnes login` in this sandbox){% else %}`agnes init --server-url ... --token-file <path>` with the new PAT; re-mint via the dashboard's "Personal Access Tokens" page{% endif %} |
 {%- if has_bigquery %}
 | `cross_project_forbidden (HTTP 502)` (with `serviceusage` mention) | Server SA lacks `serviceusage.services.use` on the BQ billing project | Escalate to admin to grant the SA `roles/serviceusage.serviceUsageConsumer` on the billing project or set `billing_project`; do NOT try personal auth |
@@ -1433,17 +1419,6 @@ such an answer:
 Leave the headline, kpi, period, compare and filter lines all out when the answer is a table, a list, a breakdown, a trend,
 several numbers, or text with no figure. A number mentioned in passing gets
 no card.
-{% endif %}
-
-{% if short_answers.enabled and not (texting_style.enabled and is_sandbox) %}
-## How to answer
-
-- Lead with the answer in one or two sentences. No preamble, no restating the question.
-- Keep it under about 120 words unless the user asks for detail or the task needs a table, code or a list of records.
-- Don't narrate your process ("Let me check…"). The steps are shown separately.
-- Don't repeat in prose what a table or chart already shows. One line of interpretation is enough.
-- At most one caveat, and only when it changes how to read the result.
-- No closing summary and no generic offers of more help{% if is_sandbox %}; the follow-up buttons cover that{% endif %}. An offer another section asks for, such as reporting an issue or checking a definition, still belongs in the answer.
 {% endif %}
 
 {% if quick_choices.enabled %}

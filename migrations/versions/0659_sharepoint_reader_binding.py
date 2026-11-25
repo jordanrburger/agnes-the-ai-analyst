@@ -4,8 +4,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision = "0657_sharepoint_reader_binding"
-down_revision = "0656_document_reader_workbooks"
+revision = "0659_sharepoint_reader_binding"
+down_revision = "0658_document_reader_workbooks"
 branch_labels = None
 depends_on = None
 

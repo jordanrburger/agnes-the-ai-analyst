@@ -118,3 +118,14 @@ def test_a_restricted_principal_is_refused(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         _render({"data_app_slug": "my-app"}, principal)
     assert exc.value.status_code == 403
+
+
+def test_reads_run_without_an_approval_card_and_writes_keep_it():
+    from app.chat import runner
+
+    for read in ("data_app_action_read", "data_app_ui_step"):
+        assert read in runner._READ_ONLY_AGNES_MCP_TOOLS
+        assert read in runner._READ_ONLY_FOUNDATION_MCP_TOOLS
+    for write in ("data_app_action_call", "data_app_ui_command"):
+        assert write not in runner._READ_ONLY_AGNES_MCP_TOOLS
+        assert write not in runner._READ_ONLY_FOUNDATION_MCP_TOOLS

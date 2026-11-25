@@ -128,20 +128,10 @@ def _plain(row: Dict[str, Any], field: str) -> str:
     return render_plain(row.get(field), html_source=stores_html(row)) or ""
 
 
-def _minmax(scores: List[float]) -> List[float]:
-    if not scores:
-        return []
-    lo, hi = min(scores), max(scores)
-    if hi <= lo:
-        return [1.0] * len(scores)
-    return [(s - lo) / (hi - lo) for s in scores]
-
-
 def _content_terms(query: str) -> set:
-    from src.ingest.retrieval import _QUERY_STOP_TOKENS, relevance_floor_enabled
+    from src.ingest.retrieval import _QUERY_STOP_TOKENS
 
-    terms = set(_tokenize(query))
-    return terms - _QUERY_STOP_TOKENS if relevance_floor_enabled() else terms
+    return set(_tokenize(query)) - _QUERY_STOP_TOKENS
 
 
 def _table_scores(query: str, tables: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -340,25 +330,20 @@ def unified_search(
     # Same cap and the same pre-filtered-by-the-caller contract as metrics.
     buckets.append(_plugin_scores(query, plugins or [])[:_sem_cap] if plugins else [])
 
-    from src.ingest.retrieval import relevance_floor_enabled
-
     glossary_hits: List[Dict[str, Any]] = []
     if glossary_visible is None:
         glossary_rows = _glossary_search(query, limit=k)
     else:
         glossary_rows = _glossary_search_visible(query, k, glossary_visible)
     glossary_terms = _content_terms(query)
-    keep_source_scores = relevance_floor_enabled()
     glossary_scored: List[Any] = []
     for rank, g in enumerate(glossary_rows):
-        glossary_score = 1.0 / (1 + rank)
-        if keep_source_scores:
-            see_also = " ".join(str(name) for name in g.get("see_also") or [])
-            haystack = set(_tokenize(f"{g.get('term', '')} {_plain(g, 'definition')} {see_also}"))
-            overlap = len(glossary_terms & haystack)
-            if not overlap:
-                continue
-            glossary_score = overlap / len(glossary_terms)
+        see_also = " ".join(str(name) for name in g.get("see_also") or [])
+        haystack = set(_tokenize(f"{g.get('term', '')} {_plain(g, 'definition')} {see_also}"))
+        overlap = len(glossary_terms & haystack)
+        if not overlap:
+            continue
+        glossary_score = overlap / len(glossary_terms)
         glossary_scored.append((g, glossary_score))
     glossary_scored.sort(key=lambda item: -item[1])
     for g, glossary_score in glossary_scored[:_sem_cap]:
@@ -407,12 +392,7 @@ def unified_search(
 
     merged: List[Dict[str, Any]] = []
     for bucket in buckets:
-        if keep_source_scores:
-            merged.extend({**h, "score": round(float(h["score"]), 4)} for h in bucket)
-            continue
-        norms = _minmax([h["score"] for h in bucket])
-        for h, n in zip(bucket, norms):
-            merged.append({**h, "score": round(n, 4)})
+        merged.extend({**h, "score": round(float(h["score"]), 4)} for h in bucket)
 
     # ── Known-item search beats relevance ranking ────────────────────────
     # `_minmax` rescales each bucket to its OWN range, so every non-empty

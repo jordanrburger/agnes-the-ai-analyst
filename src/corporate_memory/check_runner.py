@@ -26,8 +26,8 @@ from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
 from src.corporate_memory.check_grading import grade_attempt, shown_answer
 from src.corporate_memory.check_judge import ClaimJudge, Judge, JudgeError
-from src.corporate_memory.check_recovery import NEEDS_GROUP, flag_for_person, recover, recovery_on
-from src.corporate_memory.checks import request_item_rechecks, requeue_budget_waiting, requeue_now_checkable
+from src.corporate_memory.check_recovery import NEEDS_GROUP, flag_for_person, recover
+from src.corporate_memory.checks import request_item_rechecks, requeue_now_checkable
 from src.corporate_memory.check_scoring import (
     ARM_BASELINE,
     ARM_CANDIDATE,
@@ -54,7 +54,7 @@ from src.corporate_memory.check_sessions import (
 from src.corporate_memory.delivery import memory_items_rows_for, select_items
 from src.corporate_memory.neighbour_checks import FAIR_SCORED, SKIPPED_UNRELIABLE, unstable_checks
 from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
-from src.corporate_memory.policy import fair_scoring, redrafts_unproven, settles_unproven
+from src.corporate_memory.policy import redrafts_unproven, settles_unproven
 from src.corporate_memory.review import (
     auto_apply_if_allowed,
     close_already_known,
@@ -314,8 +314,7 @@ def _open_or_resume(
     moment: datetime,
 ) -> list[tuple[dict, dict]]:
     checks, proposals = memory_checks_repo(), improvement_proposals_repo()
-    recovering = proposal_ids is None and recovery_on()
-    if recovering:
+    if proposal_ids is None:
         stats.update(recover(budget, config, now=moment, idle_before=moment - STALE_AFTER))
     work: list[tuple[dict, dict]] = []
     for evaluation in _leasable_for(proposal_ids):
@@ -338,8 +337,6 @@ def _open_or_resume(
         stats["requeued"] = len(requeue_now_checkable(room, max_evaluations=MAX_EVALUATIONS_PER_PROPOSAL))
     if budget.spent():
         return work
-    if proposal_ids is None and not recovering:
-        stats["requeued"] += len(requeue_budget_waiting(room))
     for proposal in proposals.claim_for_evaluation(
         limit=room, proposal_ids=proposal_ids, target_kinds=checked_target_kinds()
     ):
@@ -426,7 +423,6 @@ def _draft(proposal: Mapping, extractor, catalog: Catalog, *, deadline: float) -
         known_tables=catalog.tables,
         known_metrics=catalog.metrics,
         timeout_s=_draft_timeout(deadline),
-        fair=fair_scoring(get_memory_config()),
     )
 
 
@@ -677,10 +673,9 @@ def _close(
     positions_failed: bool = False,
     futile: bool = False,
 ) -> str:
-    fair = fair_scoring(get_memory_config())
-    skipped = _unreliable_neighbours(evaluation, plan) if fair and not futile else set()
+    skipped = _unreliable_neighbours(evaluation, plan) if not futile else set()
     results, total = _close_runs(
-        evaluation, plan, runs, partial=futile, stopped_early=futile, skipped=skipped, fair=fair and not futile
+        evaluation, plan, runs, partial=futile, stopped_early=futile, skipped=skipped, fair=not futile
     )
     revised = {check["id"] for check, *_ in plan if check.get("source_ref")}
     verdict = (
@@ -690,7 +685,6 @@ def _close(
             [r for r in results if r.check_id not in skipped],
             margin=float(evaluation["margin"]),
             revised=revised,
-            fair=fair,
         )
     )
     if futile and settles_unproven(get_memory_config()):

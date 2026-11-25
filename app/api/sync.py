@@ -2967,7 +2967,7 @@ def _build_data_packages_section(
     from app.auth.elevation import admin_reach
     from src.table_retirement import retired_table_ids
 
-    retired = frozenset() if admin_reach(user, conn, rolling_out=True) else retired_table_ids()
+    retired = frozenset() if admin_reach(user, conn) else retired_table_ids()
     repo = data_packages_repo()
     packaged_table_ids: set = set()
     non_download_table_names: set = set()

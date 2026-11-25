@@ -375,11 +375,10 @@ def forget_saved_version(agent_id: str, version: tuple[dict[str, Any], dict[str,
 
 
 def _keeping_check(agent: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
-    from app.api.agent_settings_level import enabled as follows_level
     from src.agent_chat_setup.check_before import check_before_of, with_check_before
 
     held = check_before_of(str(agent.get("system_prompt") or ""))
-    if not follows_level() or held is None or "system_prompt" not in fields:
+    if held is None or "system_prompt" not in fields:
         return fields
     return {**fields, "system_prompt": with_check_before(str(fields["system_prompt"] or ""), held)}
 
@@ -447,10 +446,6 @@ def _proposal(
 def _undo_proposal(
     session_id: str, agent: dict[str, Any], owner_id: str, snapshot: dict[str, Any]
 ) -> JSONResponse | None:
-    from app.api.agent_settings_level import enabled as follows_level
-
-    if not follows_level():
-        return None
     return _proposal(
         session_id, agent, owner_id, _snapshot_fields(snapshot), list(snapshot.get("schedules") or []), "undo"
     )
@@ -517,7 +512,7 @@ def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str
 
 @router.post("/undo", response_model=OwnSettingsOut, responses={202: {"model": AgentSettingsChangeOut}})
 def undo_own_settings(principal: tuple[str, str, str] = Depends(require_posting_session)):
-    """Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. With `settings_follow_approval_level` on, an undo the owner's approval level does not let through at once (it brings a schedule back, changes the check line, or the owner approves every change) changes nothing and answers `202` with a settings-change proposal the owner confirms. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment)."""
+    """Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. An undo the owner's approval level does not let through at once (it brings a schedule back, changes the check line, or the owner approves every change) changes nothing and answers `202` with a settings-change proposal the owner confirms. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment)."""
     agent, owner_id = _own_agent(principal)
     require_live_chat(principal[0])
     repo = agent_settings_versions_repo()
