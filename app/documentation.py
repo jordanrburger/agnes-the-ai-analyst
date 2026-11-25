@@ -476,6 +476,12 @@ def _gate_mcp_edge_identity() -> bool:
     return bool(switch_value("mcp_edge_identity"))
 
 
+def _gate_artifact_read_aloud() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_read_aloud"))
+
+
 def _gate_artifact_live_cursors() -> bool:
     from app.artifacts.presence import switch_on
 
@@ -511,6 +517,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifacts": _gate_artifacts,
     "artifact_knowledge_spaces": _gate_artifact_knowledge_spaces,
     "artifact_live_cursors": _gate_artifact_live_cursors,
+    "artifact_read_aloud": _gate_artifact_read_aloud,
     "artifact_recently_opened": _gate_artifact_recently_opened,
     "artifact_guests": _gate_artifact_guests,
     "artifact_sheets": _gate_artifact_sheets,
