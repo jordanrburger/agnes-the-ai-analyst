@@ -26,7 +26,6 @@ struct MoreView: View {
   let session: AuthSession
   @State private var confirmingSignOut = false
   @State private var signingOut = false
-  @State private var waiting = 0
 
   var body: some View {
     NavigationStack {
@@ -98,14 +97,15 @@ struct MoreView: View {
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
       .navigationTitle(PhoneText.moreTitle)
-      .onAppear(perform: readWaiting)
-      .onChange(of: app.commentDrafts.turn) { _, _ in readWaiting() }
       .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
     }
     .tint(Paper.action)
   }
 
-  private func readWaiting() { waiting = app.commentDrafts.scope(for: session).waiting.count }
+  private var waiting: Int {
+    _ = app.commentDrafts.turn
+    return app.commentDrafts.scope(for: session).waiting.count
+  }
 
   private func webRow(title: String, symbol: String, path: String, primary: Bool) -> some View {
     let target = app.api?.resolve(path)

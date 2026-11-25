@@ -17,7 +17,6 @@ struct WaitingCommentsView: View {
           } label: {
             row(comment)
           }
-          .buttonStyle(.plain)
           .swipeActions(edge: .trailing, allowsFullSwipe: false) { discardButton(comment) }
           .contextMenu {
             Button {
@@ -77,6 +76,8 @@ struct WaitingCommentsView: View {
       }
       WaitingCommentRow(comment: comment, here: true, offline: !app.offline.network.reachable)
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
   }
 
