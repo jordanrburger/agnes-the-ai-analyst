@@ -135,7 +135,10 @@ struct SpaceIndexScreen: View {
     .background(Paper.canvas)
     .serverBanner(shown: stored == nil ? model.phase == .loaded : app.offline.network.reachable)
     .refreshable { if stored == nil { await reload() } }
-    .onServerReturn { if stored == nil { Task { await reload() } } }
+    .onServerReturn {
+      loader?.serverReturned()
+      if stored == nil { Task { await reload() } }
+    }
     .task(id: stored == nil) {
       guard stored == nil else { return }
       if loader == nil { loader = CoverLoader(api: api) }

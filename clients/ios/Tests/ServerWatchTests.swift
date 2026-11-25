@@ -32,11 +32,13 @@ final class ServerWatchTests: XCTestCase {
 
     let away = APIError.normalize(status: 503, body: gateway, retryAfter: nil)
     XCTAssertTrue(away.isServerAway)
-    XCTAssertEqual(away.userMessage, ServerText.updating)
+    XCTAssertTrue(away.isServerUpdating)
     XCTAssertFalse(away.isFeatureOff)
     XCTAssertEqual(OfflineFailure.of(away), .unavailable)
     XCTAssertEqual(CommentOutcome.of(away), .unknown)
-    XCTAssertEqual(APIError.normalize(status: 502, body: Data("<html>".utf8), retryAfter: nil).userMessage, ServerText.maybe)
+    let maybe = APIError.normalize(status: 502, body: Data("<html>".utf8), retryAfter: nil)
+    XCTAssertTrue(maybe.isServerAway)
+    XCTAssertFalse(maybe.isServerUpdating)
     XCTAssertEqual(
       APIError.normalize(status: 503, body: Data(#"{"detail":{"code":"chat_disabled"}}"#.utf8), retryAfter: nil),
       .chatDisabled)
@@ -84,10 +86,10 @@ final class ServerWatchTests: XCTestCase {
     let watch = ServerWatch(probe: { _ in nil }, sleep: { _ in throw CancellationError() })
     let before = ContinuousClock.now
     watch.heard(.maybe(retryAfter: nil), origin: a, started: before, now: before + .seconds(1))
-    XCTAssertEqual(watch.outage(a).map(ServerText.text), ServerText.maybe)
+    XCTAssertEqual(watch.outage(a)?.kind, .maybe)
     watch.heard(.updating(retryAfter: nil), origin: a, started: before, now: before + .seconds(2))
     watch.heard(.maybe(retryAfter: nil), origin: a, started: before, now: before + .seconds(3))
-    XCTAssertEqual(watch.outage(a).map(ServerText.text), ServerText.updating)
+    XCTAssertEqual(watch.outage(a)?.kind, .updating)
     watch.heard(.answered, origin: a, started: before + .seconds(2))
     XCTAssertTrue(watch.isAway(a))
     watch.heard(.answered, origin: a, started: before + .seconds(4))
@@ -136,7 +138,7 @@ final class ServerWatchTests: XCTestCase {
     }
     let slow = await eventually { watch.outage(origin)?.slow == true }
     XCTAssertTrue(slow)
-    XCTAssertEqual(watch.outage(origin).map(ServerText.text), ServerText.slow)
+    XCTAssertEqual(watch.outage(origin)?.kind, .slow)
     _ = await eventually { await server.sleeping == 1 }
     await server.answer(.answered)
     watch.tryAgain(origin)
@@ -185,11 +187,51 @@ final class ServerWatchTests: XCTestCase {
     XCTAssertFalse(ServerText.showsCalm(noConnection, outage: nil))
   }
 
-  func testTheSavedHomeSaysTheServerIsAwayAndThatItTakesLong() {
-    XCTAssertEqual(ServerText.savedNotice(ServerOutage(certain: true)), "\(ServerText.updating) \(ServerText.saved)")
-    XCTAssertEqual(
-      ServerText.savedNotice(ServerOutage(certain: true, waited: ServerOutage.patience)),
-      "\(ServerText.slow) \(ServerText.saved)")
+  func testOnlyTheRoutesOfTheChatProcessAreKeptApart() {
+    for path in ["/api/chat/sessions/s1/messages", "/api/chat/sessions/s1/ticket", "/api/v1/agents/analyst/conversation"] {
+      XCTAssertTrue(AgnesAPI.isGateway(path), path)
+    }
+    for path in [
+      "/api/health", "/api/artifacts", "/api/v1/agents", "/api/v1/agents/analyst/topics",
+      "/api/v1/agents/analyst/conversation/read", "/api/v1/agent-conversations",
+    ] {
+      XCTAssertFalse(AgnesAPI.isGateway(path), path)
+    }
+  }
+
+  func testTheChatsOwnWaitGrowsCountsOnAndEndsOnlyWithAnAnswer() {
+    var patience = ServerPatience()
+    let away = APIError.server(status: 503, code: ServerSignal.code, message: nil)
+    XCTAssertNil(patience.refused(.transport("gone"), jitter: 0))
+    XCTAssertNil(patience.outage)
+    XCTAssertEqual(patience.refused(away, jitter: 0), 15)
+    patience.waited(15)
+    XCTAssertEqual(patience.refused(.transport("gone"), jitter: 0), 22.5)
+    patience.waited(290)
+    XCTAssertEqual(patience.refused(away, jitter: 0), 30)
+    XCTAssertEqual(patience.outage?.kind, .slow)
+    XCTAssertNil(patience.refused(.server(status: 404, code: "not_found", message: nil), jitter: 0))
+    patience.answered()
+    XCTAssertNil(patience.outage)
+    XCTAssertEqual(patience.refused(away, jitter: 0), 15)
+  }
+
+  func testACoverThatFailedIsLoadedAgainAfterTheReturnAlsoWhenItFailedLate() async {
+    let api = AgnesAPI(origin: URL(string: a)!, token: nil)
+    let gate = CoverGate()
+    let loader = CoverLoader(api: api, fetch: gate.fetch)
+    let cover = a + "/cover.png"
+    _ = await loader.load(cover)
+    _ = await loader.load(cover)
+    XCTAssertEqual(gate.asked, 1)
+    let round = loader.round
+    loader.serverReturned()
+    XCTAssertGreaterThan(loader.round, round)
+    gate.during = { loader.serverReturned() }
+    _ = await loader.load(cover)
+    gate.during = {}
+    _ = await loader.load(cover)
+    XCTAssertEqual(gate.asked, 3)
   }
 
   func testTheArtifactsHomeKeepsWhatItShowsAndOtherwiseUsesTheSavedCopies() {
@@ -200,6 +242,18 @@ final class ServerWatchTests: XCTestCase {
     XCTAssertTrue(
       ArtifactHomeModel.isOffline(
         OfflineNetwork(reachable: false), unreachable: false, away: true, loaded: true, saved: false))
+  }
+}
+
+@MainActor
+private final class CoverGate {
+  var asked = 0
+  var during: () -> Void = {}
+
+  func fetch(_ raw: String) async throws -> Data {
+    asked += 1
+    during()
+    throw APIError.transport("gone")
   }
 }
 

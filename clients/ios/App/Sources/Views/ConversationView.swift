@@ -575,7 +575,7 @@ struct ConnectionBanner: View {
   var body: some View {
     if let content {
       HStack(spacing: 8) {
-        if away, app.servers.isAway(app.session?.origin), !content.retry {
+        if outage != nil, !content.retry {
           ProgressView().controlSize(.small).accessibilityHidden(true)
         }
         Text(content.text)
@@ -584,11 +584,8 @@ struct ConnectionBanner: View {
           .frame(maxWidth: .infinity, alignment: .leading)
         if content.retry {
           Button(PhoneText.retry) {
-            if let origin = app.session?.origin, app.servers.isAway(origin) {
-              app.servers.tryAgain(origin)
-            } else {
-              model.retry()
-            }
+            if let origin = app.session?.origin { app.servers.tryAgain(origin) }
+            model.retry()
           }
           .font(.footnote.weight(.semibold))
         }
@@ -601,6 +598,10 @@ struct ConnectionBanner: View {
     }
   }
 
+  private var outage: ServerOutage? {
+    away ? model.patience.outage ?? app.servers.outage(app.session?.origin) : nil
+  }
+
   private var away: Bool {
     switch model.connection {
     case .connected, .closed: false
@@ -609,7 +610,7 @@ struct ConnectionBanner: View {
   }
 
   private var content: (text: String, ink: Color, background: Color, retry: Bool)? {
-    if let outage = app.servers.outage(app.session?.origin), away {
+    if let outage {
       return (ServerText.text(outage), Paper.textSecondary, Paper.surfaceSunken, outage.slow)
     }
     switch model.connection {

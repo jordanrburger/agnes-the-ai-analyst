@@ -57,7 +57,31 @@ struct ServerOutage: Equatable, Sendable {
   var certain: Bool
   var waited: TimeInterval = 0
 
+  enum Kind: Equatable, Sendable {
+    case updating
+    case maybe
+    case slow
+  }
+
   var slow: Bool { waited >= Self.patience }
+
+  var kind: Kind { slow ? .slow : certain ? .updating : .maybe }
+}
+
+struct ServerPatience: Equatable, Sendable {
+  private(set) var outage: ServerOutage?
+  private var backoff = ServerBackoff()
+
+  mutating func refused(_ error: APIError, jitter: Double = Double.random(in: 0...1)) -> TimeInterval? {
+    guard error.isServerAway || (outage != nil && error.isTransport) else { return nil }
+    let certain = outage?.certain == true || error.isServerUpdating
+    outage = ServerOutage(certain: certain, waited: outage?.waited ?? 0)
+    return backoff.next(retryAfter: nil, jitter: jitter)
+  }
+
+  mutating func waited(_ seconds: TimeInterval) { outage?.waited += seconds }
+
+  mutating func answered() { self = ServerPatience() }
 }
 
 @MainActor

@@ -16,6 +16,9 @@ struct ConversationScreen: View {
   @State private var newTitle = ""
   @State private var topicError: String?
   @State private var carriedDraft: String?
+  @State private var topicsFailed = false
+  @State private var patience = ServerPatience()
+  @State private var round = 0
 
   var body: some View {
     Group {
@@ -27,14 +30,14 @@ struct ConversationScreen: View {
           .id(model.sessionID)
           .environment(\.chat, ChatEnvironment(api: api, sessionID: model.sessionID))
       } else if let error, ServerText.isCalm(error) {
-        LoadFailure(message: error) { Task { await load() } }
+        LoadFailure(message: error, own: patience.outage) { round += 1 }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if let error {
         VStack(spacing: 12) {
           Text(error)
             .foregroundStyle(Paper.dangerInk)
             .multilineTextAlignment(.center)
-          Button(PhoneText.retry) { Task { await load() } }
+          Button(PhoneText.retry) { round += 1 }
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -62,9 +65,10 @@ struct ConversationScreen: View {
     ) {
       Button("OK", role: .cancel) {}
     }
-    .task { await load() }
+    .task(id: round) { await start() }
     .onServerReturn {
-      if let model { model.serverReturned() } else if error != nil { Task { await load() } }
+      if topicsFailed, mainSessionID != nil { Task { await refreshTopics() } }
+      if let model { model.serverReturned() } else if error != nil { round += 1 }
     }
   }
 
@@ -153,29 +157,43 @@ struct ConversationScreen: View {
       .accessibilityValue(unread ? PhoneText.unread : "")
   }
 
-  private func load() async {
-    guard let drafts = app.drafts(for: api) else { return }
-    error = nil
+  private func start() async {
+    while !Task.isCancelled, let wait = await load() {
+      try? await Task.sleep(for: .seconds(wait))
+      guard !Task.isCancelled else { return }
+      patience.waited(wait)
+    }
+  }
+
+  private func load() async -> TimeInterval? {
+    guard let drafts = app.drafts(for: api) else { return nil }
+    if patience.outage == nil { error = nil }
     do {
       let mainID = try await api.ensureConversation(agentSlug: route.slug)
+      patience.answered()
+      error = nil
       mainSessionID = mainID
       await refreshTopics()
-      guard !Task.isCancelled, app.drafts === drafts else { return }
+      guard !Task.isCancelled, app.drafts === drafts else { return nil }
       if model == nil {
         select(sessionID: route.threadID ?? mainID, drafts: drafts)
       }
     } catch APIError.unauthorized {
       app.expire(rejecting: api)
-    } catch let apiError as APIError {
-      guard !Task.isCancelled else { return }
-      error = apiError.userMessage
     } catch {
-      guard !Task.isCancelled else { return }
-      self.error = APIError.transport(error.localizedDescription).userMessage
+      guard !Task.isCancelled else { return nil }
+      let apiError = error as? APIError ?? .transport(error.localizedDescription)
+      let wait = patience.refused(apiError)
+      if wait == nil { patience.answered() }
+      if wait == nil || !apiError.isTransport { self.error = apiError.userMessage }
+      return wait
     }
+    return nil
   }
 
-  private func refreshTopics() async {
+  private func refreshTopics(again: Bool = true) async {
+    let returns = app.servers.returns(app.session?.origin ?? "")
+    topicsFailed = false
     do {
       topics = try await api.threads(agentSlug: route.slug).filter { !$0.isMain && !$0.isClosed }
       topicsAvailable = true
@@ -185,7 +203,8 @@ struct ConversationScreen: View {
     } catch APIError.unauthorized {
       app.expire(rejecting: api)
     } catch {
-      topics = topics
+      topicsFailed = true
+      if again, returns != app.servers.returns(app.session?.origin ?? "") { await refreshTopics(again: false) }
     }
   }
 
@@ -208,7 +227,7 @@ struct ConversationScreen: View {
         }
       },
       onVisibilityChange: { session, visible in setVisible(session, visible) },
-      drafts: drafts, serverAway: { [app] in app.servers.isAway(app.session?.origin) })
+      drafts: drafts)
   }
 
   private func createTopic() async {

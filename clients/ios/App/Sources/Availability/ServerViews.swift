@@ -7,7 +7,11 @@ enum ServerText {
   static let saved = "Until it is back you see what is saved on this phone."
 
   static func text(_ outage: ServerOutage) -> String {
-    outage.slow ? slow : outage.certain ? updating : maybe
+    switch outage.kind {
+    case .slow: slow
+    case .updating: updating
+    case .maybe: maybe
+    }
   }
 
   static func savedNotice(_ outage: ServerOutage) -> String { "\(text(outage)) \(saved)" }
@@ -75,16 +79,17 @@ struct LoadFailure: View {
   @Environment(AppModel.self) private var app
   let message: String
   var prefix: String? = PhoneText.loadFailed
+  var own: ServerOutage?
   let retry: () -> Void
 
   var body: some View {
     let origin = app.session?.origin
-    let outage = app.servers.outage(origin)
+    let outage = own ?? app.servers.outage(origin)
     if ServerText.showsCalm(message, outage: outage) {
       ServerNote(
-        outage: outage, message: message, checking: app.servers.checking.contains(origin ?? ""), alignment: .center
+        outage: outage, message: message, checking: own == nil && app.servers.checking.contains(origin ?? ""), alignment: .center
       ) {
-        if let origin, outage != nil { app.servers.tryAgain(origin) } else { retry() }
+        if own == nil, let origin, outage != nil { app.servers.tryAgain(origin) } else { retry() }
       }
       .padding(24)
       .frame(maxWidth: .infinity)

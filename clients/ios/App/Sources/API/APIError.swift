@@ -51,6 +51,16 @@ enum APIError: Error, Equatable {
     }
   }
 
+  var isTransport: Bool {
+    if case .transport = self { return true }
+    return false
+  }
+
+  var isServerUpdating: Bool {
+    guard case .server(let status, ServerSignal.code, _) = self else { return false }
+    return ServerSignal.statuses.contains(status)
+  }
+
   var isServerAway: Bool { awayText != nil }
 
   private var awayText: String? {

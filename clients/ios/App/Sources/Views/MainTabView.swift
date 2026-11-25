@@ -87,7 +87,7 @@ struct MainTabView: View {
     }
     .task { await probe() }
     .onServerReturn {
-      loader?.forgetFailures()
+      loader?.serverReturned()
       app.outbox.reconnected()
       Task { await probe() }
     }

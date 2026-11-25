@@ -1,19 +1,27 @@
 import AgnesCore
+import Observation
 import SwiftUI
 import UIKit
 
 @MainActor
+@Observable
 final class CoverLoader {
-  let api: AgnesAPI
-  private let cache = NSCache<NSString, UIImage>()
-  private var failed: Set<String> = []
+  private(set) var round = 0
+  @ObservationIgnored private let api: AgnesAPI
+  @ObservationIgnored private let fetch: (String) async throws -> Data
+  @ObservationIgnored private let cache = NSCache<NSString, UIImage>()
+  @ObservationIgnored private var failed: Set<String> = []
 
-  init(api: AgnesAPI) {
+  init(api: AgnesAPI, fetch: ((String) async throws -> Data)? = nil) {
     self.api = api
+    self.fetch = fetch ?? { try await api.imageData($0) }
     cache.countLimit = 200
   }
 
-  func forgetFailures() { failed = [] }
+  func serverReturned() {
+    failed = []
+    round += 1
+  }
 
   func cached(_ raw: String) -> UIImage? {
     cache.object(forKey: raw as NSString)
@@ -22,8 +30,9 @@ final class CoverLoader {
   func load(_ raw: String) async -> UIImage? {
     if let image = cached(raw) { return image }
     guard !failed.contains(raw), api.isOnInstance(raw) else { return nil }
-    guard let data = try? await api.imageData(raw), let image = UIImage(data: data) else {
-      if !Task.isCancelled { failed.insert(raw) }
+    let round = round
+    guard let data = try? await fetch(raw), let image = UIImage(data: data) else {
+      if !Task.isCancelled, round == self.round { failed.insert(raw) }
       return nil
     }
     cache.setObject(image, forKey: raw as NSString)
@@ -82,6 +91,11 @@ struct KindTile: View {
   }
 }
 
+private struct CoverKey: Equatable {
+  let url: String?
+  let round: Int?
+}
+
 struct CoverTile: View {
   let loader: CoverLoader?
   let coverURL: String?
@@ -104,7 +118,7 @@ struct CoverTile: View {
         KindTile(kind: kind)
       }
     }
-    .task(id: coverURL) {
+    .task(id: CoverKey(url: coverURL, round: loader?.round)) {
       guard let coverURL, let loader else {
         image = nil
         return

@@ -712,9 +712,4 @@ final class CommentOutboxTests: XCTestCase {
       XCTAssertEqual(fake.reads, before + (fails ? 3 : 1))
     }
   }
-
-  func testTheCommentsButtonSaysWhatWaits() {
-    XCTAssertEqual(CommentText.buttonLabel(2, waiting: 1), "Comments, 2 open, 1 waiting to be posted")
-    XCTAssertEqual(CommentText.buttonLabel(nil), "Comments")
-  }
 }

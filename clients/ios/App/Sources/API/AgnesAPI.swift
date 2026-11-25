@@ -742,6 +742,10 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     return ServerSignal.of(http, body: data)
   }
 
+  static func isGateway(_ path: String) -> Bool {
+    path.hasPrefix("/api/chat/") || (path.hasPrefix("/api/v1/agents/") && path.hasSuffix("/conversation"))
+  }
+
   private func isHere(_ http: HTTPURLResponse) -> Bool {
     http.url.map { RedirectGuard.sameOrigin($0, origin) } ?? false
   }
@@ -822,7 +826,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
       throw APIError.transport(error.localizedDescription)
     }
     guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
-    signal(http, data, started)
+    if !Self.isGateway(path) { signal(http, data, started) }
     guard (200..<300).contains(http.statusCode) else {
       if case .updating = ServerSignal.of(http, body: data) {
         throw APIError.server(status: http.statusCode, code: ServerSignal.code, message: nil)

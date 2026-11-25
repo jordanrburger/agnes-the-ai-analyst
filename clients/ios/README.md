@@ -491,13 +491,13 @@ notification can stay until the next foreground.
 
 ### While a server updates
 
-`ServerSignal` reads every answer of the selected account's client and of `offlineRead`, on the server's own origin. A `502`, `503` or `504` with
+`ServerSignal` reads every answer of the selected account's client and of `offlineRead`, on the server's own origin, except the routes the chat process serves behind a split deployment (`AgnesAPI.isGateway`: `/api/chat/*` and an agent's `conversation`): the health of one process says nothing about the other. A conversation waits for those by itself (`ServerPatience`: the same steps and five minutes, ended only by a connected chat or a loaded conversation), and a return of the rest of the server only makes it try once at once. A `502`, `503` or `504` with
 `X-Agnes-Maintenance` or `error: server_upgrading` is *updating*; one whose body is not JSON is *maybe*; any other answer, also a JSON `503` of the app itself, is an answer.
 In `APIError` both stay `.server` with the codes `server_upgrading` and `gateway_unavailable` (`isServerAway`), so no rule about `5xx` changes: they are not a `401`, not a
 switched-off feature and not a denial, a comment's `POST` is still of unknown outcome, and a saved copy's check is *unavailable*. `ServerWatch` (in `AppModel`, per server origin) keeps the outage and one probe,
 `GET /api/health` without the token: after `retry_after` (5 to 30 s), then 1.5 times longer up to 30 s, up to a fifth more at random, only in the foreground, at once when the app comes back, and never after the
 account is gone. An answer ends it only if it was asked for after the outage was last seen. `onServerReturn` then reloads the screen on view, hidden ones when they are opened; an open reader reads a failed comments list again, also with the comments closed, and does not reload its document; waiting comments that rest for lack of an answer are taken up again; the Artifacts home's own look for an unreachable server
-and the reconnects of a conversation stand still meanwhile. A failure that arrives after the return is tried once more by its placeholder; only failures of these two kinds (and no connection meanwhile) look calm, a denial stays itself. After 300 s in the foreground, whether the probe is answered or not, the text offers **Try again**. A `502`-`504` of the reader host alone shows the calm text with **Try again** and starts no probe.
+stands still meanwhile. Covers that failed and topics that could not be read are loaded again. A failure that arrives after the return is tried once more by its placeholder; only failures of these two kinds (and no connection meanwhile) look calm, a denial stays itself. After 300 s in the foreground, whether the probe is answered or not, the text offers **Try again**. A `502`-`504` of the reader host alone shows the calm text with **Try again** and starts no probe.
 
 ### Needs you
 
