@@ -49,6 +49,7 @@ flowchart TB
   e_gravatar["Gravatar<br/>[Software System]"]
   e_embedProviders["Embed providers<br/>[Software System]"]
   e_huggingFaceHub["Hugging Face Hub<br/>[Software System]"]
+  e_voiceModel["Read-aloud voice model<br/>[Software System]"]
   e_packageIndex["Python package index<br/>[Software System]"]
   e_externalMcpServers["Upstream MCP servers<br/>[Software System]"]
   e_slack["Slack<br/>[Software System]"]
@@ -109,6 +110,7 @@ flowchart TB
   e_agnes -->|"Sends chat's model calls with the gateway's own key"| e_llmGateway
   e_agnes -->|"Realtime voice sessions"| e_geminiLive
   e_agnes -->|"Downloads model weights not baked into the image"| e_huggingFaceHub
+  e_agnes -->|"Downloads the read-aloud voice model once"| e_voiceModel
   e_agnes -->|"Mirrors parquet behind signed URLs; stores artifact blobs"| e_objectStore
   e_agnes -->|"Clones registered marketplaces nightly"| e_marketplaceRepos
   e_agnes -->|"Clones semantic models and the workspace template; agents' git"| e_gitHosts
@@ -142,7 +144,7 @@ flowchart TB
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_sensitivityProvider,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_googleChat,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_issueConnector,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_sensitivityProvider,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_voiceModel,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_googleChat,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_issueConnector,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -183,6 +185,7 @@ flowchart TB
     e_sandbox["Chat sandbox<br/>[Container: Docker]"]
     e_sandboxMetadataGuard["Sandbox metadata guard<br/>[Container: Python]"]
     e_fetchSqlRunner["Artifact fetch SQL runner<br/>[Container: Python, DuckDB]"]
+    e_readAloudEngine["Read-aloud voice engine<br/>[Container: C++, ggml]"]
     e_sheetEngineWorker["Sheet engine worker<br/>[Container: Python, IronCalc]"]
     e_kaiAgent["kai-agent engine<br/>[Container: Node.js, external image]"]
     e_dataApp["Hosted data app<br/>[Container: Docker]"]
@@ -302,6 +305,7 @@ flowchart TB
   e_hostCollector -->|"Reads database-level statistics as the monitoring role [SQL]"| e_appState
   e_hostCollector -->|"Reads the heartbeat and backup marker ages [File]"| e_stateDisk
   e_dbBackupJobs -->|"Writes dated dumps; reads the backup settings in instance.yaml [Filesystem]"| e_stateDisk
+  e_worker -->|"Starts one per read-aloud render job; sends each part's text, gets WAV…"| e_readAloudEngine
   classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
@@ -309,7 +313,7 @@ flowchart TB
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex,e_grokBot container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
-  class e_renderBrowser,e_renderEgressProxy,e_stepEgressProxy,e_computer,e_sandbox,e_sandboxMetadataGuard,e_fetchSqlRunner,e_sheetEngineWorker,e_dataApp ephemeral
+  class e_renderBrowser,e_renderEgressProxy,e_stepEgressProxy,e_computer,e_sandbox,e_sandboxMetadataGuard,e_fetchSqlRunner,e_readAloudEngine,e_sheetEngineWorker,e_dataApp ephemeral
   class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_previewBrowser,e_previewEgressProxy,e_computersRunner,e_computersHost,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
   class e_businessUser,e_administrator person
 ```
@@ -1880,6 +1884,7 @@ flowchart LR
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
   e_gwContributedChannels["Contributed channels and Collaborative Sessions<br/>[Component in role: gateway: FastAPI, Python]"]
   e_gwArtifactChat["Ask Agnes in artifacts<br/>[Component in role: gateway: Python]"]
+  e_worker["role: worker<br/>[Container in Agnes: Python, FastAPI, Uvicorn]"]
   e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
   e_wkPersonalAgent["Personal artifact agent<br/>[Component in role: worker: Python]"]
   e_wkWorkflowWatcher["Workflow watcher<br/>[Component in role: worker: Python]"]
@@ -1910,6 +1915,7 @@ flowchart LR
         e_apiArtifactsBlobStore["Artifacts blob store<br/>[Component: Python, S3]"]
         e_apiSearchModelClient["Search model client<br/>[Component: Python, httpx]"]
         e_apiSheetEngine["Sheet engine<br/>[Component: Python, IronCalc]"]
+        e_apiReadAloud["Read aloud<br/>[Component: Python]"]
         e_apiContentSystems["Content systems<br/>[Component: Python]"]
       end
     end
@@ -1943,6 +1949,8 @@ flowchart LR
   e_apiArtifacts -->|"Queues an admin-triggered GC [job queue]"| e_wkArtifactsJobs
   e_apiArtifacts -->|"Usage telemetry test send [HTTPS]"| e_otlpCollector
   e_apiArtifacts -->|"Embeds a search query and re-ranks the best artifacts the caller may read…"| e_apiSearchModelClient
+  e_apiArtifacts -->|"Plans a version read aloud and serves its audio parts [in-process]"| e_apiReadAloud
+  e_apiReadAloud -->|"Queues the read-aloud render job for a published version [job queue]"| e_worker
   e_apiArtifacts -->|"Creates, imports, edits, reads and renders Sheet workbooks in a limited child…"| e_apiSheetEngine
   e_apiSheetEngine -->|"Starts one per operation; request and workbook in as files in a private…"| e_sheetEngineWorker
   e_apiSearchModelClient -->|"Embedding and re-ranking requests from separate worker processes that keep…"| e_searchModels
@@ -2040,11 +2048,13 @@ flowchart LR
   e_spaArtifacts -->|"Page reading, editing and history, plus independently shared Space membership…"| e_apiArtifactKnowledgeSpaces
   e_spaPersonal -->|"Personal artifact agent status, settings, digests and missed-change reports…"| e_apiArtifacts
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
+  classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiRepositories,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiRender,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiSheetEngine,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiDataApps,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwContributedChannels,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkMonitoring,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
+  class e_spaAdminData,e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiRepositories,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiRender,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiSheetEngine,e_apiReadAloud,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiDataApps,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwContributedChannels,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkMonitoring,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
+  class e_worker container
   class e_appState,e_stateDisk datastore
   class e_fetchSqlRunner,e_sheetEngineWorker ephemeral
   class e_gcp,e_jira,e_searchModels,e_objectStore,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_otlpCollector,e_clientApp external
