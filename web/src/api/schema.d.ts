@@ -32418,6 +32418,7 @@ export interface components {
         AuthorizeLoopbackRequest: {
             code_challenge?: string | null;
             code_challenge_method?: string | null;
+            elevate_minutes?: number | null;
             port?: number | null;
             redirect?: string | null;
             state: string;
@@ -47607,11 +47608,17 @@ export interface components {
             iteration: number;
             step_path: string;
         };
+        RescopeSurfaceRequest: {
+            code?: string | null;
+            code_verifier?: string | null;
+            ttl_minutes?: number | null;
+        };
         RescopeSurfaceResponse: {
             email: string;
             expires_at: string | null;
             surface: string;
             token: string;
+            token_id?: string | null;
         };
         ReservedPageIds: {
             page_ids: string[];
@@ -147604,7 +147611,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RescopeSurfaceRequest"] | null;
+            };
+        };
         responses: {
             200: {
                 headers: {

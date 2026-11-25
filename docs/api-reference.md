@@ -10296,7 +10296,21 @@ minted from, is revoked, deleted or expires; its `expires_at` is never later
 than the calling token's. A token that is itself the end of a chain of more
 than `auth.max_rescope_ancestors` rescopes (8 by default, 0-32, read on every
 call) gets `409`; `agnes auth login`, then `agnes init --as-admin`, starts a
-new chain.
+new chain. An optional body `{"ttl_minutes": n}` (5 to 1440, else `422`) makes
+the token expire after `n` minutes instead of 90 days and names it
+`Agnes CLI (elevated, n min)`; `agnes auth elevate` asks for 60 and keeps the
+calling token for when it expires. The response carries the new token's
+`token_id`, and the audit entry `cli_auth.surface_rescoped` records `ttl_minutes`
+and `confirmed` (`browser` or `self`).
+
+`auth.cli_elevation` decides who confirms. With `browser` (the default) the body
+also carries `code` and `code_verifier` from a `POST /cli/auth/start` the caller
+approved with `elevate_minutes` equal to `ttl_minutes`; without them the answer
+is `403` with `detail.code` `elevation_needs_browser`, and a code that is
+expired, used, for other minutes or for another person is `400`. `self` mints
+without a code. `off` answers `403 elevation_disabled`. A request without
+`ttl_minutes` (`agnes init --as-admin`) is allowed only with `self`.
+`ttl_minutes` above `auth.cli_elevation_max_minutes` is `403 elevation_too_long`.
 
 ### `POST /cli/auth/start` and `POST /cli/auth/exchange` — browser sign-in
 
@@ -10309,6 +10323,14 @@ its destination with exactly one of `port` (the CLI's loopback listener,
 (`"ios"`, the Agnes iPhone app, answered as
 `com.keboola.agnes.ios:/auth/callback`). Both, neither or any other `redirect`
 value is `400`; the page takes the same two query parameters.
+
+With `elevate_minutes` (5-1440, CLI `port` only) the page asks an admin to
+approve full admin access for that many minutes, and the code it mints is
+redeemable only by `POST /cli/auth/rescope-surface` for the same minutes, not
+by `exchange`. The caller must be an admin (`403` otherwise), and
+`auth.cli_elevation: off` or minutes above `auth.cli_elevation_max_minutes`
+answer `403` with `detail.code` `elevation_disabled` or `elevation_too_long`.
+The page takes it as `elevate`.
 
 `POST /cli/auth/exchange` with `{"code", "code_verifier", "name"}` trades the
 code for a 90-day personal access token and returns `{"token", "email",
