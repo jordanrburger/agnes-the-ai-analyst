@@ -104,13 +104,14 @@ result = sync_documents(source, collection_id)
   document without
   that key raises `MissingDocumentId`.
 - Consecutive loaded documents with the same id (the pages of one PDF) become one document. The same id coming back
-  after another one raises `DuplicateDocumentId`.
+  after another one raises `DuplicateDocumentId`. The listing is streamed, so the groups before the repeat are already written: a loader must return the pages
+  of one document consecutively.
 - A loader has no change feed, so every run reads everything and `sync_documents` skips what has the same content hash.
   Cost is one full read of the source per run.
 - A document stored under the prefix that the loader no longer returns is deleted. An empty listing deletes nothing,
   and a source never deletes documents of another prefix.
 - Delete guard: when at least `guard_floor` (default 10) documents are stored under the prefix and more than
-  `max_delete_share` (default 0.5) of them are missing from the listing, `changes()` raises `UnsafeDeletion` after the adds
+  `max_delete_share` (default 0.5) of them, counted before this run's adds, are missing from the listing, `changes()` raises `UnsafeDeletion` after the adds
   and before any delete, so a truncated listing cannot empty a Collection. `allow_mass_delete=True` bypasses it. Below
   the floor a delete always goes through. A loader that fails raises, so nothing is deleted either.
 - `title_key` names the metadata field that becomes the file name (`<title>.md`; `/`, `\` and control characters are
