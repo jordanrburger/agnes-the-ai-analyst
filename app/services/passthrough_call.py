@@ -35,6 +35,7 @@ from app.api.mcp_policy import (
     upstream_failure_text,
 )
 from app.chat import slack_post_approval
+from app.services.slack_mcp import is_slack_source
 from connectors.mcp.client import (
     PerUserCredentialUnavailable,
     ReaderCredentialRequired,
@@ -529,14 +530,12 @@ def _shape(
     text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
     if not result.is_error:
         return text, data, None
+    scrubbed = getattr(result, "error_text", None)
     if pii_fields:
-        safe = _pii_safe_error_text(result, pii_fields)
-        detail = tool_error_text(source, tool["original_name"], safe, is_admin=is_admin, scrubbed=safe)
-        return safe, data, detail
-    detail = tool_error_text(
-        source, tool["original_name"], text, is_admin=is_admin, scrubbed=getattr(result, "error_text", None)
-    )
-    return text, data, detail
+        text = _pii_safe_error_text(result, pii_fields)
+        scrubbed = text
+    detail = tool_error_text(source, tool["original_name"], text, is_admin=is_admin, scrubbed=scrubbed)
+    return (detail if is_slack_source(source) else text), data, detail
 
 
 def _audit_call(

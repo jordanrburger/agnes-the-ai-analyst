@@ -155,15 +155,21 @@ def _read_only_foundation_names() -> frozenset[str] | None:
         return None
 
 
-def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:
-    from src.mcp_catalog import own_display_name
+def _approval_sources(*, enabled_only: bool = False) -> dict[str, dict[str, Any]]:
     from src.wallet.access_classify import without_purchased
 
-    sources = {s["id"]: s for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))}
+    return {
+        source["id"]: source for source in without_purchased(mcp_sources_repo().list_all(enabled_only=enabled_only))
+    }
+
+
+def _available(agent: dict[str, Any], engine: bool, sources: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    from src.mcp_catalog import own_display_name
+
     out: list[dict[str, Any]] = []
     for tool in _reachable_passthrough_tools(agent):
         source = sources.get(tool.get("source_id"))
-        if source is None or slack_post_approval.is_slack_post(source, tool):
+        if source is None or not source.get("enabled", True) or slack_post_approval.is_slack_post(source, tool):
             continue
         source_name = own_display_name(source) or source.get("name") or source["id"]
         out.append(
@@ -190,7 +196,14 @@ def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:
     return out
 
 
-def _validate_new_key(key: str, agent: dict[str, Any], reachable_ids: set[str] | None, engine: bool) -> str | None:
+def _validate_new_key(
+    key: str,
+    agent: dict[str, Any],
+    reachable_ids: set[str] | None,
+    engine: bool,
+    *,
+    sources: dict[str, dict[str, Any]] | None = None,
+) -> str | None:
     """``None`` when ``key`` may be added, else the refusal reason."""
     parsed = ta.parse_grant_key(key)
     if parsed is None:
@@ -203,20 +216,23 @@ def _validate_new_key(key: str, agent: dict[str, Any], reachable_ids: set[str] |
         tool = tool_registry_repo().get(ref)
         if tool is None or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
             return "no such passthrough tool"
-        if is_purchased_source(tool.get("source_id")):
+        source_id = tool["source_id"]
+        if (sources is not None and source_id not in sources) or (sources is None and is_purchased_source(source_id)):
             return "no such passthrough tool"
         if reachable_ids is not None and ref not in reachable_ids:
             return "tool is not reachable by this agent"
-        source = mcp_sources_repo().get(tool["source_id"])
+        source = sources.get(source_id) if sources is not None else mcp_sources_repo().get(source_id)
         if source is not None and slack_post_approval.is_slack_post(source, tool):
             return slack_post_approval.REFUSAL
         return None
     if kind == "source":
         from src.wallet.access_classify import is_purchased_source
 
-        if mcp_sources_repo().get(ref) is None or is_purchased_source(ref):
-            return "no such MCP source"
-        return None
+        if sources is not None:
+            registered = ref in sources
+        else:
+            registered = mcp_sources_repo().get(ref) is not None and not is_purchased_source(ref)
+        return None if registered else "no such MCP source"
     # The same set `available` offers: never an admin-only tool, and never
     # one hidden on this instance right now — otherwise a stored grant would
     # auto-allow a tool the moment an operator enables it, without the owner
@@ -226,12 +242,14 @@ def _validate_new_key(key: str, agent: dict[str, Any], reachable_ids: set[str] |
     return None
 
 
-def _payload(agent: dict[str, Any], keys: list[str], engine: bool) -> dict[str, Any]:
-    return {"approvals": keys, "available": _available(agent, engine)}
+def _payload(
+    agent: dict[str, Any], keys: list[str], engine: bool, sources: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    return {"approvals": keys, "available": _available(agent, engine, sources)}
 
 
 @router.get("/{agent_id}/tool-approvals", response_model=ToolApprovalsResponse)
-async def get_tool_approvals(
+def get_tool_approvals(
     agent_id: str,
     request: Request,
     user: dict = Depends(_SESSION_OR_USER_PAT),
@@ -243,11 +261,11 @@ async def get_tool_approvals(
     repo = agent_tool_approvals_repo()
     agent = _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
     keys = repo.list_keys(agent_id)
-    return _payload(agent, keys, _instance_uses_engine(request, agent))
+    return _payload(agent, keys, _instance_uses_engine(request, agent), _approval_sources(enabled_only=True))
 
 
 @router.put("/{agent_id}/tool-approvals", response_model=ToolApprovalsResponse)
-async def put_tool_approvals(
+def put_tool_approvals(
     agent_id: str,
     request: Request,
     payload: ToolApprovalsRequest,
@@ -273,8 +291,9 @@ async def put_tool_approvals(
     if any(k.startswith("tool:") for k in added):
         reachable_ids = {t["tool_id"] for t in _reachable_passthrough_tools(agent)}
     engine = _instance_uses_engine(request, agent)
+    sources = _approval_sources()
     for key in added:
-        reason = _validate_new_key(key, agent, reachable_ids, engine)
+        reason = _validate_new_key(key, agent, reachable_ids, engine, sources=sources)
         if reason is not None:
             raise _err(400, "invalid_grant_key", f"{key!r}: {reason}")
     stored = repo.replace(agent_id, wanted, actor_id=user["id"])
@@ -285,4 +304,4 @@ async def put_tool_approvals(
         resource=f"agent:{agent_id}",
         params={"agent_id": agent_id, "added": sorted(added), "removed": removed, "count": len(stored)},
     )
-    return _payload(agent, stored, engine)
+    return _payload(agent, stored, engine, sources)

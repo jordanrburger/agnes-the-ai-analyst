@@ -40,7 +40,8 @@ agent has to ask you. Your own sharing in the web app is not affected.
 
 The server also checks Slack sends and scheduled messages. Each one needs your approval
 in the active chat for the exact text and destination. A saved tool approval cannot
-replace that decision. Agnes sends using your own Slack connection.
+replace that decision. Agnes sends using your own Slack connection. If the full text
+and destination do not fit on the card, shorten the message and try again.
 
 Spending more than an agent's wallet budget is refused by the wallet itself. Raise the budget
 first if you want the purchase to go through.

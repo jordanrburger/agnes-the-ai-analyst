@@ -178,7 +178,7 @@ def _authorize_call(
     caller_agent_id: Optional[str],
     row: Optional[Dict[str, Any]],
     headers: Any,
-    chat_session_id: Optional[str],
+    chat_session_id: Optional[str] = None,
 ) -> _AuthorizedCall:
     if tool_id is None:
         return _AuthorizedCall(

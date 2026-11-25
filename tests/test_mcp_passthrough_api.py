@@ -777,26 +777,22 @@ def _store_analyst_secret(monkeypatch, source_id: str, value: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "schema",
+    "tool_name, additional_properties, additional_arguments, substituted_arguments",
     [
-        pytest.param(None, id="schemaless"),
+        pytest.param("slack_send_message", None, {}, {"message": "Different reply"}, id="schemaless"),
+        pytest.param("slack_send_message", {}, {}, {"message": "Different reply"}, id="declared-properties"),
         pytest.param(
-            {
-                "type": "object",
-                "properties": {
-                    "channel_id": {"type": "string"},
-                    "message": {"type": "string"},
-                    "thread_ts": {"type": "string"},
-                    "reply_broadcast": {"type": "boolean"},
-                },
-                "required": ["channel_id", "message"],
-                "additionalProperties": True,
-            },
-            id="declared-properties",
+            "slack_schedule_message",
+            {"post_at": {"type": "integer"}},
+            {"post_at": 1795620000},
+            {"post_at": 1795620600},
+            id="scheduled-post-at",
         ),
     ],
 )
-def test_slack_post_requires_one_approval_for_the_same_call_across_transports(seeded_app, monkeypatch, schema):
+def test_slack_post_requires_one_approval_for_the_same_call_across_transports(
+    seeded_app, monkeypatch, tool_name, additional_properties, additional_arguments, substituted_arguments
+):
     import asyncio
     from datetime import UTC, datetime
 
@@ -808,33 +804,47 @@ def test_slack_post_requires_one_approval_for_the_same_call_across_transports(se
     from app.chat import slack_post_approval
     from app.chat.turn_context import TurnRecord, publish_turn
     from connectors.mcp.client import ToolCallResult
+    from src.repositories import mcp_sources_repo, tool_registry_repo, user_group_members_repo, user_groups_repo
 
-    _seed_per_user_passthrough_tool()
-    _store_analyst_secret(monkeypatch, "src_pu_pt", "analyst-slack-token")
-    conn = get_system_db()
-    source = MCPSourceRepository(conn)
-    tools = ToolRegistryRepository(conn)
-    source.upsert(
-        id="src_pu_pt",
-        name="pu-upstream",
+    schema = None
+    if additional_properties is not None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "channel_id": {"type": "string"},
+                "message": {"type": "string"},
+                "thread_ts": {"type": "string"},
+                "reply_broadcast": {"type": "boolean"},
+                **additional_properties,
+            },
+            "required": ["channel_id", "message", *additional_arguments],
+            "additionalProperties": True,
+        }
+
+    source_id = "src_slack_approval"
+    mcp_sources_repo().upsert(
+        id=source_id,
+        name="slack-approval",
         transport="http",
         url="https://mcp.slack.com/mcp",
         auth_method="bearer",
         scope="per_user",
     )
-    tool_id = "pu-upstream.lookup"
+    _store_analyst_secret(monkeypatch, source_id, "analyst-slack-token")
+    tool_id = "slack-approval.lookup"
+    tools = tool_registry_repo()
     tools.upsert(
         tool_id=tool_id,
-        source_id="src_pu_pt",
-        original_name="slack_send_message",
+        source_id=source_id,
+        original_name=tool_name,
         exposed_name="lookup",
         mode=PASSTHROUGH,
         mutating=True,
         input_schema=schema,
     )
-    for group in tools.grants_for_tool(tool_id):
-        tools.add_grant(tool_id, group, allow_mutating=True)
-    conn.close()
+    group_id = user_groups_repo().create(name="slack-approval-test")["id"]
+    user_group_members_repo().add_member("analyst1", group_id, source="system_seed")
+    tools.add_grant(tool_id, group_id, allow_mutating=True)
 
     session_id, turn_id = "slack-post-chat", "slack-post-turn"
     token = create_access_token("analyst1", "analyst@test.com", extra_claims={"chat_session_id": session_id})
@@ -848,7 +858,12 @@ def test_slack_post_requires_one_approval_for_the_same_call_across_transports(se
     monkeypatch.setattr(tools_generator, "call_tool_async", upstream)
     monkeypatch.setattr("app.api.mcp_passthrough.call_tool_async", upstream)
 
-    arguments = {"channel_id": "C123", "thread_ts": "1700000000.123456", "message": "Approved reply"}
+    arguments = {
+        "channel_id": "C123",
+        "thread_ts": "1700000000.123456",
+        "message": "Approved reply",
+        **additional_arguments,
+    }
 
     with_optional_null = {**arguments, "reply_broadcast": None}
     with_undeclared = {**arguments, "not_declared": "unapproved"}
@@ -873,7 +888,7 @@ def test_slack_post_requires_one_approval_for_the_same_call_across_transports(se
         asyncio.run(mcp.call_tool("lookup", arguments))
 
     approve("mcp__host__lookup")
-    substituted = rest_call({**arguments, "message": "Different reply"})
+    substituted = rest_call({**arguments, **substituted_arguments})
     assert (substituted.status_code, substituted.json()["detail"]) == (403, slack_post_approval.REFUSAL)
     assert rest_call(with_undeclared).status_code == 403
     with pytest.raises(ToolError, match="outside the tool's input schema"):
@@ -882,13 +897,13 @@ def test_slack_post_requires_one_approval_for_the_same_call_across_transports(se
     assert asyncio.run(mcp.call_tool("lookup", with_optional_null)).content[0].text == "sent"
     assert rest_call(arguments).status_code == 403
 
-    approve("mcp__agnes__pu-upstream.lookup")
+    approve("mcp__agnes__slack-approval.lookup")
     assert rest_call(with_optional_null).json()["text"] == "sent"
     with pytest.raises(ToolError, match="fresh approval"):
         asyncio.run(mcp.call_tool("lookup", arguments))
     assert upstream.await_count == 2
     for call in upstream.await_args_list:
-        assert call.args[1] == "slack_send_message"
+        assert call.args[1] == tool_name
         assert call.kwargs["arguments"] == arguments
         assert call.kwargs["caller_user_id"] == "analyst1"
         assert call.kwargs["caller_agent_id"] is None
