@@ -746,7 +746,7 @@ adopted only from a shelf read after the last raise.
 `GET …/comments?all_pages=true` per artifact (`AgnesAPI.offlineComments`, the strict reader of the checks) is split by the manifest's
 Pages, one artifact after another, in the foreground, never on a constrained path (an automatic copy neither on an expensive one nor in Low Power Mode), at most 8 MB while it arrives, after a commit, a check (at most hourly) and a live listing. It is written only under the policy
 generation and the copy it was asked for. A denial, also one a live listing got, hides the comments at once, fences a running read and removes the file; an answer limited to the person's own comments first removes a wider
-set, whatever the free space; any other failure keeps it, a new copy takes over the file of the one it replaces when
+set, whatever the free space, and a live listing of that kind does the same without another read; an answer over 8 MB leaves only a notice, because its scope is unknown; any other failure keeps it, a new copy takes over the file of the one it replaces when
 sharing is the same. `ArtifactCommentsModel(readSaved:)` shows them; its backend (`OfflineCommentsBackend`) throws on every
 call, so nothing can be sent. While a saved document is on screen and the path is up, a live model is tried every 30 seconds and replaces the saved one when it answers. Marks use `WebPassageScript`
 in its own world of the locked-down reader; only offsets enter it. A draft written without a connection is an ordinary

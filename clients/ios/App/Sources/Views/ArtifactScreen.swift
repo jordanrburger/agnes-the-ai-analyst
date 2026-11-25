@@ -180,7 +180,12 @@ struct ArtifactScreen: View {
       if let comments, comments.isSaved { Task { await comments.reload() } }
     }
     .onChange(of: comments?.isSaved == false ? comments?.listing : nil, initial: true) { _, listing in
-      if listing != nil, let offlineOrigin { app.offline.refreshComments(route.id, origin: offlineOrigin) }
+      guard let listing, let offlineOrigin else { return }
+      let ask = app.offline.ask(offlineOrigin)
+      Task {
+        if !listing.seesEveryone { await app.offline.narrowComments(route.id, origin: offlineOrigin, ask: ask) }
+        app.offline.refreshComments(route.id, origin: offlineOrigin)
+      }
     }
     .onChange(of: comments?.denied == true) { _, denied in
       guard denied, let offlineOrigin else { return }

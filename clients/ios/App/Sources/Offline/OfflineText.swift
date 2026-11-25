@@ -70,7 +70,7 @@ enum OfflineText {
   static let noConnection = "There is no connection."
   static let commentsNotSaved = "Comments of this Page are not saved on this phone."
 
-  static let commentsTooLarge = "The comments of this artifact are too large to save on this phone, so newer ones are only online."
+  static let commentsTooLarge = "The comments of this artifact are too large to save on this phone. Read them with a connection."
 
   static func comments(_ page: OfflineCommentPage?, shown: Int) -> [String] {
     guard let page else { return [commentsNotSaved] }
