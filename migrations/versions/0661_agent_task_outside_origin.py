@@ -5,8 +5,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0660_agent_task_outside_origin"
-down_revision: str | Sequence[str] | None = "0659_mcp_oauth_rejected_at"
+revision: str = "0661_agent_task_outside_origin"
+down_revision: str | Sequence[str] | None = "0660_query_input_fingerprints"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
