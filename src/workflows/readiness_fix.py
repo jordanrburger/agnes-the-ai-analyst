@@ -301,6 +301,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "readiness_failed": Rule(REPORT, "none"),
     "workflow_paused": Rule("Resume it from the workflow page", "owner", WORKFLOW_PAGE),
     "owner_inactive": _admin("reactivate the owner's account or hand the workflow to someone else", "/admin/users"),
+    "no_steps": _designer("add the first step"),
     "budget_cap_missing": _designer("set the workflow's dollar budget"),
     "form_schema": _designer("correct the form definition"),
     "form_submitter": _designer("name a submitter who is an active person"),
@@ -429,6 +430,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     ),
     "job_not_granted": _admin("grant the workflow its job with the command agnes workflow grant-job", None, False),
     "job_not_found": _admin("deploy the app with the granted job, or grant a job the app declares", None, False),
+    "app_not_runnable": _admin("start or deploy the app on its page in Admin, Apps", "/admin/apps", False),
     "job_params_invalid": _designer(
         "set the params the job needs in the step's panel, or under input.params in the definition, and save a new "
         "version"

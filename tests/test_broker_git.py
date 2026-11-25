@@ -376,22 +376,6 @@ def test_repo_outside_allowed_repos_is_refused(git_env, repo):
     assert git_env.audits[-1]["result"] == "denied"
 
 
-def test_co_session_is_refused(git_env, monkeypatch):
-    tok, agent_id = _seed()
-    git_env.vault.put(agent_id, "github.com", ["acme/app"])
-    real = broker_git.chat_session_repo
-
-    class _Repo:
-        def get_session(self, sid):
-            s = real().get_session(sid)
-            return SimpleNamespace(**{**vars(s), "is_co_session": True}) if s else None
-
-    monkeypatch.setattr(broker_git, "chat_session_repo", lambda: _Repo())
-    r = _call(git_env.app, "GET", "/api/broker/git/github.com/acme/app/info/refs?service=git-upload-pack", tok)
-    assert r.status_code == 403
-    assert r.json()["detail"] == "git_not_available_to_co_session"
-
-
 @pytest.mark.parametrize(
     "url",
     [

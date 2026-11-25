@@ -1,6 +1,6 @@
 import { AppLink } from '../../patterns/AppLink'
 import type { ReactNode } from 'react'
-import { Button, Switch } from '@keboola/design'
+import { Badge, Button, Switch } from '@keboola/design'
 import { SettingRow } from '../../patterns/SettingRow'
 import {
   EditableRows,
@@ -15,6 +15,7 @@ import {
   type DetailSection,
   type EditableRowEntry,
   type Fact,
+  type OverflowMenuItem,
   type PageHeaderFact,
   type PageHeaderStatus,
   type RowAction,
@@ -48,7 +49,15 @@ import {
   vaultStatus,
   writesText,
 } from './copy'
-import { initialValues, validateExposedName, validateSchedule } from './tools'
+import {
+  initialValues,
+  READ_ONLY_MARK_NEEDS_POSTGRES,
+  readOnlyMarkAction,
+  TOOL_ACCESS_TEXT,
+  toolAccess,
+  validateExposedName,
+  validateSchedule,
+} from './tools'
 import { instructionsSection, type InstructionsContext } from './instructions'
 import type {
   MCPSourceDetail,
@@ -187,6 +196,8 @@ export interface SourceSectionsContext {
     onMaterialize: (tool: MCPToolSummary) => void
     onDelete: (tool: MCPToolSummary) => void
     busyToolId: string | null
+    onReadOnlyMark: (tool: MCPToolSummary, marked: boolean) => void
+    markingToolId: string | null
   }
 }
 
@@ -602,31 +613,80 @@ const TOOL_COLUMNS: Column<MCPToolSummary>[] = [
     ),
   },
   {
+    id: 'access',
+    header: 'Access',
+    cell: (t) => <AccessBadge tool={t} />,
+  },
+  {
     id: 'schedule',
     header: 'Schedule',
     cell: (t) => (t.schedule ? <code>{t.schedule}</code> : '—'),
   },
 ]
 
-function toolActions(tool: MCPToolSummary, ctx: SourceSectionsContext): RowAction[] {
-  const actions: RowAction[] = []
+function AccessBadge({ tool }: { tool: MCPToolSummary }) {
+  const access = toolAccess(tool)
+  if (!access) return '—'
+  const text = TOOL_ACCESS_TEXT[access]
+  if (!text.color) return <span title={text.title}>{text.label}</span>
+  return (
+    <Badge color={text.color} title={text.title}>
+      {text.label}
+    </Badge>
+  )
+}
+
+function readOnlyMarkItem(
+  tool: MCPToolSummary,
+  marksStored: boolean,
+  ctx: SourceSectionsContext,
+): OverflowMenuItem | null {
+  const action = readOnlyMarkAction(tool, marksStored)
+  if (!action) return null
+  const busy = ctx.tools.markingToolId === tool.tool_id
+  const marked = action === 'mark'
+  return {
+    label: busy ? 'Saving…' : marked ? 'Mark read-only' : 'Remove read-only mark',
+    description: marked
+      ? 'Workflows may read with it, and it can run in chat without an approval card.'
+      : 'Chat asks for approval again unless another grant allows the call, and workflows can no longer read with it.',
+    disabled: ctx.tools.markingToolId !== null,
+    disabledReason: busy ? 'Saving the read-only mark.' : 'Another tool is being saved.',
+    onSelect: () => ctx.tools.onReadOnlyMark(tool, marked),
+  }
+}
+
+function toolMenu(
+  tool: MCPToolSummary,
+  marksStored: boolean,
+  ctx: SourceSectionsContext,
+): OverflowMenuItem[] {
+  const items: OverflowMenuItem[] = []
   if (tool.mode === 'passthrough') {
-    actions.push({
+    items.push({
       label: 'Grants',
+      description: 'Manage which groups can call this passthrough tool.',
       href: `/admin/mcp-tools/${encodeURIComponent(tool.tool_id)}/grants`,
-      title: 'Manage which groups can call this passthrough tool',
     })
   }
+  const mark = readOnlyMarkItem(tool, marksStored, ctx)
+  if (mark) items.push(mark)
   if (tool.mode === 'materialize') {
-    actions.push({
-      label: ctx.tools.busyToolId === tool.tool_id ? 'Materializing…' : 'Materialize now',
-      disabled: !tool.enabled || ctx.tools.busyToolId === tool.tool_id,
-      disabledReason: tool.enabled ? undefined : 'Enable the tool first.',
-      onClick: () => ctx.tools.onMaterialize(tool),
+    const busy = ctx.tools.busyToolId === tool.tool_id
+    items.push({
+      label: busy ? 'Materializing…' : 'Materialize now',
+      disabled: !tool.enabled || busy,
+      disabledReason: tool.enabled ? 'Materializing this tool now.' : 'Enable the tool first.',
+      onSelect: () => ctx.tools.onMaterialize(tool),
     })
   }
-  actions.push({ label: 'Delete', tone: 'danger', onClick: () => ctx.tools.onDelete(tool) })
-  return actions
+  items.push({
+    label: 'Delete',
+    danger: true,
+    separator: true,
+    onSelect: () => ctx.tools.onDelete(tool),
+  })
+  return items
 }
 
 function registeredToolsSection(
@@ -634,19 +694,27 @@ function registeredToolsSection(
   ctx: SourceSectionsContext,
 ): DetailSection {
   const rows = source.tools
+  const marksStored = source.read_only_marks_stored
+  const hasPassthrough = rows.some((t) => t.mode === 'passthrough')
   return {
     id: 'registered-tools',
     title: 'Registered tools for this source',
     meta: toolCountText(rows.length),
     body: (
-      <IndexBody
-        columns={TOOL_COLUMNS}
-        rows={rows}
-        rowKey={(t) => t.tool_id}
-        state={rows.length ? 'ready' : 'empty'}
-        messages={{ loading: null, empty: 'No tools registered for this source yet.' }}
-        rowActions={(t) => <RowActions actions={toolActions(t, ctx)} />}
-      />
+      <>
+        {!marksStored && hasPassthrough && <Muted>{READ_ONLY_MARK_NEEDS_POSTGRES}</Muted>}
+        <IndexBody
+          columns={TOOL_COLUMNS}
+          rows={rows}
+          rowKey={(t) => t.tool_id}
+          state={rows.length ? 'ready' : 'empty'}
+          messages={{ loading: null, empty: 'No tools registered for this source yet.' }}
+          rowActions={{
+            label: (t) => `Actions for ${t.exposed_name ?? t.tool_id}`,
+            menu: (t) => toolMenu(t, marksStored, ctx),
+          }}
+        />
+      </>
     ),
   }
 }

@@ -382,6 +382,14 @@ export function editHref(
   return null
 }
 
+export function editToolShown(
+  edit: ViewerContext['edit'] | undefined,
+  agnesPanel: boolean,
+): boolean {
+  if (!edit) return false
+  return !(agnesPanel && edit.state === 'edit' && edit.route === 'agnes')
+}
+
 export function EditTool({
   edit,
   artifactId,
@@ -399,6 +407,7 @@ export function EditTool({
 }) {
   if (!edit) return null
   const label = editLabel(edit, brand)
+  const hint = editHint(edit, brand)
   const content = (
     <>
       <Pencil aria-hidden size={14} />
@@ -408,7 +417,7 @@ export function EditTool({
   const href = editHref(edit, artifactId)
   return (
     <TooltipProvider>
-      <Tooltip tooltip={editHint(edit, brand)} placement="bottom" triggerAsChild>
+      <Tooltip tooltip={hint} placement="bottom" triggerAsChild>
         {href ? (
           <Button variant="invisible" size="small" asChild>
             <AppLink href={href}>{content}</AppLink>
@@ -439,12 +448,14 @@ export function Lead({ space = false }: { space?: boolean }) {
 
 export interface MenuHandlers {
   edit?: OverflowMenuItem
+  editInMenu?: boolean
   shownUrl?: string | null
   newTabHref?: string
   printUrl?: string | null
   chatHref?: string | null
   presentUrl?: string | null
   narrow: boolean
+  readAloud?: OverflowMenuItem[]
   present?: () => void
   cursor?: OverflowMenuItem
   brand: string
@@ -500,10 +511,12 @@ export function viewerMenu(
   const trashed = artifact.status === 'trashed'
   const hides = readerHides(artifact, level)
   const live = !!artifact.url && !trashed
-  const edit: OverflowMenuItem[] = on.edit && on.narrow && !trashed ? [on.edit] : []
+  const edit: OverflowMenuItem[] =
+    on.edit && (on.narrow || on.editInMenu) && !trashed ? [on.edit] : []
   const view: OverflowMenuItem[] = []
   if (live && on.newTabHref && on.narrow)
     view.push({ label: 'Open full page', href: on.newTabHref, external: true })
+  if (live && on.readAloud && on.narrow) view.push(...on.readAloud)
   if (live && on.present) view.push({ label: 'Present', onSelect: on.present })
   if (on.versions && !hides.has('versions'))
     view.push({ label: 'All versions…', onSelect: on.versions })

@@ -846,17 +846,37 @@ def shown_local(row: dict[str, Any], zone: Any, now: datetime) -> str:
     return schedule_between(row["schedule"], zone_of(row.get("timezone")), zone, now)
 
 
+def cadence_moved(schedule: str, zone: str | None, held: dict[str, Any]) -> bool:
+    from src.scheduler import INTERVAL_PATTERN
+
+    if schedule != held["schedule"]:
+        return True
+    return not INTERVAL_PATTERN.match(" ".join(schedule.split())) and (zone or "UTC") != (held.get("timezone") or "UTC")
+
+
+def view_zone(row: dict[str, Any], zone_name: str, zone: Any) -> tuple[str, Any]:
+    from src.agent_tasks.when import zone_of
+
+    from app.chat.browser_zone import browser_zone_enabled
+
+    own = row.get("timezone")
+    if own and browser_zone_enabled():
+        return str(own), zone_of(str(own))
+    return zone_name, zone
+
+
 def _own_serialize(row: dict[str, Any], zone_name: str, zone: Any, now: datetime) -> dict[str, Any]:
+    name, shown = view_zone(row, zone_name, zone)
     out = _serialize(row)
-    out["schedule_local"] = shown_local(row, zone, now)
-    out["schedule_local_label"] = describe_schedule(out["schedule_local"]).replace(" UTC", f" {zone_name}")
-    out["timezone"] = zone_name
+    out["schedule_local"] = shown_local(row, shown, now)
+    out["schedule_local_label"] = describe_schedule(out["schedule_local"]).replace(" UTC", f" {name}")
+    out["timezone"] = name
     return out
 
 
 @own_router.get("", response_model=OwnScheduleListOut)
 def list_own_schedules(principal: tuple[str, str, str] = Depends(require_posting_session)):
-    """The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored UTC cadence and `schedule_local` in the owner's time zone (`timezone`). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
+    """The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored cadence and `schedule_local` in the owner's time zone, or in the schedule's own time zone when it keeps one and the browser time zone switch is on (`timezone` names the zone of each row). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
     agent, owner_id = _own_agent(principal)
     zone_name, zone = _own_zone(owner_id, None)
     now = datetime.now(UTC)
@@ -869,14 +889,22 @@ def set_own_schedule(
     name: str, payload: OwnScheduleBody, principal: tuple[str, str, str] = Depends(require_posting_session)
 ):
     """Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when it changed at the same moment). While the agent chat setup switch is on, a call outside the owner's own live turn (a scheduled, triggered or delegated run) changes nothing and answers `202` with a settings-change proposal the owner confirms (`POST /api/v1/agent-settings-changes/{change_id}/confirm`)."""
-    from src.agent_tasks.when import ScheduleNotConvertible, schedule_to_utc
+    from src.agent_tasks.when import ScheduleNotConvertible, normalized_schedule, schedule_to_utc
+
+    from app.chat.browser_zone import chat_schedule_zone, keeps_own_zone
 
     agent, owner_id = _own_agent(principal)
-    zone_name, zone = _own_zone(owner_id, payload.timezone)
+    zone_name, zone = _own_zone(owner_id, chat_schedule_zone(payload.timezone, owner_id, principal[0], principal[2]))
+    shown_name, _shown = _own_zone(owner_id, None)
+    stored_zone = zone_name if keeps_own_zone(zone_name, shown_name) else None
+    kept = {"timezone": stored_zone}
     now = datetime.now(UTC)
     name = _validate_name(name)
     try:
-        schedule = _validate_schedule(schedule_to_utc(payload.schedule, zone, now))
+        converted = (
+            normalized_schedule(payload.schedule, now) if stored_zone else schedule_to_utc(payload.schedule, zone, now)
+        )
+        schedule = _validate_schedule(converted)
     except ScheduleNotConvertible as exc:
         raise _err(400, "invalid_schedule", str(exc))
     prompt = _validate_prompt(payload.prompt)
@@ -884,7 +912,7 @@ def set_own_schedule(
         principal[0],
         agent,
         owner_id,
-        {"name": name, "schedule": schedule, "prompt": prompt, "enabled": payload.enabled},
+        {"name": name, "schedule": schedule, "prompt": prompt, "enabled": payload.enabled, **kept},
     )
     if proposal is not None:
         return proposal
@@ -893,16 +921,20 @@ def set_own_schedule(
     existing = repo.get_by_name(agent["id"], name)
     if existing is None:
         schedule_id = str(uuid.uuid4())
-        _create_own_routine(agent["id"], schedule_id, name, schedule=schedule, prompt=prompt, enabled=payload.enabled)
+        _create_own_routine(
+            agent["id"], schedule_id, name, schedule=schedule, prompt=prompt, enabled=payload.enabled, **kept
+        )
     else:
         schedule_id = existing["id"]
+        moved = cadence_moved(schedule, stored_zone, existing)
         try:
             repo.update(
                 schedule_id,
-                reanchor_at=now if schedule != existing["schedule"] else None,
+                reanchor_at=now if moved else None,
                 schedule=schedule,
                 prompt=prompt,
                 enabled=payload.enabled,
+                **kept,
             )
         except ScheduleConflict as exc:
             raise _err(
@@ -983,7 +1015,13 @@ def _own_schedule_proposal(
     from app.api.agent_settings_changes import own_setup_proposal
 
     rows = [
-        {"name": r["name"], "schedule": r["schedule"], "prompt": r["prompt"], "enabled": bool(r["enabled"])}
+        {
+            "name": r["name"],
+            "schedule": r["schedule"],
+            "timezone": r.get("timezone"),
+            "prompt": r["prompt"],
+            "enabled": bool(r["enabled"]),
+        }
         for r in agent_schedules_repo().list_for_agent(agent["id"])
         if r["name"] != item["name"]
     ]
@@ -1000,7 +1038,13 @@ def _own_delete_proposal(session_id: str, agent: dict[str, Any], owner_id: str, 
     if not follows_level():
         return None
     rows = [
-        {"name": r["name"], "schedule": r["schedule"], "prompt": r["prompt"], "enabled": bool(r["enabled"])}
+        {
+            "name": r["name"],
+            "schedule": r["schedule"],
+            "timezone": r.get("timezone"),
+            "prompt": r["prompt"],
+            "enabled": bool(r["enabled"]),
+        }
         for r in agent_schedules_repo().list_for_agent(agent["id"])
         if r["name"] != name
     ]
@@ -1023,7 +1067,14 @@ def require_live_chat(session_id: str) -> None:
 
 
 def _create_own_routine(
-    agent_id: str, schedule_id: str, name: str, *, schedule: str, prompt: str, enabled: bool
+    agent_id: str,
+    schedule_id: str,
+    name: str,
+    *,
+    schedule: str,
+    prompt: str,
+    enabled: bool,
+    timezone: str | None = None,
 ) -> None:
     try:
         outcome = agent_schedules_repo().create_within_cap(
@@ -1034,6 +1085,7 @@ def _create_own_routine(
             schedule=schedule,
             prompt=prompt,
             enabled=enabled,
+            timezone=timezone,
         )
     except sa_exc.IntegrityError as exc:
         raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent") from exc

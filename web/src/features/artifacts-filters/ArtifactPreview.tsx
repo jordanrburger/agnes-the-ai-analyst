@@ -210,7 +210,14 @@ function DocSheet({
   )
 }
 
-export function sketchKind(row: ArtifactRowData): SketchKind {
+export function sketchKind(
+  row: Partial<
+    Pick<
+      ArtifactRowData,
+      'app' | 'content_kind' | 'presentation' | 'verifiable_numbers' | 'data_mode'
+    >
+  >,
+): SketchKind {
   if (row.app) return 'app'
   if (row.content_kind === 'sheet') return 'sheet'
   if (row.presentation === 'start') return 'deck'

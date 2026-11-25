@@ -4,20 +4,14 @@ Mirrors:
   - chat_sessions              (src/db.py v68 base + v70 co-presence columns
                                  + v73 sandbox refs + v98 relay_protocol_version)
   - chat_messages              (src/db.py v68 base + v70 sender_email)
-  - chat_session_participants  (src/db.py v70)
   - user_workdirs              (src/db.py v68)
 
-The DuckDB side (DuckDB 1.5.x) cannot express three constraints that the
+The DuckDB side (DuckDB 1.5.x) cannot express two constraints that the
 Postgres schema carries here, because PG has no such limitations:
 
   - ``chat_messages.session_id`` FK → ``chat_sessions.id`` with
     ``ON DELETE CASCADE``. On DuckDB the FK is a plain reference and
     ``ChatRepository.hard_delete_user_sessions`` deletes child messages
-    by hand before the parent.
-
-  - ``chat_session_participants.session_id`` FK → ``chat_sessions.id`` with
-    ``ON DELETE CASCADE``. On DuckDB the FK is a plain reference and
-    ``ChatRepository.hard_delete_user_sessions`` deletes participant rows
     by hand before the parent.
 
   - Per-surface partial unique indexes enforcing the Slack DM / thread
@@ -45,7 +39,6 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
-    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -73,7 +66,6 @@ class ChatSession(Base):
     last_message_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     message_count: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     archived: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
-    is_co_session: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
     ephemeral: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
     # Sandbox pause/resume refs (v73). Deliberately un-indexed — the DuckDB
     # sibling cannot index them (1.5.3 FK+index bug) and the paused-TTL
@@ -256,33 +248,6 @@ class ChatMessage(Base):
     )
 
 
-class ChatSessionParticipant(Base):
-    """Live membership for co-drive sessions (v70)."""
-
-    __tablename__ = "chat_session_participants"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    session_id: Mapped[str] = mapped_column(
-        String,
-        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    user_email: Mapped[str] = mapped_column(String, nullable=False)
-    user_id: Mapped[str] = mapped_column(String, nullable=False)
-    role: Mapped[str] = mapped_column(String, nullable=False)
-    joined_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=text("CURRENT_TIMESTAMP"),
-        nullable=False,
-    )
-    left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
-    __table_args__ = (
-        Index("idx_chat_session_participants_user", "user_email", "session_id"),
-        UniqueConstraint("session_id", "user_email", name="uq_participant_session_user"),
-    )
-
-
 class UserWorkdir(Base):
     """Per-user workspace init markers (v68)."""
 
@@ -293,3 +258,22 @@ class UserWorkdir(Base):
     marketplace_sha: Mapped[str | None] = mapped_column(String, nullable=True)
     initial_workspace_sha: Mapped[str | None] = mapped_column(String, nullable=True)
     agnes_version_at_init: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class ChatCapRefusal(Base):
+    __tablename__ = "chat_cap_refusals"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(String, nullable=False)
+    cap_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    spent_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    surface: Mapped[str | None] = mapped_column(String, nullable=True)
+    harness: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        Index("idx_chat_cap_refusals_created", "created_at"),
+        Index("idx_chat_cap_refusals_user", "user_id"),
+    )

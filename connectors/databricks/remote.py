@@ -397,8 +397,8 @@ def guardrail_inputs(
     display names (they diverge whenever ``id != name``), so the grant check
     keys on ``row["id"]`` while the SQL match keys on ``row["name"]``.
 
-    ``is_admin`` must already account for restricted principals: an agent or
-    co-session principal is never admin even when its owner is. The caller
+    ``is_admin`` must already account for restricted principals: an agent
+    principal is never admin even when its owner is. The caller
     resolves that; this function only consumes the answer.
     """
     from src.repositories import table_registry_repo

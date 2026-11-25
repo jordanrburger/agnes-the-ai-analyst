@@ -42,6 +42,7 @@ const BASE_PACKAGE: DataPackageDetail = {
   when_to_use: ['Computing MRR'],
   when_not_to_use: ['Ad-hoc marketing spend analysis'],
   publisher_kind: 'internal',
+  quality_reports_shown: false,
   category: 'Finance',
   tags: ['finance'],
   owner_name: 'Jamie Chen',

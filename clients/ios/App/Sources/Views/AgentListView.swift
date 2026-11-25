@@ -21,6 +21,11 @@ struct AgentRow: Identifiable, Equatable {
   }
 }
 
+protocol AgentListBackend: Sendable {
+  func agents() async throws -> [AgentSummary]
+  func agentConversations() async throws -> [AgentConversationRow]
+}
+
 @MainActor
 @Observable
 final class AgentListModel {
@@ -28,24 +33,40 @@ final class AgentListModel {
   private(set) var loading = false
   private(set) var error: String?
 
-  func load(api: AgnesAPI, onUnauthorized: () -> Void) async {
+  private var generation = 0
+  private var readSeqs: [String: Int] = [:]
+
+  func load(api: any AgentListBackend, onUnauthorized: () -> Void) async {
+    generation += 1
+    let current = generation
     loading = true
-    defer { loading = false }
+    defer { if current == generation { loading = false } }
     do {
       async let agents = api.agents()
       async let conversations = api.agentConversations()
-      rows = AgentRow.merge(agents: try await agents, conversations: try await conversations)
+      let fresh = AgentRow.merge(agents: try await agents, conversations: try await conversations)
+      guard current == generation else { return }
+      rows = fresh
+      for (sessionID, seq) in readSeqs { applyRead(sessionID: sessionID, seq: seq) }
       error = nil
     } catch APIError.unauthorized {
+      guard current == generation else { return }
       onUnauthorized()
     } catch let apiError as APIError {
+      guard current == generation, !Task.isCancelled else { return }
       error = apiError.userMessage
     } catch {
+      guard current == generation, !Task.isCancelled else { return }
       self.error = APIError.transport(error.localizedDescription).userMessage
     }
   }
 
   func markRead(sessionID: String, seq: Int) {
+    readSeqs[sessionID] = max(seq, readSeqs[sessionID] ?? 0)
+    applyRead(sessionID: sessionID, seq: seq)
+  }
+
+  private func applyRead(sessionID: String, seq: Int) {
     rows = rows.map { row in
       var copy = row
       copy.conversation = row.conversation?.markingRead(sessionID: sessionID, upTo: seq)
@@ -60,12 +81,20 @@ struct AgentListView: View {
   @State private var model = AgentListModel()
   @State private var confirmingSignOut = false
   @State private var signingOut = false
+  @Environment(\.horizontalSizeClass) private var sizeClass
 
   var body: some View {
     @Bindable var app = app
-    NavigationStack(path: $app.path) {
+    ListDetailView(
+      path: $app.path, firstRow: model.rows.first?.id, emptyText: PhoneText.pickAgent,
+      emptySymbol: "bubble.left.and.bubble.right"
+    ) {
       List {
-        if let error = model.error {
+        if let error = model.error, ServerText.isCalm(error) {
+          if model.rows.isEmpty {
+            LoadFailure(message: error) { Task { await reload() } }.listRowBackground(Color.clear)
+          }
+        } else if let error = model.error {
           Section {
             Text(error)
               .foregroundStyle(Paper.dangerInk)
@@ -77,41 +106,57 @@ struct AgentListView: View {
             .foregroundStyle(Paper.textMuted)
         }
         ForEach(model.rows) { row in
-          NavigationLink(value: AgentRoute(slug: row.agent.slug, name: row.agent.name)) {
-            AgentRowView(row: row)
+          ListDetailRow(
+            route: .agent(AgentRoute(slug: row.agent.slug, name: row.agent.name)),
+            selected: app.path.first?.agentSlug == row.agent.slug
+          ) {
+            open(row)
+          } label: {
+            AgentRowView(row: row).keepsListPlace(row.id)
           }
-          .listRowBackground(Paper.surface)
         }
       }
+      .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
       .overlay {
         if model.loading, model.rows.isEmpty { ProgressView() }
       }
       .navigationTitle(PhoneText.agentsTitle)
+      .serverBanner(shown: !model.rows.isEmpty)
       .refreshable { await reload() }
+      .onServerReturn(visible: app.tab == .agents) { Task { await reload() } }
       .task { await reload() }
       .toolbar {
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
       }
-      .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
-      .navigationDestination(for: AgentRoute.self) { route in
-        if let api = app.api {
-          ConversationScreen(route: route, api: api) { sessionID, seq in
+    } detail: { route in
+      if let api = app.api {
+        switch route {
+        case .agent(let agent):
+          ConversationScreen(route: agent, api: api) { sessionID, seq in
             model.markRead(sessionID: sessionID, seq: seq)
           }
-        }
-      }
-      .navigationDestination(for: ArtifactRoute.self) { route in
-        if let api = app.api {
-          ArtifactScreen(route: route, api: api)
+        case .artifact(let artifact), .space(let artifact):
+          ArtifactScreen(route: artifact, api: api)
+        case .recent, .spaces:
+          EmptyView()
         }
       }
     }
-    .environment(\.pushArtifact) { route in app.path.append(route) }
+    .environment(\.pushArtifact) { route in app.path.append(.artifact(route)) }
     .tint(Paper.action)
-    .onChange(of: app.path) { _, path in
-      if path.isEmpty { Task { await reload() } }
+    .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
+    .onChange(of: app.path.first) { _, first in
+      if first == nil || sizeClass == .regular { Task { await reload() } }
+    }
+  }
+
+  private func open(_ row: AgentRow) {
+    if case .agent(let shown) = app.path.first, shown.slug == row.agent.slug {
+      app.path = Array(app.path.prefix(1))
+    } else {
+      app.path = [.agent(AgentRoute(slug: row.agent.slug, name: row.agent.name))]
     }
   }
 

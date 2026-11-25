@@ -45,6 +45,11 @@ EXCLUDED_FROM_SWEEP = {
         "do not hold; covered by tests/db_pg/test_unit_groups_pg.py"
     ),
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
+    "chat_admin_reads": "only changes what a chat sandbox's own credential may read; the personas hold person tokens, so there is nothing to probe; covered by tests/test_native_foundation_mcp.py",
+    "session_sensitivity_http_gzip": (
+        "gates no page or route, only how the rating job encodes its request to an HTTP provider; covered by "
+        "tests/session_sensitivity/test_http_provider.py and tests/session_analysis/test_sensitivity.py"
+    ),
     "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",
     "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
     "mcp_refresh_reuse_ends_grant": "gates no page or route, only what the MCP token endpoint does with a reused refresh token; covered by tests/db_pg/test_mcp_oauth_refresh_reuse_pg.py",
@@ -69,6 +74,7 @@ EXCLUDED_FROM_SWEEP = {
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "google_group_source": "an auth surface, not toggled on a shared instance",
     "okta_groups_upfront": "needs a live Okta tenant; covered by the Okta group source tests",
+    "connect_page": "turning it on reroutes the shared instance's first sign-in landing and the Help menu for every persona the sweep drives",
     "sharepoint_scope_load": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "sharepoint_site_registration": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
@@ -77,11 +83,6 @@ EXCLUDED_FROM_SWEEP = {
     "session_analysis_clustering": "turning it on starts embedding and topic-clustering jobs over the analyzed history",
     "disk_guard": "nothing reads it yet: it only adds settings and sync_state columns",
     "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
-    "data_app_query_cost": "its surface is a section and a route of one existing hosted app, and the shared instance has none",
-    "data_app_owner_alerts": "its surface is an alerts section of one existing hosted app, and the shared instance has none",
-    "data_app_labels": "its surface is a label on an existing hosted app, and the shared instance has none",
-    "data_app_trash": "its surface is an action on an existing hosted app, and the shared instance has none",
-    "data_app_discuss_chat": "its surface is a header menu item of one existing hosted app, and the shared instance has none",
     "product_events": "turning it on records every action and sends batches to the external events receiver",
     "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",
     "ops_export_product_events": "turning it off or on changes whether the queued product events, with hashed person ids, go to an external Storage bucket",
@@ -152,7 +153,16 @@ class FieldProbe:
     on_lists: tuple[str, ...]
 
 
-Probe = StatusProbe | MarkerProbe | ReasonProbe | FieldProbe
+PACKAGE_TABLE_ACCESS_STATES = ("no_access", "partial", "passthrough")
+
+
+@dataclass(frozen=True)
+class PackageTableAccessProbe:
+    persona: str
+    path: str = "/api/admin/data-packages"
+
+
+Probe = StatusProbe | MarkerProbe | ReasonProbe | FieldProbe | PackageTableAccessProbe
 
 
 @dataclass(frozen=True)
@@ -198,6 +208,7 @@ SWEEP: dict[str, SweptFlag] = {
     "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
     "learned_check_results": SweptFlag(("features", "learned_check_results")),
     "better_search": SweptFlag(("features", "better_search")),
+    "bge_m3_default": SweptFlag(("features", "bge_m3_default")),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
@@ -303,6 +314,8 @@ SWEEP: dict[str, SweptFlag] = {
     "quick_search": SweptFlag(("features", "quick_search")),
     "person_initials_avatars": SweptFlag(("features", "person_initials_avatars")),
     "diagram_full_screen": SweptFlag(("features", "diagram_full_screen")),
+    "package_quality_report": SweptFlag(("features", "package_quality_report")),
+    "package_access_requests": SweptFlag(("features", "package_access_requests"), (PackageTableAccessProbe("admin"),)),
     "google_chat_notifications": SweptFlag(
         ("google_chat", "enabled"),
         (StatusProbe("admin", "/api/admin/google-chat", (404,), (200,), off_code="google_chat_disabled"),),
@@ -358,6 +371,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
+    "artifact_data_approvals": SweptFlag(("features", "artifact_data_approvals")),
     "artifact_settings_redesign": SweptFlag(("features", "artifact_settings_redesign")),
     "artifact_access_request_context": SweptFlag(("features", "artifact_access_request_context")),
     "artifact_quick_share": SweptFlag(("features", "artifact_quick_share")),
@@ -407,6 +421,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
         surface_needs_on=("artifacts",),
     ),
+    "artifact_agnes_panel": SweptFlag(("features", "artifact_agnes_panel")),
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
     "autonomous_agent": SweptFlag(
         ("features", "autonomous_agent_enabled"),
@@ -443,8 +458,6 @@ SWEEP: dict[str, SweptFlag] = {
     "owned_groups": SweptFlag(("features", "owned_groups")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "agent_data_app_access": SweptFlag(("features", "agent_data_app_access")),
-    "data_app_in_agnes_view": SweptFlag(("features", "data_app_in_agnes_view")),
-    "app_nav_pins": SweptFlag(("features", "app_nav_pins")),
     "claude_enterprise_analytics": SweptFlag(("features", "claude_enterprise_analytics")),
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
     "jobs_retention": SweptFlag(("features", "jobs_retention")),
@@ -511,6 +524,7 @@ SWEEP: dict[str, SweptFlag] = {
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
     "chat_passthrough_read_only_autoallow": SweptFlag(("features", "chat_passthrough_read_only_autoallow")),
+    "chat_schedule_browser_timezone": SweptFlag(("features", "chat_schedule_browser_timezone")),
     "settings_follow_approval_level": SweptFlag(("features", "settings_follow_approval_level")),
     "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
     "approval_ask_again": SweptFlag(("features", "approval_ask_again")),
@@ -546,6 +560,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_defined_term_guard": SweptFlag(
         ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "brain_fast_path": SweptFlag(
+        ("features", "brain_fast_path"), inert_while_off=("session_analysis", "corporate_memory_v2")
     ),
     "memory_keep_quoted_evidence": SweptFlag(
         ("features", "memory_keep_quoted_evidence"), inert_while_off=("corporate_memory_v2",)
@@ -600,13 +617,10 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_merge_tools": SweptFlag(("features", "graph_merge_tools")),
     "graph_write_time_resolution": SweptFlag(("features", "graph_write_time_resolution")),
     "graph_auto_reconcile": SweptFlag(("features", "graph_auto_reconcile")),
+    "graph_word_order_key": SweptFlag(("features", "graph_word_order_key")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),
-    ),
-    "cant_answer_reports": SweptFlag(
-        ("features", "cant_answer_reports"),
-        (StatusProbe("admin", "/api/admin/data-requests", (404,), (200,)),),
     ),
     "data_request_source_hints": SweptFlag(("features", "data_request_source_hints")),
     "table_retirement": SweptFlag(("features", "table_retirement")),
@@ -684,6 +698,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "session_sensitivity": SweptFlag(("session_analysis", "sensitivity", "enabled")),
+    "brain_use_metric": SweptFlag(("session_analysis", "brain_use", "enabled")),
     "session_analysis_snapshots": SweptFlag(
         ("session_analysis", "snapshots", "enabled"),
         (
@@ -713,6 +728,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_record_unknown_sources": SweptFlag(("graph", "record_unknown_sources")),
     "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
     "artifact_embeds": SweptFlag(("features", "artifact_embeds")),
+    "artifact_offline_copies": SweptFlag(("features", "artifact_offline_copies")),
     "artifact_live_cursors": SweptFlag(("features", "artifact_live_cursors")),
     "artifact_guests": SweptFlag(("features", "artifact_guests")),
     "artifact_recently_opened": SweptFlag(
@@ -753,6 +769,29 @@ def _probe_mismatches(probes: tuple[Probe, ...], clients, slug_prefix: str, *, o
                 probe.marker in response.text or bool(probe.spa_marker and probe.spa_marker in response.text)
             ) is not on:
                 mismatches.append(f"{where}: marker {probe.marker} must be {'present' if on else 'absent'}")
+        elif isinstance(probe, PackageTableAccessProbe):
+            listed = json_or_none(response)
+            if response.status_code != 200 or not isinstance(listed, list):
+                mismatches.append(f"{where}: must list packages; {brief(response)}")
+                continue
+            for package in listed[:20]:
+                slug = package.get("slug") if isinstance(package, dict) else None
+                if not slug:
+                    mismatches.append(f"{where}: a listed package has no slug")
+                    continue
+                detail = clients[probe.persona].request("GET", f"/api/data-packages/{slug}/detail")
+                body = json_or_none(detail)
+                if detail.status_code != 200 or not isinstance(body, dict):
+                    mismatches.append(f"{where}: package {slug} detail must answer 200; {brief(detail)}")
+                    continue
+                for table in body.get("tables", []):
+                    access = table.get("access")
+                    if not on and access is not None:
+                        mismatches.append(f"{where}: {slug} table {table.get('id')} access must be null while off")
+                    elif on and access is not None and access.get("state") not in PACKAGE_TABLE_ACCESS_STATES:
+                        mismatches.append(
+                            f"{where}: {slug} table {table.get('id')} access state {access.get('state')!r}"
+                        )
         elif isinstance(probe, FieldProbe):
             body = json_or_none(response)
             if response.status_code != 200 or not isinstance(body, dict) or probe.field not in body:

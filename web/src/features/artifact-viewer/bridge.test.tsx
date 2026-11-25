@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Budget,
   frameMessage,
+  framePassage,
   navigateRequest,
   openHref,
   openRequest,
@@ -169,5 +170,43 @@ describe('Budget', () => {
     expect(budget.nextAt()).toBe(1000)
     now = 1000
     expect(budget.take()).toBe(true)
+  })
+})
+
+describe('framePassage', () => {
+  it('widens a rough selection to whole words and keeps the context around it', () => {
+    expect(
+      framePassage({
+        type: 'pub-comment',
+        exact: 'iring remains our f',
+        prefix: 'In Q4, APAC h',
+        suffix: 'ocus, and don’t stop.',
+      }),
+    ).toEqual({
+      exact: 'hiring remains our focus',
+      prefix: 'In Q4, APAC ',
+      suffix: ', and don’t stop.',
+    })
+    expect(
+      framePassage({
+        type: 'pub-comment',
+        exact: ' and do',
+        prefix: 'focus,',
+        suffix: 'n’t stop.',
+      }),
+    ).toEqual({ exact: 'and don’t', prefix: 'focus, ', suffix: ' stop.' })
+  })
+
+  it('does not take a word from a neighbouring paragraph', () => {
+    expect(
+      framePassage({
+        type: 'pub-select',
+        exact: 'Vznikne tvrzení',
+        prefix: 'Sonnet 5',
+        suffix: 'Za',
+        before: 0,
+        after: 0,
+      }),
+    ).toEqual({ exact: 'Vznikne tvrzení', prefix: 'Sonnet 5', suffix: 'Za' })
   })
 })

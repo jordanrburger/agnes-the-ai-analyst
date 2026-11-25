@@ -9,8 +9,25 @@ requires: agent_workflows
 ## What the designer is
 
 The designer is a chat that belongs to one [workflow](/documentation/workflows). On the
-workflow's Diagram tab you open it with **Ask the designer**; it opens in a small
-window you can minimize and close. It starts with three suggestions:
+workflow's Diagram tab you open it with **Ask the designer**, or from any tab
+with **Ask the designer** in the page's ⋯ menu. It is docked at the bottom of the page, under the diagram, and
+stays there while you work: opening a step's panel never moves or hides it.
+**Dock the designer on the right** in its header moves it beside the page, which
+gets narrower instead of being covered, and the step's panel then opens left of
+it; **Dock the designer at the bottom** moves it back. Drag its edge to make it
+taller or wider (or focus the edge and use the arrow keys). Your browser
+remembers where you put it and how big it was, and fits it to a smaller window;
+in a window too narrow for both, it docks at the bottom. You can minimize it back to
+**Ask the designer** and close it. On a phone it opens over the whole screen.
+
+The designer sees what you are working on: your unsaved changes and the step
+you have open. While you edit a step (its panel open on the newest version, not
+on a run or an older version), its header shows **About:** and the step's
+title. A message that names no step, or says "this step", is about that one.
+Clear the chip with its × to ask about the whole workflow instead; it comes back
+when you open another step. Opening a step only tells the designer where you
+are; it never makes the designer change anything by itself. It starts with
+three suggestions:
 
 - **Explain what this workflow does** sends the question at once.
 - **Is it ready to activate?** asks the designer to check the latest saved
@@ -37,8 +54,26 @@ a new version** when you are happy with it. In a step's panel, **Ask the
 designer** opens the designer with a message about that step in the message
 box; it is not sent until you finish it and send it.
 
-In other chats, for example when you start a new workflow, the designer saves
-versions itself, after you approve it as described below.
+A new workflow from **Workflows → New workflow** opens empty in the diagram
+with the designer, and what you typed is its first message. The designer builds
+the steps in your unsaved copy, so you see them appear, and asks at most a couple
+of questions about what it could not work out. You save the first version
+yourself.
+
+The designer builds a workflow that is your own. It does not use the Computer
+browser and does not run code to design a workflow. When something is refused,
+it says in one sentence what that means for you and what you can do.
+
+On a service workflow, which only admins change, the designer works the same
+way with one difference: a chat never gets admin rights, so the designer cannot
+read or check the workflow itself. It works from your unsaved copy and proposes
+changes, and the page checks and applies them with your own sign-in. Any problem
+shows in the diagram, and you save as usual. The designer needs Workflows turned
+on for everyone: where only service workflows are on, it is not offered, and you
+change a service workflow in the diagram or as YAML.
+
+In other chats, the designer saves versions itself, after you approve it as
+described below.
 
 ## What you approve
 

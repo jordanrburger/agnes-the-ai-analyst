@@ -24,7 +24,7 @@ struct ChatFrameAdapter: Equatable, Sendable {
   private static let cardRequestTypes: Set<String> = ["approval_request", "question_request"]
   private static let cardResolutionTypes: Set<String> = ["approval_resolved", "question_resolved"]
   static let sessionRefusalKinds: Set<String> = [
-    "session_runtime_unavailable", "session_plugins_changed", "session_awaiting_import",
+    "session_runtime_unavailable", "session_plugins_changed", "session_awaiting_import", "computer_start_failed",
   ]
 
   private(set) var lastSeq = 0
@@ -128,7 +128,7 @@ struct ChatFrameAdapter: Equatable, Sendable {
       return [.signal(.fullRefresh)]
     case "cancel_result":
       return [.signal(.cancelResult(outcome: frame["outcome"]?.stringValue))]
-    case "question_answer_refused":
+    case "question_answer_refused", "approval_decision_refused":
       guard let requestID = frame["request_id"]?.stringValue, !requestID.isEmpty else { return [] }
       return [.signal(.questionAnswerRefused(requestID: requestID, reason: frame["reason"]?.stringValue))]
     default:

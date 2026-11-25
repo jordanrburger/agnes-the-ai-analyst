@@ -1,4 +1,4 @@
-import { statusMessage } from '../../api/errorMessages'
+import { audienceExceededMessage, statusMessage } from '../../api/errorMessages'
 import { SHARING_PENDING, SHARING_PENDING_HELP } from '../../patterns/sharing'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { endErrorMessage } from '../artifact-detail/accessEnds'
@@ -51,11 +51,13 @@ export interface ShareState {
         name?: string | null
         level?: string | null
         ends_at?: string | null
+        data_approval?: { id: string; state: string } | null
       }[]
     | null
   group_ends?: Record<string, { ends_at: string; ended?: boolean }> | null
   audience?: string | null
   visibility?: string
+  share_generation?: number | null
 }
 
 export interface OpenRequest {
@@ -103,6 +105,7 @@ export interface Model {
   levels: Record<string, string>
   groupEnds: Record<string, string | null>
   groupEndsAtOpen: Record<string, string | null>
+  generation: number | null
 }
 
 export const EVERYONE = 'everyone'
@@ -132,39 +135,78 @@ function peopleOf(state: ShareState): SharePerson[] {
   }))
 }
 
-export function withArrivals(model: Model, state: ShareState): Model {
-  const fresh = peopleOf(state)
-  const byId = new Map(fresh.map((p) => [p.id, p]))
-  const held = new Map(model.peopleAtOpen.map((p) => [p.id, p]))
-  const untouched = new Set(
-    model.people
-      .filter((p) => {
-        const before = held.get(p.id)
-        return (
-          !!before && before.level === p.level && (before.endsAt ?? null) === (p.endsAt ?? null)
-        )
-      })
-      .map((p) => p.id),
-  )
-  const refresh = (p: SharePerson): SharePerson => {
-    const next = untouched.has(p.id) ? byId.get(p.id) : undefined
-    return next && (next.level !== p.level || (next.endsAt ?? null) !== (p.endsAt ?? null))
-      ? { ...p, level: next.level, endsAt: next.endsAt ?? null }
-      : p
+function rebasePeople(model: Model, fresh: SharePerson[]): SharePerson[] {
+  const before = new Map(model.peopleAtOpen.map((p) => [p.id, p]))
+  const saved = new Map(fresh.map((p) => [p.id, p]))
+  const kept = model.people.flatMap((p): SharePerson[] => {
+    const was = before.get(p.id)
+    const now = saved.get(p.id)
+    const levelEdited = !was || was.level !== p.level
+    const endEdited = was ? !sameMoment(was.endsAt, p.endsAt) : Boolean(p.endsAt)
+    if (!now) return was && !levelEdited && !endEdited ? [] : [p]
+    return [
+      {
+        ...now,
+        level: levelEdited ? p.level : now.level,
+        endsAt: endEdited ? (p.endsAt ?? null) : (now.endsAt ?? null),
+      },
+    ]
+  })
+  const known = new Set([...before.keys(), ...model.people.map((p) => p.id)])
+  return [...kept, ...fresh.filter((p) => !known.has(p.id))]
+}
+
+function rebaseRecord<T>(
+  local: Record<string, T>,
+  before: Record<string, T>,
+  fresh: Record<string, T>,
+  empty: T,
+): Record<string, T> {
+  const out = { ...fresh }
+  for (const key of new Set([...Object.keys(local), ...Object.keys(before)])) {
+    const mine = local[key] ?? empty
+    if (mine !== (before[key] ?? empty)) out[key] = mine
   }
-  const known = new Set([...model.peopleAtOpen, ...model.people].map((p) => p.id))
-  const arrivals = fresh.filter((p) => !known.has(p.id))
-  const people = model.people.map(refresh)
-  const peopleAtOpen = model.peopleAtOpen.map(refresh)
-  const changed =
-    arrivals.length > 0 ||
-    people.some((p, i) => p !== model.people[i]) ||
-    peopleAtOpen.some((p, i) => p !== model.peopleAtOpen[i])
-  if (!changed) return model
+  return out
+}
+
+function sameMoment(a: string | null | undefined, b: string | null | undefined): boolean {
+  return (a ?? null) === (b ?? null)
+}
+
+export function withArrivals(model: Model, state: ShareState): Model {
+  if (!model.artifact) return model
+  const generation = state.share_generation ?? null
+  if (generation !== null && model.generation !== null && generation < model.generation)
+    return model
+  const locked = (state.locked_groups ?? []).map((lg) => ({ id: lg.group_id, name: lg.name }))
+  const lockedIds = new Set(locked.map((l) => l.id))
+  const shareable = new Set(model.groups.map((g) => g.id))
+  const granted = [
+    ...new Set([...(state.group_ids ?? []), ...Object.keys(state.levels ?? {})]),
+  ].filter((g) => shareable.has(g) && !lockedIds.has(g))
+  const groupEnds = Object.fromEntries(
+    Object.entries(state.group_ends ?? {}).map(([g, end]) => [g, end.ends_at]),
+  )
+  const fresh = peopleOf(state)
   return {
     ...model,
-    people: [...people, ...arrivals],
-    peopleAtOpen: [...peopleAtOpen, ...arrivals],
+    granted,
+    locked,
+    audience: state.audience ?? null,
+    added: model.added.filter((g) => !granted.includes(g)),
+    removed: Object.fromEntries(
+      Object.entries(model.removed).filter(
+        ([g]) => granted.includes(g) || model.pending.includes(g),
+      ),
+    ),
+    levels: rebaseRecord(model.levels, model.levelsAtOpen, state.levels ?? {}, 'read'),
+    levelsAtOpen: { ...state.levels },
+    people: rebasePeople(model, fresh),
+    peopleAtOpen: fresh,
+    groupEnds: rebaseRecord(model.groupEnds, model.groupEndsAtOpen, groupEnds, null),
+    groupEndsAtOpen: groupEnds,
+    generation: generation ?? model.generation,
   }
 }
 
@@ -203,6 +245,7 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     levels: { ...state.levels },
     groupEnds,
     groupEndsAtOpen: { ...groupEnds },
+    generation: artifact ? (state.share_generation ?? null) : null,
   }
 }
 
@@ -504,13 +547,15 @@ export function groupsDirty(m: Model): boolean {
 export function peopleBody(
   m: Model,
 ): { email: string; level: string; ends_at?: string | null }[] | null {
-  return peopleDirty(m)
-    ? m.people.map((p) => ({
-        email: p.email,
-        level: p.level,
-        ...(personEndChanged(m, p) ? { ends_at: p.endsAt ?? null } : {}),
-      }))
-    : null
+  return peopleDirty(m) ? everyPerson(m) : null
+}
+
+export function everyPerson(m: Model) {
+  return m.people.map((p) => ({
+    email: p.email,
+    level: p.level,
+    ...(personEndChanged(m, p) ? { ends_at: p.endsAt ?? null } : {}),
+  }))
 }
 
 export function addPerson(m: Model, person: SharePerson): Model {
@@ -696,20 +741,42 @@ function friendlySaveError(status: number, detail: unknown): string {
   return "Sharing couldn't be saved. Try again."
 }
 
+export const SHARE_CHANGED =
+  'Sharing changed in the meantime, so nothing was saved. The list shows what is saved now with your changes kept. Check it and save again.'
+export const SAVE_UNCONFIRMED =
+  "We couldn't confirm whether this was saved. The list shows what is saved now with your other changes kept. Check it and save again."
+export const RELOAD_FAILED =
+  "We couldn't load what is saved now. Close Share, open it again and check who has access."
+
 export function sharingSaveError(status: number, detail: unknown, agent: boolean): string {
   if (status === 401) return statusMessage(status)
+  if (detail === 'share_changed_since') return SHARE_CHANGED
   return agent
     ? friendlySaveError(status, detail)
     : (peopleSaveError(detail) ?? "Sharing couldn't be saved. Try again.")
 }
 
+const APPROVAL_ERRORS: Record<string, string> = {
+  data_tables_changed:
+    'What this artifact reads changed while you decided, so nothing was saved. Look at the tables again, then allow the data.',
+  data_tables_unknown:
+    'The tables this artifact reads could not be worked out, so nothing was saved. Check that its queries work.',
+  approval_without_access:
+    'The data can be allowed only to a person the artifact is shared with directly. Nothing was saved.',
+  approval_not_needed:
+    'The service account may already serve this person, so there is nothing to allow. Nothing was saved.',
+}
+
 function peopleSaveError(detail: unknown): string | null {
   if (!detail || typeof detail !== 'object') return null
-  const { error, email, message } = detail as {
+  const { error, email, message, hint } = detail as {
     error?: unknown
     email?: unknown
     message?: unknown
+    hint?: unknown
   }
+  if (typeof error === 'string' && APPROVAL_ERRORS[error]) return APPROVAL_ERRORS[error]
+  if (error === 'audience_exceeded') return audienceExceededMessage({ message, hint })
   if (typeof error === 'string' && END_ERRORS.includes(error)) return endErrorMessage(error)
   if (error === 'service_app_share_admin_only')
     return typeof message === 'string' && message

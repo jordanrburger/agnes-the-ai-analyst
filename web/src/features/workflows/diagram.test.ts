@@ -249,22 +249,25 @@ describe('editing addresses', () => {
     expect(slots.some((s) => s.list.part === 'default')).toBe(false)
   })
 
-  it('draws the slots as nodes on the way between steps only in edit mode', () => {
+  it('puts a slot between two steps on their connector and keeps the others as nodes, in edit mode', () => {
     const plain = diagramModel(EVERY_LIST)
     expect(plain.nodes.some((n) => n.shape === 'slot')).toBe(false)
-    expect(plain.edges.some((e) => e.from.startsWith('slot:') || e.to.startsWith('slot:'))).toBe(
-      false,
-    )
+    expect(plain.edges.some((e) => e.insert || e.to.startsWith('slot:'))).toBe(false)
     const model = diagramModel(EVERY_LIST, { edit: true })
-    const next = (from: string) => model.edges.filter((e) => e.from === from).map((e) => e.to)
-    const prev = (to: string) => model.edges.filter((e) => e.to === to).map((e) => e.from)
-    expect(model.nodes.filter((n) => n.shape === 'slot').map((n) => n.id)).toEqual(
-      plain.slots.map((s) => s.id),
+    const kept = model.nodes.filter((n) => n.shape === 'slot').map((n) => n.id)
+    const onEdges = model.edges.flatMap((e) => (e.insert ? [e.insert.id] : []))
+    expect(new Set([...kept, ...onEdges])).toEqual(new Set(plain.slots.map((s) => s.id)))
+    expect(kept.some((id) => onEdges.includes(id))).toBe(false)
+    const first = model.edges.find((e) => e.from === model.nodes[0]!.id)
+    expect(first?.to).toBe(idOf(model, 'draft'))
+    expect(first?.insert?.id).toBe('slot::do:^')
+    expect(first?.insert?.label).toBe('Add a step at the start')
+    const always = model.edges.find((e) => e.insert?.id === 'slot:route:case:0:^')
+    expect(always?.label).toBe('Always')
+    expect(always?.to).toBe(idOf(model, 'send', true))
+    expect(model.edges.filter((e) => e.insert?.id === 'slot::do:route').map((e) => e.from)).toEqual(
+      ['slot:route:case:0:send', 'slot:route:default:log'],
     )
-    expect(next(model.nodes[0]!.id)).toEqual(['slot::do:^'])
-    expect(next('slot::do:^')).toEqual([idOf(model, 'draft')])
-    expect(model.edges.find((e) => e.to === 'slot:route:case:0:^')?.label).toBe('Always')
-    expect(prev('slot::do:route')).toEqual(['slot:route:case:0:send', 'slot:route:default:log'])
     expect(model.nodes.find((n) => n.id === 'slot:again:do:^')?.parent).toBe(idOf(model, 'again'))
     expect(model.nodes.find((n) => n.id === 'slot:left:do:one')?.parent).toBe(idOf(model, 'fan'))
   })

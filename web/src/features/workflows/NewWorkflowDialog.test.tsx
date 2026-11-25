@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { peekComposerDraft } from '../chat/useComposerDraft'
+import { ApiError } from '../../api/errors'
 import type { WorkflowsApi } from './api'
+import { takeFirstAsk } from './designer'
 import { NewWorkflowDialog } from './NewWorkflowDialog'
 
 const navigate = vi.hoisted(() => vi.fn())
@@ -32,61 +33,85 @@ const TEMPLATES = [
   template('e', 'Epsilon'),
 ]
 
-function mount(canInstance = false) {
-  const onWrite = vi.fn()
-  const onInstance = vi.fn()
+function mount(
+  create = vi.fn(() => Promise.resolve({ artifact_id: 'wf-new', version_number: 1 })),
+) {
+  const onClose = vi.fn()
   const client = {
     templates: () => Promise.resolve({ templates: TEMPLATES }),
     template: () => new Promise(() => {}),
+    create,
   } as unknown as WorkflowsApi
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <NewWorkflowDialog
-        open
-        client={client}
-        email="a@example.com"
-        canInstance={canInstance}
-        onClose={vi.fn()}
-        onWrite={onWrite}
-        onInstance={onInstance}
-      />
+      <NewWorkflowDialog open client={client} onClose={onClose} />
     </QueryClientProvider>,
   )
-  return { onWrite, onInstance }
+  return { create, onClose }
 }
+
+const describeIt = (value: string) =>
+  fireEvent.change(screen.getByLabelText('What should happen, and when?'), {
+    target: { value },
+  })
 
 beforeEach(() => {
   navigate.mockClear()
-  sessionStorage.clear()
+  takeFirstAsk('wf-new')
 })
 
 describe('NewWorkflowDialog', () => {
-  it('starts a chat from the typed text and a selected example chip', async () => {
-    mount()
-    const start = screen.getByRole('button', { name: 'Start' })
-    expect(start).toHaveAttribute('aria-disabled', 'true')
+  it('creates an empty workflow from the description and opens it with the designer', async () => {
+    const { create, onClose } = mount()
+    expect(screen.getByRole('button', { name: 'Start' })).toHaveAttribute('aria-disabled', 'true')
+    describeIt('Every Monday, tell finance which cloud services cost more')
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(navigate).toHaveBeenCalled())
+    expect(create).toHaveBeenCalledWith(
+      'workflow: "every-monday-tell-finance-which-cloud-services-cost-more"\n' +
+        'goal: "Every Monday, tell finance which cloud services cost more"\n' +
+        'trigger: manual\ndo: []\n',
+      'Every Monday, tell finance which cloud services cost more',
+    )
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/workflows/$artifact_id',
+      params: { artifact_id: 'wf-new' },
+    })
+    expect(onClose).toHaveBeenCalled()
+    expect(takeFirstAsk('wf-new')).toBe('Every Monday, tell finance which cloud services cost more')
+  })
+
+  it('hands the designer the chosen example and the typed text', async () => {
+    const { create } = mount()
     const beta = await screen.findByRole('button', { name: 'Beta' })
     expect(screen.queryByRole('button', { name: 'Alpha' })).toBeNull()
     fireEvent.click(beta)
     expect(beta).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByText('Beta summary')).toBeTruthy()
-    fireEvent.change(screen.getByLabelText('What should happen, and when?'), {
-      target: { value: 'for finance' },
-    })
+    describeIt('for finance')
     fireEvent.click(screen.getByRole('button', { name: 'Start' }))
-    const draft = peekComposerDraft('a@example.com', null)
-    expect(draft).toContain('workflow template b')
-    expect(draft).toContain('for finance')
-    expect(navigate).toHaveBeenCalledWith({ to: '/chat' })
-    fireEvent.click(beta)
-    expect(beta).toHaveAttribute('aria-pressed', 'false')
+    await waitFor(() => expect(navigate).toHaveBeenCalled())
+    expect(create).toHaveBeenCalledWith(
+      'workflow: "beta"\ngoal: "Beta summary"\ntrigger: manual\ndo: []\n',
+      'Beta',
+    )
+    const ask = takeFirstAsk('wf-new')
+    expect(ask).toContain('workflow template b')
+    expect(ask).toContain('for finance')
+  })
+
+  it('says nothing was created when saving fails and stays open', async () => {
+    const { onClose } = mount(vi.fn(() => Promise.reject(new ApiError('x', 500, [], {}))))
+    describeIt('weekly check')
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    expect(await screen.findByText(/Nothing was created/)).toBeTruthy()
+    expect(navigate).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   it('picks a template from all templates and keeps the typed text', async () => {
     mount()
-    fireEvent.change(screen.getByLabelText('What should happen, and when?'), {
-      target: { value: 'keep me' },
-    })
+    describeIt('keep me')
     fireEvent.click(await screen.findByRole('button', { name: 'All 5 templates' }))
     fireEvent.click(screen.getByRole('radio', { name: /Epsilon/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Use this template' }))
@@ -94,19 +119,10 @@ describe('NewWorkflowDialog', () => {
     expect(screen.getByLabelText('What should happen, and when?')).toHaveValue('keep me')
   })
 
-  it('writes YAML with the typed goal and shows the app job link only to admins', async () => {
-    const { onWrite } = mount()
+  it('offers no YAML or app job way in', async () => {
+    mount()
+    await screen.findByRole('button', { name: 'Beta' })
+    expect(screen.queryByRole('button', { name: 'Write YAML instead' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Run an app job' })).toBeNull()
-    fireEvent.change(screen.getByLabelText('What should happen, and when?'), {
-      target: { value: 'goal text' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Write YAML instead' }))
-    expect(onWrite).toHaveBeenCalledWith('goal text')
-  })
-
-  it('offers the app job to admins', () => {
-    const { onInstance } = mount(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Run an app job' }))
-    expect(onInstance).toHaveBeenCalledWith('')
   })
 })

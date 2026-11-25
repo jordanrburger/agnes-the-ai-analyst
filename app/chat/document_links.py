@@ -177,7 +177,7 @@ def resolve_document_file(ref: str, user: Any, scope: ReadScope | None = None) -
 
     ``user`` is whatever `app.auth.access.accessible_collection_ids` accepts
     (a plain user dict, at minimum carrying ``id`` — a restricted
-    ``SessionPrincipal``/``AgentPrincipal`` works too, since that function
+    ``AgentPrincipal`` works too, since that function
     already handles both). ``None``/falsy ``ref`` short-circuits.
 
     The chip only ever needed the URL; the chat's citation panel needs to SAY

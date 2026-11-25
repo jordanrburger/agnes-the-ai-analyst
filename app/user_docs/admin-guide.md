@@ -105,7 +105,12 @@ three kinds of table:
   a copy on a schedule, and analysts can copy it to their laptops with
   `agnes pull`.
 - **Live** (query mode `remote`): every query goes straight to the source
-  and nothing is copied. This suits very large tables.
+  and nothing is copied. This suits very large tables. A live Keboola table
+  is read in full before each query runs, so one with more than the **Largest
+  Live Keboola table that can be queried** setting (800,000 rows by default,
+  `data_source.keboola.remote_max_rows`, 0 turns it off) is refused with a
+  pointer to materialized registration; register such a table as
+  materialized with a date window instead.
 - **Server only**: a synced table that can be queried but is never copied
   to laptops. A row or column access policy can only be attached to a live
   or server-only table.
@@ -218,6 +223,27 @@ A table that a data app collects (named `app_<app>_<table>`) can be added to a
 package like any other table, and shows as **Server only**: members query it on
 the server and `agnes pull` does not copy it. The app writes the table, so check
 the package again after the app's owner changes the app's tables.
+
+### Quality reports from your own tool (technical)
+
+If you measure package quality with a tool of your own (dbt tests, a data
+catalog's score, a script), it can show its result on each package page. The
+tool sends one `quality-report/v1` JSON document per package to
+`PUT /api/admin/data-packages/{id}/quality-report` with an admin token, or
+`agnes admin data-package quality-report-set <package> --file report.json`.
+{{ brand }} stores the newest document (one measured earlier than the stored
+one is refused) and shows it; it never computes or changes a score. Every
+label and sentence comes from your tool and is shown as plain text, links only
+when they start with `https://`, and table entries count only for tables that
+are in the package. `agnes admin data-package quality-report-delete <package>`
+removes a report. Readers see reports only while **Quality reports on data
+packages** is on in [Instance settings](/admin/server-config) (off by
+default): you can send reports first, check what was stored with
+`GET /api/admin/data-packages/{id}` (its `quality_report`), and turn the
+setting on when you are ready. The document's fields are listed in the
+[API reference](/documentation/api). Reports are stored in Postgres, so on an
+instance on the DuckDB app-state backend sending or removing a report answers
+501 and package details carry no report.
 
 ### Recipes
 
@@ -534,7 +560,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   `--input-schema`; only the fields you pass change, so the tool's grants and
   its stored schema stay as they are. The change is audited with the names of
   the fields that changed. A workflow reads with a tool only once you mark it
-  `--no-mutating` or `--read-only` here: the read-only flag a tool gets when it is registered
+  `--no-mutating` or `--read-only` here, or on the source's page in
+  [MCP sources](/admin/mcp-sources): the **Access** column of **Registered
+  tools for this source** shows each passthrough tool as **Writes**,
+  **Read-only** (registered as read-only, usually from its server's own hint,
+  and not confirmed by an admin) or
+  **Marked read-only**, and **Mark read-only** and
+  **Remove read-only mark** in the tool's ⋯ menu set and take back your mark,
+  with Undo in the confirmation. The read-only flag a tool gets when it is registered
   comes from the connected server and does not count. `--no-read-only` takes
   your mark back without making the tool mutating, so it stays available to
   everyone it is granted to. Chat on the `claude-code` and `copilot` harnesses
@@ -545,7 +578,8 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   follows `--mutating` only and does not change. A tool that can
   change data cannot be marked read-only. `agnes admin mcp tool list` shows
   the mark in its `READ_ONLY` column. The mark needs the Postgres app-state
-  backend.
+  backend; on the legacy DuckDB backend the source's page says so and offers
+  no mark actions.
   A tool that returns a very large result can fill a chat's context. In
   [Instance settings](/admin/server-config), switch on **Shorten oversized MCP
   tool results** and set **Largest MCP tool result** (default 100,000
@@ -617,9 +651,12 @@ different people and last opened for every app, for the window you pick at the t
 or by opened and not opened, and order it from **Display**; it shows counts, not
 the names of the people. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
-and **Delete…**. Transferring revokes the app's credentials, so it must be
-redeployed, and an app that reads data as its owner needs your confirmation
-because afterwards it reads what the new owner can reach. Both the previous and
+and **Delete…**. Transferring revokes the app's credentials first, so it must be
+redeployed; an app that runs as a service account keeps running and only its
+drafts are stopped. If a credential cannot be revoked, the transfer is refused,
+the owner stays the same and the app may already be stopped; transfer again to
+finish. An app that reads data as its owner needs your confirmation, because
+afterwards it reads what the new owner can reach. Both the previous and
 the new owner get a notice in their Agnes inbox. When an app has collected
 tables, deleting it asks whether to delete them too; left unchecked, the tables
 stay in the catalog. **Remove unused apps** previews the apps nobody has used
@@ -721,8 +758,9 @@ their own sign-in. It is off until you do two things in
 
 A listed tool is used only while it is a tool in passthrough mode (called
 live, not materialized into tables), enabled, and recorded
-as read-only on its source's page in [MCP sources](/admin/mcp-sources) (or
-with `agnes admin mcp tool update <tool_id> --no-mutating`), and only for an
+as not changing data (its **Access** on its source's page in
+[MCP sources](/admin/mcp-sources) is **Read-only** or **Marked read-only**, or
+set with `agnes admin mcp tool update <tool_id> --no-mutating`), and only for an
 enabled source where each person signs in with their own account. A tool that can change data is
 refused even for admins. Reports that already use a tool stop showing its
 numbers the next time they are opened after you remove it from the list,
@@ -1279,6 +1317,19 @@ from forming in the first place:
   each one joins the first group, in that same order, it can join with every
   member; the groups that result become review items against each other.
 
+A third setting, **Match names that only start from a different word**, also
+off by default, adds one rule to both: a name of three or more words matches
+one that differs only in which word it starts from, such as "Grade-B Ripstop
+Polyester" and "Ripstop Polyester Grade-B", or "West Orchard Garden Store" and
+"Garden Store West Orchard". Swapped inner words ("Rubber Cork Grade-B" against
+"Cork Rubber Grade-B") never match, a name with a word made only of digits
+("ZX-1234-XL") never uses it, and a type whose ontology marks a person's name
+never uses it. Different values of an Identifying
+Attribute still turn the match into a review item. On its own it does nothing.
+A person-shaped name in a type that doesn't mark a person's name can match its
+own words turned around ("Ana Lucia Duarte" and "Duarte Ana Lucia"); mark the
+type's name `identity: person_name` in the ontology to stop it.
+
 Whether a match may join entities from different collections follows **Who can
 see a graph node**:
 
@@ -1332,7 +1383,9 @@ suggestion with the `--identity type.attribute=role` it prints, and mark it in
 the ontology once the plan looks right. Apply the plan as above, with
 `agnes admin graph merge --plan`. Add `--write-keys` once to record the names
 already in the graph, so the settings recognise them, and to keep together the
-names of every entity merged before; it merges nothing.
+names of every entity merged before; it merges nothing. With **Match names
+that only start from a different word** on, add `--word-order` to both, so the
+list, the suggestions and the recorded names include that rule.
 
 ## SharePoint
 
@@ -1588,7 +1641,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   Activity page, counted on the day they happened (on an instance that keeps
   its state in DuckDB, on the day the session started); sessions and hours
   count sessions that started in the window. The trend charts count prompts
-  the same way, and everything else by the day a session started.
+  and tokens the same way, and everything else by the day a session started.
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
@@ -1622,6 +1675,16 @@ is off nothing is measured. It needs a Postgres-backed instance.
   only where Artifact handover would show it, everything else is "Hidden
   artifact". The same numbers: `agnes admin artifacts overview --section usage`
   and the `admin_artifacts_overview` tool.
+- [Data approvals](/admin/artifact-data-approvals): shown where **Live data
+  decided per person** is on. Everyone an admin allowed to see the live data of
+  one artifact although its service account may not serve them: the person, the
+  artifact, the service account and its tables, who allowed it and until when.
+  An approval that no longer holds says why, also one that a newer approval
+  replaced. A title shows only where you can open the artifact. Search by person or
+  filter by state. **Revoke…** takes one away; the
+  person keeps the document. Allow data in the artifact's Share dialog. The same
+  list: `agnes admin artifacts data-approvals` and the
+  `admin_artifacts_data_approvals` tool.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
@@ -1734,7 +1797,12 @@ is off nothing is measured. It needs a Postgres-backed instance.
   an estimate of the analysis cost. The page header shows how many sessions are waiting
   to be analyzed. Beside the success rate, **model opinion only** says how many
   verdicts rest on the model's reading alone, with no feedback, outcome or
-  recorded error behind them. A failed conversation in
+  recorded error behind them. With the `brain_use_metric` switch on, the
+  Overview tab also shows **Brain definitions**: of the conversations where a
+  metric, glossary entry or organisation memory item from the Brain applied,
+  the share where the answer used it without a problem, the task succeeded and
+  the person did not react negatively (**Used and accepted**), split by kind.
+  Only conversations analysed while the switch is on count. A failed conversation in
   which the assistant rightly withheld what was asked (someone's private
   information, a credential, or something your rules forbid) is a **Correct
   Refusal**: it leaves the success and failure rates, the Analyzed tile says how
@@ -1874,7 +1942,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
 
 ### Hide weak search results
 
-By default, search returns the best few results even when none of them match: the weakest result of each source shows a score of 0.0, the strongest shows 1.0, and a question with no match in your documents still returns a full page. Turn on **Hide weak search results** under [Instance settings](/admin/server-config) (Knowledge & memory) to return only results that match. A document passage is kept when its match score on the query's content words reaches `knowledge.retrieval.min_lexical` (default 0.3; a passage with every query word once scores 0.5, so keep it below 0.5) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.58). Question words such as "what" or "the" no longer count as a match, and each result shows its own score. A query that matches nothing now returns an empty result with the usual hint. Offline search on a laptop (`agnes search --local`) does not know this setting and keeps returning every candidate. Lower the two values if people miss documents they expect; raise them if unrelated results still show up. Changes apply on the next search.
+By default, search returns the best few results even when none of them match: the weakest result of each source shows a score of 0.0, the strongest shows 1.0, and a question with no match in your documents still returns a full page. Turn on **Hide weak search results** under [Instance settings](/admin/server-config) (Knowledge & memory) to return only results that match. A document passage is kept when its match score on the query's content words reaches `knowledge.retrieval.min_lexical` (default 0.3; a passage with every query word once scores 0.5, so keep it below 0.5) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.5 with the bge-m3 model and 0.58 with bge-small). Question words such as "what" or "the" no longer count as a match, and each result shows its own score. A query that matches nothing now returns an empty result with the usual hint. Offline search on a laptop (`agnes search --local`) does not know this setting and keeps returning every candidate. Lower the two values if people miss documents they expect; raise them if unrelated results still show up. Changes apply on the next search.
 
 ### Memory search without embeddings
 

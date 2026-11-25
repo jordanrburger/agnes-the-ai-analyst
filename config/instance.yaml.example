@@ -153,6 +153,9 @@ instance:
                                   # Used to build absolute links from request-less
                                   # surfaces — notably the Slack bot's /slack/bind
                                   # magic links. The PUBLIC_URL env var overrides this.
+#   gateway_url: ""               # Split deployments: where a process without the gateway
+                                  # role sends its MCP tools' chat and agent calls, e.g.
+                                  # "http://gateway:8000". Empty → agent_ask uses public_url.
 
 # --- Deployment ---
 deployment:
@@ -517,6 +520,7 @@ auth:
 #       url: ""
 #       timeout_s: 120
 #       retries: 5
+#       gzip: false        # compress requests (Content-Encoding: gzip)
 #     actions:
 #       mnpi: restrict
 #       personal: erase
@@ -1635,6 +1639,7 @@ graph:
   # A second distinct dst becomes a `single_valued_conflict` review item on
   # the collection detail page instead of silently picking one.
   single_valued_edges: ["owned_by", "for_client"]
+  facet_types: []
   library_read_timeout_s: 20
   exact_answers: false
   typed_values: false
@@ -2602,6 +2607,20 @@ studio:
 #     # server-side model is configured, independent of llm_enabled):
 #     suggest_per_minute: 10          # per-user calls per minute
 #     suggest_timeout_seconds: 60     # whole-call model budget
+#   read_aloud:
+#     # The play button on an artifact page (switch artifact_read_aloud, on by
+#     # default). The voice model (ZONOS3-Mini, Apache-2.0) runs on the
+#     # instance's CPU through the zonos3-server binary in the image, so the
+#     # document's text never leaves it. Audio is prepared by a background job
+#     # when a version is published and kept under DATA_DIR/read_aloud/audio.
+#     # The model (about 1.1 GB, pinned revision, checksum-verified) is fetched
+#     # once into DATA_DIR/read_aloud/models; point model_url at an internal
+#     # mirror on an instance without internet access ({revision} is the model
+#     # revision, {file} the file name: backbone-ptq.gguf, zac-keep2.gguf).
+#     model_url: https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/{revision}/gguf/{file}
+#     cpu_threads: 2                  # audio decoder threads (1 to 16); the model uses up to 4 cores, all at low priority
+#     cache_max_mb: 5000              # kept audio; the least recently read versions go first
+#     download_deadline_s: 1800       # longest the model download may take
 #   code_review:
 #     # "Each reader sees their own" (viewer) live data hands the reader's rows
 #     # to the author's script, so each version is security-checked first: a

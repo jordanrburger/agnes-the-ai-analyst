@@ -311,9 +311,9 @@ def test_a_shared_filtered_result_of_another_principal_is_refused(actions_env, m
         runs.cache.kv_set(fr._entry_key("rk-1"), json.dumps(entry), ttl_s=600)
 
     seed("shared:someone-else")
-    assert runs.action_result(artifact, "res-1", _reader()) is None
+    assert runs.action_result(artifact, "res-1", _reader(), disclosed_to=_reader()) is None
     seed(f"shared:{SERVICE}")
-    assert runs.action_result(artifact, "res-1", _reader()) is not None
+    assert runs.action_result(artifact, "res-1", _reader(), disclosed_to=_reader()) is not None
 
 
 def test_a_preview_is_refused_once_viewer_data_authorization_is_gone(actions_env, monkeypatch):

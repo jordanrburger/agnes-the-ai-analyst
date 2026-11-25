@@ -719,17 +719,6 @@ def _session_count(repo) -> int:
         return conn.execute(sa.text("SELECT COUNT(*) FROM chat_sessions")).scalar_one()
 
 
-@pytest.fixture(params=["duckdb", "pg"])
-def fork_repo(request, tmp_path):
-    if request.param == "duckdb":
-        repo = _make_duckdb_repo(tmp_path)
-        return repo, repo
-    from src.repositories.chat_session_participants_pg import ChatSessionParticipantPgRepository
-
-    sessions = _make_pg_repo(request.getfixturevalue("pg_engine_at_head"))
-    return sessions, ChatSessionParticipantPgRepository(sessions._engine)
-
-
 @pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)
 def test_create_session_refuses_an_unsafe_session_id(repo, bad):
     with pytest.raises(ValueError):
@@ -742,46 +731,6 @@ def test_create_session_accepts_both_minted_id_shapes(repo):
     engine = str(uuid.uuid4())
     assert repo.create_session(user_email="u@x.com", surface=Surface.WEB, session_id=minted).id == minted
     assert repo.create_session(user_email="u@x.com", surface=Surface.WEB, session_id=engine).id == engine
-
-
-@pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)
-def test_fork_methods_refuse_an_unsafe_session_id(fork_repo, bad):
-    sessions, forks = fork_repo
-    s0 = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
-    with pytest.raises(ValueError):
-        forks.fork_session_as_co_session(
-            s0.id,
-            owner_email="o@x.com",
-            owner_user_id="o1",
-            invitee_email="i@x.com",
-            invitee_user_id="i1",
-            session_id=bad,
-        )
-    assert _session_count(sessions) == 1
-    co = forks.fork_session_as_co_session(
-        s0.id, owner_email="o@x.com", owner_user_id="o1", invitee_email="i@x.com", invitee_user_id="i1"
-    )
-    with pytest.raises(ValueError):
-        forks.fork_co_session_to_private(source_session_id=co.id, owner_email="i@x.com", session_id=bad)
-    assert _session_count(sessions) == 2
-
-
-def test_fork_methods_accept_a_minted_uuid(fork_repo):
-    sessions, forks = fork_repo
-    s0 = sessions.create_session(user_email="o@x.com", surface=Surface.WEB)
-    co_id, private_id = str(uuid.uuid4()), str(uuid.uuid4())
-    co = forks.fork_session_as_co_session(
-        s0.id,
-        owner_email="o@x.com",
-        owner_user_id="o1",
-        invitee_email="i@x.com",
-        invitee_user_id="i1",
-        session_id=co_id,
-    )
-    assert co.id == co_id
-    assert forks.fork_co_session_to_private(source_session_id=co.id, owner_email="i@x.com", session_id=private_id) == (
-        private_id
-    )
 
 
 def test_list_delegated_children_follows_the_link_only_where_it_is_stored(repo, request):
@@ -800,26 +749,12 @@ def test_list_delegated_children_follows_the_link_only_where_it_is_stored(repo, 
     assert repo.list_delegated_children("no-such-parent", "u@x.com") == []
 
 
-def _participants(repo):
-    if hasattr(repo, "add_session_participant"):
-        return repo
-    from src.repositories.chat_session_participants_pg import ChatSessionParticipantPgRepository
-
-    return ChatSessionParticipantPgRepository(repo._engine)
-
-
-def test_openable_session_ids_is_owner_or_live_participant(repo):
+def test_openable_session_ids_is_owner_only(repo):
     mine = repo.create_session(user_email="me@x.com", surface=Surface.WEB)
-    joined = repo.create_session(user_email="other@x.com", surface=Surface.WEB)
-    left = repo.create_session(user_email="other@x.com", surface=Surface.WEB)
     foreign = repo.create_session(user_email="other@x.com", surface=Surface.WEB)
-    participants = _participants(repo)
-    participants.add_session_participant(session_id=joined.id, user_email="me@x.com", user_id="u_me", role="driver")
-    participants.add_session_participant(session_id=left.id, user_email="me@x.com", user_id="u_me", role="driver")
-    participants.remove_participant(left.id, "me@x.com")
-    ids = [mine.id, joined.id, left.id, foreign.id, "chat_missing"]
-    assert repo.openable_session_ids(ids, "me@x.com") == {mine.id, joined.id}
-    assert repo.openable_session_ids(ids, "other@x.com") == {joined.id, left.id, foreign.id}
+    ids = [mine.id, foreign.id, "chat_missing"]
+    assert repo.openable_session_ids(ids, "me@x.com") == {mine.id}
+    assert repo.openable_session_ids(ids, "other@x.com") == {foreign.id}
     assert repo.openable_session_ids([], "me@x.com") == set()
 
 

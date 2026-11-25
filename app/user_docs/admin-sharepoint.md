@@ -172,6 +172,8 @@ change travels, and what hides a document, is in
    source**, then **SharePoint** and **Continue**. Fill in **Tenant ID** and
    **Client (application) ID**, choose **Upload certificate** under
    **Credential** and paste or upload the certificate and its private key.
+   **Server certificate** is listed only when the server's operator has
+   provided a certificate in its environment; otherwise upload yours.
    Choose **Connect**.
 3. **Scope.** If the app has `Sites.Selected`, add each granted site under
    **Add a site by URL** first. Then tick the sites, libraries or folders to

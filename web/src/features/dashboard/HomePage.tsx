@@ -48,6 +48,7 @@ import {
   type DaySignals,
 } from './model'
 import { InboxMark } from '../notifications/InboxMark'
+import { ALL_ARTIFACTS_HREF } from '../artifacts-filters/rememberedPlace'
 import { CustomizeLink, TodaySources } from './HomeCustomize'
 import { AddTileDialog, Tiles } from './Tiles'
 import {
@@ -304,7 +305,7 @@ function StartWith({
 function PickUp({ client, onAsk }: { client: Client; onAsk?: (text: string) => void }) {
   const artifacts = useQuery({ queryKey: RECENT_ARTIFACTS_KEY, queryFn: client.recentArtifacts })
   const items = recentArtifacts(artifacts.data ?? [])
-  const link = { label: 'All artifacts', href: '/artifacts' }
+  const link = { label: 'All artifacts', href: ALL_ARTIFACTS_HREF }
   const noneOwn = artifacts.isSuccess && items.length === 0
   const shared = useQuery({
     queryKey: SHARED_ARTIFACTS_KEY,

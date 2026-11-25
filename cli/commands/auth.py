@@ -613,8 +613,23 @@ def _whoami_sandbox() -> None:
     typer.echo("Auth: brokered session identity (chat sandbox) — per-request credential, no local token")
     if payload.get("is_admin"):
         typer.echo("Admin: yes — read-only admin commands work here; admin mutations need the /admin web UI")
+    elif _sandbox_person_is_admin():
+        typer.echo(
+            "Admin: you are an admin, but this chat acts without your admin rights; "
+            "make admin changes yourself in the web app"
+        )
     else:
         typer.echo("Admin: no")
+
+
+def _sandbox_person_is_admin() -> bool:
+    from cli.client import api_get
+
+    try:
+        resp = api_get("/api/me")
+    except Exception:
+        return False
+    return resp.status_code == 200 and bool(resp.json().get("person_is_admin"))
 
 
 def _refusal(detail: object) -> tuple[str, str | None]:

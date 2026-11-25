@@ -391,15 +391,48 @@ descriptions that say what each team owns sharpen the choice. Domains
 shared with no group are not offered at all, so a domain the model names that
 no one receives is dropped like an unknown id.
 
-The agent cannot choose a group, so every proposal it writes has `scope:
-all` and carries the signal's `audience_hint` in its payload (`org-wide`,
-`team` or `personal`; signals captured before 2026-10 may also carry
-`engagement`, which is treated like `team` except that it is never
-auto-applied). A lesson whose hint is not `org-wide` waits for a reviewer,
-unless the admin has added `team` to `auto_audience_hints` and the hint is
-`team`; a `personal` hint always waits. The reviewer narrows its scope to the
-right `group:<id>` when approving it, or rejects it; a team-hinted lesson
-applied automatically keeps `scope: all`.
+Every proposal carries the signal's `audience_hint` in its payload
+(`org-wide`, `team` or `personal`; signals captured before 2026-10 may also
+carry `engagement`, which is treated like `team` except that it is never
+auto-applied). Without the `memory_team_hint_scope` switch and without
+`knowledge_groups`, every proposal the agent writes has `scope: all`. A lesson
+whose hint is not `org-wide` waits for a reviewer, unless the admin has added
+`team` to `auto_audience_hints` and the hint is `team`; a `personal` hint
+always waits. The reviewer narrows its scope to the right `group:<id>` when
+approving it, or rejects it.
+
+**Team hints (`memory_team_hint_scope`).** With the switch on and no
+`knowledge_groups` listed, a `team`-hinted memory proposal is scoped to its
+author's groups, leaving out system groups and any group every active person
+belongs to (`knowledge_scope.team_scope`). One group: `scope: group:<id>` and
+`team_hint_group`. None: `scope: all`. Several: the agent writes it held
+(`scope_held`, `team_hint_choices`), and `team_pick.pick_team` then picks a
+group when the choice is safe: the proposal has one domain, exactly one of the
+choices holds a group grant on that domain (an everyone grant does not count),
+the group still exists, and every person whose live evidence backs the
+proposal is an active member of it. It sets `scope: group:<id>`, writes
+`team_hint_group` with `rule: domain_group`, the domain and a `reason`
+(returned by `/api/memory/proposals` as `team_hint_group.reason` and shown in
+Review), replaces the held sentence in the payload `reason`, and clears
+`scope_held`, all under the proposal's row lock. Only a `drafted` or
+`verified` proposal is picked. A `verified` one goes back to `drafted`, so its
+checks run again for the group: a check reads the memory of the proposal's
+scope (`check_sessions.check_audience`), so a verdict for `all` says nothing
+about the group's own items. Once a proposal is scoped to a group,
+`policy.counted_support` counts the team-hinted evidence it holds, and the
+agent matches a later identical lesson from an author whose choices include
+that group (`AuthorScope.matching_scopes`), so the evidence attaches instead
+of starting a second proposal. Delivery still requires the
+domain grant, so the picked group's members reach it only through that grant:
+the pick never reaches anyone the domain did not already admit, and never
+anyone outside a group the author is in. When no single group fits, a person
+chooses. The pick runs when the agent writes or attaches to a proposal, and
+on every `review.sweep_verified()` pass for the verified proposals the sweep
+looks at, so proposals that were already waiting are picked on the next check
+tick and checked again for their group (the sweep runs only under
+`approval_policy: auto` or `trust_upstream_approval`; under `review` they keep
+waiting for a person). The approval policy still decides: a picked
+proposal applies automatically only when `auto_audience_hints` allows `team`.
 
 An identical lesson already recorded in an open proposal is attached to it as
 evidence with no model call, so the same lesson taught by several people, in
@@ -961,8 +994,7 @@ caller: its scope is `all` or a group the caller belongs to (matched by
 group id, so a renamed group keeps receiving it), and it sits in
 at least one memory domain the caller is granted. Admins are granted every
 domain but still need group membership for a group scope. An item with no
-domain reaches every unrestricted caller in its scope. A scoped agent or a
-co-session receives only items in its own domain scope (never a domainless
+domain reaches every unrestricted caller in its scope. A scoped agent receives only items in its own domain scope (never a domainless
 item), with the groups shared by every person it acts for. There is no vote,
 no "required" flag and no `distribution_mode`: approved means delivered, except
 to a person who dismissed the item (see *Dismissals and problem reports (M6)*
@@ -1004,8 +1036,7 @@ own budget (`company_decisions.bundle_token_budget`).
 
 **Attribution.** `memory_item_usage` records, per chat conversation, the item
 revisions it was delivered (when its rules are materialised for a solo or
-agent session, natively or in the engine workspace; co-sessions are not
-recorded) and retrieved (when it calls `knowledge_search` from the
+agent session, natively or in the engine workspace) and retrieved (when it calls `knowledge_search` from the
 sandbox). Analyst sessions on a laptop are not attributed yet.
 
 **Domain views and counts.** `/memory/d/<slug>`, `GET
@@ -1042,7 +1073,7 @@ the dismissals of the people behind the caller into
 `DeliveryAudience.dismissed`, and `admits` refuses a dismissed item, so it
 leaves the person's chat rules, their `agnes pull` domain bundles (and with
 them the manifest md5), `knowledge_search` and the domain views and counts
-together. It narrows nobody else's delivery. A co-session or an agent session
+together. It narrows nobody else's delivery. An agent session
 drops an item only when **every** person behind it dismissed it
 (`dismissed_by_all`), so one person's preference never narrows another's
 answers. An admin's dismissals apply to their own sessions; the admin browse of
@@ -1081,8 +1112,7 @@ names the item, never the note.
 | Report a problem | `POST /api/memory/received/{item_id}/reports` `{"note"}` (`202`) | `agnes memory items report <id> --note …` |
 
 Every route is any signed-in person's, about their own delivery only; an item
-that does not reach the caller is `404 item_not_found`, and a co-session or
-agent token is refused. None of them has an MCP tool: dismissing and reporting
+that does not reach the caller is `404 item_not_found`, and an agent token is refused. None of them has an MCP tool: dismissing and reporting
 are a person's own judgement about what they receive.
 
 ## Memory checks (M4)
@@ -1843,6 +1873,71 @@ ten such `retire` proposals open per tick, each with the reason "not used
 and not re-verified in <N> days" and no evidence. An item with an open
 `retire` proposal, or one rejected within the window, is skipped. `auto`
 never applies `retire`, so a person decides each one.
+
+## The fast path
+
+Without it, a correction waits for the conversation to go quiet (5 minutes for chat, 30 for telemetry), then
+for the next analysis sweep, then for the hourly improvement run: hours end to end. With the `brain_fast_path`
+switch on:
+
+1. **Score.** When a chat turn ends (`app/chat/manager.py`, the `done` frame) or new telemetry events are
+   stored (`app/api/otlp.py`, `app/worker/otlp_inbox_drain.py`, after a 30-second delay), a `brain-fast-path`
+   job (`app/worker/kinds_brain_fast_path.py`, light lane, one queued job per conversation) scores every
+   message of the person not scored before. The window is the message (first 2,500 characters) and Agnes's
+   answer before it (last 1,200 characters). `src/corporate_memory/fast_path.py` embeds both with the
+   built-in model (`embed_builtin_texts`) and applies the logistic head trained for that model, from
+   `src/corporate_memory/fast_path_heads/<model>.json`: the message vector plus the cosine between message and
+   answer. No model call. A head ships for each built-in model, `bge-m3` and `bge-small`. The classifier always
+   embeds with the built-in model, also when search uses an embedding endpoint; when the built-in model is not
+   available, nothing is flagged and the reason is logged. The what-if counts only scores from the current
+   head, so a model switch does not mix the two heads' scores.
+   Measured on the same labelled messages, at the 0.9 catch target bge-m3 analyses 42% of conversations early
+   and bge-small 45%; per message bge-small is weaker (catches 47% of corrections when 10% of messages are
+   flagged, bge-m3 63%), English and Czech alike.
+2. **Flag.** The head stores a score cutoff per catch target, measured on labelled conversations.
+   `corporate_memory_v2.fast_path_catch_target` (default 0.9) picks the cutoff: the share of conversations
+   with a correction or a taught fact that should be caught. Each conversation's messages are scored on their
+   own, so one conversation can be flagged several times and most are never flagged.
+3. **Analyse now.** A flagged conversation is analysed at once (`analyse_chat_now` for chat, the analyst
+   `FacetsProcessor` for telemetry), with the same extraction and capture as the sweep. Session analysis still
+   decides whether there is a fact.
+4. **Propose and check now.** A `corporate-memory-improve` job with payload `only: conversation` (priority 10,
+   its own budget) runs `improve_conversation` on that conversation's signals only, and the new proposals are
+   sent to checks at once. When the capture is not complete yet, it waits 30 seconds, up to ten times.
+   Approval follows the instance's policy unchanged. With session sensitivity on, the early analysis waits
+   for the rating (one minute, up to fifteen times) and then leaves the conversation to the sweep.
+
+Two things keep the steps after analysis fast. The improvement agent keeps candidate vectors in the worker
+process (`_cached_builtin_embed` in `retrieval.py`), so only the first run after a restart embeds every item;
+and a requested check run that finds another run in progress tries again every 30 seconds instead of waiting
+for the 10-minute tick (`kinds_memory_checks.py`). A check that waits for the daily check budget still waits
+for the budget's reset.
+
+The sweep keeps running. A chat conversation that ends right after the early analysis is not analysed
+again (its facets are cached on `conversation_end`); a conversation that goes on is analysed again at its
+end, and so is a telemetry session.
+
+Every score lands in `fast_path_decisions` (source, thread, message index, score, cutoff, language, latency,
+job, and for the flagged message the early analysis time, its signals and its proposals). The `fast_path`
+section of loop health (`GET /api/memory/pipeline`, `agnes admin memory pipeline`) reads it with the
+`user_corrected` and `user_taught` signals that session analysis stored in the window:
+
+- **Catch rate**: of the scored conversations where analysis found a correction or a taught fact, the share
+  the fast path flagged; per corpus and per detected language.
+- **Precision**: the share of early analyses that found one.
+- **Comparison**: for each early analysis followed by a later full analysis of the same conversation, the
+  corrections and taught facts both found, only the early one found, and only the later one found (matched by
+  kind and subject words). This is the measure for running analysis only on flagged conversations one day.
+- **Speed and cost**: median minutes from the score to the early analysis and to the proposal, proposal
+  statuses, the model cost of the fast path's jobs, and the classifier's latency.
+- **What if**: for each catch target the head knows, the share of conversations it would have analysed early
+  and the share of corrections it would have caught.
+
+Retrain a head with `scripts/train_fast_path_head.py <examples.jsonl> --model <model>`: one JSON line per message with
+`conversation`, `user`, `prev` and `label` (1 for a correction or a taught fact). It embeds with the
+built-in model (or reads `--embeddings`), measures the cutoffs with five folds grouped by conversation, fits
+the head on everything and writes `src/corporate_memory/fast_path_heads/<model>.json`. The head holds weights and
+cutoffs only, no text. Train it on Keboola's own conversations; customer text never leaves an instance.
 
 ## Loop health and Impact (M6)
 

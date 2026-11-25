@@ -184,8 +184,10 @@ def _start_version_test(
     definition = version.get("definition") or {}
     test_input = _test_input(definition, input_value, False)
     report = readiness(artifact_id, version_number, probe=True)
-    if report.blocking_count or not report.checks or report.digest is None or report.authority_epoch is None:
-        count = report.blocking_count or 1
+    simulated = sum(1 for check in report.checks if check.code == "app_not_runnable" and check.status == "red")
+    blocking = report.blocking_count - simulated
+    if blocking or not report.checks or report.digest is None or report.authority_epoch is None:
+        count = blocking or 1
         raise RunRefused(
             "not_ready",
             f"version {version_number} is not ready to test: its readiness check lists {count} "
@@ -447,7 +449,7 @@ def authorize_run(
     if level is None and not deputy:
         raise RunRefused("run_not_found", "no such run", 404)
     if exposure.is_instance_owner(root["owner_user_id"]) and not exposure.is_instance_admin(user, stopping=True):
-        raise RunRefused("insufficient_level", "only an admin operates an instance workflow", 403)
+        raise RunRefused("insufficient_level", "only an admin operates a service workflow", 403)
     submitted_by_other = root["trigger_kind"] == "form" and root["initiator_user_id"] != root["owner_user_id"]
     if not (
         at_least(level, "manage")

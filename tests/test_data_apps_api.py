@@ -1818,6 +1818,48 @@ class TestReap:
         assert row["state"] == "error"
         assert "running" in row["state_detail"]
 
+    def test_reap_idle_puts_an_app_whose_container_is_gone_to_sleep(
+        self, admin_client, fake_runner, running_dead_container_app
+    ):
+        from app.api.data_apps import CONTAINER_GONE_DETAIL
+        from src.repositories import data_apps_repo
+
+        fake_runner._status = {"container": "absent", "ready": False}
+        assert admin_client.post("/api/data-apps/reap-idle").json()["gone"] == []
+        self._age_out("crash1")
+        body = admin_client.post("/api/data-apps/reap-idle").json()
+        assert body["gone"] == ["crash1"]
+        assert body["reconciled"] == []
+        row = data_apps_repo().get_by_slug("crash1")
+        assert (row["state"], row["state_detail"]) == ("sleeping", CONTAINER_GONE_DETAIL)
+
+    def test_reap_idle_wakes_apps_left_in_error_by_a_gone_container(
+        self, admin_client, fake_runner, running_dead_container_app
+    ):
+        from app.api.data_apps import CONTAINER_GONE_DETAIL
+        from src.repositories import data_apps_repo
+
+        repo = data_apps_repo()
+        crashed = repo.get_by_slug("crash1")["id"]
+        repo.record_deploy(crashed, "abc")
+        repo.set_state(crashed, "error", "container absent while state=running")
+        paused = repo.create(slug="paused1", name="Paused1", owner_user_id="owner1", sleep_mode="pause")
+        repo.record_deploy(paused, "")
+        repo.set_state(paused, "error", "absent")
+        broken = repo.create(slug="broke1", name="Broke1", owner_user_id="owner1")
+        repo.record_deploy(broken, "abc")
+        repo.set_state(broken, "error", "deploy failed")
+        never = repo.create(slug="never1", name="Never1", owner_user_id="owner1")
+        repo.set_state(never, "error", "container absent")
+
+        fake_runner._status = {"container": "absent", "ready": False}
+        assert sorted(admin_client.post("/api/data-apps/reap-idle").json()["gone"]) == ["crash1", "paused1"]
+        for slug in ("crash1", "paused1"):
+            row = repo.get_by_slug(slug)
+            assert (row["state"], row["state_detail"]) == ("sleeping", CONTAINER_GONE_DETAIL)
+        assert repo.get_by_slug("broke1")["state"] == "error"
+        assert repo.get_by_slug("never1")["state"] == "error"
+
     def test_reap_idle_reconcile_clears_a_pending_note_when_the_container_recovers(
         self, admin_client, fake_runner, running_dead_container_app
     ):
@@ -3230,12 +3272,6 @@ class TestIsChatSessionCredential:
         token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "chat"})
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
 
-    def test_co_session_token(self, e2e_env):
-        from app.auth.access import mint_co_session_jwt
-        from app.auth.dependencies import is_chat_session_credential
-
-        token = mint_co_session_jwt("chat_abc")
-        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
 
     def test_agent_session_token(self, e2e_env):
         from app.auth.access import mint_agent_session_jwt
@@ -3245,17 +3281,17 @@ class TestIsChatSessionCredential:
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
 
     def test_access_token_cookie(self, e2e_env):
-        from app.auth.access import mint_co_session_jwt
+        from app.auth.access import mint_agent_session_jwt
         from app.auth.dependencies import is_chat_session_credential
 
-        token = mint_co_session_jwt("chat_abc")
+        token = mint_agent_session_jwt("chat_abc")
         assert is_chat_session_credential(_request_with(cookies={"access_token": token})) is True
 
     def test_bad_signature_is_not_a_chat_credential(self, e2e_env):
-        from app.auth.access import mint_co_session_jwt
+        from app.auth.access import mint_agent_session_jwt
         from app.auth.dependencies import is_chat_session_credential
 
-        head, body, sig = mint_co_session_jwt("chat_abc").split(".")
+        head, body, sig = mint_agent_session_jwt("chat_abc").split(".")
         forged = f"{head}.{body}.{'A' * len(sig)}"
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {forged}"})) is False
 
@@ -3421,7 +3457,6 @@ class TestIsMcpConnectorCredential:
             ("session", {"scope": "chat"}, False),
             ("session", {}, False),
             ("pat", {"scope": "mcp-oauth"}, False),
-            ("co_session", {"scope": "mcp-oauth"}, False),
             ("agent_session", {"scope": "mcp-oauth"}, False),
         ],
     )

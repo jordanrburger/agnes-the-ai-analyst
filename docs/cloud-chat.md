@@ -311,7 +311,13 @@ sessions (states `NEW`/`ACTIVE`/`IDLE`, counted across gateways via the
 conversation that has finished its turn, or is waiting on a question card, does
 not hold a slot (TEAG-214 / #2833) — it need not wait for
 `chat.idle_ttl_seconds` or a tab disconnect to stop counting, only a card
-waiting on a write-tool approval still does. Reaching the cap refuses the NEXT
+waiting on a write-tool approval still does. A queued (`pending`) durable turn
+holds its slot from admission until a gateway claims it or it is settled. A
+claimed turn holds its slot only
+while a gateway holds its conversation's owner lease at the turn's generation:
+a turn left `delivered` by a restart or a replaced sandbox stops counting once
+that lease expires, even though it is only settled when the conversation is
+next resumed. Reaching the cap refuses the NEXT
 new conversation with `429 concurrency_cap` and never cuts a running one short. A
 value below 1 is ignored with a warning and refused by the panel — turning chat
 off is `chat.enabled: false`. Raising it also raises how many of one person's
@@ -503,7 +509,8 @@ tools named like Claude's, `EnterPlanMode` and `ExitPlanMode`, with
 descriptions that tell the agent when to plan, and both pass through the
 same `ApprovalGate`: entering is free while approvals work and refused when
 they do not, and `ExitPlanMode` carries the plan on the same plan card with
-the same frames, timeout and copy. A change typed on the card comes back to
+the same frames and copy. On Copilot the plan card waits like any other card,
+without a timeout (see durable approvals below). A change typed on the card comes back to
 the agent as `plan_change_message`, and the agent stays in plan mode to
 revise the plan. A plain deny (**Cancel the plan**, or Esc) is a rejection: on
 Copilot it ends plan mode and the agent is told the plan was cancelled and
@@ -521,6 +528,42 @@ the plan is approved or rejected or the runner restarts. Subagents, in fast and 
 alike, can neither enter or leave plan mode nor start or change a background
 run: the gate refuses those calls from a child, and the plan tools' handlers
 act only for the conversation's own session.
+
+Approvals on Copilot do not expire (TEAG-2774). Outside action mode the
+gate does not wait inside the pre-tool hook: `ApprovalGate.defer` turns a
+card into the hook's `ask`, the SDK raises a permission request of kind
+`hook`, and `CopilotBridge.permission` answers it with `PermissionNoResult`,
+so the request stays pending in the SDK session. Its card carries the SDK
+request id as `request_id` and `durable: true`, and `Bash` is gated in the
+hook too (its handler no longer asks). The bridge keeps each pending card in
+`.agnes-runtime/copilot/parked-approvals.json`, and the session is resumed
+with `continue_pending_work=True`, so the request survives a runner restart:
+on resume the bridge reconciles that file with
+`session.rpc.permissions.pending_requests()` and fails any external tool call
+left mid-run. When a person could answer (a web session, attended or not),
+the manager sends `approval_park`, the runner ends the turn (`local_cause`
+`awaiting_approval`) and the card is stored in `chat_card_facts.parked_frame`.
+Every new runner reloads the open ones into `pending_approvals`, so a handle
+swap, a pause or a kill no longer retires them, and the Inbox row lives 30
+days. An answer to a parked card starts a resume turn: `user_msg` with
+`approval_resume` and no visible message, for which the runner calls
+`handle_pending_permission_request` instead of sending text; a sharing grant
+for a critical card is given to that new turn. Any other new message
+supersedes the parked cards: the manager resolves them as `superseded`, and
+the runner aborts the pending work and prefixes the message with a note that
+names the action and asks the agent to request it again at the end of its
+answer if it is still needed. The agent API, channel seats and action mode
+keep the immediate unattended deny and the timeout. A session with a streaming
+client attached (interactive `agnes chat`, an agent-API stream) is not
+parked: its card stays in the turn and the manager answers it `timeout` after
+`chat.approval_timeout_seconds`, because that client stops reading at the end
+of the turn. The runner removes a pending card from its file and announces the
+resolution only after the SDK has accepted the answer, so a runner that dies
+in between leaves the card answerable, and a pending SDK request missing from
+the file is rebuilt from the request itself. A parked conversation with no turn
+running does not hold a concurrency-cap slot (`waits_only_on_parked_cards`),
+and permanently deleting a conversation clears its stored card payloads. The Claude harness keeps
+`chat.approval_timeout_seconds`.
 
 Copilot has no Read tool, so its sessions get a custom `view_image` tool
 (`app/chat/copilot_view_image.py`, audited as `Read`) that returns a workspace
@@ -837,7 +880,7 @@ does, checked against that CLI rather than its docs (`app/chat/plugin_commands.p
 - substitution is one pass, so a `$1` inside the person's own text stays text.
 
 The chat history keeps the message as the person typed it. The command runs
-for the identity the session's plugins were delivered for (a co-session or an
+for the identity the session's plugins were delivered for (an
 agent session narrows it) and only when the session's marketplace is current,
 so the menu, the delivered tree and the expansion name the same commands. The
 token, a winning skill of the same name and two plugins shipping one token
@@ -1047,10 +1090,7 @@ identically on both surfaces.
 | `kai-agent` | packed into the workspace tarball as `.claude/rules/km_*.md` (`app/api/kai.py`) — this provider mounts no workspace |
 
 The namespace is server-managed on both: each run prunes the `km_*.md` it did
-not write, so a revoked item leaves the sandbox. Co-drive sessions get none
-(they link no personal workspace, and the caller's granted memory has no single
-answer for a session several people drive) and reach the library through the
-intersection-gated `knowledge_search`. Before #2293 neither provider delivered
+not write, so a revoked item leaves the sandbox. Before #2293 neither provider delivered
 these files at all — `agnes pull` was the only writer, and the sandbox is told
 never to run it.
 
@@ -1091,7 +1131,7 @@ middle of a conversation leaves the files already in that sandbox until its
 next respawn, while every tool call is refused live — the same lag the
 memory rules have.
 
-A co-session, an agent that narrows its caller and a profiled session get
+An agent that narrows its caller and a profiled session get
 neither. The prompt's rule text switches from "always re-discover" to "plan
 from the overview" only when the file is in the archive
 (`data_overview.shipped` in the render context); with the switch off the
@@ -1110,7 +1150,7 @@ user's active notes within the personal part of the session's memory budget,
 one per line with its id and the date it was observed, with `&`, `<` and `>`
 written as entities, inside a fence the header names as saved data. A
 Private Conversation has the user as its only reader, origin `session`,
-`user_pat` or `slack_dm`, no co-session, no channel or Slack thread, no
+`user_pat` or `slack_dm`, no channel or Slack thread, no
 authoring profile, and was not started without memory, and a delegated child is one only when every
 conversation above it is one, on agents the user owns; a conversation later
 shared or driven by someone else stops receiving the notes at its next spawn,
@@ -1124,7 +1164,7 @@ bytes.
 The agent proposes a note with the `remember` MCP tool. The tool takes no
 session argument: the session comes from the `chat_session_id` claim of the
 token `/api/kai/mcp` forwards. The token must resolve to an active user who
-is its subject, the session must be a plain solo one (no co-session, no
+is its subject, the session must be a plain solo one (no
 authoring profile) of that user's own default agent, the user must still
 hold the chat grant, and the conversation must not have been started
 without memory. The write then goes through the function the REST route
@@ -1198,8 +1238,8 @@ mid-conversation, the replacement is too new for that conversation and the
 retired note is gone at its next sandbox start, so until a new conversation it
 sees neither.
 
-Everything else is unchanged: a configured agent, a scoped agent, a
-co-session and a profiled session keep their overlay, and with the switch
+Everything else is unchanged: a configured agent, a scoped agent
+and a profiled session keep their overlay, and with the switch
 off the archive and the tool listing are what they were.
 
 ### Open knowledge questions offered under an answer
@@ -1261,8 +1301,6 @@ and a pre-warm can do it before Agnes holds a handle for the chat at all — so
 the side that builds the payload records what it carried (coordination KV,
 shared across api and gateway roles) and the turn reads it back. With no
 record, nothing is claimed undeliverable.
-Co-drive sessions deliver no uploads on either provider — they link no
-personal workspace, and the owner's files are not the co-drivers' to read.
 
 Before #2589 the engine provider had neither channel: the upload succeeded,
 the toast was reassuring, and the agent truthfully reported that `uploads/`
@@ -1334,8 +1372,7 @@ the workspace hook from an SDK in-process PreToolUse hook
 (`ApprovalGate` in `app/chat/runner.py`): an `ask` verdict suspends the
 tool call, emits an `approval_request` frame (web chat renders an
 card that asks the request as a question, with an outcome-named allow
-button and a decline button (no session-wide approval); co-drive participants may
-answer too), and resolves to allow or deny from the user's
+button and a decline button (no session-wide approval)), and resolves to allow or deny from the user's
 `approval_decision`. Two artifact writes are answered `allow` by the manager
 without drawing a card (`app/chat/approval_policy.py`): `artifact_create`
 when the artifact stays instance-only, and `artifact_update` on an
@@ -1426,7 +1463,7 @@ plan. A deny leaves the session IN plan mode (the CLI switches back inside
 the tool's own `call()`, which a PreToolUse deny never reaches), so the
 agent is told to ask what to change and present a revised plan. A plan card
 waits on the same `chat.approval_timeout_seconds` window as any other card
-(300 s by default). A plan longer than 32 000 characters is refused rather
+(300 s by default) on the Claude harness; on Copilot it waits without one. A plan longer than 32 000 characters is refused rather
 than shown truncated — approving the half of a plan that fit on the card
 would authorise steps nobody saw — and the agent is told to shorten it or
 split the work. When the gate is not armed at all,
@@ -1499,7 +1536,9 @@ read-only by hand on `PUT /api/admin/mcp-tools/{tool_id}`, the same rule
 workflows use (`marked_read_only`). The admin sets the mark with
 `admin_read_only: true` or `mutating: false` and takes it back with
 `admin_read_only: false`, which leaves the tool non-mutating
-(`agnes admin mcp tool update <tool_id> --read-only` / `--no-read-only`); the
+(`agnes admin mcp tool update <tool_id> --read-only` / `--no-read-only`, or
+**Mark read-only** / **Remove read-only mark** in the tool's ⋯ menu in the source's
+**Registered tools for this source** in the admin UI); the
 next request for that tool on these two harnesses shows a card again unless
 another grant covers it (the kai engine follows `mutating` only). A row registered read-only from the
 upstream server's own `readOnlyHint` keeps asking until an admin confirms it.
@@ -1519,6 +1558,15 @@ the kai engine already skips the card for a tool with `mutating = false`.
 Only the card is skipped: grants, the agent's connection scope, per-user
 sign-in and `check_mutating` still apply where the call is forwarded.
 
+**Reporting that the agent is stuck.** `report_cant_answer` is not read-only
+(it files a report), but the runner gate lets it through without a card, like
+the posting tools in `_POSTING_TOOLS` (`app/chat/runner.py`), so an agent in a
+run without a person can still tell its people it could not answer. The kai engine answers its approval request `allow` silently through its
+own `_POSTING_TOOLS` in `app/chat/kai_engine_provider.py`. Its fields
+are short and the route has its own rate limit. `report_issue` keeps asking: it
+takes a long body and a screenshot and forwards them to people who may not see
+the conversation.
+
 **Question gate (AskUserQuestion).** The agent's AskUserQuestion tool —
 Claude Code's built-in multiple-choice clarifying-question tool — reaches
 the runner through the SDK's `can_use_tool` control channel: the tool's
@@ -1529,8 +1577,7 @@ tool call died, so questions never reached any UI. The runner now
 registers a callback (`QuestionGate` in `app/chat/runner.py`): a call
 suspends on a `question_request` frame (web chat renders the questions
 with their options as an interactive card — multi-select and an
-"Other…" free-text answer included; co-drive participants may answer
-too), and the user's `question_answer` resolves it. An answer is
+"Other…" free-text answer included), and the user's `question_answer` resolves it. An answer is
 returned to the SDK as the tool input's `answers` map — the same shape
 the CLI's own interactive UI produces — so the model sees the canonical
 "Your questions have been answered" tool result. A dismissal or a Stop
@@ -1750,8 +1797,6 @@ all deliberate:
   symlinks are mounted (`snapshots` read-write, `scripts`/`scaffolds`/
   `CLAUDE.local.md` read-only), preserving the isolation a
   session-dir-only delivery would provide structurally.
-- **Co-drive sessions mount only their ephemeral directory** — no personal
-  workspace is mounted at all, so "never persist back" holds structurally.
 
 ### Pause / resume
 
@@ -1772,24 +1817,32 @@ all deliberate:
   asked to stop (the same provider `destroy` the old-protocol branch uses) and its
   broker tickets revoked, and a fresh one starts with the
   current plugins and the restored transcript; the conversation stays writable.
-  That replacement is pinned to a Docker sandbox even when the agent has a
-  Computer, because a Computer's `HOME`, where plugins are installed, survives a
-  respawn. The pin is a `native_runtime/<chat_id>.docker-only` marker that records
-  a placement requirement, not a confirmed stop: it is written once retirement
-  returns (ordinary Docker retirement requests removal and only logs a failure;
-  verified retirement confirms termination; a refused retirement writes none), read by
-  `_computer_for_session` (so composer preparation honours it too) and kept from
-  then on, so a failed replacement,
-  a gateway restart or a later respawn of that conversation stays on Docker, where
-  it already ran. The live verdict is taken after the companion check; the lease is
+  A Computer's `HOME`, where `claude plugin install --scope user` records installs,
+  survives a respawn, and one Computer is shared by all of a person's agents. So
+  stale-plugin recovery writes `native_runtime/<chat_id>.clear-computer-plugins`
+  before the old runner is stopped, and the next spawn of that conversation on a
+  Computer (whichever Computer its agent works on then, wherever the old runner ran)
+  first clears that Computer's plugin installs
+  (`ComputerSandboxProvider.clear_plugin_installs`, run as the `agent` user: it
+  removes every `@agnes` install and the `agnes` marketplace from
+  `~/.claude/plugins` (`installed_plugins.json`, `known_marketplaces.json`, the
+  `agnes` cache) and from `~/.claude/settings.json`, keeps plugins the person
+  installed from other marketplaces, then re-reads every file and prints a
+  confirmation), capped at half the ownership lease. Only a confirmed clearing lets
+  the runner start there and removes the marker; the runner then installs the current
+  set and records a new snapshot. When the clearing fails or prints no confirmation,
+  the turn fails with `ComputerStartFailed` (`computer_plugins_not_cleared`) and the
+  marker stays, so the next attempt, after a reattach, a restart or on another
+  gateway, clears again; there is no Docker fallback. A spawn on Docker leaves the
+  marker for a later Computer spawn, since a fresh Docker `HOME` holds no earlier
+  installs. Other conversations running on the same Computer lose those installs
+  until their next respawn; that is accepted.
+  The live verdict is taken after the companion check; the lease is
   renewed before acting on it, refusal included. The restart verdict is taken on
   the row left after ownership preparation, and the generation `prepare` returned is
   renewed (`renew_prepared`) after every verdict, before any branch that stops the
   old sandbox or raises a refusal; a released or taken-over claim raises
-  `ChatOwnedElsewhere`. A session still refuses with
-  `session_plugins_changed` where a fresh process would keep state the snapshot
-  does not cover: a co-session (its intersection-filtered skills stay in the
-  reused directory) and a session whose old runner is on a Computer. A live runner
+  `ChatOwnedElsewhere`. A live runner
   that has not paused is not replaced: a message to it is refused when its
   snapshot is stale, as is any failure of the check itself (no marketplace
   identity, an unreadable record, a stored fingerprint that is not a string).
@@ -2115,8 +2168,7 @@ docstring):
   always conserved), and a multi-model turn is recorded under its last
   model. Transcripts of turns from before this feature still show
   **Model: — / Tokens: —**.
-- **Agent profiles and memories DO reach the engine; co-drive workspaces do
-  not.** A session bound to an agent gets the agent overlay in its workspace
+- **Agent profiles and memories DO reach the engine.** A session bound to an agent gets the agent overlay in its workspace
   tarball — the persona `CLAUDE.md` (data-access rails appended), the
   identity skill, and the active memories at `.claude/rules/agent_memory.md` —
   exactly what the native workdir seam materializes
@@ -2138,15 +2190,6 @@ docstring):
   unreachable from the engine sandbox, so `memory_write_mode` is effectively
   read-only there), and per-user-credential passthrough MCP tools fail
   closed for agent sessions, as they do for every restricted principal.
-  Co-drive is unchanged and fails **closed**: `POST /api/kai/mcp` answers a
-  co-session `403 mcp_not_available_to_co_session` rather than resolving it
-  to the owner, and `GET /api/kai/workspace` ships the unfiltered bundled
-  `CLAUDE.md` instead of the owner's RBAC-filtered Workspace Prompt (the
-  marketplace overlay it does ship is narrowed to the live participant
-  grant-intersection) — a collaborator's engine turn reaches **no** Agnes
-  tool surface. Co-drive on
-  this provider is therefore a conversation without host data access, not an
-  unscoped one.
 - **`chat.per_tool_call_seconds` and `chat.tool_calls_per_turn_budget` are
   inert** — the engine enforces its own tool policies.
 - **Single-gateway deployments only** (like the docker provider): the
@@ -2818,7 +2861,6 @@ agent loop and the sandbox live.
 | Workspace delivery | engine fetches a per-session tarball (`GET /api/kai/workspace`: rendered prompt + marketplace overlay + agent overlay, or the chat profile's persona and skill) | user's own workspace bind-mounted, writes persist |
 | Agent profiles / memories | persona, identity skill and memories ride the tarball; scoped tools enforced live; memory writes have no channel | fully supported (incl. memory writes) |
 | Agnes MCP tools | the HTTP foundation surface (`whoami`, …) through `/api/kai/mcp` (needs `KAI_BROKER_MCP_ENABLED`) | the same HTTP foundation surface as server `agnes-foundation` through the relay's `/agnes-foundation` prefix and the `foundation_mcp` ticket, beside the stdio `agnes mcp` server's local tools (server `agnes`); its credential carries no admin authority, so for an admin's chat `admin_*` tools answer `403 Admin access required` and the Admin group's god-mode over grants does not apply; an admin can turn it off with `chat.foundation_mcp_enabled` |
-| Co-drive workspaces | not materialized (fail closed — see limitations) | fully supported |
 | Token spend metering (`daily_anthropic_spend_usd`, `max_session_tokens`) | metered (broker-observed usage) | metered |
 | Per-tool knobs (`per_tool_call_seconds`, `tool_calls_per_turn_budget`) | inert (engine's own policies) | enforced |
 | Pause | bookkeeping (engine keeps transcript + sandbox) | `docker pause`; lost on daemon restart/reboot |
@@ -2833,7 +2875,7 @@ Rules of thumb: run the default `kai-agent` when the deployment already
 provisions the engine (the `customer-instance` module does) and you want
 nothing spawned on the Agnes host per session. Run `docker` when you need
 the native runner's full feature surface — per-user durable workspaces,
-co-drive with host data access, agent memory writes, Agnes-side token
+agent memory writes, Agnes-side token
 metering, operator-controlled egress — and are prepared to operate the
 daemon, sidecar and sandbox image yourself.
 
@@ -4104,7 +4146,7 @@ Both kinds of parent pass the same identity check
 (`background_parent_allowed`): a web conversation of the person who owns
 both the conversation and its agent, who runs the initiating turn, may use
 chat and may read the conversation. A fixed conversation adds its fast-only
-conditions on top. Shared chats (channel threads and co-sessions), delegated
+conditions on top. Shared chats (channel threads), delegated
 chats, authoring-profile and artifact-companion conversations, and agents
 the person does not own have no background runs: the worker is a fresh
 durable job that runs as the person and the agent, so it would lose a

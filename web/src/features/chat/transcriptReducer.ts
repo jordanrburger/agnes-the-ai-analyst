@@ -146,6 +146,7 @@ const APPROVAL_DECISIONS: readonly ApprovalDecision[] = [
   'timeout',
   'cancelled',
   'unattended',
+  'superseded',
 ]
 
 const asApproval = (value: string | null | undefined): ApprovalDecision | undefined =>
@@ -588,7 +589,7 @@ const decisionHost = (state: TranscriptState, toolUseId: string | undefined) =>
 const addDecision = (
   state: TranscriptState,
   card: DecisionCard,
-  frame: { id?: string | null; turn_id?: string | null },
+  frame: { id?: string | null; turn_id?: string | null; parked?: boolean | null },
   now: number,
 ): TranscriptState => {
   if (state.decisions[card.requestId]) return state
@@ -610,7 +611,7 @@ const addDecision = (
         )
   return {
     ...state,
-    turnInFlight: true,
+    turnInFlight: frame.parked === true && host !== -1 ? state.turnInFlight : true,
     activity: null,
     decisions: { ...state.decisions, [card.requestId]: card },
     activeTurnId: frame.turn_id ?? state.activeTurnId,
@@ -630,6 +631,7 @@ export const approvalCard = (frame: ApprovalRequestFrame): ApprovalCard => ({
   decision: null,
   sending: false,
   sessionAllowed: frame.allow_session !== false && !frame.plan,
+  durable: frame.durable === true,
 })
 
 export const questionSpecs = (frame: QuestionRequestFrame): QuestionSpec[] =>
@@ -666,7 +668,9 @@ const settleDecision = (
 }
 
 const cancelOpenDecisions = (state: TranscriptState): TranscriptState => {
-  const open = Object.values(state.decisions).filter((c) => c.decision === null)
+  const open = Object.values(state.decisions).filter(
+    (c) => c.decision === null && !(c.kind === 'approval' && c.durable),
+  )
   if (open.length === 0) return state
   const decisions = { ...state.decisions }
   let items = state.items
@@ -961,6 +965,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       resumable,
       retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
+      askAgainId: frame.client_msg_id && frame.persisted && retry ? frame.client_msg_id : undefined,
     },
   )
   return {
@@ -984,7 +989,6 @@ const restartedItems = (items: readonly TranscriptItem[], brand: string): Transc
 
 const ENDS_COMPUTER_START: ReadonlySet<ServerFrame['type']> = new Set([
   'runner_ready',
-  'computer_fallback',
   'token',
   'activity',
   'tool_call',
@@ -1166,6 +1170,8 @@ const onFrame = (
           }),
         ],
       }
+    case 'approval_decision_refused':
+      return settleDecision(state, frame.request_id, (card) => ({ ...card, sending: false }))
     case 'question_answer_refused': {
       const reopened = settleDecision(state, frame.request_id, (card) => ({
         ...card,
@@ -1209,15 +1215,6 @@ const onFrame = (
       return onError(state, frame, now, brand)
     case 'context_cleared':
       return onContextCleared(state, frame)
-    case 'computer_fallback':
-      return {
-        ...state,
-        items: notice(state, {
-          id: `computer-fallback-${frame.id ?? frame.seq ?? now}`,
-          tone: 'warn',
-          text: frame.message,
-        }),
-      }
     case 'steer_result': {
       const clientMsgId = `steer:${frame.client_msg_id}`
       const items = setDelivery(state.items, clientMsgId, undefined, frame.message_id)
@@ -1424,6 +1421,9 @@ const onFrame = (
 
 const hasSending = (state: TranscriptState) =>
   state.items.some((i) => i.kind === 'message' && i.message.status === 'sending')
+
+export const answerStarted = (state: TranscriptState) =>
+  state.turnInFlight && state.computerStarting !== true && !hasSending(state)
 
 const withoutRestartNotice = (items: readonly TranscriptItem[]) =>
   items.filter((it) => !(it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID))

@@ -293,6 +293,8 @@ class WorkflowHandoverOut(BaseModel):
 
 _STATUS: dict[type[Exception], int] = {
     E.NotEligible: 403,
+    E.OwnerFixed: 409,
+    E.OwnerNotPerson: 409,
     E.EpochMismatch: 409,
     E.ActivationConflict: 409,
     E.PayloadConflict: 409,
@@ -581,7 +583,7 @@ def _actor_role(owner_user_id: str | None, actor_user_id: str) -> str:
 
 
 def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
-    if isinstance(exc, E.NotEligible) or exc.message == "no such workflow":
+    if isinstance(exc, (E.NotEligible, E.OwnerFixed)) or exc.message == "no such workflow":
         from src.repositories import artifacts_repo
         from src.workflows.engine.runs import deputy_of
 
@@ -814,7 +816,7 @@ class WorkflowJobGrantOut(BaseModel):
     "/{artifact_id}/job-grant", response_model=WorkflowJobGrantOut, dependencies=[Depends(require_admin_all_surface)]
 )
 def grant_job(artifact_id: str, body: WorkflowJobGrantBody, user: Any = Depends(require_person_credential)) -> dict:
-    """Grant an instance workflow the one service app job it may start (admins). Replaces an earlier grant."""
+    """Grant a service workflow the one service app job it may start (admins). Replaces an earlier grant."""
     admin = human_id(user)
     try:
         grant = job_grants.grant_job(
@@ -838,7 +840,7 @@ def grant_job(artifact_id: str, body: WorkflowJobGrantBody, user: Any = Depends(
     dependencies=[Depends(require_admin_all_surface)],
 )
 def revoke_job(artifact_id: str, user: Any = Depends(require_person_credential)) -> Response:
-    """Revoke the instance workflow's job grant (admins). New runs can no longer start the job."""
+    """Revoke the service workflow's job grant (admins). New runs can no longer start the job."""
     admin = human_id(user)
     try:
         revoked = job_grants.revoke_job(actor=user, artifact_id=artifact_id)

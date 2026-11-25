@@ -61,6 +61,7 @@ export type ApprovalDecision =
   | 'timeout'
   | 'cancelled'
   | 'unattended'
+  | 'superseded'
 
 export type ApprovalChoice = 'allow' | 'allow_session' | 'deny'
 
@@ -92,6 +93,7 @@ export interface ApprovalCard {
   sending: boolean
   submitted?: ApprovalChoice
   sessionAllowed?: boolean
+  durable?: boolean
 }
 
 export interface QuestionCard {
@@ -141,6 +143,7 @@ export interface ChatNotice {
   resumable?: boolean
   retry?: boolean
   resendId?: string
+  askAgainId?: string
   action?: { label: string; run: () => void }
 }
 

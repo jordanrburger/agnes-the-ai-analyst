@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Collection, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -16,9 +18,13 @@ class SectionRow:
     text: str
     embedding: Sequence[float] | None
     page_version: int = 0
+    origin: str | None = None
+    section_id: str | None = None
+    section_sha256: str | None = None
+    parser_version: int | None = None
 
 
-INDEX_FORMAT = 2
+INDEX_FORMAT = 3
 
 _PAGE_STAMP = (
     "CAST(:format AS text) || ':' || md5(coalesce((SELECT string_agg(ap.id || chr(9) || ap.head_version::text "
@@ -33,14 +39,39 @@ def index_stamp(pages: Sequence[tuple[str, int, str]]) -> str:
     return f"{INDEX_FORMAT}:{hashlib.md5(body.encode('utf-8'), usedforsecurity=False).hexdigest()}"
 
 
+def stamp_format(stamp: str | None) -> int:
+    head = (stamp or "").split(":", 1)[0]
+    return int(head) if head.isdigit() else 0
+
+
 def vector_literal(values: Sequence[float]) -> str:
     return "[" + ",".join(repr(float(v)) for v in values) + "]"
+
+
+SAMPLE_OVERDRAW = 4
+
+
+def sample_percent(estimated_rows: float | None, wanted: int) -> float:
+    rows = float(estimated_rows or 0)
+    if rows <= 0:
+        return 100.0
+    return max(0.01, min(100.0, 100.0 * SAMPLE_OVERDRAW * max(1, int(wanted)) / rows))
 
 
 def _bound(conn: sa.Connection, timeout_ms: int) -> None:
     if timeout_ms > 0:
         for name in ("statement_timeout", "lock_timeout"):
             conn.execute(sa.text("SELECT set_config(:name, :ms, true)"), {"name": name, "ms": str(int(timeout_ms))})
+
+
+def _version_at_least(text: str | None, wanted: tuple[int, ...]) -> bool:
+    parts = []
+    for part in (text or "").split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        if not digits:
+            break
+        parts.append(int(digits))
+    return tuple(parts) >= wanted
 
 
 def array_literal(values: Sequence[float]) -> str:
@@ -59,10 +90,18 @@ _EMBEDDING_TYPE = (
 
 HNSW_MAX_DIMENSIONS = 2000
 _INDEX_BUILD_LOCK = "hashtext('artifact_search_sections:hnsw')"
+_TEMPLATE_LOCK = "hashtext('artifact_search_sections:templates')"
 
 
 def _is_vector(kind: object) -> bool:
     return bool(kind) and str(kind).startswith("vector")
+
+
+HNSW_EF_SEARCH_MAX = 1000
+
+
+def hnsw_ef_search(listed: int) -> int:
+    return min(max(100, int(listed)), HNSW_EF_SEARCH_MAX)
 
 
 def hnsw_index_name(dimensions: int) -> str:
@@ -89,16 +128,156 @@ class ArtifactSearchSectionsPgRepository:
             _bound(conn, timeout_ms)
             return _is_vector(conn.execute(sa.text(_EMBEDDING_TYPE)).scalar())
 
+    def vector_pending(self, timeout_ms: int = 0) -> bool:
+        with self._engine.connect() as conn:
+            _bound(conn, timeout_ms)
+            kind = conn.execute(sa.text(_EMBEDDING_TYPE)).scalar()
+            if kind is None or _is_vector(kind):
+                return False
+            return (
+                conn.execute(sa.text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).first() is not None
+            )
+
     def cache_key(self) -> str:
         return str(self._engine.url)
 
-    def generations(self, timeout_ms: int = 0) -> dict[str, int]:
+    def vector_index_ready(self, dimensions: int) -> bool:
+        dims = int(dimensions)
+        if not 0 < dims <= HNSW_MAX_DIMENSIONS:
+            return False
+        with self._engine.connect() as conn:
+            return hnsw_index_state(conn, dims) is True
+
+    def template_artifact_ids(self, fingerprint: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT artifact_id FROM artifact_search_sections "
+                    "WHERE model_fingerprint = :fp AND embedding IS NOT NULL ORDER BY artifact_id"
+                ),
+                {"fp": fingerprint},
+            ).all()
+        return [r[0] for r in rows]
+
+    @contextmanager
+    def template_lock(self) -> Iterator[bool]:
+        with self._engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            held = bool(conn.execute(sa.text(f"SELECT pg_try_advisory_lock({_TEMPLATE_LOCK})")).scalar())
+            try:
+                yield held
+            finally:
+                if held:
+                    conn.execute(sa.text(f"SELECT pg_advisory_unlock({_TEMPLATE_LOCK})"))
+
+    def template_counts(
+        self,
+        *,
+        fingerprint: str,
+        dimensions: int,
+        listed: int,
+        similarity: float,
+        artifact_ids: Sequence[str] | None = None,
+        keys: Sequence[tuple[str, str, int, int]] | None = None,
+        timeout_ms: int = 0,
+    ) -> list[dict]:
+        dims = int(dimensions)
+        if keys is not None:
+            if not keys:
+                return []
+            chosen = (
+                "(s.artifact_id, s.page_id, s.ordinal, s.generation) IN (SELECT * FROM unnest("
+                "CAST(:k_ids AS varchar[]), CAST(:k_pages AS varchar[]), CAST(:k_ordinals AS int[]), "
+                "CAST(:k_generations AS bigint[])))"
+            )
+            params: dict = {
+                "k_ids": [k[0] for k in keys],
+                "k_pages": [k[1] for k in keys],
+                "k_ordinals": [int(k[2]) for k in keys],
+                "k_generations": [int(k[3]) for k in keys],
+            }
+        else:
+            if not artifact_ids:
+                return []
+            chosen = "s.artifact_id = ANY(:ids)"
+            params = {"ids": list(artifact_ids or [])}
+        params.update(fp=fingerprint, listed=int(listed), distance=1.0 - float(similarity))
+        with self._engine.begin() as conn:
+            _bound(conn, timeout_ms)
+            conn.execute(sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(hnsw_ef_search(listed))})
+            version = conn.execute(sa.text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")).scalar()
+            if _version_at_least(version, (0, 8, 0)):
+                conn.execute(sa.text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"""
+                        SELECT s.artifact_id, s.page_id, s.ordinal, s.generation, s.template,
+                               c.within, c.artifacts
+                          FROM artifact_search_sections s
+                          CROSS JOIN LATERAL (
+                            SELECT count(*) AS within, count(DISTINCT n.artifact_id) AS artifacts
+                              FROM (SELECT o.artifact_id,
+                                           o.embedding::vector({dims}) <=> s.embedding::vector({dims}) AS d
+                                      FROM artifact_search_sections o
+                                     WHERE vector_dims(o.embedding) = {dims} AND o.artifact_id <> s.artifact_id
+                                       AND o.model_fingerprint = :fp
+                                     ORDER BY o.embedding::vector({dims}) <=> s.embedding::vector({dims})
+                                     LIMIT :listed) n
+                             WHERE n.d <= :distance
+                          ) c
+                         WHERE {chosen} AND s.model_fingerprint = :fp
+                           AND s.embedding IS NOT NULL AND vector_dims(s.embedding) = {dims}
+                        """
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def set_templates(
+        self,
+        artifact_ids: Sequence[str],
+        page_ids: Sequence[str],
+        ordinals: Sequence[int],
+        generations: Sequence[int],
+        flags: Sequence[bool],
+        timeout_ms: int = 0,
+    ) -> int:
+        if not artifact_ids:
+            return 0
+        with self._engine.begin() as conn:
+            _bound(conn, timeout_ms)
+            return conn.execute(
+                sa.text(
+                    "UPDATE artifact_search_sections t SET template = v.flag "
+                    "FROM unnest(CAST(:ids AS varchar[]), CAST(:pages AS varchar[]), CAST(:ordinals AS int[]), "
+                    "CAST(:generations AS bigint[]), CAST(:flags AS boolean[])) "
+                    "AS v(artifact_id, page_id, ordinal, generation, flag) "
+                    "WHERE t.artifact_id = v.artifact_id AND t.page_id = v.page_id AND t.ordinal = v.ordinal "
+                    "AND t.generation = v.generation AND t.template <> v.flag"
+                ),
+                {
+                    "ids": list(artifact_ids),
+                    "pages": list(page_ids),
+                    "ordinals": [int(o) for o in ordinals],
+                    "generations": [int(g) for g in generations],
+                    "flags": [bool(f) for f in flags],
+                },
+            ).rowcount
+
+    def generations(self, timeout_ms: int = 0) -> dict[str, tuple[int, int]]:
         with self._engine.connect() as conn:
             _bound(conn, timeout_ms)
             rows = conn.execute(
-                sa.text("SELECT artifact_id, max(generation) FROM artifact_search_sections GROUP BY artifact_id")
+                sa.text(
+                    "SELECT artifact_id, max(generation), "
+                    "coalesce(sum(hashtext(page_id || ':' || ordinal::text)::bigint) FILTER (WHERE template), 0) "
+                    "FROM artifact_search_sections GROUP BY artifact_id"
+                )
             ).all()
-        return {r[0]: int(r[1]) for r in rows}
+        return {r[0]: (int(r[1]), int(r[2])) for r in rows}
 
     def count(
         self, fingerprint: str, dimensions: int, artifact_ids: Sequence[str] | None = None, timeout_ms: int = 0
@@ -129,7 +308,7 @@ class ArtifactSearchSectionsPgRepository:
             _bound(conn, timeout_ms)
             result = conn.execution_options(stream_results=True).execute(
                 sa.text(
-                    "SELECT artifact_id, page_id, ordinal, version_number, generation, embedding "
+                    "SELECT artifact_id, page_id, ordinal, version_number, generation, embedding, template "
                     "FROM artifact_search_sections "
                     "WHERE artifact_id = ANY(:ids) AND model_fingerprint = :fp AND embedding IS NOT NULL "
                     "AND cardinality(embedding::real[]) = :dims"
@@ -138,6 +317,39 @@ class ArtifactSearchSectionsPgRepository:
             )
             for rows in result.partitions(batch):
                 yield [tuple(r) for r in rows]
+
+    def sample_texts(
+        self, fingerprint: str, limit: int, timeout_ms: int = 0, *, tablesample: bool = True
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            _bound(conn, timeout_ms)
+            estimate = conn.execute(
+                sa.text("SELECT reltuples FROM pg_class WHERE oid = to_regclass('artifact_search_sections')")
+            ).scalar()
+            draw = "TABLESAMPLE SYSTEM (CAST(:pct AS real)) " if tablesample else ""
+            rows = conn.execute(
+                sa.text(
+                    "WITH s AS MATERIALIZED ("
+                    "SELECT artifact_id, page_id, heading_path, text, version_number, page_version "
+                    f"FROM artifact_search_sections {draw}"
+                    "WHERE model_fingerprint = :fp AND text <> '') "
+                    "SELECT s.page_id, s.heading_path, s.text, p.title, ap.title AS page_title "
+                    "FROM s "
+                    "JOIN artifacts p ON p.id = s.artifact_id "
+                    "LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id "
+                    "AND ap.kind = 'page' "
+                    "WHERE p.status <> 'trashed' AND s.version_number = p.head_version "
+                    "AND (s.page_id = '' OR (ap.id IS NOT NULL AND ap.trashed_at IS NULL "
+                    "AND ap.head_version = s.page_version)) "
+                    "ORDER BY random() LIMIT :limit"
+                ),
+                {
+                    "fp": fingerprint,
+                    "limit": max(0, int(limit)),
+                    **({"pct": sample_percent(estimate, limit)} if tablesample else {}),
+                },
+            ).mappings()
+            return [dict(r) for r in rows]
 
     def enable_vector(self) -> bool:
         with self._engine.begin() as conn:
@@ -221,6 +433,17 @@ class ArtifactSearchSectionsPgRepository:
         ).scalar()
         return stored is not None and int(stored) > generation
 
+    @staticmethod
+    def _newer_format(conn: sa.Connection, artifact_id: str) -> bool:
+        stamp = conn.execute(
+            sa.text(
+                "SELECT index_stamp FROM artifact_search_sections "
+                "WHERE artifact_id = :id AND page_id = '' AND ordinal = 0"
+            ),
+            {"id": artifact_id},
+        ).scalar()
+        return stamp_format(stamp) > INDEX_FORMAT
+
     def replace(
         self,
         artifact_id: str,
@@ -235,7 +458,7 @@ class ArtifactSearchSectionsPgRepository:
         with self._engine.begin() as conn:
             if not self._lock(conn, artifact_id):
                 return False
-            if self._newer_than(conn, artifact_id, generation - 1):
+            if self._newer_than(conn, artifact_id, generation - 1) or self._newer_format(conn, artifact_id):
                 return False
             head = conn.execute(
                 sa.text(
@@ -265,6 +488,10 @@ class ArtifactSearchSectionsPgRepository:
                     "fp": fingerprint,
                     "stamp": stamp,
                     "gen": generation,
+                    "origin": s.origin,
+                    "section_id": s.section_id,
+                    "section_sha256": s.section_sha256,
+                    "parser_version": s.parser_version,
                 }
                 for s in sections
             ]
@@ -274,8 +501,10 @@ class ArtifactSearchSectionsPgRepository:
                     sa.text(
                         "INSERT INTO artifact_search_sections (artifact_id, page_id, page_version, ordinal, "
                         "version_number, heading_path, text, embedding, model_fingerprint, index_stamp, generation, "
-                        "indexed_at) VALUES (:id, :page, :page_version, :ordinal, :version, :heading, :text, "
-                        f"CAST(:embedding AS {cast}), :fp, :stamp, :gen, now())"
+                        "origin, section_id, section_sha256, parser_version, indexed_at) "
+                        "VALUES (:id, :page, :page_version, :ordinal, :version, :heading, :text, "
+                        f"CAST(:embedding AS {cast}), :fp, :stamp, :gen, :origin, :section_id, :section_sha256, "
+                        ":parser_version, now())"
                     ),
                     rows,
                 )
@@ -296,6 +525,45 @@ class ArtifactSearchSectionsPgRepository:
                 ),
                 {"id": artifact_id, "gen": generation},
             )
+        return True
+
+    def mark_stale(self, artifact_id: str, *, generation: int) -> bool:
+        with self._engine.begin() as conn:
+            if not self._lock(conn, artifact_id):
+                return False
+            if self._newer_than(conn, artifact_id, generation) or self._newer_format(conn, artifact_id):
+                return False
+            stored = conn.execute(
+                sa.text(
+                    "SELECT index_stamp FROM artifact_search_sections "
+                    "WHERE artifact_id = :id AND page_id = '' AND ordinal = 0"
+                ),
+                {"id": artifact_id},
+            ).scalar()
+            cleared = f"{stamp_format(stored)}:" if stored else ""
+            conn.execute(
+                sa.text(
+                    "DELETE FROM artifact_search_sections WHERE artifact_id = :id "
+                    "AND (origin = 'decisions' OR origin IS NULL)"
+                ),
+                {"id": artifact_id},
+            )
+            fenced = conn.execute(
+                sa.text(
+                    "UPDATE artifact_search_sections SET index_stamp = :stamp, generation = :gen "
+                    "WHERE artifact_id = :id AND page_id = '' AND ordinal = 0"
+                ),
+                {"id": artifact_id, "gen": generation, "stamp": cleared},
+            ).rowcount
+            if not fenced:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, "
+                        "heading_path, text, embedding, model_fingerprint, index_stamp, generation, indexed_at) "
+                        "VALUES (:id, '', 0, 0, '', '', NULL, '', :stamp, :gen, now())"
+                    ),
+                    {"id": artifact_id, "gen": generation, "stamp": cleared},
+                )
         return True
 
     def stale_ids(

@@ -41,6 +41,9 @@ import { SetupChoices } from './SetupChoices'
 import { setupChoicesOf } from './setupAnswers'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
+import type { PackageAccessClient } from '../package-access/api'
+import { PackageAccessOfferCard } from '../package-access/PackageAccessOfferCard'
+import { packageAccessCardOf } from '../package-access/packageAccessCardResult'
 import { NotConnectedCards } from '../chat-connections/NotConnectedCards'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import type { WorkflowRunCardClient } from '../workflow-run-card/api'
@@ -111,12 +114,14 @@ export const AssistantMessage = ({
   decisions,
   decisionHandlers,
   suggest,
+  setupSuggest,
   artifactCards,
   scheduleProposals,
   settingsChanges,
   conversationalAgents,
   chatConnections,
   workflowRunCards,
+  packageAccess,
   chatId,
   fileChips,
   citations,
@@ -139,12 +144,14 @@ export const AssistantMessage = ({
   decisions: Readonly<Record<string, DecisionCard>>
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
+  setupSuggest?: Suggest | undefined
   artifactCards: ArtifactCards | undefined
   scheduleProposals?: ScheduleProposalsClient
   settingsChanges?: SettingsChangesClient
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
   workflowRunCards?: WorkflowRunCardClient
+  packageAccess?: PackageAccessClient
   chatId?: string
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
@@ -265,7 +272,8 @@ export const AssistantMessage = ({
         })
         .filter(Boolean)
         .join('\n\n')
-  const setup = suggest && latest && !live ? setupChoicesOf(messageText(message.parts)) : []
+  const setupHandler = setupSuggest
+  const setup = setupHandler && !live ? setupChoicesOf(messageText(message.parts)) : []
   const cantHelp = decisionHandlers.quickChoices && !live ? message.sources?.cant_help : undefined
   const suggestions =
     suggest && cantHelp && actions.length > 0 ? (
@@ -279,12 +287,15 @@ export const AssistantMessage = ({
             : suggest.onPick(text, message.turnId ?? null)
         }
       />
-    ) : suggest && setup.length > 0 ? (
+    ) : setupHandler && setup.length > 0 ? (
       <SetupChoices
         choices={setup}
-        disabled={suggest.disabled}
+        disabled={setupHandler.disabled}
+        focus={latest}
         onPick={(text) =>
-          suggest.onSend ? suggest.onSend(text) : suggest.onPick(text, message.turnId ?? null)
+          setupHandler.onSend
+            ? setupHandler.onSend(text)
+            : setupHandler.onPick(text, message.turnId ?? null)
         }
       />
     ) : suggest && actions.length > 0 && !live ? (
@@ -292,14 +303,12 @@ export const AssistantMessage = ({
         items={actions}
         disabled={suggest.disabled}
         onPick={(text) =>
-          next && suggest.onSendAction && !resolveBlanks(text)
+          suggest.onSendAction && !resolveBlanks(text)
             ? suggest.onSendAction(text, message.turnId ?? null)
             : suggest.onPick(text, message.turnId ?? null)
         }
         onEdit={
-          next && suggest.onSendAction
-            ? (text) => suggest.onPick(text, message.turnId ?? null)
-            : undefined
+          suggest.onSendAction ? (text) => suggest.onPick(text, message.turnId ?? null) : undefined
         }
       />
     ) : null
@@ -543,6 +552,19 @@ export const AssistantMessage = ({
                         key={part.tool_use_id}
                         card={card}
                         client={chatConnections}
+                      />,
+                    ]
+                  : []
+              })}
+            {packageAccess &&
+              steps.flatMap((part) => {
+                const card = packageAccessCardOf(part)
+                return card
+                  ? [
+                      <PackageAccessOfferCard
+                        key={part.tool_use_id}
+                        card={card}
+                        client={packageAccess}
                       />,
                     ]
                   : []

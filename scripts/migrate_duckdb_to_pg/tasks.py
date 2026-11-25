@@ -70,6 +70,8 @@ def _build_json_columns() -> frozenset[tuple[str, str]]:
 
 _JSON_COLUMNS: frozenset[tuple[str, str]] = _build_json_columns()
 
+RETIRED_DUCKDB_COLUMNS: frozenset[tuple[str, str]] = frozenset({("chat_sessions", "is_co_session")})
+
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -357,7 +359,7 @@ class GenericCopyTask:
 
         _pg_table = _Base.metadata.tables.get(self.target_table)
         _pg_cols = {c.name for c in _pg_table.columns} if _pg_table is not None else set()
-        _duck_only = [c for c in columns if c not in _pg_cols]
+        _duck_only = [c for c in columns if c not in _pg_cols and (self.table_name, c) not in RETIRED_DUCKDB_COLUMNS]
         for _col in _duck_only:
             try:
                 _non_null = duck_conn.execute(

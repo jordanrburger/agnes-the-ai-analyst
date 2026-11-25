@@ -520,7 +520,17 @@ needs no caveat on either side of it.
 
 ## Dashboards and reports — an artifact, not an app
 
-When the person asks for a dashboard or a report, build an artifact (the
+To open an existing artifact, report or dashboard, search by title or keywords
+with `agnes artifact list --exclude-trashed "<words>"` or `artifact_list(q="<words>")`.
+Check titles on subsequent result pages using `offset` while more remain and
+you have no convincing match. Skip trashed copies when choosing a link.
+If the titles still do not fit, vary the search terms before giving up.
+Drop the possibly misspelled word and search the other words from the title.
+Share the matching link, or offer the plausible titles if several fit.
+If the person explicitly asks to find a deleted artifact, search with
+`--status trashed` or `status="trashed"` instead. Give its title and ID for recovery. Its reader link cannot open until restored.
+
+When the person asks to create a dashboard or a report, build an artifact (the
 `artifact-publisher` skill): a published HTML or Markdown document, with live
 data queries when the numbers must stay current. A hosted app (the data-app
 skills) runs its own container and costs many times more. Build an app only

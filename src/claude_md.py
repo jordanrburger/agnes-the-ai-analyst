@@ -266,10 +266,10 @@ def _company_decisions_enabled() -> bool:
         return False
 
 
-def _cant_answer_reports_enabled() -> bool:
-    from app.switches import switch_value
+def _cant_answer_reports_available() -> bool:
+    from src.repositories import use_pg
 
-    return bool(switch_value("cant_answer_reports"))
+    return bool(use_pg())
 
 
 def _metric_governance_enabled() -> bool:
@@ -288,6 +288,12 @@ def _texting_style_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("texting_style"))
+
+
+def _data_app_agent_access_enabled() -> bool:
+    from app.instance_config import get_agent_data_app_access_enabled
+
+    return get_agent_data_app_access_enabled()
 
 
 def _short_answers_enabled() -> bool:
@@ -548,10 +554,11 @@ def build_claude_md_context(
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
-        "cant_answer_reports": {"enabled": _cant_answer_reports_enabled()},
+        "cant_answer_reports": {"enabled": _cant_answer_reports_available()},
         "metric_governance": {"enabled": _metric_governance_enabled()},
         "short_answers": {"enabled": _short_answers_enabled()},
         "texting_style": {"enabled": _texting_style_enabled()},
+        "data_app_agent_access": {"enabled": _data_app_agent_access_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},
         "agent_chat_setup": {"enabled": _agent_chat_setup_enabled()},

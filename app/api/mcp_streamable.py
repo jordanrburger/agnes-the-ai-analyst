@@ -158,12 +158,23 @@ def _transport_label() -> str:
     return "mcp_streamable"
 
 
+def _admin_reads_only() -> bool:
+    from app.auth.admin_gate import chat_admin_reads_open
+    from app.auth.jwt import verify_token
+    from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
+
+    access = get_access_token()
+    if access is None or not access.token or getattr(access, "client_id", None) != NATIVE_SANDBOX_BROKER_CLIENT_ID:
+        return False
+    return chat_admin_reads_open(verify_token(access.token), "GET")
+
+
 def _admin_gate_closed() -> bool:
     from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
 
     access = get_access_token()
     client_id = getattr(access, "client_id", None)
-    return client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID
+    return client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID and not _admin_reads_only()
 
 
 class _EdgeIdentityMiddleware:
@@ -262,6 +273,16 @@ def _current_caller_id() -> str | None:
         return None
     sub = payload.get("sub")
     return str(sub) if sub else None
+
+
+def _current_chat_session_id() -> str | None:
+    access = get_access_token()
+    if access is None or not access.token:
+        return None
+    from app.auth.jwt import verify_token
+
+    session_id = (verify_token(access.token) or {}).get("chat_session_id")
+    return session_id if isinstance(session_id, str) and session_id else None
 
 
 def _current_chat_turn_id() -> str | None:
@@ -1058,13 +1079,14 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_may_read_repository_fn=_caller_may_read_repository,
             caller_has_shared_notes_fn=_caller_has_shared_notes,
             caller_is_person_fn=_caller_is_person,
+            admin_reads_only_fn=_admin_reads_only,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool call,
     # shared with the SSE transport via the same wrapper — see its docstring.
     try:
-        install_tool_call_audit(mcp, caller_id_fn=_current_passthrough_caller)
+        install_tool_call_audit(mcp, caller_id_fn=_current_passthrough_caller, chat_session_fn=_current_chat_session_id)
     except Exception:
         logger.exception("Streamable MCP: tool-call audit install failed")
     mcp.middleware.append(_mark_always_loaded_tools)

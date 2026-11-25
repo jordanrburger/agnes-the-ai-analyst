@@ -663,7 +663,7 @@ def _owned_session_and_row_or_404(request: Request, chat_id: str, user: object) 
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("email"):
-        raise HTTPException(status_code=403, detail="co_session cannot browse session files")
+        raise HTTPException(status_code=403, detail="restricted principal cannot browse session files")
     try:
         validate_chat_session_id(chat_id)
     except ValueError:
@@ -852,6 +852,8 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
         dirs[:] = kept_dirs
 
         for fname in files:
+            if at_top and fname == "runner.py":
+                continue
             if scanned >= _MAX_SCAN_FILES:
                 truncated = True
                 break

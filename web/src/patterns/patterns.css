@@ -12,6 +12,12 @@
   display: none;
 }
 
+@media (hover: none) {
+  [data-radix-popper-content-wrapper]:has([role='tooltip']) {
+    display: none;
+  }
+}
+
 .page-action-menu {
   max-width: 360px;
 }
@@ -9177,6 +9183,27 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 :root[data-look='next'] tbody:nth-of-type(2) > .fbar-grouprow td {
   padding-top: 12px;
+}
+
+:root .fbar-grouprow--section .fbar-group__title,
+:root[data-look='next'] .fbar-grouprow--section .fbar-group__title {
+  color: var(--ds-text-primary);
+  font-size: var(--fs-15, 15px);
+  line-height: var(--lhr-15);
+  font-weight: var(--fw-600, 600);
+}
+
+:root[data-look='next'] :is(thead, tbody) > .fbar-grouprow--section td {
+  padding: 32px 0 8px;
+  background: transparent;
+  border-bottom: 0;
+}
+
+:root[data-look='next']
+  .index-section--grouped:not(.index-section--grouped + .index-section--grouped)
+  .fbar-grouprow--section
+  td {
+  padding-top: 4px;
 }
 
 :root[data-look='next'] table.library-table thead .fbar-grouprow td {

@@ -264,6 +264,31 @@
         "title": "ApprovalDecisionFrame",
         "type": "object"
       },
+      "ApprovalDecisionRefusedFrame": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "approval_decision_refused",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "request_id",
+          "reason"
+        ],
+        "title": "ApprovalDecisionRefusedFrame",
+        "type": "object"
+      },
       "ApprovalRequestFrame": {
         "additionalProperties": false,
         "description": "A tool call held for a person's decision; ``preview`` is the artifact-write card when present.",
@@ -308,6 +333,18 @@
             "default": null,
             "title": "Command Cut"
           },
+          "durable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Durable"
+          },
           "id": {
             "anyOf": [
               {
@@ -319,6 +356,18 @@
             ],
             "default": null,
             "title": "Id"
+          },
+          "parked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Parked"
           },
           "plan": {
             "anyOf": [
@@ -368,8 +417,16 @@
             "title": "Seq"
           },
           "timeout_seconds": {
-            "title": "Timeout Seconds",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timeout Seconds"
           },
           "tool": {
             "title": "Tool",
@@ -410,8 +467,7 @@
           "request_id",
           "tool",
           "command",
-          "reason",
-          "timeout_seconds"
+          "reason"
         ],
         "title": "ApprovalRequestFrame",
         "type": "object"
@@ -426,7 +482,8 @@
               "deny",
               "timeout",
               "cancelled",
-              "unattended"
+              "unattended",
+              "superseded"
             ],
             "title": "Decision",
             "type": "string"
@@ -1034,56 +1091,6 @@
             "$ref": "#/components/schemas/PingFrame"
           }
         ]
-      },
-      "ComputerFallbackFrame": {
-        "additionalProperties": false,
-        "description": "This turn runs in a temporary sandbox instead of the person's computer; ``message`` says why and what to do.",
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Id"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "reason": {
-            "title": "Reason",
-            "type": "string"
-          },
-          "seq": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Seq"
-          },
-          "type": {
-            "const": "computer_fallback",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "reason",
-          "message"
-        ],
-        "title": "ComputerFallbackFrame",
-        "type": "object"
       },
       "ConfirmationRequiredFrame": {
         "additionalProperties": false,
@@ -2419,13 +2426,13 @@
           "mapping": {
             "activity": "#/components/schemas/ActivityFrame",
             "admission_ready": "#/components/schemas/AdmissionReadyFrame",
+            "approval_decision_refused": "#/components/schemas/ApprovalDecisionRefusedFrame",
             "approval_request": "#/components/schemas/ApprovalRequestFrame",
             "approval_resolved": "#/components/schemas/ApprovalResolvedFrame",
             "assistant_message": "#/components/schemas/AssistantMessageFrame",
             "attachment_progress": "#/components/schemas/AttachmentProgressFrame",
             "cancel_result": "#/components/schemas/CancelResultFrame",
             "cancelled": "#/components/schemas/CancelledFrame",
-            "computer_fallback": "#/components/schemas/ComputerFallbackFrame",
             "confirmation_required": "#/components/schemas/ConfirmationRequiredFrame",
             "context_cleared": "#/components/schemas/ContextClearedFrame",
             "done": "#/components/schemas/DoneFrame",
@@ -2438,7 +2445,6 @@
             "question_resolved": "#/components/schemas/QuestionResolvedFrame",
             "ready": "#/components/schemas/ReadyFrame",
             "runner_ready": "#/components/schemas/RunnerReadyFrame",
-            "session_participants": "#/components/schemas/SessionParticipantsFrame",
             "session_renamed": "#/components/schemas/SessionRenamedFrame",
             "standing_instruction": "#/components/schemas/StandingInstructionFrame",
             "steer_result": "#/components/schemas/SteerResultFrame",
@@ -2471,9 +2477,6 @@
           },
           {
             "$ref": "#/components/schemas/SessionRenamedFrame"
-          },
-          {
-            "$ref": "#/components/schemas/SessionParticipantsFrame"
           },
           {
             "$ref": "#/components/schemas/HistoryMessageFrame"
@@ -2539,6 +2542,9 @@
             "$ref": "#/components/schemas/QuestionAnswerRefusedFrame"
           },
           {
+            "$ref": "#/components/schemas/ApprovalDecisionRefusedFrame"
+          },
+          {
             "$ref": "#/components/schemas/TurnStateFrame"
           },
           {
@@ -2549,72 +2555,8 @@
           },
           {
             "$ref": "#/components/schemas/ContextClearedFrame"
-          },
-          {
-            "$ref": "#/components/schemas/ComputerFallbackFrame"
           }
         ]
-      },
-      "SessionParticipant": {
-        "additionalProperties": false,
-        "properties": {
-          "email": {
-            "title": "Email",
-            "type": "string"
-          }
-        },
-        "required": [
-          "email"
-        ],
-        "title": "SessionParticipant",
-        "type": "object"
-      },
-      "SessionParticipantsFrame": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Id"
-          },
-          "participants": {
-            "items": {
-              "$ref": "#/components/schemas/SessionParticipant"
-            },
-            "title": "Participants",
-            "type": "array"
-          },
-          "seq": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Seq"
-          },
-          "type": {
-            "const": "session_participants",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "participants"
-        ],
-        "title": "SessionParticipantsFrame",
-        "type": "object"
       },
       "SessionRenamedFrame": {
         "additionalProperties": false,
@@ -2694,6 +2636,18 @@
             ],
             "default": null,
             "title": "Outcome"
+          },
+          "parked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Parked"
           },
           "state": {
             "enum": [
@@ -3312,7 +3266,8 @@
                   "deny",
                   "timeout",
                   "cancelled",
-                  "unattended"
+                  "unattended",
+                  "superseded"
                 ],
                 "type": "string"
               },
@@ -3969,6 +3924,19 @@
             "title": "Text",
             "type": "string"
           },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timezone"
+          },
           "type": {
             "const": "user_msg",
             "title": "Type",
@@ -4128,6 +4096,11 @@
             "minimum": 1,
             "title": "Base Version",
             "type": "integer"
+          },
+          "selected_step": {
+            "default": null,
+            "title": "Selected Step",
+            "type": "string"
           },
           "yaml": {
             "maxLength": 262144,

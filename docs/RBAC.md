@@ -24,7 +24,7 @@ The practical consequences:
 
 To limit what an *agent* can reach, use agent scopes (an agent's effective authority is owner grants ∩ agent scope, and additionally ∩ the caller's own grants when someone other than the owner runs it, enforced live at every brokered request) — but the same boundary applies underneath: the agent inherits whatever the connection's upstream principal can see.
 
-### Table grants: agent-scope and co-session ceilings
+### Table grants: the agent-scope ceiling
 
 A direct `resource_grants(group, 'table', id)` row does **not** grant an
 analyst visibility into that table. Ordinary analyst access goes through data
@@ -32,9 +32,8 @@ packages, plus the collection-derived and app-owned paths below
 (`src/rbac.py::can_access_table` / `get_accessible_tables`).
 What a direct `TABLE` grant still does is set the ceiling that **agent
 scoping** (`tables_mode='selected'`, `src/agent_scope_intersection.py::
-resolve_agent_authority`) and **co-session** grant intersection
-(`src/grant_intersection.py::compute_grant_intersection`) narrow against —
-both read `app.auth.access._allowed_ids_for_user(owner_id, 'table')`, a raw
+resolve_agent_authority`) narrows against —
+it reads `app.auth.access._allowed_ids_for_user(owner_id, 'table')`, a raw
 `resource_grants` lookup that never expands through a Data Package.
 
 **Corrected 2026-09-02.** This section used to say a scoped agent could
@@ -76,7 +75,7 @@ owner holds is normally sufficient for a scoped agent to reach it. A direct
 `TABLE` grant is only needed to ADD a table beyond the owner's packages —
 and since analyst visibility is package-mediated too, such a grant reaches
 nobody except through this one union. If nobody in the instance uses agent
-scoping or co-sessions, a `TABLE` grant has no live effect at all.
+scoping, a `TABLE` grant has no live effect at all.
 
 ### Internal usage tables: the `agnes-usage` package
 
@@ -156,7 +155,7 @@ table for the visibility half, and forks in two for the row half:
   other admin bypass follows
   ([`table-access-policies.md`](table-access-policies.md#the-admin-bypass));
   to read everyone's rows, use a full-surface credential.
-- **Agents and co-sessions** (`SessionPrincipal` / `AgentPrincipal`) keep
+- **Agents** (`AgentPrincipal`) keep
   reaching the internal tables without the package — a deliberate carve-out:
   a principal has no personal stack, its authority is already owner grants ∩
   agent scope, and the row filter binds it to the rows it is entitled to
@@ -591,7 +590,7 @@ The search index of a repository (`knowledge_repository_files`, `_chunks`,
 credential, or inside a chat session through `RepositoryReader.private_session`,
 which exists only after the session has been claimed private to the owner
 (`docs/source-permissions.md` → *Personal Knowledge Repository reads*). A
-session on someone else's agent, a shared or co-driven conversation, a channel,
+session on someone else's agent, a shared conversation, a channel,
 and an agent-to-agent origin are refused `403 session_not_private`; an admin,
 a paused admin and view-as reach only their own repository or `404`
 (`tests/db_pg/test_knowledge_repository_index_pg.py`). Admin transcript routes
@@ -759,7 +758,7 @@ collaborator who is not an admin keep both routes on their own connector and Kai
 tokens, and a browser session and a stack PAT are unchanged.
 
 The pause belongs to the admin who set it. `can_access` is also asked about
-OTHER users (co-drive invites check the invitee), so the request also carries
+OTHER users (an admin page checks another user), so the request also carries
 whose pause it is — a paused admin's own checks fall through to their grants
 while a question about a colleague is answered from the colleague's own
 permissions.
@@ -776,6 +775,46 @@ elevated via the contextvar default. Each god-mode grant of a
 resource the admin holds no explicit grant for emits a deduplicated
 `god_mode_bypass` log line — the observability data for deciding where
 explicit grants should replace god-mode reliance.
+
+### Admin rights in a chat
+
+A chat sandbox's own credential (the replay identity the broker mints for the
+`agnes` CLI, and the token the `agnes-foundation` tools call the API with)
+carries the `admin_gate_closed` claim for a person's solo chat, so the chat
+acts without that person's admin rights: `require_admin` refuses it and the
+Admin god-mode on grants does not apply (ADR
+[0012](adr/0012-native-sandbox-foundation-mcp.md)). The one existing opening
+is a read-only admin route the broker replays under `chat_broker_admin_reads`.
+Co-sessions (participant intersection), agent sessions (`AgentPrincipal`) and
+channel threads never carry an admin identity at all. The embedded kai
+engine's tool token (`app/auth/run_identity.py`, `KAI_ENGINE`) carries no such
+claim, so a kai-engine chat's tools already act with the person's admin rights
+on the `stack` surface; nothing below changes that.
+
+The person's admin status is reported separately from the chat's: `GET
+/api/me` (`whoami`) and `server_info` carry `person_is_admin` beside
+`is_admin`, and a refusal of a chat credential whose person is an admin says
+the chat acts without their admin rights (`require_admin`, and
+`access_denied_detail` for a grant check such as Build apps) instead of "not
+enabled for your account".
+
+With the `chat_admin_reads` rollout switch on (needs `chat_broker_admin_reads`),
+`app.auth.admin_gate.chat_admin_reads_open` lifts the closure for one request
+when all hold: the method is GET or HEAD; the token is a plain identity token
+(`typ` `session`, `scope=chat`) carrying the claim and a `chat_session_id`; and
+that session is the person's own single-person web chat (surface `web`, not a
+co-session, no channel thread, not delegated, not an action-mode or workflow
+step, its user is the token's subject, and no agent or the person's own
+unrestricted agent). `AdminGateClosedMiddleware` and the token resolver ask
+this one function, so the CLI's replays and the tools' calls agree, and the
+`agnes-foundation` listing shows the admin tools marked read-only. The data
+surface stays `stack`. Any other method keeps the closure, so changes that need
+admin rights, including a grant check that only admin god-mode satisfies, are
+refused from a chat in every case: the chat's approval card is decided inside
+the sandbox, and a process the agent starts can reach the broker without it,
+so the card is not a server-side guarantee for an admin write. Each tool call
+writes `mcp.tool_call` with `params.chat_session_id`; a brokered CLI read
+writes its rows with `client_kind` `broker` and `params.broker_session_id`.
 
 ---
 
@@ -900,7 +939,7 @@ right)`, `can_read_transcripts` and `can_read_audit_log`, and the dependencies
 `require_transcript_access` and `require_audit_log_access` in
 `app/auth/super_admin.py`. Never gate on them with `require_resource_access` or
 `can_access`: the pass-through would let every admin in. With the mode off each
-dependency is `require_admin`. Agent, co-session and service-account principals
+dependency is `require_admin`. Agent and service-account principals
 never pass, and view-as narrows the subject to the person being viewed.
 
 A holder who is not an admin gets **read-only** access to exactly the surfaces
@@ -1592,7 +1631,7 @@ Schema v49 (unified Browse + My Stack for Data Packages and Memory):
 
 - `resource_grants` gains a `requirement VARCHAR DEFAULT 'available'` column. Enum: `'available'` | `'required'`. Applies to `data_package`, `memory_domain`, and `memory_item` grants. Per-group decision: same resource can be Required for Sales but Available for Engineering without duplicating the resource itself.
 - New resource types in `app.resource_types.ResourceType`:
-  - `DATA_PACKAGE` — admin-curated bundle of tables (`data_packages` table; M:N to `table_registry` via `data_package_tables`). At v49 the effective `TABLE` set for a user was `(direct TABLE grants) ∪ (tables in DATA_PACKAGE grants the user has)`. This was later hardened: analyst table visibility now flows through Data Packages **only** (`src/rbac.py::can_access_table` / `get_accessible_tables`) — a direct `TABLE` grant no longer contributes to it at all. See [Table grants: agent-scope and co-session ceilings](#table-grants-agent-scope-and-co-session-ceilings) for what a direct `TABLE` grant is still for.
+  - `DATA_PACKAGE` — admin-curated bundle of tables (`data_packages` table; M:N to `table_registry` via `data_package_tables`). At v49 the effective `TABLE` set for a user was `(direct TABLE grants) ∪ (tables in DATA_PACKAGE grants the user has)`. This was later hardened: analyst table visibility now flows through Data Packages **only** (`src/rbac.py::can_access_table` / `get_accessible_tables`) — a direct `TABLE` grant no longer contributes to it at all. See [Table grants: the agent-scope ceiling](#table-grants-the-agent-scope-ceiling) for what a direct `TABLE` grant is still for.
   - `MEMORY_ITEM` — a per-group grant on a single memory item (since M7 part B, #3838, it references `memory_items`; its picker lists the active items). It was introduced as the per-group override of the legacy `knowledge_items.is_required` flag; that flag and the store are gone, and corporate memory delivery (`src/corporate_memory/delivery.py`) does not read `MEMORY_ITEM` grants — an item reaches a person through its audience and its memory domains only.
 - `MEMORY_DOMAIN` grants migrated from slug strings to `memory_domains.id` references. Orphan grants (pointing at non-existent domains) preserved for admin cleanup.
 - Marketplace plugins: v49 originally left them out (`marketplace_plugins.is_system` was the only mandatory path), but the tier now applies to `marketplace_plugin` grants too — `resolve_user_marketplace` serves `granted ∩ (subscribed ∪ required)`, so a required grant puts the plugin in every group member's served set without a subscription row (unsubscribe/uninstall return 409). There is no longer a second mandatory path: `marketplace_plugins.is_system` was the *global* (all-users) flag beside this *group-scoped* tier, and since `0098` "all users" is the same tier at `scope='everyone'`. The column survives, dead and unread, until the contract half of the expand/contract pair drops it in a later release.

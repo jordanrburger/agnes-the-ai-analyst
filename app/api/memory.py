@@ -2,7 +2,7 @@
 
 import logging
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
@@ -316,6 +316,58 @@ class QuestionOffersOut(BaseModel):
     unanswered: int = Field(description="Of those, neither answered nor declined.")
 
 
+class FastPathWhatIfOut(BaseModel):
+    catch_target: float = Field(description="A catch target the classifier has a cutoff for.")
+    conversations_analysed_early: float | None = Field(
+        None, description="Share of scored conversations that cutoff would have sent to an early analysis."
+    )
+    catch_rate: float | None = Field(
+        None, description="Share of scored conversations with a correction or taught fact it would have caught."
+    )
+
+
+class FastPathHealthOut(BaseModel):
+    enabled: bool = Field(description="Whether `brain_fast_path` is on now.")
+    head_version: str | None = Field(None, description="Version of the classifier weights in use.")
+    turns_scored: int = Field(0, description="Messages of a person scored in the window.")
+    turns_flagged: int = Field(0, description="Scored messages above the cutoff.")
+    turns_skipped: dict[str, int] = Field(
+        default_factory=dict, description="Messages not scored, by reason: no_head, model_mismatch, no_embeddings."
+    )
+    conversations_scored: int = Field(0, description="Conversations with at least one scored message.")
+    conversations_flagged: int = Field(0, description="Conversations with at least one flagged message.")
+    conversations_with_learning: int = Field(
+        0, description="Scored conversations where session analysis found a correction or a taught fact."
+    )
+    caught: int = Field(0, description="Of those, conversations the fast path flagged.")
+    catch_rate: float | None = Field(None, description="caught / conversations_with_learning.")
+    catch_by_source: dict[str, dict[str, Any]] = Field(
+        default_factory=dict, description="The catch numbers per corpus: chat or analyst (Claude Code, Codex)."
+    )
+    catch_by_language: dict[str, dict[str, Any]] = Field(
+        default_factory=dict, description="The catch numbers per detected language of the person's messages."
+    )
+    early_analyses: int = Field(0, description="Early analyses the fast path ran.")
+    early_analyses_with_learning: int = Field(0, description="Early analyses that found a correction or taught fact.")
+    precision: float | None = Field(None, description="early_analyses_with_learning / early_analyses.")
+    comparison: dict[str, int] = Field(
+        default_factory=dict,
+        description="Corrections and taught facts found by the early analysis and by the later full analysis of the "
+        "same conversation: both, fast_only, normal_only; no_later_analysis when no later analysis ran.",
+    )
+    median_minutes_to_analysis: float | None = Field(None, description="From the score to the early analysis.")
+    median_minutes_to_proposal: float | None = Field(None, description="From the score to the proposal.")
+    proposal_statuses: dict[str, int] = Field(
+        default_factory=dict, description="Proposals the fast path created, by current status."
+    )
+    cost_usd: float = Field(0.0, description="Model cost of the fast path's jobs in the window.")
+    latency_ms_p50: int | None = Field(None, description="Median time to score the new messages of one conversation.")
+    latency_ms_p95: int | None = Field(None, description="95th percentile of that time.")
+    what_if: list[FastPathWhatIfOut] = Field(
+        default_factory=list, description="What each catch target would have done over the window."
+    )
+
+
 class QuestionAsksHealthOut(BaseModel):
     asked: int = Field(0, description="Inbox asks made in the last 7 days.")
     answered: int = Field(0, description="Inbox asks answered in the last 7 days, whenever they were made.")
@@ -335,6 +387,10 @@ class QuestionAsksHealthOut(BaseModel):
 
 class PipelineOut(BaseModel):
     days: int
+    fast_path: FastPathHealthOut | None = Field(
+        default=None,
+        description="The Brain fast path over the window. Null while `brain_fast_path` is off and nothing was scored.",
+    )
     question_asks: QuestionAsksHealthOut | None = Field(
         default=None,
         description="Asks to the person most likely to know an open question, over the last 7 days whatever `days` "

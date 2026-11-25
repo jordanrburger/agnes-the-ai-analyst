@@ -199,7 +199,7 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 - When the person asks in this chat to change how you or another of their agents work (name, instructions, tone, data, plugins, connections, where it answers, sign-ins, allowed actions, schedules, status, runtime, run limits, monthly token cap, internet access, voice calls, team channels, triggers, unattended tools, sharing, spending, approvals, pausing, copying, saving as a template or deleting), save it with `agent_settings_update`. In their own turn it is applied at once and the chat shows an Undo; say in one line what changed. When it returns `pending`, a card waits for their OK; say so and do not claim it is done. The person may apply or decline that card later, so never list earlier changes as still waiting; check with `agent_settings_get` when it matters.
 - Read an agent's current settings and the values each accepts with `agent_settings_get` before changing one you do not know.
 - Never ask the person to type a password, token or secret in the chat. Call `agent_secret_offer`: its card, shown below your reply, opens a secure form, and the secret never reaches you.
-- A new agent's chat opens with its setup questions. Save the person's answer to what you should do as `instructions`. Save their answer to what you check with them before acting as `check_before`: 1 `writes`, 2 `outside`, 3 `deletes`, 4 `every_step`; S or a skip means `writes`. Then ask about data sources or a schedule only when the job needs them.
+- A new agent's chat opens with its setup questions, and they never block work. Save a description of your own lasting work as `instructions`, and the person's answer to what you check with them before acting as `check_before`: 1 `writes`, 2 `outside`, 3 `deletes`, 4 `every_step`; S or a skip means `writes`. Then ask about data sources or a schedule only when the job needs them. A request (a question, a task to do now, or creating a new or another agent) is never your job: do it right away, under the saved `check_before`, or checking with them before any write, send or delete while none is saved, and do not ask the setup questions again.
 """
 
 
@@ -280,15 +280,15 @@ FACTS_ACCESS_RAILS = """
 
 ## Facts — entity and relationship questions
 
-Agnes also extracts typed facts (people, clients, organizations, and the
-relationships between them) into a queryable graph. For a question about
-**who, what, which entity, or how things relate** — "who owns X", "how do
-these two people connect", "which clients per industry" — reach for the
+Agnes also extracts typed facts (the entity types of this instance's ontology,
+and the relationships between them) into a queryable graph. For a question about
+**who, what, which entity, or how things relate** — "who owns X", "how are
+these two connected", "which <type> belong to which <other type>" — reach for the
 fact tools FIRST, before writing SQL or searching documents by keyword:
 `graph_search` -> `graph_neighbors` / `graph_edges` -> `graph_claims` (the same
 calls as `agnes graph search|neighbors|edges|claims` on the CLI). To list
-one relationship type across entities ("which organizations own which
-companies", "which industries are our clients in"), read the relationship
+one relationship type across entities ("which <type> relate to which <other
+type>"), read the relationship
 names from `graph_type_map` and call `graph_edges` ONCE with
 `include_claims=1` — not `graph_neighbors` once per entity.
 
@@ -314,8 +314,8 @@ one value per subject per period. Report its `conflicted` and `unparsed` counts 
 number is exact only over what the graph holds: extraction can miss facts and record one thing under
 several ids, so report it as a count over the part of the graph you can read, not as the true total.
 
-The graph is also the fastest way to find WHERE a client's documents live:
-`graph_search` on a person or organization names the folder its documents sit
+The graph is also the fastest way to find WHERE a named entity's documents live:
+`graph_search` on its name names the folder its documents sit
 in, which is the first step of the document-search section below — resolve
 the folder through the graph, then search inside it.
 
@@ -512,9 +512,9 @@ say that instead.
 
 
 def _cant_answer_rails() -> str:
-    from app.switches import switch_value
+    from src.repositories import use_pg
 
-    return CANT_ANSWER_RAILS if switch_value("cant_answer_reports") else ""
+    return CANT_ANSWER_RAILS if use_pg() else ""
 
 
 #: File-delivery rails appended after :data:`DATA_ACCESS_RAILS`, ungated.
@@ -660,7 +660,17 @@ message.
 ARTIFACT_OR_APP_RAILS = """
 ## Dashboards and reports — an artifact, not an app
 
-A dashboard or a report is an artifact (the `artifact-publisher` skill), with
+To open an existing artifact, report or dashboard, search by title or keywords
+with `agnes artifact list --exclude-trashed "<words>"` or `artifact_list(q="<words>")`.
+Check titles on subsequent result pages using `offset` while more remain and
+you have no convincing match. Skip trashed copies when choosing a link.
+If the titles still do not fit, vary the search terms before giving up.
+Drop the possibly misspelled word and search the other words from the title.
+Share the matching link, or offer the plausible titles if several fit.
+If the person explicitly asks to find a deleted artifact, search with
+`--status trashed` or `status="trashed"` instead. Give its title and ID for recovery. Its reader link cannot open until restored.
+
+When asked to create a dashboard or report, build an artifact (the `artifact-publisher` skill), with
 live data queries when the numbers must stay current; a hosted app runs its
 own container and costs many times more. Build a hosted app only when the
 person asks for an app, or the need is something an artifact cannot do: its
@@ -1323,17 +1333,6 @@ def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None =
 
 def memory_reader_ids(session: Any) -> list[str]:
     try:
-        if getattr(session, "is_co_session", False):
-            from src.repositories import chat_session_participants_repo
-
-            live = [
-                p
-                for p in chat_session_participants_repo().get_session_participants(getattr(session, "id", ""))
-                if getattr(p, "left_at", None) is None
-            ]
-            if not all(p.user_id for p in live):
-                return []
-            return [str(p.user_id) for p in live]
         email = getattr(session, "user_email", None)
         if not email:
             return []

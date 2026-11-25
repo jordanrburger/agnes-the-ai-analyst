@@ -229,7 +229,14 @@ export function pickerKinds(
           id: String(item.resource_id ?? ''),
           kind: resource.type_key,
           name: String(item.name ?? item.resource_id ?? ''),
-          meta: typeof block.name === 'string' && block.name ? block.name : undefined,
+          meta:
+            resource.type_key === 'agent' &&
+            typeof item.owner_email === 'string' &&
+            item.owner_email
+              ? item.owner_email
+              : typeof block.name === 'string' && block.name
+                ? block.name
+                : undefined,
           keywords: [item.slug, item.owner_email, item.resource_id].filter(Boolean).join(' '),
         }),
       ),

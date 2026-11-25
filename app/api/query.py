@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api import app_query_cache
 from app.api.access_policy_http import assert_no_empty_policy_mapping
+from app.api.spooled_response import SpoolStorageError
 
 # Imported at module level so tests can monkeypatch via
 # `app.api.query._bq_dry_run_bytes` without resolving lazy imports inside
@@ -52,6 +53,7 @@ from connectors.internal.access import (
     is_internal_table,
     is_switch_gated,
 )
+from app.services.restricted_tables import policy_restricted_tables
 from src.access_policy import (
     PolicyError,
     PolicyIdentityUnresolvable,
@@ -499,16 +501,14 @@ def _identity_for_audit(user) -> tuple:
     only — NEVER for an authorization decision (see the admin-check note in
     ``_bq_guardrail_inputs``, which deliberately does not use this helper).
 
-    A restricted principal (co-session / agent-session, V1d) is a frozen
+    A restricted principal (agent-session, V1d) is a frozen
     dataclass with no ``.get`` and no single caller identity of its own: an
     ``AgentPrincipal`` reports its owner (the request legitimately runs on
     the owner's behalf, just intersection-narrowed — same call
     ``app.marketplace_server.packager._diag_identity`` makes for
     ``/marketplace/info``); a ``DataAppViewerPrincipal`` reports its VIEWER
     (a hosted app querying as whoever is looking at it — the owner would be
-    the wrong name on the row); a ``SessionPrincipal`` reports neither, since
-    a co-session has several live participants and naming one would
-    misattribute the others' actions. Mirrors
+    the wrong name on the row). Mirrors
     ``src.audit_helpers.identity_for_audit``.
     """
     from app.auth.session_principal import PRINCIPAL_TYPES
@@ -823,6 +823,18 @@ def _enforce_non_admin_sql_rbac(
     _extra_deny("extract_metadata", sql_lower, extract_metadata)
 
 
+def _refuse_large_keboola_remote_scan(sql: str, allowed, analytics) -> None:
+    from app.keboola_remote_scan import scan_refusal
+
+    try:
+        default_catalog = str(analytics.execute("SELECT current_database()").fetchone()[0]).lower()
+    except Exception:  # noqa: BLE001
+        default_catalog = "analytics"
+    detail = scan_refusal(sql, table_registry_repo().list_by_source("keboola"), allowed, default_catalog)
+    if detail is not None:
+        raise HTTPException(status_code=400, detail=detail)
+
+
 def _default_remote_query_cap_bytes() -> int:
     """5 GiB default cap on /api/query BQ-touching scans. Configurable via
     `data_source.bigquery.bq_max_scan_bytes` in /admin/server-config —
@@ -1097,6 +1109,22 @@ def internal_transcript_derived_withheld(user, conn) -> bool:
 
 def internal_reads_transcripts(user, conn) -> bool:
     return is_unrestricted_admin(user, conn) and can_read_transcripts(user["id"], conn)
+
+
+def internal_scope_revision(user, table_id: str, conn) -> str:
+    from app.auth.view_as import active_target_user_id
+    from src.source_access.principal import is_view_as, read_actor
+
+    viewed = read_actor(user) is not None or (isinstance(user, dict) and active_target_user_id() == user.get("id"))
+    facts = {
+        "unscoped": internal_rows_unscoped(user, table_id, conn),
+        "shared": internal_rows_shared(user, table_id, conn),
+        "withheld": internal_transcript_derived_withheld(user, conn),
+        "derived": reads_transcript_derived(user, conn),
+        "transcripts": internal_reads_transcripts(user, conn),
+        "view_as": viewed and is_view_as(user),
+    }
+    return "internal:" + ",".join(name for name, held in facts.items() if held)
 
 
 def _usage_visible_to(user) -> bool:
@@ -2653,6 +2681,7 @@ def run_catalog_query(
     # Track whether this query touched BQ-remote tables (set below in _bq_guardrail_inputs).
     # Used for audit action selection (query.remote vs query.local) and bytes_scanned.
     _dry_run_set: list = []
+    _bq_referenced: list = []
     # Databricks counterparts of `_dry_run_set`: the plan (None unless this
     # statement runs on a warehouse) and the result bytes it reported. Bound
     # here so the response/audit tail below sees them on every path, including
@@ -2747,7 +2776,6 @@ def run_catalog_query(
                 _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
 
         # ---- #160 BQ remote-row guardrail + RBAC patch -------------------
-        _bq_referenced: list = []
         dry_run_set, name_lookups, blocked_bq_path = (
             ([], [], None)
             if _dbx_plan is not None
@@ -2789,6 +2817,8 @@ def run_catalog_query(
         )
         if blocked_kbc_path is not None:
             _extra_deny("kbc_paths", sql_lower, functools.partial(_raise_forbidden, blocked_kbc_path))
+
+        _refuse_large_keboola_remote_scan(request.sql, allowed, analytics)
 
         # Issue #160 §4.3.3 — concurrent-slot guard MUST wrap the actual
         # `analytics.execute(request.sql)` call (which is what triggers the
@@ -3072,7 +3102,9 @@ def run_catalog_query(
             truncated=truncated,
             bytes_scanned=_bytes_scanned,
             bytes_scanned_basis=_bytes_scanned_basis,
-            row_scope=row_scope_payload(policied_table_ids),
+            row_scope=row_scope_payload(
+                policied_table_ids, restricted=policy_restricted_tables(policied_table_ids, user, conn)
+            ),
         )
         # Soft-enforce semantic check (consumption loop): the statement ran
         # and the rows are already in `response`, so nothing below can change
@@ -3135,6 +3167,12 @@ def run_catalog_query(
             logger.exception("audit_log write failed for %s; continuing", _action)
         return QueryResult.of(response, _t0)
     except SourceAccessRefusal as refusal:
+        if refusal.reason == "protected_in_source":
+            from app.services.restricted_tables import annotate_source_refusal
+
+            annotate_source_refusal(
+                refusal, user, [str(r['id']) for r in _bigquery_rows_in(_bq_referenced)], conn
+            )
         _first_table = _first_table_from_sql(request.sql)
         _resource = (f"table:{_first_table}" if _first_table else "adhoc")[:256]
         try:
@@ -4056,7 +4094,7 @@ def _databricks_statement_timeout_s() -> float:
 def _caller_is_unrestricted_admin(user, sys_conn) -> bool:
     """Admin *for the purposes of a direct-path bypass* — never inherited.
 
-    A restricted principal (co-session / agent-session) is NEVER admin, even
+    A restricted principal (agent-session) is NEVER admin, even
     when its owner is: resolving the owner and asking ``is_user_admin`` would
     reintroduce exactly the admin-inheritance the AgentPrincipal design
     forbids. And a full admin on a ``surface='stack'`` PAT is not admin here
@@ -5809,7 +5847,7 @@ def _execute_policied_remote_bq(
             )
         if consume is not None:
             table = consume(table)
-    except (BqQueryTimeout, SourceAccessRefusal):
+    except (BqQueryTimeout, SourceAccessRefusal, SpoolStorageError):
         raise
     except Exception as exc:
         if delegated:
@@ -6930,6 +6968,8 @@ def run_remote_select_to_arrow(
                 except HTTPException:
                     # Don't re-wrap structured rejections raised below (RBAC,
                     # SELECT-only, registry) — let them propagate.
+                    raise
+                except SpoolStorageError:
                     raise
                 except BqAccessError:
                     # #752: the labeled client.query path raises BqAccessError with

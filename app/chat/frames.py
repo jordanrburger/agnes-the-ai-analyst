@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from src.workflows.dsl import NAME_PATTERN
+
 
 class _Frame(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -24,7 +26,7 @@ class _TurnStamped(_Stamped):
 
 
 ApprovalDecision = Literal["allow", "allow_session", "deny"]
-ApprovalResolution = Literal["allow", "allow_session", "deny", "timeout", "cancelled", "unattended"]
+ApprovalResolution = Literal["allow", "allow_session", "deny", "timeout", "cancelled", "unattended", "superseded"]
 QuestionResolution = Literal["answered", "dismissed", "timeout", "unattended", "cancelled"]
 ToolPartState = Literal["input-available", "output-available", "output-error"]
 
@@ -63,15 +65,6 @@ class SessionRenamedFrame(_Stamped):
     type: Literal["session_renamed"]
     chat_id: str
     title: str
-
-
-class SessionParticipant(_Frame):
-    email: str
-
-
-class SessionParticipantsFrame(_Stamped):
-    type: Literal["session_participants"]
-    participants: list[SessionParticipant]
 
 
 class HistoryMessageFrame(_Stamped):
@@ -317,7 +310,9 @@ class ApprovalRequestFrame(_TurnStamped):
     command: str
     command_cut: bool | None = None
     reason: str
-    timeout_seconds: int
+    timeout_seconds: int | None = None
+    durable: bool | None = None
+    parked: bool | None = None
     plan: str | None = None
     tool_use_id: str | None = None
     attended: bool | None = None
@@ -368,6 +363,12 @@ class QuestionAnswerRefusedFrame(_Frame):
     reason: str
 
 
+class ApprovalDecisionRefusedFrame(_Frame):
+    type: Literal["approval_decision_refused"]
+    request_id: str
+    reason: str
+
+
 class TurnStateFrame(_Stamped):
     """A durable turn's lifecycle moved: its outcome, execution state, completion evidence or stop."""
 
@@ -400,14 +401,6 @@ class StandingInstructionFrame(_TurnStamped):
     changes: list[StandingInstructionChange]
 
 
-class ComputerFallbackFrame(_Stamped):
-    """This turn runs in a temporary sandbox instead of the person's computer; ``message`` says why and what to do."""
-
-    type: Literal["computer_fallback"]
-    reason: str
-    message: str
-
-
 class ContextClearedFrame(_Stamped):
     """``/clear`` restarted the agent's context; ``message_id`` is the stored divider."""
 
@@ -425,7 +418,6 @@ ServerFrame = Annotated[
     | PongFrame
     | FullRefreshFrame
     | SessionRenamedFrame
-    | SessionParticipantsFrame
     | HistoryMessageFrame
     | UserMessageAckFrame
     | UserMessageNackFrame
@@ -447,11 +439,11 @@ ServerFrame = Annotated[
     | QuestionRequestFrame
     | QuestionResolvedFrame
     | QuestionAnswerRefusedFrame
+    | ApprovalDecisionRefusedFrame
     | TurnStateFrame
     | StandingInstructionFrame
     | SteerResultFrame
-    | ContextClearedFrame
-    | ComputerFallbackFrame,
+    | ContextClearedFrame,
     Field(discriminator="type"),
 ]
 
@@ -464,6 +456,7 @@ class WorkingCopy(_Frame):
     artifact_id: str = Field(min_length=1, max_length=64)
     base_version: int = Field(ge=1)
     yaml: str = Field(min_length=1, max_length=262144)
+    selected_step: str | SkipJsonSchema[None] = Field(default=None, pattern=NAME_PATTERN)
 
 
 class UserMsgFrame(_Frame):
@@ -476,6 +469,7 @@ class UserMsgFrame(_Frame):
     selection: dict[str, JsonValue] | None = None
     about: dict[str, JsonValue] | None = None
     working_copy: WorkingCopy | None = None
+    timezone: str | None = Field(default=None, max_length=64)
     admission_protocol: Literal[1] | SkipJsonSchema[None] = None
 
     @field_validator("admission_protocol", mode="before")
@@ -529,6 +523,7 @@ class SessionStatusFrame(_Frame):
     state: Literal["idle", "running", "awaiting_approval", "awaiting_answer"]
     outcome: Literal["completed", "error", "budget", "cancelled"] | None = None
     turn_id: str | None = None
+    parked: bool | None = None
     at: str
 
 

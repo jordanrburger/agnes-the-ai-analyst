@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 
+from app.api.package_access_requests import PackageAccessRequestState
 from app.auth.dependencies import get_current_user
 
 router = APIRouter(prefix="/api/page-data", tags=["page-data"])
@@ -48,6 +49,7 @@ class ArtifactsPageData(BaseModel):
     web_editor: bool
     editor_assistant: EditorAssistant
     sheets: bool = False
+    read_aloud: bool = False
     sheet_engine_version: str = ""
     edit_prompt: str
     static_previews: bool
@@ -115,6 +117,8 @@ class NotSharedReason(BaseModel):
     kind: Literal["not_shared"]
     object_kind: str
     name: str
+    request_destination: Literal["url", "webhook"] | None = None
+    request: PackageAccessRequestState | None = None
 
 
 class ArtifactUnavailableReason(BaseModel):

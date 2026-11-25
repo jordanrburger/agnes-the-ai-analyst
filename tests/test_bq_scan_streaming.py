@@ -8,12 +8,13 @@ fixes it: the helper hands back a lazy reader, the byte cap stops the
 download, and the endpoint's row count comes from serialization.
 """
 
+import io
 from unittest.mock import MagicMock
 
 import pyarrow as pa
 import pytest
 
-from app.api.v2_arrow import arrow_to_ipc_bytes_capped, parse_ipc_bytes
+from app.api.v2_arrow import parse_ipc_bytes, write_ipc_capped
 from connectors.bigquery.access import run_bq_query_to_arrow_stream
 
 _BATCH = pa.record_batch({"a": list(range(1_000)), "b": ["x" * 20] * 1_000})
@@ -87,7 +88,7 @@ def test_a_failure_after_the_first_batch_is_still_a_typed_bigquery_error():
     reader, _ = run_bq_query_to_arrow_stream(_bq(_Job(_Rows(10, {}, fail_after=2))), "SELECT 1")
 
     with pytest.raises(BqAccessError) as exc_info:
-        arrow_to_ipc_bytes_capped(reader, 10**9)
+        write_ipc_capped(reader, 10**9, io.BytesIO())
     assert exc_info.value.kind == "bq_upstream_error"
 
 
@@ -95,7 +96,9 @@ def test_byte_cap_stops_the_download():
     pulled: dict = {}
     reader, _ = run_bq_query_to_arrow_stream(_bq(_Job(_Rows(10_000, pulled))), "SELECT 1")
 
-    body, truncated, rows = arrow_to_ipc_bytes_capped(reader, 5 * _BATCH.nbytes)
+    body = io.BytesIO()
+    truncated, rows = write_ipc_capped(reader, 5 * _BATCH.nbytes, body)
+    body.seek(0)
 
     assert truncated is True
     assert rows == parse_ipc_bytes(body).num_rows > 0
@@ -106,7 +109,9 @@ def test_whole_result_under_the_cap_is_complete():
     pulled: dict = {}
     reader, _ = run_bq_query_to_arrow_stream(_bq(_Job(_Rows(4, pulled))), "SELECT 1")
 
-    body, truncated, rows = arrow_to_ipc_bytes_capped(reader, 10 * 2**20)
+    body = io.BytesIO()
+    truncated, rows = write_ipc_capped(reader, 10 * 2**20, body)
+    body.seek(0)
 
     assert truncated is False
     assert rows == 4 * _BATCH.num_rows == parse_ipc_bytes(body).num_rows
@@ -136,6 +141,8 @@ def test_empty_result_keeps_its_schema():
     job = _Job(_Rows(0, {}))
     result, _ = run_bq_query_to_arrow_stream(_bq(job), "SELECT 1")
 
-    body, truncated, rows = arrow_to_ipc_bytes_capped(result, 2**20)
+    body = io.BytesIO()
+    truncated, rows = write_ipc_capped(result, 2**20, body)
+    body.seek(0)
     assert (rows, truncated) == (0, False)
     assert parse_ipc_bytes(body).schema.names == ["a"]

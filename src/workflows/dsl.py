@@ -313,7 +313,7 @@ def workflow_json_schema() -> dict[str, Any]:
                 "additionalProperties": False,
                 "properties": {"max_failures": {"type": "integer", "minimum": 1, "maximum": 20}},
             },
-            "do": step_list,
+            "do": {**step_list, "minItems": 0},
             "tests": {
                 "type": "array",
                 "maxItems": 50,

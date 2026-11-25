@@ -1190,12 +1190,18 @@ status. The endpoint requires admin auth (the sidecar's
 ## The `-rich` image variant (office documents)
 
 The standard image ships the `embeddings` extra: CPU-only `torch`,
-sentence-transformers and scikit-learn, plus the bge-small weights, baked
+sentence-transformers and scikit-learn, plus the bge-m3 and bge-small weights, baked
 in under `HF_HOME=/opt/agnes-models/huggingface`. That gives hybrid
 (semantic + lexical) Collections retrieval and session-analysis topic
-clustering on every instance. It costs about 1 to 1.2 GB of image. The process
-that first embeds loads the model and holds about 600 MB more memory: the
-worker for topic clustering, and the API process for Collections search.
+clustering on every instance. It costs about 3.5 GB of image (bge-m3 weights are about 2.2 GB). The process
+that first embeds loads the model and holds it: about 2.3 GB more memory for
+bge-m3 and about 0.5 GB for bge-small, in each of the worker (topic clustering,
+the backfill) and the API process (Collections search). On a CPU bge-m3 embeds about 0.6
+chunks per second and bge-small about 9 (900-character chunks, one machine); a
+model server set under `search.embeddings` replaces the built-in model for
+artifacts and collections, and their text goes to that server. Notes, session
+analysis and corporate memory always use the built-in model, so their text stays
+on the instance; the worker and the API process still load that model on demand.
 
 Chunks indexed before an instance had the extra have no vector. The
 `corpus-chunks-embed` job fills them in, with no re-ingest. The scheduler
@@ -1210,7 +1216,7 @@ the two LIGHT-lane slots for at most about a minute.
 
 The model encodes on half the CPUs of the container it runs in, at most
 four threads: one thread on the default two-CPU app container, four on a
-container with eight or more. One thread embeds about 10–20 chunks a second,
+container with eight or more. On bge-small one thread embeds about 10–20 chunks a second (bge-m3: about 0.6 on a CPU),
 or roughly 36,000–72,000 an hour. So 10,000 chunks take about 10–20 minutes,
 100,000 take two to three hours and a million take about a day. Four
 threads are roughly twice as fast. While a backlog drains, those threads
@@ -1459,9 +1465,14 @@ to spare. Separate replicas let Caddy choose a process per request.
   comparison does not notice a change confined to `AGNES_API_UPSTREAM`), and
   each proxy handler of the running Caddy dials what it should: every API
   handler exactly the replicas, the gateway handlers the gateway, none
-  `api:8000` (one line per handler:
+  `api:8000`, and the two MCP stream handlers either the `api<N>-stream`
+  aliases or, with `AGNES_API_STREAM_UPSTREAM` left empty, nothing (`[]`; they
+  never match then) (one line per handler:
   `docker compose exec -T caddy wget -qO- http://127.0.0.1:2019/config/ | python3 -c "$PRINT_UPSTREAMS"`
-  with `PRINT_UPSTREAMS` set to the snippet below), then stop the
+  with `PRINT_UPSTREAMS` set to the snippet below), with
+  `AGNES_API_STREAM_UPSTREAM` set every address in it answers from Caddy
+  (`docker compose exec -T caddy sh -c 'for a in $AGNES_API_STREAM_UPSTREAM; do wget -qO /dev/null "http://$a/readyz" || exit 1; done'`),
+  then stop the
   old container (`docker stop -t 60 <id>` gives its requests up to 60 seconds
   to finish) and remove it (`docker rm <id>`). `up -d` leaves it running,
   still answering the `api` and `app` aliases with the previous image. While
@@ -1484,12 +1495,17 @@ to spare. Separate replicas let Caddy choose a process per request.
   '
   ```
 - **Going back to one container** is the reverse: restore the `api` service,
-  `AGNES_API_UPSTREAM=api:8000` and `AGNES_API_FAIL_DURATION=0s`, apply,
+  `AGNES_API_UPSTREAM=api:8000` and `AGNES_API_FAIL_DURATION=0s`, set
+  `AGNES_API_STREAM_UPSTREAM` to an empty value wherever it was set (the
+  `caddy` service of the overlay or `.env`; on a managed VM, the source the
+  overlay is rendered from, delivered as described for enabling below),
+  apply,
   wait until the restored container itself is ready (`docker compose exec -T
   api curl -fsS http://127.0.0.1:8000/readyz`; the `api` alias would still
   reach the replicas), recreate the proxy if the run did not
   (`docker compose --profile tls up -d --no-deps caddy`), check that its API
-  handlers dial only `api:8000`, and only then stop and remove the `api<N>`
+  handlers dial only `api:8000` and that no handler dials an
+  `api<N>-stream` address, and only then stop and remove the `api<N>`
   containers by name, which `up -d` leaves running on the `api` alias. That
   path recreates Caddy in one batch with the other changed services, so
   expect the proxy to refuse connections for several seconds.
@@ -1502,7 +1518,9 @@ to spare. Separate replicas let Caddy choose a process per request.
   that long a replica after a transport failure (a refused connection, or a
   connection reset before the response headers; an HTTP error status alone
   does not count), so a restarting replica stops drawing new requests after
-  its first failure. Within `lb_try_duration` the main proxies retry on
+  its first failure. Caddy keeps both the count and the failure per upstream
+  address, so with the MCP list below a failure seen on `api<N>-stream` does
+  not take `api<N>` out of the other list, and the reverse. Within `lb_try_duration` the main proxies retry on
   another replica a request of any method whose connection could not be
   opened, and a GET whose upstream failed after connecting but before the
   response headers; Caddy's load balancer does not fail a POST that was
@@ -1510,6 +1528,42 @@ to spare. Separate replicas let Caddy choose a process per request.
   download check and the hosted data apps proxy have no retry window. `AGNES_API_FAIL_DURATION` defaults to `0s`
   (off), and with the default single upstream `least_conn` has nothing to
   choose from, so a deployment without replicas behaves as before.
+- **Give the MCP streams their own upstream list.** Caddy counts the requests
+  in flight per upstream address across every proxy, and an MCP client holds
+  requests to `/api/mcp/http` open for hours (Claude Code keeps `POST`s open,
+  other clients a `GET` stream), each holding a count for as long as it stays
+  connected. With them in the same count, a replica that has just restarted
+  has none and draws a disproportionate share of the other requests until
+  its clients reconnect, which can be tens of minutes. Give every replica a
+  second network alias, `api<N>-stream`, on the network it shares with
+  `caddy`, and apply the replicas one at a time as in a rollout so each
+  picks up its alias. Before Caddy uses them, check from the running `caddy`
+  container that each answers, for example
+  `docker compose exec -T caddy wget -qO /dev/null http://api1-stream:8000/readyz`
+  for the first, and repeat for every alias. Then set
+  `AGNES_API_STREAM_UPSTREAM=api1-stream:8000 api2-stream:8000 … apiN-stream:8000`
+  (one line of plain `host:port` addresses, no backticks) on the `caddy`
+  service in the source the overlay is rendered from (a managed VM rewrites
+  both `.env` and the rendered overlay at boot, so set and clear it there and
+  deliver it with that infrastructure's own procedure for overlay changes,
+  one that also survives a reboot; a change carried only by the startup
+  script of `infra/modules/customer-instance` reaches a running VM only
+  through a recreate, see [host monitoring](#host-monitoring-with-datadog);
+  with `deletion_protection = true` that is three applies, one setting it to
+  `false`, the recreate, and one setting it back to `true`, as in
+  [migrating to a new domain](#migrating-to-a-new-domain)).
+  The same holds for clearing it in a rollback. Recreate `caddy` if the delivery
+  did not, then run both checks of the rollout above, the `/config/` command
+  (both stream handlers dial the aliases) and the per-address `/readyz` loop
+  from the current `caddy` container, before counting the split as on. Every request to the MCP transport then
+  goes to the available replica with the fewest requests open on the stream aliases, and every other
+  request routed to `AGNES_API_UPSTREAM` to the available replica with the fewest
+  requests open on those addresses. A replica that has just restarted then,
+  once available, draws the requests to this transport, long streams and short tool calls
+  alike, until the stream-alias counts even out, so how much load still lands on it depends on how many
+  MCP tool calls the deployment serves. Unset or empty,
+  `AGNES_API_STREAM_UPSTREAM` turns this off and the MCP transport stays on
+  `AGNES_API_UPSTREAM`, sharing its count as before.
 - **Keep the internal addresses reachable.** Give every replica the network
   alias `api` on the default network, so callers that address `api:8000`
   reach a replica chosen by Docker DNS for each new connection, and `app` on
@@ -1530,8 +1584,13 @@ to spare. Separate replicas let Caddy choose a process per request.
 - **Metrics stay per process**: replicas are labelled by their container
   hostname and process id, as workers were.
 
-Long-lived requests (MCP streams, server-sent events) count as requests in
-flight on their replica, so `least_conn` sends new requests elsewhere. The MCP
+Each long-lived request (MCP stream, server-sent events) counts as one request
+in flight on its upstream address, so `least_conn` sends new requests to the
+available replica with the lowest total. Without `AGNES_API_STREAM_UPSTREAM`,
+a restarted replica loses its streams, so it starts with the lowest count and
+draws short requests while its total stays below its peers'; with it, the
+MCP transport is counted on its own addresses and the other requests are not
+skewed by it. The MCP
 connector at `/api/mcp/http` is stateless, so any replica serves any request.
 The older SSE transport (`/api/mcp/sse` with its `/api/mcp/messages/` posts)
 keeps each session in the memory of the process that opened the stream, so
@@ -2335,7 +2394,14 @@ from `.env`: `AGNES_GATEWAY_UPSTREAM` for the gateway surfaces above and
 `deploy/caddy/Caddyfile.apps-subdomain` included), both defaulting to `app:8000`, so a
 single-process deployment is unchanged and a deployment that runs a
 `gateway` and an `api` service sets `AGNES_GATEWAY_UPSTREAM=gateway:8000`
-and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Slack webhooks that land on an api replica anyway
+and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Agnes's own MCP tools call the gateway paths without Caddy, so on a process
+without the gateway role they go to `server.gateway_url`
+(`config/instance.mtier.yaml` sets `http://gateway:8000`); with it empty,
+only `agent_ask` leaves the process, through the public URL, which then
+has to be reachable from inside the instance. An optional third variable,
+`AGNES_API_STREAM_UPSTREAM`, moves the MCP transport (`/api/mcp/http`) to
+its own replica addresses (see the multi-replica section above); unset, it
+stays on `AGNES_API_UPSTREAM`. Slack webhooks that land on an api replica anyway
 do not crash: the handlers detect the missing `ChatManager` and degrade to
 a **thin-producer** path — resolve/create the session row, enforce the
 same sender limits, persist the user message, and publish it to the
@@ -2481,9 +2547,10 @@ Google credential instead of the service identity. What it changes and every ref
     ends the refresh tokens.
 
   Without them, people see `credential_expired` until they reconnect.
-- **IAM for every person who queries.** `roles/bigquery.jobUser` on the
-  billing project (`data_source.bigquery.billing_project`, or `project` when
-  unset) plus read access to the data (`roles/bigquery.dataViewer` on the
+- **IAM for every person who queries.** `roles/bigquery.jobUser` and
+  `roles/serviceusage.serviceUsageConsumer` on the billing project
+  (`data_source.bigquery.billing_project`, or `project` when unset) plus
+  read access to the data (`roles/bigquery.dataViewer` on the
   datasets or tables, or authorized views, and fine-grained or masked reader
   on any policy tags they should see). `roles/bigquery.readSessionUser` is not
   needed: results download through the BigQuery REST API, because the Storage

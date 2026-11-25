@@ -396,6 +396,7 @@ def _evaluate(
     run.ok("owner_active", "the owner's account is active")
 
     validated = _definition_checks(run, version, owner)
+    _steps_check(run, definition)
     _budget_check(run, definition)
     contracts_used = view.used_contracts(definition)
     report.pins["contracts"] = contract_registry.fingerprints_for(contracts_used)
@@ -472,6 +473,13 @@ def _definition_checks(run: _Run, version: dict[str, Any], owner: str) -> Any:
     else:
         run.ok("contracts_current", "every action contract is as it was when the version was saved")
     return result
+
+
+def _steps_check(run: _Run, definition: dict[str, Any]) -> None:
+    if definition.get("do"):
+        run.ok("has_steps", "the workflow has steps", path="do")
+    else:
+        run.red("no_steps", "the workflow has no steps yet: add one", path="do")
 
 
 def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
@@ -1502,7 +1510,8 @@ def _phone_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
 
 
 def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
-    from src.repositories import data_app_jobs_repo
+    from app.services.data_app_jobs import schedulable
+    from src.repositories import data_app_jobs_repo, data_apps_repo
     from src.workflows import exposure, job_grants
 
     steps = [
@@ -1527,6 +1536,14 @@ def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None
                 subject=name,
             )
             continue
+        app_row = data_apps_repo().get(grant["app_id"])
+        runnable = app_row is not None and schedulable(app_row)
+        if not runnable:
+            run.red(
+                "app_not_runnable",
+                f"app {grant['app_slug']!r} is not deployed and running, so the {granted} cannot start",
+                subject=name,
+            )
         job_row = data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"])
         if job_row is None:
             run.red("job_not_found", f"the app no longer declares the granted {granted}", subject=name)
@@ -1562,7 +1579,7 @@ def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None
             run.red("service_account_inactive", "the service account the job runs as is not active", subject=name)
         elif problem is not None:
             run.red("job_not_granted", f"the {granted} cannot be started by this workflow", subject=name)
-        else:
+        elif runnable:
             run.ok("job_granted", f"the workflow may start the {granted}", subject=name)
 
 

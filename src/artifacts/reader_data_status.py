@@ -146,7 +146,7 @@ def _contact(artifact: dict) -> dict[str, Any]:
     }
 
 
-def status_for(live: Any, artifact: dict, version: int, caller: Caller) -> dict[str, Any]:
+def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reader: Any) -> dict[str, Any]:
     from app.artifacts.access import at_least
     from src.artifacts.code_review import reader_view, readers_message
 
@@ -157,14 +157,16 @@ def status_for(live: Any, artifact: dict, version: int, caller: Caller) -> dict[
         return out
     from src.artifacts.audience import require_audience
 
-    require_audience(reader_pub)
+    require_audience(reader_pub, reader=reader)
     hold = _hold(reader_pub, version)
     own = caller.kind == READER_SELF and caller.person is not None
     if mode == "viewer":
         viewer = caller.person if own and hold is None else None
     else:
         viewer = caller.person if own else None
-    manifest = live.manifest_for(reader_pub, viewer=viewer)
+    from src.artifacts.data_approvals import open_manifest
+
+    manifest = open_manifest(reader_pub, reader, live.manifest_for(reader_pub, viewer=viewer))
     per_reader = mode == "shared" or (own and hold is None)
     may_refresh = own and hold is None
     out["held"] = {"state": hold["state"], "message": hold["message"]} if hold else None

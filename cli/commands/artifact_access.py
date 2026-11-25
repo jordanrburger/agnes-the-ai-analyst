@@ -64,14 +64,38 @@ def access_requests_list(
         typer.echo(_line(row))
         if row.get("message"):
             typer.echo(f"    message: {row['message']}")
+        _echo_outcome(row.get("data_outcome"))
+
+
+def _echo_outcome(outcome: dict | None) -> None:
+    if not outcome:
+        return
+    artifact = _artifact_mod()
+    words = artifact._DATA_WORDS.get(str(outcome.get("data")), str(outcome.get("data")))
+    typer.echo(f"    live data: {words}" + ("" if outcome.get("approvable") else "; approving is refused"))
+    if not outcome.get("approvable"):
+        typer.echo(f"    {artifact._APPROVAL_STEP}")
+    else:
+        artifact._echo_blockers(outcome.get("blockers") or [], "    ")
+
+
+def _pending_outcome(request_id: str) -> dict | None:
+    resp = api_get(_BASE, params={"request_id": request_id})
+    if resp.status_code != 200:
+        return None
+    rows = resp.json().get("items") or []
+    return next((r.get("data_outcome") for r in rows if r.get("id") == request_id), None)
 
 
 def _decide(request_id: str, verb: str, as_json: bool, role: str | None = None) -> None:
     body: dict[str, str] = {"decision": verb}
     if role:
         body["level"] = role
+    outcome = _pending_outcome(request_id) if verb == "approve" else None
     resp = api_post(f"{_BASE}/{request_id}/decision", json=body)
     if resp.status_code != 200:
+        if not as_json:
+            _echo_outcome(outcome)
         _fail(resp)
     body = resp.json()
     if as_json:
@@ -79,6 +103,7 @@ def _decide(request_id: str, verb: str, as_json: bool, role: str | None = None) 
         return
     granted = f" as {body['granted_level']}" if body.get("granted_level") else ""
     typer.echo(f"Request {body.get('id')}: {body.get('status')}{granted}")
+    _echo_outcome(outcome)
 
 
 @access_requests_app.command("approve")

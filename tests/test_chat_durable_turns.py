@@ -314,12 +314,11 @@ def test_a_prepared_row_taken_by_another_gateway_is_fenced_before_destructive_re
             destroyed,
             len(provider.spawned) - spawned_before,
             after.sandbox_id == row.sandbox_id,
-            mgr._workdir_mgr.session_pinned_to_docker(session.id),
         )
         await _stop(mgr, provider)
         return result
 
-    assert asyncio.run(run()) == ([], 0, True, False)
+    assert asyncio.run(run()) == ([], 0, True)
 
 
 def test_a_server_that_lost_its_claim_cannot_dispatch(tmp_path, durable, server):

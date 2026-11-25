@@ -96,6 +96,14 @@ def test_write_validate_save_list_and_read_a_workflow(state_backend, seeded_app_
     assert dsl["json_schema"]["$id"] == "urn:agnes:workflow:v1" and "slack.post_message" in {
         x["name"] for x in dsl["contracts"]
     }
+    brief = c.get("/api/workflows/dsl?brief=true", headers=tok).json()
+    assert brief["editor"] is None and brief["json_schema"]["$id"] == "urn:agnes:workflow:v1"
+    assert {tuple(x) for x in brief["contracts"]} == {("name", "title", "effect", "description")}
+    one = c.get("/api/workflows/dsl?contract=slack.post_message", headers=tok).json()
+    assert [x["name"] for x in one["contracts"]] == ["slack.post_message"] and one["json_schema"] is None
+    assert one["contracts"][0]["destinations"]
+    both = c.get("/api/workflows/dsl?contract=slack.post_message&brief=true", headers=tok).json()
+    assert both["contracts"][0]["destinations"] and both["json_schema"] is None
 
     checked = c.post("/api/workflows/validate", json={"yaml": _yaml()}, headers=tok).json()
     assert checked["valid"] and checked["digest"].startswith("sha256:")
@@ -155,6 +163,11 @@ def test_write_validate_save_list_and_read_a_workflow(state_backend, seeded_app_
         f"/api/artifacts/{wf['artifact_id']}/versions", json={"markdown": "# replaced", "base_version": 2}, headers=tok
     )
     assert (generic.status_code, generic.json()["detail"]["error"]) == (409, "invalid_state")
+
+    draft = c.post("/api/workflows", json={"yaml": "workflow: new\ngoal: g\ntrigger: manual\ndo: []\n"}, headers=tok)
+    assert draft.status_code == 201, draft.text
+    empty = c.get(f"/api/workflows/{draft.json()['artifact_id']}", headers=tok).json()
+    assert empty["version"]["definition"]["do"] == []
 
 
 @pytest.mark.pg_only
@@ -525,7 +538,7 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
         detail = refused.json()["detail"]
         assert (refused.status_code, detail.get("reason")) == (403, "stack_surface_credential"), refused.text
         assert "agnes init --as-admin" in detail["message"]
-    assert "Instance workflows are left out" in c.get("/api/workflows", headers=stack).json()["note"]
+    assert "Service workflows are left out" in c.get("/api/workflows", headers=stack).json()["note"]
 
     account_id = str(uuid.uuid4())
     users_repo().create_service_account(account_id, "data-sync@service.local", "data-sync")
@@ -554,9 +567,18 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     }
     assert check_job_start(wf, app_id, "sync") is None
     assert check_job_start(wf, app_id, "report") == "job_not_granted"
+    not_running = c.post(f"/api/workflows/{wf}/activation", json={}, headers=admin)
+    assert not_running.status_code == 422 and "app_not_runnable" in not_running.text, not_running.text
+    apps.record_deploy(app_id, "abc")
+    apps.set_state(app_id, "running")
     scheduled = {"name": "sync", "command": "python sync.py", "schedule": "every 15m", "timeout_s": 600, "position": 0}
     data_app_jobs_repo().replace_jobs(app_id, [scheduled], deployment_id=None, sha="abd")
     assert check_job_start(wf, app_id, "sync") == "job_has_schedule"
+    apps.set_state(app_id, "stopped")
+    checks = c.get(f"/api/workflows/{wf}/readiness", headers=admin).json()["checks"]
+    reds = {chk["code"] for chk in checks if chk["status"] == "red"}
+    assert {"app_not_runnable", "job_has_schedule"} <= reds, reds
+    apps.set_state(app_id, "running")
     assert c.put(grant_path, json={"app": "data-sync", "job": "sync"}, headers=admin).status_code == 409
     not_ready = c.post(f"/api/workflows/{wf}/activation", json={}, headers=admin)
     assert not_ready.status_code == 422 and "job_has_schedule" in not_ready.text, not_ready.text
@@ -593,7 +615,12 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert c.post(f"/api/workflows/{personal}/pause", headers=admin).status_code in (403, 404)
     agnes_id = users_repo().get_by_email("agnes@system.local")["id"]
     handed = c.post(f"/api/workflows/{personal}/handover", json={"new_owner_user_id": agnes_id}, headers=user)
-    assert handed.status_code in (400, 409), handed.text
+    assert (handed.status_code, handed.json()["detail"]["error"]) == (409, "instance_workflow_owner_fixed"), handed.text
+    fixed = c.post(f"/api/workflows/{wf}/handover", json={"new_owner_user_id": "analyst1"}, headers=admin)
+    assert (fixed.status_code, fixed.json()["detail"]["error"]) == (409, "instance_workflow_owner_fixed"), fixed.text
+    others = c.post("/api/workflows", json={"yaml": _yaml()}, headers=admin).json()["artifact_id"]
+    hidden = c.post(f"/api/workflows/{others}/handover", json={"new_owner_user_id": agnes_id}, headers=user)
+    assert (hidden.status_code, hidden.json()["detail"]["error"]) == (404, "artifact_not_found"), hidden.text
     assert wf not in [row["artifact_id"] for row in c.get("/api/workflows", headers=user).json()["data"]]
     assert wf in [row["artifact_id"] for row in c.get("/api/workflows", headers=admin).json()["data"]]
 

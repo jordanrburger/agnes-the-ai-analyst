@@ -26,7 +26,7 @@ so the stdio server is not extended for either client and decision 8 stands.
 The forwarded request runs as the chat's own user, with the identity the
 `agnes-api` replay already gives it (`scope=chat`, stack data surface): a
 scope-limited agent session or an all-`'all'` agent whose session user is not
-its owner runs as the live `AgentPrincipal`, a co-session is refused. One
+its owner runs as the live `AgentPrincipal`. One
 thing differs from the kai path: the brokered token carries no admin
 authority at all. The native broker has never replayed an admin mutation for
 a sandbox, whoever the user is; the tools call REST directly and would
@@ -88,7 +88,13 @@ token's subject only, the same way a read-only view-as narrows them.
 - An admin's docker chat agent acts as a non-admin: `admin_*` tools answer
   `403 Admin access required`, `whoami` reports no admin, and resources reach
   it only through the admin's other groups' grants. An admin acts through the
-  web UI or the CLI outside the sandbox.
+  web UI or the CLI outside the sandbox. Since TEAG-2262 `whoami` and
+  `server_info` also report `person_is_admin`, and the refusal says the chat
+  acts without the person's admin rights. The `chat_admin_reads` rollout
+  switch lifts the closure for GET and HEAD in the person's own single-person
+  web chat only; writes keep it, because the approval card is decided inside
+  the sandbox and is not a server-side guarantee
+  ([`RBAC.md`](../RBAC.md#admin-rights-in-a-chat)).
 - An admin can turn the surface off on a running instance with
   `chat.foundation_mcp_enabled` (default on, no restart). Off, the broker route
   answers 404 `foundation_mcp_disabled`, and sessions spawned afterwards get no

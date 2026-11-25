@@ -186,6 +186,7 @@ import {
   type FiltersSearch,
   type Place,
 } from './state'
+import { ALL_ARTIFACTS_HREF } from './rememberedPlace'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const NARROW_QUERY = '(max-width: 760px)'
@@ -383,8 +384,13 @@ export function ArtifactsFiltersPage({
   const place = placeOf(search)
   const isRecent = place === 'recent' && recentlyOpened
   const recentApi = useMemo(() => recentArtifactsApi(client), [client])
-  const recent = useRecentlyOpened(recentApi, isRecent, search.q ?? '', (next) =>
-    patch({ q: next || undefined }, { replace: true }),
+  const recent = useRecentlyOpened(
+    recentApi,
+    isRecent,
+    search.q ?? '',
+    (next) => patch({ q: next || undefined }, { replace: true }),
+    me,
+    narrow,
   )
   const selectedTags = tagsOf(search)
   const [baseDisplay, setBaseDisplay] = useDisplay(place)
@@ -945,7 +951,7 @@ export function ArtifactsFiltersPage({
       const rest = { ...selection }
       delete rest[f.key]
       return {
-        label: `“${f.label}: ${(selection[f.key] ?? []).join(', ')}”`,
+        label: `“${f.label}: ${(selection[f.key] ?? []).map(f.display ?? ((v) => v)).join(', ')}”`,
         next: withSelection(search, rest),
         total: applyFacets(baseRows, facets, rest).length,
       }
@@ -1860,7 +1866,9 @@ export function ArtifactsFiltersPage({
       activePlace={place}
       activeViewId={activeView?.id ?? null}
       views={savedViews.views}
-      hrefFor={(target) => searchHref(placeSearch(target))}
+      hrefFor={(target) =>
+        target === 'all' ? ALL_ARTIFACTS_HREF : searchHref(placeSearch(target))
+      }
       viewHref={(view) => searchHref({ ...view.search, v: view.id })}
       onPlace={openPlace}
       onView={(view) => leaveDraft(() => openView(view))}
@@ -2702,7 +2710,9 @@ export function ArtifactsFiltersPage({
             {isRecent && recent.view}
             {!isLibrary && !isRecent && (
               <div>
-                {searchMode && <SearchModeBadge mode={searchMode} />}
+                {searchMode && (
+                  <SearchModeBadge mode={searchMode} stats={list.data?.pages[0]?.search_stats} />
+                )}
                 {body()}
               </div>
             )}
@@ -2869,8 +2879,8 @@ export function ArtifactsFiltersPage({
             }}
             onClose={() => setShareTarget(null)}
             onDeclinesSeen={() => undefined}
-            onSaved={() => {
-              setShareTarget(null)
+            onSaved={({ leftOut }) => {
+              if (!leftOut) setShareTarget(null)
               void refresh()
             }}
           />

@@ -179,8 +179,8 @@ def named_visit_id(raw: bytes) -> str | None:
 
 def _named_reader_holds(visit_id: str, artifact: dict) -> bool:
     from app.artifacts.access import at_least
-    from app.artifacts.reader_auth import binding_holds, reader_level
-    from src.artifacts.audience import live_audience_covers
+    from app.artifacts.reader_auth import binding_holds, bound_reader, reader_level
+    from src.artifacts.audience import live_audience_covers, reader_open
     from src.repositories import artifact_visits_repo, users_repo
 
     row = artifact_visits_repo().open_named(visit_id)
@@ -195,7 +195,8 @@ def _named_reader_holds(visit_id: str, artifact: dict) -> bool:
         return False
     if not at_least(reader_level(user, artifact), "read"):
         return False
-    return live_audience_covers(artifact)
+    held = reader_open(artifact, reader=bound_reader(user, binding))
+    return live_audience_covers(artifact) if held is None else held
 
 
 def accept_report(share_id: str, raw: bytes) -> bool:

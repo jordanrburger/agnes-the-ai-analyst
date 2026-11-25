@@ -157,6 +157,23 @@ def test_enabled_scan_is_transcribed_and_reports_engine_ocr(tmp_path, monkeypatc
     assert len(client.calls) == 2
 
 
+@pytest.mark.parametrize(
+    ("reply", "engine", "markdown"),
+    [
+        ("", "empty", ""),
+        ("page text", "ocr", "\n\n---\n\n".join(["page text"] * 8)),
+    ],
+)
+def test_many_page_scan_reaches_ocr_and_blank_replies_stay_empty(tmp_path, monkeypatch, reply, engine, markdown):
+    client = _FakeClient(reply)
+    _enable(monkeypatch, client)
+
+    result = convert_to_markdown(_scan_pdf(tmp_path, pages=8), "application/pdf")
+
+    assert (result.engine, result.markdown) == (engine, markdown)
+    assert len(client.calls) == 8
+
+
 def test_a_pdf_with_a_text_layer_never_pays_for_ocr(tmp_path, monkeypatch):
     """The seam fires ONLY for a genuinely empty text layer."""
     client = _FakeClient("this reply must never be requested")

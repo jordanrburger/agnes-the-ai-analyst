@@ -76,11 +76,11 @@ WHO = {
 LIVE = {
     "none": "No live data.",
     "shared_ok": (
-        "Same numbers for everyone, fetched as the technical account svc-finance. "
+        "Same numbers for everyone, fetched as the service account svc-finance. "
         "That account may serve: Finance, Leadership."
     ),
     "shared_exceeded": (
-        "Same numbers for everyone, fetched as the technical account svc-finance. That account may serve: Finance."
+        "Same numbers for everyone, fetched as the service account svc-finance. That account may serve: Finance."
     ),
     "viewer": "Each reader sees their own numbers, fetched with their own access.",
 }
@@ -137,7 +137,7 @@ def test_external_access_deny_keeps_the_password_messages_the_gate_still_enforce
 
 def test_a_plain_reader_is_not_shown_the_account_or_the_check():
     s = _summary("groups", "shared_exceeded", viewer_level="read", viewer_is_owner=False)
-    assert s["data"]["text"] == "Same numbers for everyone, fetched with a technical account."
+    assert s["data"]["text"] == "Same numbers for everyone, fetched with a service account."
     assert s["checks"] == [] and s["ok"] is None
 
 

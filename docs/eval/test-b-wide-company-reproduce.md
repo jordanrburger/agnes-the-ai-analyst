@@ -219,7 +219,7 @@ scores only the new answers:
 ## 6. False merges: the adversarial variant
 
 The default company holds no two different entities whose names collide under any resolution rule, so "0 false
-merges" on it proves nothing. The adversarial variant adds 24 pairs of different entities, three of each kind, with
+merges" on it proves nothing. The adversarial variant adds 39 pairs of different entities, three of each kind, with
 their documents. The kinds are:
 
 - two people with one initial and surname, both written in full;
@@ -229,7 +229,14 @@ their documents. The kinds are:
 - a supplier and a store with one core name;
 - a supplier's former name reused by a different supplier;
 - two suppliers whose names differ only by legal form;
-- two products that share an acronym, each in its own spec sheet.
+- two products that share an acronym, each in its own spec sheet;
+- two people whose given name and surname are each other's ("Ellis Morgan" and "Morgan Ellis");
+- two suppliers written "Trade of Place" and "Place Trade";
+- two stores whose two place words are swapped;
+- two products whose names are each other's words turned around, with different SKUs;
+- two suppliers whose three-word names are each other's words turned around ("Corrow Union Bank" and "Union Bank
+  Corrow"). The word-order key joins them, since no Identifying Attribute tells them apart; they are the planted
+  pairs the shipped resolver is expected to get wrong.
 
 The truth tables keep each pair as two entities and list the pairs in `generated/truth/collisions.jsonl`. The default
 seed's files stay byte-identical. Generating the variant is free, and `outfitters_wide_adversarial/protocol.lock` pins
@@ -251,6 +258,21 @@ share, such as the acronyms, is left out and counted, since the node id itself m
 The strict-name, qualifier-order, initials and Identifying Attribute keys follow the definitions of entity resolution
 in [pull request 7212](https://github.com/keboola/agnes-the-ai-analyst/pull/7212). `initials` is the guarded rule, which joins an initial to a full name only when one full name holds it, and
 runs with the name-order keys it ships with. `initials_unguarded` joins every pair that shares an initial and surname.
+`word_order_rotation` is the shipped word-order key alone, and the last row runs the shipped resolver itself, with the
+fixture's Identifying Attributes and every guard, over the same written forms.
+
+`registry-namesakes` asks the same question for registry-first resolution:
+
+- what happens when a list of rows holds one entity and a written form of its namesake is resolved against it;
+- what happens when the list holds both entities.
+
+It reports each case kind before and after the list lookup, and how the list's `core_of` compares with the name rules. It calls no
+model. Results and method:
+[map ticket 05](../superpowers/maps/company-graph/issues/05-entity-resolution-across-sources.md).
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company registry-namesakes --lock tests/fixtures/eval/outfitters_wide_adversarial/protocol.lock
+```
 
 ## When things go wrong
 

@@ -1550,6 +1550,7 @@ def _agent_picker_rows(user: dict) -> list[dict[str, Any]]:
                 "slug": r.get("slug"),
                 "name": r.get("name"),
                 "role": r.get("role"),
+                "description": r.get("description"),
                 "greeting": r.get("greeting"),
                 "status": r.get("status"),
                 "is_default": bool(r.get("is_default")),
@@ -2227,7 +2228,10 @@ def _checked_agent_computer(before: dict[str, Any], supplied: dict[str, Any], us
     if "computer" not in supplied or supplied["computer"] is None:
         return None
     from app.api.agent_settings_fields import checked_computer
+    from src.computers.config import enabled as computers_enabled
 
+    if not computers_enabled():
+        raise HTTPException(status_code=404, detail="computers_disabled")
     if str(before.get("owner_user_id")) != str(user["id"]):
         raise _err(403, "agent_not_owned", "Only the agent's owner can choose its computer")
     return checked_computer(supplied["computer"], str(user["id"]))

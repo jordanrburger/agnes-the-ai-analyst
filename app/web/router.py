@@ -39,6 +39,7 @@ from app.instance_config import (
     get_look_next_accent,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_connect_page_enabled,
     get_knowledge_enabled,
     get_named_browse_destinations_enabled,
     get_nav_style,
@@ -183,6 +184,13 @@ def _notifications_bell(user: dict | None, agents: int | None = None) -> dict:
     return {**counts, "label": bell_label(counts)}
 
 
+def _artifact_data_approvals_nav_enabled() -> bool:
+    from app.web.nav_availability import artifacts_nav_enabled
+    from src.artifacts.audience import data_approvals_enabled
+
+    return bool(artifacts_nav_enabled() and data_approvals_enabled())
+
+
 def _app_usage_nav_enabled() -> bool:
     from app.switches import switch_value
 
@@ -222,6 +230,7 @@ templates.env.globals["home_dashboard_enabled"] = _home_dashboard_global
 
 
 templates.env.globals["onboarding_enabled"] = onboarding_enabled
+templates.env.globals["connect_page_enabled"] = get_connect_page_enabled
 
 
 @jinja2.pass_context
@@ -764,6 +773,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
         "can_app_usage": _app_usage_nav_enabled(),
+        "can_artifact_data_approvals": _artifact_data_approvals_nav_enabled(),
         **rail_capabilities(user),
         "memory_review_nav": _memory_review_main_nav(user),
         "personal_agent_conversation_agent_id": personal_agent_conversation_agent_id(user),

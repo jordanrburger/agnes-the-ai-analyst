@@ -7,8 +7,10 @@ import {
   canDesign,
   designerHref,
   designerRequested,
+  takeFirstAsk,
   withoutDesigner,
 } from '../../features/workflows/designer'
+import { SERVICE_WORKFLOW, ServiceIcon } from '../../features/workflows/ServiceWorkflows'
 import { ActivateReason } from '../../features/workflows/ActivateReason'
 import { grantProblem } from '../../features/workflows/instanceJob'
 import { positiveInteger, readinessHref } from '../../features/workflows/readiness'
@@ -97,7 +99,8 @@ function WorkflowRoute() {
     queryFn: () => client.show(id),
   })
   const show = query.data
-  const designable = canDesign(show, viewer.isAdmin)
+  const designable =
+    bootstrap.flags?.guards.agent_workflows_authoring !== false && canDesign(show, viewer.isAdmin)
   const openDesigner = useCallback(() => {
     const { pathname, searchStr: current } = router.state.location
     void router.navigate({ href: designerHref(pathname, current) })
@@ -160,6 +163,10 @@ function WorkflowRoute() {
 
   const latest = show?.versions[0]?.version_number ?? null
   useEffect(() => {
+    const first = takeFirstAsk(id)
+    if (first) setDesignerRequest({ text: first, send: true })
+  }, [id])
+  useEffect(() => {
     if (!wantsDesigner || !show || activateRaw !== null) return
     const { pathname, searchStr: current } = router.state.location
     void router.navigate({ href: withoutDesigner(pathname, current, designable), replace: true })
@@ -191,7 +198,7 @@ function WorkflowRoute() {
     } else if (!mayOperate(show, role, 'activate')) {
       setActivateProblem(
         show.instance
-          ? 'Only an admin can activate a version of this instance workflow.'
+          ? 'Only an admin can activate a version of this service workflow.'
           : 'Only the owner can activate a version of this workflow.',
       )
     } else if (
@@ -214,7 +221,8 @@ function WorkflowRoute() {
     <DetailPage<WorkflowShow>
       query={query}
       header={(workflow) => ({
-        eyebrow: 'Workflow',
+        eyebrow: workflow.instance ? SERVICE_WORKFLOW : 'Workflow',
+        mark: workflow.instance ? <ServiceIcon size={24} /> : undefined,
         title: workflow.title?.trim() || 'Untitled workflow',
         back: { href: '/workflows', label: 'All workflows' },
         status: { label: state.label, tone: state.tone },
@@ -406,16 +414,20 @@ function WorkflowRoute() {
                       />
                     ),
                   },
-                  {
-                    id: 'approvals',
-                    title: 'Waiting for you',
-                    content: (
-                      <div className="tw:flex tw:flex-col tw:gap-4">
-                        <TasksSection api={api} show={show} />
-                        <ApprovalsTab api={api} show={show} />
-                      </div>
-                    ),
-                  },
+                  ...(show.instance
+                    ? []
+                    : [
+                        {
+                          id: 'approvals',
+                          title: 'Waiting for you',
+                          content: (
+                            <div className="tw:flex tw:flex-col tw:gap-4">
+                              <TasksSection api={api} show={show} />
+                              <ApprovalsTab api={api} show={show} />
+                            </div>
+                          ),
+                        },
+                      ]),
                   {
                     id: 'definition',
                     title: 'Definition',

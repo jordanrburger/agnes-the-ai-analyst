@@ -285,12 +285,14 @@ function inboxNote(day: InboxDay): string {
 }
 
 function InboxRow({
+  api,
   day,
   now,
   resolve,
   onOpen,
   answerHere,
 }: {
+  api: ApiClient
   day: InboxDay
   now: Date
   resolve: InboxResolve
@@ -313,7 +315,7 @@ function InboxRow({
         clamp={2}
         action={
           inline ? (
-            <NotificationResolve item={item} resolve={resolve} />
+            <NotificationResolve api={api} item={item} resolve={resolve} />
           ) : (
             <Button
               type="button"
@@ -353,6 +355,7 @@ function AgentMark({ agent, size = 28 }: { agent: AgentDay['agent']; size?: numb
 }
 
 function Rows({
+  api,
   items,
   now,
   label,
@@ -360,6 +363,7 @@ function Rows({
   onOpen,
   answerHere,
 }: {
+  api: ApiClient
   items: DayItem[]
   now: Date
   label: string
@@ -374,6 +378,7 @@ function Rows({
           return (
             <InboxRow
               key={item.id}
+              api={api}
               day={item}
               now={now}
               resolve={resolve}
@@ -572,7 +577,7 @@ function NeedPanel({
         day && item ? (
           <span className="up-next__panel-actions">
             {inline ? (
-              <NotificationResolve item={item} resolve={resolve} />
+              <NotificationResolve api={api} item={item} resolve={resolve} />
             ) : (
               <Button asChild variant="primary" size="small">
                 <AppLink href={primary ?? day.action.href}>{day.action.label}</AppLink>
@@ -673,7 +678,7 @@ function useWeekWork(
   if (query.isPending) return undefined
   if (query.isError)
     return query.error instanceof ApiError && query.error.status === 404 ? null : WEEK_FAILED
-  const lines = buildDigest(query.data.data, agents, schedules, true).lines
+  const lines = buildDigest(query.data.data, agents, schedules, true, true).lines
   const thisWeek = weekDots(lines, schedules, now)
   const quiet = !thisWeek.some((dot) => dot.mark !== 'next')
   const start = quiet ? lastWeekStart(now) : weekStart(now)
@@ -793,6 +798,7 @@ export function Triage({
   }
   const rows = (items: DayItem[], label: string, answerHere: boolean) => (
     <Rows
+      api={api}
       items={items}
       now={now}
       label={label}
