@@ -302,7 +302,9 @@ image() {
     alias=$1 flavour=$2 sha=$3 record=$4 failed=$5 log=$6 build=$7; shift 7
     {
       echo "$(date -u +%FT%TZ) building $alias"
-      "$build" --clean || true
+      clean=(--clean)
+      if [ "$flavour" = container ]; then clean+=(--container); fi
+      timeout 900 "$build" "${clean[@]}" || true
       if "$@"; then
         rm -f "$failed"
         printf "%s\n" "$sha" > "$record"
@@ -315,7 +317,7 @@ image() {
         done
         echo "$(date -u +%FT%TZ) published $alias"
       else
-        "$build" --clean || true
+        timeout 900 "$build" "${clean[@]}" || true
         printf "%s\n" "$sha" > "$failed"
         echo "$(date -u +%FT%TZ) building $alias failed; the same build is tried again in six hours"
       fi

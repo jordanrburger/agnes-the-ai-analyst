@@ -58,10 +58,12 @@ The first build takes 15 to 25 minutes. The script starts an `agnes-computer-bui
 from `images:ubuntu/24.04/cloud` with `app/computer/cloud-init.yaml` as user-data, waits for
 `cloud-init status --wait`, stops it, publishes it as `agnes-computer/<version>` (the container
 flavour as `agnes-computer/<version>/container`) and deletes the build instance. When creating
-the build instance fails, it deletes every image no alias names (the base image Incus keeps from
-an earlier download, which a cut-off download or a reboot can leave broken) and tries once more.
-`build-image.sh --clean` does only that cleanup, plus any leftover `agnes-computer-build` or
-`agnes-computer-build-c` instance, and builds nothing. `cloud-init.yaml`
+the build instance fails, it deletes the base image Incus keeps from an earlier download (an
+image Incus marks as cached, with no alias, of the flavour's type and with the source alias
+`ubuntu/24.04/cloud`), which a cut-off download or a reboot can leave broken, and tries once
+more. `build-image.sh --clean` (add `--container` for that flavour) does only that cleanup, plus
+any leftover `agnes-computer-build` or `agnes-computer-build-c` instance, and builds nothing.
+`cloud-init.yaml`
 embeds the other files in this directory verbatim; the contract test fails when they drift, so
 edit the file and re-embed it rather than the YAML alone.
 

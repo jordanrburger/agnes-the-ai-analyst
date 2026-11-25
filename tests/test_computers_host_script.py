@@ -62,12 +62,26 @@ case "$1" in
       exit 1
     fi
     : > "$S/images/0ba5e0000001"
-    touch "$S/instances/$3" ;;
+    touch "$S/base/0ba5e0000001" "$S/instances/$3" ;;
   exec) case "$*" in *"cloud-init status"*) echo "status: done" ;; esac ;;
   publish) echo "$4" > "$S/images/9e1b00000001" ;;
+  query)
+    sep="["
+    for f in "$S"/images/*; do
+      fp=${f##*/}
+      aliases="[]"; [ -s "$f" ] && aliases='[{"name":"named"}]'
+      if [ -f "$S/base/$fp" ]; then
+        cached=true; source='{"alias":"ubuntu/24.04/cloud","protocol":"simplestreams"}'
+      else
+        cached=false; source=null
+      fi
+      printf '%s{"fingerprint":"%s","cached":%s,"aliases":%s,"type":"container","update_source":%s}' \
+        "$sep" "$fp" "$cached" "$aliases" "$source"
+      sep=","
+    done
+    echo "]" ;;
   image)
     case "$2 $3" in
-      "list "*) ls "$S/images" ;;
       "delete "*)
         if [ -f "$S/images/$3" ]; then rm "$S/images/$3"; else rm $(grep -lx "$3" "$S"/images/*) 2>/dev/null; fi ;;
       "alias list")
@@ -84,11 +98,13 @@ esac
 
 def test_a_build_on_a_broken_cached_base_image_downloads_the_base_again(tmp_path):
     state = tmp_path / "incus"
-    (state / "images").mkdir(parents=True)
-    (state / "instances").mkdir()
+    for folder in ("images", "base", "instances"):
+        (state / folder).mkdir(parents=True)
     (state / "broken").write_text("abfe016001e3\n")
     (state / "images" / "abfe016001e3").write_text("")
+    (state / "base" / "abfe016001e3").write_text("")
     (state / "images" / "5a1e00000001").write_text("agnes-computer/2026.47.0/container\n")
+    (state / "images" / "0e7a00000001").write_text("")
     tools = tmp_path / "bin"
     tools.mkdir()
     incus = tools / "incus"
@@ -110,5 +126,6 @@ def test_a_build_on_a_broken_cached_base_image_downloads_the_base_again(tmp_path
     images = {path.name: path.read_text() for path in (state / "images").iterdir()}
     assert "abfe016001e3" not in images
     assert images["5a1e00000001"] == "agnes-computer/2026.47.0/container\n"
+    assert images["0e7a00000001"] == ""
     assert images["9e1b00000001"] == "agnes-computer/2026.48.0/container\n"
     assert not any(line.startswith("storage") for line in (state / "calls").read_text().splitlines())

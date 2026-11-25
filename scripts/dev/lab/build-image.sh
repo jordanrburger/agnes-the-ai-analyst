@@ -13,7 +13,7 @@ for arg in "$@"; do
         --version=*) VERSION="${arg#--version=}" ;;
         --cloud-init=*) CLOUD_INIT="${arg#--cloud-init=}" ;;
         --clean) CLEAN=1 ;;
-        *) echo "usage: build-image.sh [--container] [--version=VERSION] [--cloud-init=PATH] | --clean" >&2; exit 2 ;;
+        *) echo "usage: build-image.sh [--container] [--version=VERSION] [--cloud-init=PATH] | [--container] --clean" >&2; exit 2 ;;
     esac
 done
 
@@ -22,15 +22,33 @@ if ! incus list >/dev/null 2>&1; then
     INCUS=(sudo incus)
 fi
 
-drop_unaliased_images() {
-    local images named fingerprint
-    images="$("${INCUS[@]}" image list --format csv -c f)" || return 0
-    named="$("${INCUS[@]}" image alias list --format csv | cut -d, -f2)" || return 0
-    for fingerprint in $images; do
-        if ! grep -qxF "$fingerprint" <<<"$named"; then
-            if "${INCUS[@]}" image delete "$fingerprint"; then
-                echo "build-image: deleted the image $fingerprint, which no alias names"
-            fi
+BASE_ALIAS=ubuntu/24.04/cloud
+if [[ "$FLAVOUR" == container ]]; then
+    BASE_TYPE=container
+else
+    BASE_TYPE=virtual-machine
+fi
+
+drop_base_cache() {
+    local fingerprints fingerprint
+    fingerprints="$("${INCUS[@]}" query "/1.0/images?recursion=1" | python3 -c '
+import json
+import sys
+
+for image in json.load(sys.stdin):
+    source = image.get("update_source") or {}
+    if (
+        image.get("cached") is True
+        and not image.get("aliases")
+        and image.get("type") == sys.argv[2]
+        and source.get("protocol") == "simplestreams"
+        and source.get("alias") == sys.argv[1]
+    ):
+        print(image["fingerprint"])
+' "$BASE_ALIAS" "$BASE_TYPE")" || return 0
+    for fingerprint in $fingerprints; do
+        if "${INCUS[@]}" image delete "$fingerprint"; then
+            echo "build-image: deleted the cached base image $fingerprint ($BASE_ALIAS), so it is downloaded again"
         fi
     done
 }
@@ -43,7 +61,7 @@ if [[ "$CLEAN" == 1 ]]; then
             fi
         fi
     done
-    drop_unaliased_images
+    drop_base_cache
     exit 0
 fi
 [[ -f "$CLOUD_INIT" ]] || { echo "build-image: no cloud-init file at $CLOUD_INIT" >&2; exit 1; }
@@ -71,13 +89,13 @@ fi
 trap 'rc=$?; if [[ $rc -ne 0 ]]; then "${INCUS[@]}" delete -f "$NAME" >/dev/null 2>&1 || true; fi' EXIT
 
 init_build() {
-    timeout 600 "${INCUS[@]}" init images:ubuntu/24.04/cloud "$NAME" "${INIT_ARGS[@]}" \
+    timeout 600 "${INCUS[@]}" init "images:$BASE_ALIAS" "$NAME" "${INIT_ARGS[@]}" \
         -c cloud-init.user-data="$(cat "$CLOUD_INIT")"
 }
 if ! init_build; then
-    echo "build-image: creating the build instance failed; deleting the images no alias names and downloading the base again"
+    echo "build-image: creating the build instance failed; deleting the cached base image and downloading it again"
     "${INCUS[@]}" delete -f "$NAME" >/dev/null 2>&1 || true
-    drop_unaliased_images
+    drop_base_cache
     init_build
 fi
 timeout 300 "${INCUS[@]}" start "$NAME"
