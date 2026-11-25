@@ -3885,6 +3885,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
         "trash_retention_days": (0, 3650),
+        "max_apps_per_user": (1, 1000),
     }
     allowed_top = {"object_store", "alerts", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
@@ -3895,7 +3896,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
                 "data_apps.deploy_wait_seconds, data_apps.query_cache_seconds, data_apps.credential_refresh_days, "
                 "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep, "
-                "data_apps.trash_retention_days and "
+                "data_apps.trash_retention_days, data_apps.max_apps_per_user and "
                 "data_apps.host_memory_reserve_bytes and data_apps.alerts.* are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
@@ -5440,6 +5441,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "only data_apps.object_store.* (where hosted apps store their files), "
         "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length), "
         "data_apps.alerts.* (owner alert cooldown and test cap), "
+        "data_apps.max_apps_per_user (apps one person may own), "
         "data_apps.host_memory_reserve_bytes (shared container admission reserve) "
         "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
@@ -5514,6 +5516,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("code_upload_max_bytes",),
         ("code_upload_max_files",),
         ("trash_retention_days",),
+        ("max_apps_per_user",),
         ("alerts", "cooldown_minutes"),
         ("alerts", "tests_per_hour"),
         ("deploy_wait_seconds",),
@@ -7337,6 +7340,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Days an app stays in trash before a daily cleanup deletes it permanently (0-3650; 0 = never). "
                 "The cleanup frees the app's slug and never deletes the data the app collected. Only runs "
                 "while Move to trash for apps is on. Read on every run, so a save applies without a restart."
+            ),
+        },
+        "max_apps_per_user": {
+            "kind": "int",
+            "default": 3,
+            "hint": (
+                "Apps one person may own at once (1-1000). Drafts and apps in trash do not count, and admins "
+                "are not limited. Apps someone already owns above a lowered limit keep running. Read on "
+                "every create and restore, so a save applies without a restart."
             ),
         },
     },

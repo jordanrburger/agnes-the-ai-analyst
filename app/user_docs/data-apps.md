@@ -54,6 +54,11 @@ that you are not allowed to create an app, ask an admin for data-app
 authoring access. Admins give it to a group in [Access](/admin/access) under
 **Grant access**, item **Build apps**.
 
+One person can own up to 3 apps at a time unless your admin changed that number
+(**Apps per person** in the server settings). Drafts and apps in trash do not
+count. When you reach the number, delete or trash an app you no longer need, or
+ask an admin to raise it.
+
 ## Building an app with {{ brand }}
 
 The easiest way is to ask for it in [chat](/chat). {{ brand }} writes the
