@@ -586,7 +586,7 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT e.event_id, e.issue_id, e.occurred_at, r.number, r.title, r.body, r.status, r.page_url, "
-                    f"r.source_surface, {_REPORTER_NAME} AS reporter_name "
+                    f"r.source_surface, r.created_by_email, {_REPORTER_NAME} AS reporter_name "
                     "FROM issue_connector_events e JOIN issue_reports r ON r.id = e.issue_id "
                     "LEFT JOIN users u ON u.id = r.created_by "
                     f"WHERE e.connector_id = :c AND e.position IS NOT NULL AND {_LIVE_REQUEST} "

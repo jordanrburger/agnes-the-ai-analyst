@@ -154,7 +154,10 @@ _TTL = Field(
     description="Days until the token expires; left out, the service account token default applies.",
 )
 
-_SHARES_PEOPLE = "Add `people` (name and email) and `people_more` to every group responder served to this connector."
+_SHARES_PEOPLE = (
+    "Add `people` (name and email) and `people_more` to every group responder served to this connector, and the "
+    "reporter's `email` to its thread and answer requests."
+)
 
 
 class IssueConnectorResponse(BaseModel):
@@ -170,7 +173,9 @@ class IssueConnectorResponse(BaseModel):
     comment_cap_per_min: int
     answers_first: bool = Field(description="Whether this connector answers each report before it is routed.")
     answer_timeout_minutes: int = Field(description="How long a held report waits for its answer.")
-    shares_people: bool = Field(description="Whether this connector is told the people of each group responder.")
+    shares_people: bool = Field(
+        description="Whether this connector is told the people of each group responder and the reporter's email."
+    )
     filing_paused_at: datetime | None = None
     filing_paused_reason: str | None = None
     cursor_epoch: int
@@ -1444,7 +1449,9 @@ def list_connector_links(
     entries, next_after = links_page(
         connector["id"], after=after, limit=limit, base_url=base_url, responders=responders
     )
-    requests, requests_more = thread_requests(connector["id"], base_url=base_url) if after is None else ([], False)
+    requests, requests_more = (
+        thread_requests(connector["id"], base_url=base_url, responders=responders) if after is None else ([], False)
+    )
     answers, answers_more = (
         answer_requests(connector["id"], base_url=base_url, responders=responders) if after is None else ([], False)
     )

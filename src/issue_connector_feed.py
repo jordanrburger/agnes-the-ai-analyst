@@ -83,6 +83,10 @@ class Responders:
             view["people"], view["people_more"] = responder_people(responder, report, members)
         return view
 
+    def reporter(self, report: Mapping[str, Any]) -> dict[str, Any]:
+        email = report["created_by_email"] if self._people else None
+        return {"name": report["reporter_name"], **({"email": email} if email else {})}
+
 
 def _responder_fields(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:
     responder = responders.view(row["responder_id"], row["responder_kind"], row)
@@ -91,13 +95,13 @@ def _responder_fields(row: Mapping[str, Any], responders: Responders) -> dict[st
     return {"responder": responder, "answer": None}
 
 
-def _request_data(row: Mapping[str, Any]) -> dict[str, Any]:
-    return {"title": row["title"], "body": row["body"], "reporter": {"name": row["reporter_name"]}}
+def _request_data(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:
+    return {"title": row["title"], "body": row["body"], "reporter": responders.reporter(row)}
 
 
 def _answer_data(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:
     return {
-        **_request_data(row),
+        **_request_data(row, responders),
         "responder": responders.view(row["responder_id"], row["responder_kind"], row),
         "answer_by": row["answer_by"],
     }
@@ -146,7 +150,7 @@ def _event_data(
             "move": candidate["move"],
         }
     if kind == "thread.requested":
-        return _request_data(report)
+        return _request_data(report, responders)
     if kind == "answer.requested" and report["hold_state"] == "answering":
         return _answer_data(report, responders)
     return None
@@ -222,7 +226,7 @@ def read_page(
     return events, cursor, more
 
 
-def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str, Any]], bool]:
+def thread_requests(connector_id: str, *, base_url: str, responders: Responders) -> tuple[list[dict[str, Any]], bool]:
     sequence_backlog()
     rows = _repo().pending_thread_requests(
         connector_id, limit=THREAD_REQUESTS_MAX + 1, resolved_within_days=RETENTION_DAYS
@@ -238,7 +242,7 @@ def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str,
                 "status": row["status"],
                 "url": report_url(base_url, row["issue_id"]),
             },
-            "data": _request_data(row),
+            "data": _request_data(row, responders),
         }
         for row in rows[:THREAD_REQUESTS_MAX]
         if not withheld_from_connectors(row)
