@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -810,3 +811,48 @@ def test_a_browser_zone_retime_matching_the_old_time_in_the_owners_zone_still_mo
     assert change["status"] == "applied", change
     [row] = agent_schedules_repo().list_for_agent(world.agent_id)
     assert (row["schedule"], row["timezone"]) == (asked, "Europe/Prague")
+
+
+def test_a_resumed_approval_carries_no_outcome_note_and_the_next_prompt_does(settings_world, tmp_path):
+    import asyncio
+
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, DeliveryOutcome
+    from app.chat.persistence import ChatRepository
+    from app.coordination.factory import reset_coordination_for_tests
+    from tests.chat_fakes import FakeWS
+    from tests.test_chat_manager import _attach_fake_live_with_fake_handle, _make_workdir_mgr, _stdin_user_texts
+
+    world = settings_world
+    _at_level(world, "ask")
+    world.flags["settings_card_outcomes"] = True
+    session = _live_turn(world)
+    applied = _proposed_tone(world, session, "formal")
+    assert world.client.post(f"{PATH}/{applied}/confirm", headers=_auth(world.owner)).status_code == 200
+    reset_coordination_for_tests()
+    repo = ChatRepository(None)
+    manager = ChatManager(
+        provider=SimpleNamespace(provides_own_credentials=False),
+        workdir_mgr=_make_workdir_mgr(tmp_path, repo),
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
+    )
+
+    async def _run():
+        live = _attach_fake_live_with_fake_handle(manager, session.id, OWNER, FakeWS())
+        resumed = await manager._resume_parked_approval(live, "req-1", "allow", by_person=True)
+        told_after_resume = dict(live.settings_card_outcomes_told)
+        await manager._deliver_local_user_message(live, "what changed?")
+        await manager._deliver_local_user_message(live, "thanks")
+        return resumed, told_after_resume, dict(live.settings_card_outcomes_told), _stdin_user_texts(live.handle)
+
+    try:
+        resumed, told_after_resume, told, texts = asyncio.run(_run())
+    finally:
+        reset_coordination_for_tests()
+    assert resumed.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+    assert told_after_resume == {}
+    assert texts[0] == ""
+    assert texts[1].startswith("[What happened to settings cards") and texts[1].endswith("\nwhat changed?")
+    assert told == {applied: "applied"}
+    assert texts[2] == "thanks"
