@@ -432,10 +432,12 @@ enum OfflineRowAction: Hashable {
 
 extension OfflineLibrary {
   func isIncomplete(_ spaceID: String, origin: String) -> Bool {
-    guard let index = copy(spaceID, origin: origin)?.manifest.index else { return false }
+    guard let manifest = copy(spaceID, origin: origin)?.manifest, let index = manifest.index else { return false }
+    let settled = manifest.settledMembers ?? [:]
     let states = spaceSave(spaceID, origin: origin)?.states ?? [:]
     return index.members.contains { member in
       if member.id == spaceID { return false }
+      if settled[member.id] != nil, states[member.id] == nil { return false }
       if case .refused(let refusal) = states[member.id], OfflineSpaceSave.settles(refusal) { return false }
       guard let copy = copy(member.id, origin: origin) else { return true }
       return copy.manifest.kind != .manual || copy.access != .open

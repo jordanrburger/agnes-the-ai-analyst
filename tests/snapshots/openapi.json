@@ -51091,7 +51091,7 @@
           },
           "shares_people": {
             "default": false,
-            "description": "Add `people` (name and email) and `people_more` to every group responder served to this connector.",
+            "description": "Add `people` (name and email) and `people_more` to every group responder served to this connector, and the reporter's `email` to its thread and answer requests.",
             "title": "Shares People",
             "type": "boolean"
           },
@@ -85523,7 +85523,7 @@
             "type": "string"
           },
           "shares_people": {
-            "description": "Whether this connector is told the people of each group responder.",
+            "description": "Whether this connector is told the people of each group responder and the reporter's email.",
             "title": "Shares People",
             "type": "boolean"
           },
@@ -169807,7 +169807,7 @@
                 "type": "null"
               }
             ],
-            "description": "Add `people` (name and email) and `people_more` to every group responder served to this connector.",
+            "description": "Add `people` (name and email) and `people_more` to every group responder served to this connector, and the reporter's `email` to its thread and answer requests.",
             "title": "Shares People"
           }
         },
@@ -184210,7 +184210,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.48.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -243282,7 +243282,7 @@
     },
     "/api/artifacts/{artifact_id}/opened": {
       "post": {
-        "description": "Record that you opened this artifact, for your own Recently opened history.\n\nThe web app calls it for its artifact page and the iPhone app when a\ndocument is shown; nothing else should. Answers 204 in every case. It\nrecords for a browser session and for the sign-in of the iPhone app (a\n``cli-login`` token with the stack surface), and nothing for another\ntoken, an agent, view-as, or while the feature is off.",
+        "description": "Record that you opened this artifact, for your own Recently opened history.\n\nThe web app calls it for its artifact page and an iPhone app version that\ncounts opens when a document is shown; nothing else should. Answers 204\nin every case. It records for a browser session and for the sign-in of the iPhone app (a\n``cli-login`` token with the stack surface), and nothing for another\ntoken, an agent, view-as, or while the feature is off.",
         "operationId": "artifact_opened_api_artifacts__artifact_id__opened_post",
         "parameters": [
           {
@@ -280936,7 +280936,7 @@
         ]
       },
       "get": {
-        "description": "Your own Recently opened artifacts, newest first; only you see it.\n\nAn open is you opening an artifact in a browser (the reader page or the\nartifact page) or in the iPhone app. CLI and agent reads never count, and opens within about a\nminute of each other count once, so the order is approximate within a\nminute. Each item has ``artifact_id``, ``last_opened_at`` and\n``accessible``. An accessible item adds ``title``, ``owner_name``,\n``web_url``, ``reader_url``, ``status``, ``updated_at``, ``cover_source``\nand ``cover_url`` (the same card cover the artifact list shows),\n``content_kind``, ``presentation``, ``data_mode``, ``verifiable_numbers``,\n``owner_user_id`` and\n``changed_since_opened`` (someone else published a change more than a\nminute after your last open); one you can no\nlonger open carries only ``title_seen``, the title it had when you opened\nit. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own\npersonal artifact agent sees only the items within its reach. The sign-in of\n``agnes auth login`` and of the iPhone app reads this list with the surface\nit has, and changes nothing in it. Answers ``404 recent_artifacts_disabled``\nwhile the feature is off.",
+        "description": "Your own Recently opened artifacts, newest first; only you see it.\n\nAn open is you opening an artifact in a browser (the reader page or the\nartifact page) or in an iPhone app version that counts them.\nCLI and agent reads never count, and opens within about a minute\nof each other count once, so the order is approximate within a\nminute. Each item has ``artifact_id``, ``last_opened_at`` and\n``accessible``. An accessible item adds ``title``, ``owner_name``,\n``web_url``, ``reader_url``, ``status``, ``updated_at``, ``cover_source``\nand ``cover_url`` (the same card cover the artifact list shows),\n``content_kind``, ``presentation``, ``data_mode``, ``verifiable_numbers``,\n``owner_user_id`` and\n``changed_since_opened`` (someone else published a change more than a\nminute after your last open); one you can no\nlonger open carries only ``title_seen``, the title it had when you opened\nit. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own\npersonal artifact agent sees only the items within its reach. The sign-in of\n``agnes auth login`` and of the iPhone app reads this list with the surface\nit has, and changes nothing in it. Answers ``404 recent_artifacts_disabled``\nwhile the feature is off.",
         "operationId": "list_recent_artifacts_api_me_recent_artifacts_get",
         "parameters": [
           {

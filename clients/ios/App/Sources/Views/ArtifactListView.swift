@@ -10,6 +10,7 @@ struct ArtifactRoute: Hashable, Sendable {
   var version: Int?
   var spaceIndex = false
   var comment: CommentLink?
+  var waiting: WaitingComment?
 }
 
 struct ArtifactListView: View {

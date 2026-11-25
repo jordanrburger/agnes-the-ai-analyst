@@ -16,6 +16,35 @@ final class AgnesAPITests: XCTestCase {
     override func stopLoading() {}
   }
 
+  private final class Failing: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+      let code = URLError.Code(rawValue: Int(request.url!.lastPathComponent)!)
+      client?.urlProtocol(self, didFailWithError: URLError(code))
+    }
+    override func stopLoading() {}
+  }
+
+  func testARequestCountsAsNeverSentOnlyForAFailureBeforeAnyByte() async {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [Failing.self]
+    let session = URLSession(configuration: configuration)
+    let codes: [(URLError.Code, Bool)] = [
+      (.notConnectedToInternet, true), (.cannotConnectToHost, true), (.networkConnectionLost, false), (.timedOut, false),
+    ]
+    for (code, unsent) in codes {
+      let witness = SendWitness()
+      do {
+        _ = try await session.data(from: URL(string: "https://agnes.example.com/\(code.rawValue)")!, delegate: witness)
+        XCTFail("\(code)")
+      } catch {
+        XCTAssertEqual(witness.neverLeft(error), unsent, "\(code)")
+      }
+    }
+    XCTAssertFalse(SendWitness().neverLeft(URLError(.notConnectedToInternet)))
+  }
+
   func testAnOpeningIsCountedOncePerArtifactAndPostedWithTheSignIn() async throws {
     var openings = ArtifactOpenings()
     XCTAssertFalse(openings.counts(nil))

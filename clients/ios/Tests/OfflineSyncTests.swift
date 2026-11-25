@@ -323,6 +323,167 @@ final class OfflineSyncTests: XCTestCase {
     }
   }
 
+  func testAnOpeningStillBeingReportedDoesNotBringARemovedCopyBack() async throws {
+    let removals: [(OfflineLibrary) -> Void] = [
+      { [origin] in $0.remove("art_1", origin: origin) }, { [origin] in $0.removeAll(origin) },
+    ]
+    for remove in removals {
+      list(("art_1", day))
+      let library = await begun()
+      let latch = Latch()
+      defer { latch.open() }
+      library.reportOpening("art_1", origin: origin) { await latch.wait() }
+      try await until { latch.arrivals == 1 }
+      clock.advance(5)
+      remove(library)
+      clock.advance(5)
+      list(("art_1", 0))
+      await syncAgain(library)
+      XCTAssertNil(library.copy("art_1", origin: origin))
+      list(("art_1", 0))
+      latch.open()
+      for _ in 0..<50 { await Task.yield() }
+      await syncAgain(library)
+      XCTAssertNil(library.copy("art_1", origin: origin))
+      clock.advance(OfflineLibrary.openingMargin + 1)
+      list(("art_1", 0))
+      await syncAgain(library)
+      XCTAssertNotNil(library.copy("art_1", origin: origin))
+      library.end(origin: origin)
+      for store in stores { store.flush() }
+      backend.setRecent(.success([]))
+    }
+  }
+
+  func testABudgetRefusalAfterANewerOpeningIsTriedAgainAtOnce() async throws {
+    let library = await begun(makeLibrary(limits: OfflineShelfLimits(bytes: 2 * size)))
+    serve(nil, version: 3, body: "aaa1")
+    await read(library, "art_1")
+    clock.advance(1)
+    serve(nil, version: 3, body: "aaa2" + String(repeating: "x", count: size / 2))
+    let latch = Latch()
+    defer { latch.open() }
+    let reads = backend.reads
+    backend.onRead { if $0 == reads + 1 { await latch.wait() } }
+    clock.advance(OfflineLibrary.recentInterval)
+    backend.setTime(clock.now)
+    list(("art_2", day))
+    library.enterForeground()
+    try await until { latch.arrivals == 1 }
+    clock.advance(OfflineLibrary.recentInterval + 1)
+    backend.setTime(clock.now)
+    list(("art_2", 1))
+    library.enterForeground()
+    await library.waitForRecent()
+    latch.open()
+    await settle(library)
+    XCTAssertEqual(ids(library), ["art_2"])
+  }
+
+  func testARefusalOfAMemberWhoseRowChangedDuringTheRunIsNotKept() async throws {
+    func space(_ updatedAt: String) -> OfflineSpace {
+      let item = SpaceIndexItem(
+        id: "a1", title: "a1", summary: nil, coverURL: nil, updatedAt: updatedAt, locked: false, requestAccessURL: nil)
+      return OfflineSpace(
+        homeIsIndex: true,
+        index: OfflineSpaceIndex(title: "Space", groups: [SpaceIndexGroup(label: "All", items: [item])], more: false))
+    }
+    backend.setSpace("sp", space("1"))
+    backend.refuse("a1", OfflineRefusal.password)
+    let library = await begun()
+    let latch = Latch()
+    defer { latch.open() }
+    let backend = backend
+    backend.onRead { _ in if backend.ids.last == "a1" { await latch.wait() } }
+    library.save("sp", origin: origin)
+    try await until { latch.arrivals == 1 }
+    backend.setSpace("sp", space("2"))
+    _ = await library.verify("sp", origin: origin)
+    latch.open()
+    await library.waitForSpaces()
+    library.dismissSpace("sp", origin: origin)
+    XCTAssertEqual(library.copy("sp", origin: origin)?.manifest.settledMembers ?? [:], [:])
+    XCTAssertTrue(library.isIncomplete("sp", origin: origin))
+  }
+
+  func testRefusedMembersAreWrittenOverTheNewestListAndKeptByAnOlderWrite() async throws {
+    func index(_ updatedAt: String) -> OfflineSpaceIndex {
+      let items = ["a1", "a2"].map { id in
+        SpaceIndexItem(
+          id: id, title: id, summary: nil, coverURL: nil, updatedAt: id == "a1" ? updatedAt : "1", locked: false,
+          requestAccessURL: nil)
+      }
+      return OfflineSpaceIndex(title: "Space", groups: [SpaceIndexGroup(label: "All", items: items)], more: false)
+    }
+    backend.setSpace("sp", OfflineSpace(homeIsIndex: true, index: index("1")))
+    let library = await begun()
+    library.save("sp", origin: origin)
+    await library.waitForCaptures()
+    await library.waitForSpaces()
+    let old = try XCTUnwrap(library.copy("sp", origin: origin)?.manifest)
+    let scope = try XCTUnwrap(stores.last).scope(for: account().session)
+    var newer = old
+    newer.index = index("2")
+    newer.checkedAt = old.checkedAt.addingTimeInterval(60)
+    try scope.update(newer, policy: scope.policy("sp"))
+    let states: [String: OfflineMember] = ["a1": .refused(.password), "a2": .refused(.password)]
+    let stored = try XCTUnwrap(try scope.settle(states, asked: index("1"), copyID: old.copyID))
+    XCTAssertEqual(stored.index, index("2"))
+    XCTAssertEqual(stored.checkedAt, newer.checkedAt)
+    XCTAssertEqual(stored.settledMembers, ["a2": .password])
+    try scope.update(newer, policy: scope.policy("sp"))
+    let kept = try scope.load().manifests.first { $0.artifactID == "sp" }
+    XCTAssertEqual(kept?.settledMembers, ["a2": .password])
+  }
+
+  func testRefusedMembersOfASavedListSurviveARelaunchUntilTheirRowChanges() async throws {
+    func item(_ id: String, updatedAt: String = "1") -> SpaceIndexItem {
+      SpaceIndexItem(
+        id: id, title: id, summary: nil, coverURL: nil, updatedAt: updatedAt, locked: false, requestAccessURL: nil)
+    }
+    func space(_ items: [SpaceIndexItem]) -> OfflineSpace {
+      OfflineSpace(
+        homeIsIndex: true,
+        index: OfflineSpaceIndex(title: "Space", groups: [SpaceIndexGroup(label: "All", items: items)], more: false))
+    }
+    backend.setSpace("sp", space([item("a1"), item("a2")]))
+    backend.refuse("a2", OfflineRefusal.password)
+    let library = await begun()
+    library.save("sp", origin: origin)
+    await library.waitForCaptures()
+    await library.waitForSpaces()
+    XCTAssertEqual(library.spaceSave("sp", origin: origin)?.phase, .finished)
+    library.dismissSpace("sp", origin: origin)
+    XCTAssertFalse(library.isIncomplete("sp", origin: origin))
+    let again = await begun()
+    XCTAssertFalse(again.isIncomplete("sp", origin: origin))
+    backend.setSpace("sp", space([item("a1"), item("a2", updatedAt: "2")]))
+    _ = await again.verify("sp", origin: origin)
+    XCTAssertTrue(again.isIncomplete("sp", origin: origin))
+  }
+
+  func testAnOpeningHeardDuringACaptureIsItsDate() async throws {
+    let latch = Latch()
+    defer { latch.open() }
+    let library = await begun()
+    clock.advance(day)
+    list(("art_1", day))
+    let reads = backend.reads
+    backend.onRead { if $0 == reads + 1 { await latch.wait() } }
+    backend.setTime(clock.now)
+    library.enterForeground()
+    try await until { latch.arrivals == 1 }
+    clock.advance(OfflineLibrary.recentInterval + 1)
+    list(("art_1", 60))
+    let later = clock.now.addingTimeInterval(-60)
+    backend.setTime(clock.now)
+    library.enterForeground()
+    await library.waitForRecent()
+    latch.open()
+    await settle(library)
+    XCTAssertEqual(library.kept("art_1", origin: origin), .until(later.addingTimeInterval(14 * day)))
+  }
+
   func testARemovalWithoutAServerTimeBlocksEverythingOpenedBeforeTheNextConnection() async throws {
     list(("art_1", day))
     let library = await begun()

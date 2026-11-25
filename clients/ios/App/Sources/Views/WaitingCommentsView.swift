@@ -17,7 +17,6 @@ struct WaitingCommentsView: View {
           } label: {
             row(comment)
           }
-          .buttonStyle(.plain)
           .swipeActions(edge: .trailing, allowsFullSwipe: false) { discardButton(comment) }
           .contextMenu {
             Button {
@@ -65,7 +64,8 @@ struct WaitingCommentsView: View {
   private func open(_ comment: WaitingComment) {
     guard let account = app.selectedAccount else { return }
     app.showArtifact(
-      ArtifactRoute(id: comment.place.artifactID, title: comment.title ?? "", pageID: comment.place.pageID),
+      ArtifactRoute(id: comment.place.artifactID, title: comment.title ?? "", pageID: comment.place.pageID,
+        waiting: comment),
       in: account)
   }
 
@@ -76,6 +76,8 @@ struct WaitingCommentsView: View {
       }
       WaitingCommentRow(comment: comment, here: true, offline: !app.offline.network.reachable)
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
   }
 

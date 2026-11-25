@@ -27,8 +27,7 @@ private struct OfflineSwipe: ViewModifier {
   private var past: Bool { offset >= OfflineSwipeArea.threshold }
 
   private var offersSave: Bool {
-    app.offline.copy(artifactID, origin: origin)?.manifest.kind != .manual
-      && OfflineRowAction.available(artifactID, origin: origin, library: app.offline).contains(.save)
+    OfflineRowAction.available(artifactID, origin: origin, library: app.offline).contains(.save)
   }
 
   @ViewBuilder

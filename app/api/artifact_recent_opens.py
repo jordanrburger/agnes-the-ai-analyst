@@ -344,8 +344,9 @@ def list_recent_artifacts(
     """Your own Recently opened artifacts, newest first; only you see it.
 
     An open is you opening an artifact in a browser (the reader page or the
-    artifact page) or in the iPhone app. CLI and agent reads never count, and opens within about a
-    minute of each other count once, so the order is approximate within a
+    artifact page) or in an iPhone app version that counts them.
+    CLI and agent reads never count, and opens within about a minute
+    of each other count once, so the order is approximate within a
     minute. Each item has ``artifact_id``, ``last_opened_at`` and
     ``accessible``. An accessible item adds ``title``, ``owner_name``,
     ``web_url``, ``reader_url``, ``status``, ``updated_at``, ``cover_source``
@@ -526,9 +527,9 @@ def artifact_opened(
 ) -> Response:
     """Record that you opened this artifact, for your own Recently opened history.
 
-    The web app calls it for its artifact page and the iPhone app when a
-    document is shown; nothing else should. Answers 204 in every case. It
-    records for a browser session and for the sign-in of the iPhone app (a
+    The web app calls it for its artifact page and an iPhone app version that
+    counts opens when a document is shown; nothing else should. Answers 204
+    in every case. It records for a browser session and for the sign-in of the iPhone app (a
     ``cli-login`` token with the stack surface), and nothing for another
     token, an agent, view-as, or while the feature is off.
     """
