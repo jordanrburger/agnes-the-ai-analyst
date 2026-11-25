@@ -152,19 +152,6 @@ function CliAuthStartRoute() {
               </>
             }
           />
-        ) : asksElevation && parsed.kind !== 'outdated-client' ? (
-          <StateView
-            state="failed"
-            size="page"
-            titleAs="h1"
-            title={clientCopy.title}
-            message={
-              <>
-                This approval link is invalid. Run <code>agnes auth elevate</code> again from your
-                terminal.
-              </>
-            }
-          />
         ) : parsed.kind === 'outdated-client' ? (
           <StateView
             state="blocked"
@@ -185,7 +172,16 @@ function CliAuthStartRoute() {
             size="page"
             titleAs="h1"
             title={clientCopy.title}
-            message="This sign-in link is invalid. Run agnes auth login again from your terminal, or press Sign in again in the app."
+            message={
+              asksElevation ? (
+                <>
+                  This approval link is invalid. Run <code>agnes auth elevate</code> again from your
+                  terminal.
+                </>
+              ) : (
+                'This sign-in link is invalid. Run agnes auth login again from your terminal, or press Sign in again in the app.'
+              )
+            }
           />
         )
       }
