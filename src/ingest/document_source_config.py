@@ -202,7 +202,7 @@ def validate_reviewed_manifests(value: object, *, allow_removals: bool = False) 
     return manifests
 
 
-def reviewed_manifest_digest(connection_id: str) -> str | None:
+def reviewed_manifest_approvals() -> dict[str, str]:
     from app.instance_config import InstanceConfigUnreadable, get_value
     from src.overlay_merge import REVIEWED_MANIFESTS_PATH
     from src.request_memo import without_request_memo
@@ -210,6 +210,10 @@ def reviewed_manifest_digest(connection_id: str) -> str | None:
     try:
         with without_request_memo():
             value = get_value(*REVIEWED_MANIFESTS_PATH, default={})
-        return validate_reviewed_manifests(value).get(connection_id)
+        return validate_reviewed_manifests(value)
     except (InstanceConfigUnreadable, OSError, ValueError):
-        return None
+        return {}
+
+
+def reviewed_manifest_digest(connection_id: str) -> str | None:
+    return reviewed_manifest_approvals().get(connection_id)

@@ -301,6 +301,7 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
     from app.auth.dependencies import get_current_user
     from app.auth.session_principal import ChannelPrincipal
     from app.chat.types import Surface
+    from src.ingest import reviewed_text_evidence as reviewed_evidence
     from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
     from src.ingest.reviewed_text_evidence import load_review_manifest, reviewed_text_evidence
     from tests.db_pg.test_exhaustive_snapshot_pg import _add
@@ -313,10 +314,26 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
     admin, analyst = "admin1", "analyst1"
     access = repos.document_reader_access_repo()
 
-    def add_managed_collection(slug):
-        cid = repos.file_corpora_repo().create(name=slug, slug=slug, description=None, created_by=admin)
+    collection_ids = iter(
+        sorted(
+            repos.file_corpora_repo().create(
+                name=f"Managed Collection {index}",
+                slug=f"managed-collection-{index}",
+                description=None,
+                created_by=admin,
+            )
+            for index in range(15)
+        )
+    )
+
+    def reserve_managed_collection(slug):
+        cid = next(collection_ids)
         repos.source_connections_repo().create(id=slug, name=slug, source_type="test", config={})
         assert access.reserve_collection(slug, cid)
+        return cid
+
+    def add_managed_collection(slug):
+        cid = reserve_managed_collection(slug)
         file_id, blob = _add(repos, cid, slug)
         reader = preparation_with_table_evidence(prepare_document)
         evidence = reader(Path(blob.storage_path), "text/markdown").table_evidence
@@ -331,16 +348,19 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
             )
         return cid, file_id, blob, evidence
 
-    primary, _, primary_blob, _ = add_managed_collection("calculation-primary")
+    unapproved = [reserve_managed_collection(f"calculation-unapproved-{index}") for index in range(2)]
     member, member_file, member_blob, member_native_evidence = add_managed_collection("calculation-member")
+    evidence_only = {
+        slug: reserve_managed_collection(slug) for slug in (f"calculation-evidence-only-{index}" for index in range(9))
+    }
+    primary, _, primary_blob, _ = add_managed_collection("calculation-primary")
     decoy, _, decoy_blob, _ = add_managed_collection("calculation-decoy")
-    unapproved, _, _, _ = add_managed_collection("calculation-unapproved")
+    third, _, third_blob, _ = add_managed_collection("calculation-third")
     group = repos.user_groups_repo().create("Calculation analysts")["id"]
     repos.user_group_members_repo().add_member(analyst, group, source="manual")
     grants = repos.resource_grants_repo()
-    grants.create(group, "collection", primary)
-    grants.create(group, "collection", decoy)
-    grants.create(group, "collection", unapproved)
+    for collection_id in (*unapproved, *evidence_only.values(), primary, decoy, third):
+        grants.create(group, "collection", collection_id)
 
     body = {
         "version": 1,
@@ -396,6 +416,30 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
         }
     )
 
+    approve(
+        {
+            **body,
+            "connection_id": "calculation-third",
+            "collection_id": third,
+            "documents": {third_blob.sha256: {"records": []}},
+        }
+    )
+    approvals["not-a-reservation"] = original_digest
+
+    def approve_evidence(only):
+        for connection_id, collection_id in only:
+            approve(
+                {
+                    **body,
+                    "connection_id": connection_id,
+                    "collection_id": collection_id,
+                    "calculations": {},
+                }
+            )
+
+    evidence_sources = list(evidence_only.items())
+    approve_evidence(evidence_sources[:2])
+
     sessions = repos.chat_session_repo()
     admin_chat = sessions.create_session(user_email="admin@test.com", surface=Surface.WEB)
     analyst_chat = sessions.create_session(user_email="analyst@test.com", surface=Surface.WEB)
@@ -420,19 +464,30 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
     plain = plain_response.json()
     assert "document_calculations_next_after" not in plain
     assert all("document_calculations" not in row for row in plain["items"])
-    assert {primary, decoy, unapproved} <= {row["id"] for row in plain["items"]}
+    assert {*unapproved, primary, decoy, third} <= {row["id"] for row in plain["items"]}
     assert member not in plain_response.text
 
-    first = client.get(list_path, params={"document_calculations_after": ""}, headers=direct_analyst)
-    assert first.status_code == 200 and first.headers["Cache-Control"] == "private, no-store"
-    first_page = first.json()
-    collection_order = sorted([primary, decoy, unapproved])
-    cursor = first_page["document_calculations_next_after"]
-    assert cursor == collection_order[1]
-    second = client.get(list_path, params={"document_calculations_after": cursor}, headers=direct_analyst)
-    assert second.status_code == 200
-    second_page = second.json()
-    assert second_page["document_calculations_next_after"] is None
+    loaded = []
+
+    def track_load(data_dir, digest, connection_id, collection_id):
+        loaded.append(collection_id)
+        return load_review_manifest(data_dir, digest, connection_id, collection_id)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reviewed_evidence, "load_review_manifest", track_load)
+        first = client.get(list_path, params={"document_calculations_after": ""}, headers=direct_analyst)
+        assert first.status_code == 200 and first.headers["Cache-Control"] == "private, no-store"
+        first_page = first.json()
+        collection_order = [primary, decoy, third]
+        first_evidence = list(evidence_only.values())[:2]
+        assert loaded == [*first_evidence, *collection_order[:2]]
+        cursor = first_page["document_calculations_next_after"]
+        assert cursor == decoy
+        second = client.get(list_path, params={"document_calculations_after": cursor}, headers=direct_analyst)
+        assert second.status_code == 200
+        second_page = second.json()
+        assert second_page["document_calculations_next_after"] is None
+        assert loaded == [*first_evidence, *collection_order]
     for response, page, ids in ((first, first_page, collection_order[:2]), (second, second_page, collection_order[2:])):
         assert [row["id"] for row in page["items"]] == [row["id"] for row in plain["items"]]
         published = {row["id"]: row["document_calculations"] for row in page["items"] if "document_calculations" in row}
@@ -441,12 +496,39 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
                 "document_calculations"
             ]
             for collection_id in ids
-            if collection_id != unapproved
         }
         assert not any(value in response.text for value in (member, hidden_digest, member_file, "hidden_name"))
         assert "document_query_schema" not in response.text
+    with monkeypatch.context() as patch:
+        patch.setattr(reviewed_evidence, "load_review_manifest", track_load)
+        loaded.clear()
+        published_approvals = approvals.copy()
+        approvals.pop("calculation-decoy")
+        approvals.pop("calculation-third")
+        sole = client.get(list_path, params={"document_calculations_after": ""}, headers=direct_analyst)
+        assert sole.json()["document_calculations_next_after"] is None
+        assert {row["id"] for row in sole.json()["items"] if "document_calculations" in row} == {primary}
+        assert loaded == [*first_evidence, primary]
+        approvals.update(published_approvals)
+
+        approve_evidence(evidence_sources[2:])
+        loaded.clear()
+        bounded = client.get(list_path, params={"document_calculations_after": ""}, headers=direct_analyst)
+        evidence_ids = list(evidence_only.values())
+        assert bounded.json() == {**plain, "document_calculations_next_after": evidence_ids[7]}
+        assert loaded == evidence_ids[:8]
+        resumed = client.get(list_path, params={"document_calculations_after": evidence_ids[7]}, headers=direct_analyst)
+        assert resumed.json()["document_calculations_next_after"] == decoy
+        assert {row["id"] for row in resumed.json()["items"] if "document_calculations" in row} == {primary, decoy}
+        assert loaded == [*evidence_ids, primary, decoy]
+
     beyond = client.get(list_path, params={"document_calculations_after": "unknown"}, headers=direct_analyst)
     assert beyond.json() == {**plain, "document_calculations_next_after": None}
+
+    approvals["not-a-reservation"] = "invalid digest"
+    invalid_config = client.get(list_path, params={"document_calculations_after": ""}, headers=direct_analyst)
+    assert invalid_config.json() == {**plain, "document_calculations_next_after": None}
+    del approvals["not-a-reservation"]
 
     channel = ChannelPrincipal(
         session_id="collection-list-channel-session",
@@ -556,4 +638,5 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
     assert "document_calculations" not in client.get(detail_path, headers=direct_admin).json()
     revoked_list = client.get(list_path, params={"document_calculations_after": ""}, headers=direct_analyst)
     assert all("document_calculations" not in row for row in revoked_list.json()["items"])
+    assert revoked_list.json()["document_calculations_next_after"] is None
     assert client.post(path, headers=admin_private, json=select).json() == denied.json()

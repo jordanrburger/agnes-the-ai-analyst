@@ -100,6 +100,7 @@ REINGEST_STALE_PROCESSING_MINUTES = 15
 DEFAULT_FILE_LIST_LIMIT = 25
 MAX_FILE_LIST_LIMIT = 200
 _DOCUMENT_CALCULATION_COLLECTION_PAGE_SIZE = 2
+_DOCUMENT_CALCULATION_MANIFEST_SCAN_LIMIT = 8
 
 
 def _clamp_file_list_limit(limit: int) -> int:
@@ -425,19 +426,26 @@ def _accessible_corpus_ids(user) -> list[str]:
 
 def _add_document_calculations(items: list[dict], after: str) -> str | None:
     from app.api.document_queries import current_review_manifest
-    from src.ingest.document_source_access import reserved_collection_ids
+    from src.ingest.document_source_access import collections_reserved_for_connections
+    from src.ingest.document_source_config import reviewed_manifest_approvals
     from src.ingest.reviewed_text_evidence import reviewed_calculations
 
-    reserved = reserved_collection_ids()
+    approved = collections_reserved_for_connections(reviewed_manifest_approvals().keys())
     candidates = sorted(
-        (item for item in items if item["id"] > after and item["id"] in reserved),
+        (item for item in items if item["id"] > after and item["id"] in approved),
         key=lambda item: item["id"],
     )
-    page = candidates[:_DOCUMENT_CALCULATION_COLLECTION_PAGE_SIZE]
-    for item in page:
+    published = 0
+    for examined, item in enumerate(candidates[:_DOCUMENT_CALCULATION_MANIFEST_SCAN_LIMIT], start=1):
         if (manifest := current_review_manifest(item["id"])) and (calculations := reviewed_calculations(manifest)):
             item["document_calculations"] = calculations
-    return page[-1]["id"] if len(candidates) > len(page) else None
+            published += 1
+        if (
+            published == _DOCUMENT_CALCULATION_COLLECTION_PAGE_SIZE
+            or examined == _DOCUMENT_CALCULATION_MANIFEST_SCAN_LIMIT
+        ):
+            return item["id"] if examined < len(candidates) else None
+    return None
 
 
 @router.get("", response_model=CollectionListOut, response_model_exclude_unset=True)

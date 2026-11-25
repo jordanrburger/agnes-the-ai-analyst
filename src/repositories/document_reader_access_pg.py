@@ -159,6 +159,18 @@ class DocumentReaderAccessPgRepository:
         with self._engine.connect() as conn:
             return frozenset(conn.execute(sa.text("SELECT collection_id FROM document_source_collections")).scalars())
 
+    def collections_reserved_for_connections(self, connection_ids: Iterable[str]) -> frozenset[str]:
+        params = {"connection_ids": list(connection_ids)}
+        with self._engine.connect() as conn:
+            return frozenset(
+                conn.execute(
+                    sa.text(
+                        "SELECT collection_id FROM document_source_collections WHERE connection_id = ANY(:connection_ids)"
+                    ),
+                    params,
+                ).scalars()
+            )
+
     def bind(self, connection_id: str, user_id: str, collection_id: str, subject: str) -> bool:
         if not subject.strip():
             raise ValueError("A document reader requires a verified source subject")
