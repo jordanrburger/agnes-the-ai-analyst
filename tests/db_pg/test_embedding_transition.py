@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import pytest
+import sqlalchemy as sa
+
+from src.ingest import embeddings as emb
+from tests.helpers.read_scope import collection_scope
+
+SMALL = [0.1] * 384
+LARGE = [0.2] * 1024
+
+
+@pytest.fixture
+def world(pg_engine_at_head, monkeypatch):
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('c1', 'c', 'C', 'u')"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO corpus_files (id, corpus_id, filename, sha256, file_type) "
+                "VALUES ('f1', 'c1', 'd.txt', 'abc', 'txt')"
+            )
+        )
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
+    from src import db_pg
+
+    db_pg.dispose()
+    db_pg.get_engine()
+    monkeypatch.setattr(emb, "TRANSITION_READY", True)
+    monkeypatch.setattr(emb, "_source_repos", lambda: [_repos()[0]])
+    monkeypatch.setattr(emb, "target_model_key", lambda: "bge-m3")
+    emb.reset_serving_cache()
+    yield pg_engine_at_head
+    emb.reset_serving_cache()
+
+
+def _chunk(engine, chunk_id, vector, text="some text"):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO corpus_chunks (id, corpus_id, file_id, ordinal, text, embedding) "
+                "VALUES (:id, 'c1', 'f1', 0, :text, :v)"
+            ),
+            {"id": chunk_id, "v": vector, "text": text},
+        )
+
+
+def _repos():
+    from src.repositories import corpus_chunks_repo, embedding_serving_repo
+
+    return corpus_chunks_repo(), embedding_serving_repo()
+
+
+def test_stored_vectors_keep_serving_their_model_when_the_target_changes(world):
+    _chunk(world, "ck1", SMALL)
+    chunks, state = _repos()
+
+    assert emb.serving_model_key() == "bge-small"
+    assert state.get() == "bge-small"
+    assert chunks.list_embeddings_for_ids(collection_scope(["c1"]), ["ck1"]) == {"ck1": pytest.approx(SMALL)}
+    assert chunks.has_missing_embeddings("bge-m3") is True
+
+
+def test_an_instance_with_nothing_stored_serves_the_target_at_once(world):
+    _, state = _repos()
+
+    assert emb.serving_model_key() == "bge-m3"
+    assert state.get() == "bge-m3"
+
+
+def test_the_target_vectors_take_over_in_one_step_when_none_is_missing(world):
+    _chunk(world, "ck1", SMALL)
+    _chunk(world, "ck2", SMALL)
+    chunks, state = _repos()
+    scope = collection_scope(["c1"])
+    assert emb.serving_model_key() == "bge-small"
+
+    assert chunks.set_missing_embeddings({"ck1": LARGE}, model="bge-m3") == 1
+    assert emb.promote_if_complete() is False
+    assert chunks.list_embeddings_for_ids(scope, ["ck1", "ck2"]) == {
+        "ck1": pytest.approx(SMALL),
+        "ck2": pytest.approx(SMALL),
+    }
+
+    assert chunks.set_missing_embeddings({"ck2": LARGE}, model="bge-m3") == 1
+    assert emb.promote_if_complete() is True
+    assert state.get() == "bge-m3"
+    assert chunks.list_embeddings_for_ids(scope, ["ck1", "ck2"]) == {
+        "ck1": pytest.approx(LARGE),
+        "ck2": pytest.approx(LARGE),
+    }
+    assert chunks.list_missing_embeddings(after_id=None, limit=10, model="bge-m3") == []
+
+
+def test_a_stored_vector_of_another_model_is_not_served_as_the_serving_one(world, monkeypatch):
+    _chunk(world, "ck1", SMALL)
+    chunks, state = _repos()
+    state.set("bge-m3")
+    emb.reset_serving_cache()
+
+    assert chunks.list_embeddings_for_ids(collection_scope(["c1"]), ["ck1"]) == {}
+
+
+def test_the_backfill_builds_the_target_model_beside_the_serving_one_and_flips_at_the_end(world, monkeypatch):
+    from src.ingest import embedding_backfill
+
+    _chunk(world, "ck1", SMALL)
+    _, state = _repos()
+    asked = []
+
+    def embed(texts, model_key=None):
+        asked.append(model_key)
+        return [LARGE for _ in texts]
+
+    monkeypatch.setattr(embedding_backfill, "embed_texts", embed)
+    monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: True)
+    assert emb.serving_model_key() == "bge-small"
+
+    result = embedding_backfill.backfill_missing_embeddings()
+
+    assert result["embedded"] == 1
+    assert asked == ["bge-m3"]
+    assert state.get() == "bge-m3"
+    with world.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM corpus_chunk_vectors WHERE model = 'bge-m3'")).scalar() == 1
+
+
+@pytest.mark.parametrize(
+    ("ready", "endpoint", "enabled"),
+    [(False, False, False), (True, True, False), (True, False, True), (False, True, False)],
+)
+def test_the_transition_runs_only_when_ready_and_without_an_endpoint(monkeypatch, ready, endpoint, enabled):
+    monkeypatch.setattr(emb, "TRANSITION_READY", ready)
+    monkeypatch.setattr(emb, "_endpoint_config", lambda: object() if endpoint else None)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr(emb, "target_model_key", lambda: "bge-m3")
+
+    assert emb.transition_enabled() is enabled
+    if not enabled:
+        assert emb.serving_model_key() == "bge-m3"
+        assert emb.vector_model_key() is None
+
+
+def _axis(size, index):
+    return [1.0 if i == index else 0.0 for i in range(size)]
+
+
+def test_a_collection_search_ranks_with_the_serving_model_before_and_after_the_flip(world, monkeypatch):
+    from src.ingest import retrieval
+
+    _chunk(world, "ck1", _axis(384, 0), text="quarterly revenue report")
+    _chunk(world, "ck2", _axis(384, 1), text="quarterly revenue report")
+    chunks, _ = _repos()
+    queries = {"bge-small": _axis(384, 1), "bge-m3": _axis(1024, 0)}
+    monkeypatch.setattr(retrieval, "embed_query", lambda text: queries[emb.serving_model_key()])
+    scope = collection_scope(["c1"])
+
+    before = retrieval.search(scope, "quarterly revenue report", k=2)
+
+    chunks.set_missing_embeddings({"ck1": _axis(1024, 0), "ck2": _axis(1024, 1)}, model="bge-m3")
+    assert emb.promote_if_complete() is True
+    after = retrieval.search(scope, "quarterly revenue report", k=2)
+
+    assert [r["chunk_id"] for r in before][0] == "ck2"
+    assert [r["chunk_id"] for r in after][0] == "ck1"
+
+
+def test_the_package_fingerprint_changes_when_the_serving_model_flips(world):
+    from src.knowledge_packaging import corpus_fingerprint
+
+    _chunk(world, "ck1", SMALL)
+    chunks, _ = _repos()
+    before = corpus_fingerprint("c1")
+
+    chunks.set_missing_embeddings({"ck1": LARGE}, model="bge-m3")
+    assert emb.promote_if_complete() is True
+
+    assert corpus_fingerprint("c1") != before
