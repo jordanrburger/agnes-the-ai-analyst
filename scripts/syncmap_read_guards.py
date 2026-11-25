@@ -106,6 +106,12 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
         ),
         "functions": (
             *_pairs(
+                "src/repositories/document_reader_access_pg.py",
+                "DocumentReaderAccessPgRepository.reserve_collection",
+                "DocumentReaderAccessPgRepository.publish",
+                "DocumentReaderAccessPgRepository.visible_file_ids",
+            ),
+            *_pairs(
                 "src/repositories/graph_pg.py",
                 "GraphPgRepository.add_alias_source",
                 "GraphPgRepository.create_edge",

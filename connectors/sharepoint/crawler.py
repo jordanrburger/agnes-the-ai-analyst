@@ -2980,9 +2980,9 @@ def convert_to_markdown(path: Path, mime: str, *, source_path: Optional[str] = N
     An ``ImportError`` propagates: with no converter there is nothing to
     ingest, so the run fails clean rather than silently indexing nothing.
     """
-    from src.ingest.convert import convert_to_markdown as _convert
+    from src.ingest.document_preparation import prepare_document
 
-    return _convert(path, mime, source_path=source_path)
+    return prepare_document(path, mime, source_path=source_path)
 
 
 def anonymize_markdown(text: str, *, key: bytes, detector: Any = None) -> Any:

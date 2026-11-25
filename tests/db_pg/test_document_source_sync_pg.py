@@ -345,3 +345,67 @@ def test_a_mapped_document_that_moves_onto_a_hand_upload_never_loses_its_chunks_
     assert result.failed["p1"].startswith("PathTaken")
     assert repos.corpus_file_sources_repo().resolve(CORPUS_ID, "p1") == mapped_id
     assert repos.corpus_files_repo().get(manual_id)["sha256"] == "manual"
+
+
+def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(repos, indexed, pg_engine_at_head):
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO users (id, email) VALUES ('first', 'a@example.org'), ('second', 'b@example.org')")
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO source_connections (id, name, source_type, config) VALUES ('source', 'Test', 'test', '{}')"
+            )
+        )
+
+    readers = repos.document_reader_access_repo()
+    assert readers.reserve_collection("source", CORPUS_ID)
+    assert readers.is_reserved(CORPUS_ID)
+    assert not readers.reserve_collection("source", CORPUS_ID)
+
+    wiki = Wiki()
+    wiki.edit(_doc("first", "One"))
+    wiki.edit(_doc("second", "Two"))
+    assert sync_documents(wiki, CORPUS_ID).failed == {}
+    first_file, second_file = indexed
+    files = repos.corpus_files_repo()
+    revisions = {file_id: files.get(file_id)["sha256"] for file_id in indexed}
+
+    def publish(refresh, selected):
+        return readers.publish(
+            refresh,
+            {file_id: revisions[file_id] for file_id in selected},
+            "cursor",
+            verified_at=datetime.now(UTC),
+            lifetime=timedelta(minutes=5),
+        )
+
+    assert readers.bind("source", "first", CORPUS_ID, "subject-one")
+    assert readers.bind("source", "second", CORPUS_ID, "subject-two")
+    assert readers.begin_refresh("source", "first", "subject-two") is None
+    first = readers.begin_refresh("source", "first", "subject-one")
+    second = readers.begin_refresh("source", "second", "subject-two")
+    assert publish(first, [first_file])
+    assert publish(second, [second_file])
+    assert readers.visible_file_ids("source", "first") == {first_file}
+    assert readers.visible_file_ids("source", "second") == {second_file}
+
+    first = readers.begin_refresh("source", "first", "subject-one")
+    assert first.cursor == "cursor"
+    assert readers.visible_file_ids("source", "first") == set()
+    readers.revoke("source", "first")
+    assert not publish(first, [first_file])
+    assert readers.visible_file_ids("source", "first") == set()
+    assert readers.visible_file_ids("source", "second") == {second_file}
+
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET sha256 = 'new' WHERE id = :id"), {"id": second_file})
+    assert readers.visible_file_ids("source", "second") == set()
+    second = readers.begin_refresh("source", "second", "subject-two")
+    with pytest.raises(ValueError, match="unavailable documents"):
+        publish(second, [second_file])
+    assert readers.visible_file_ids("source", "second") == set()
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("DELETE FROM source_connections WHERE id = 'source'"))
+    assert readers.is_reserved(CORPUS_ID)
+    assert readers.visible_file_ids("source", "first") == set()

@@ -145,6 +145,7 @@ import subprocess
 import tempfile
 import threading
 import zipfile
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from xml.etree import ElementTree
@@ -1002,6 +1003,9 @@ def _disclose_image_placeholders(text: str) -> tuple[str, int]:
     return "".join(out), total
 
 
+PageOcr = Callable[[Path, tuple[int, ...], str | None], Mapping[int, str]]
+
+
 def convert_to_markdown(
     path: Path,
     mime: str,
@@ -1009,6 +1013,7 @@ def convert_to_markdown(
     max_chars: int = DEFAULT_MAX_CHARS,
     source_path: str | None = None,
     suffix: str | None = None,
+    page_ocr: PageOcr | None = None,
 ) -> ConvertResult:
     """Convert one file to markdown.
 
@@ -1079,7 +1084,7 @@ def convert_to_markdown(
         text = _read_text(path, filename, max_chars)
         engine = ENGINE_PASSTHROUGH
     elif suffix == ".pdf" or (not suffix and declared in _PDF_MIMES):
-        text, engine = _convert_pdf(path, filename, source_path=source_path)
+        text, engine = _convert_pdf(path, filename, source_path=source_path, page_ocr=page_ocr)
     elif suffix == ".xlsx" and _file_size(path) > LARGE_XLSX_STREAMING_THRESHOLD_BYTES:
         text, engine, rescue = _convert_large_xlsx(path, filename, max_chars)
     elif suffix in LEGACY_OFFICE_SUFFIXES:
@@ -1703,7 +1708,13 @@ def _convert_markitdown_with_rescue(
 # ---------------------------------------------------------------------- pdf
 
 
-def _convert_pdf(path: Path, filename: str, *, source_path: str | None = None) -> tuple[str, str]:
+def _convert_pdf(
+    path: Path,
+    filename: str,
+    *,
+    source_path: str | None = None,
+    page_ocr: PageOcr | None = None,
+) -> tuple[str, str]:
     """PDF → markdown through the structure pass, and only through it.
 
     :func:`src.ingest.pdf_structure.reconstruct_pdf` is the ONE
@@ -1739,7 +1750,8 @@ def _convert_pdf(path: Path, filename: str, *, source_path: str | None = None) -
     from src.ingest.pdf_structure import reconstruct_pdf
 
     try:
-        structured = str(reconstruct_pdf(path)).strip()
+        document = reconstruct_pdf(path)
+        structured = str(document).strip()
     except Exception as exc:
         raise ConversionError(
             filename,
@@ -1749,6 +1761,21 @@ def _convert_pdf(path: Path, filename: str, *, source_path: str | None = None) -
         ) from exc
 
     text_chars = _text_char_count(structured)
+    if page_ocr is not None and document.image_pages:
+        from src.ingest.scan_ocr import ScanOcrUnavailable
+
+        pages = tuple(sorted(document.image_pages))
+        try:
+            transcribed = page_ocr(path, pages, source_path)
+        except ScanOcrUnavailable as exc:
+            raise ConversionError(filename, f"scan OCR failed: {exc}", engine=ENGINE_OCR) from exc
+        if not transcribed and text_chars < MIN_PDF_TEXT_CHARS:
+            return "", ENGINE_PYPDFIUM2
+        chunks = list(document.pages)
+        for index in pages:
+            chunks[index] = transcribed.get(index, "").strip() or f"[Page {index + 1}: image text unavailable]"
+        return PAGE_BREAK.join(chunks).strip(), ENGINE_OCR if transcribed else ENGINE_PYPDFIUM2
+
     if text_chars >= MIN_PDF_TEXT_CHARS:
         return structured, ENGINE_PYPDFIUM2
     logger.info("PDF %s has no usable text layer (%d text chars)", filename, text_chars)

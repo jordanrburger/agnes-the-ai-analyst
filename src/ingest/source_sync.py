@@ -61,6 +61,10 @@ class EmptyDocument(ValueError):
     pass
 
 
+class UnindexableDocument(ValueError):
+    pass
+
+
 class PathTaken(RuntimeError):
     pass
 

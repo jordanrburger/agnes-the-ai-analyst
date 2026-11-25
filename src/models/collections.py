@@ -31,6 +31,7 @@ PG notes:
 from __future__ import annotations
 
 from datetime import datetime
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy import REAL, BigInteger, DateTime, ForeignKey, Integer, String
@@ -228,3 +229,50 @@ class CorpusFileEvent(Base):
         server_default=_text("CURRENT_TIMESTAMP"),
         nullable=False,
     )
+
+
+class DocumentSourceCollection(Base):
+    __tablename__ = "document_source_collections"
+    __table_args__ = (sa.UniqueConstraint("collection_id", "connection_id"),)
+
+    collection_id: Mapped[str] = mapped_column(ForeignKey("file_corpora.id", ondelete="CASCADE"), primary_key=True)
+    connection_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+
+
+class DocumentReaderAccess(Base):
+    __tablename__ = "document_reader_access"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["collection_id", "connection_id"],
+            ["document_source_collections.collection_id", "document_source_collections.connection_id"],
+            ondelete="CASCADE",
+        ),
+        sa.Index("ix_document_reader_access_collection", "collection_id"),
+    )
+
+    connection_id: Mapped[str] = mapped_column(
+        ForeignKey("source_connections.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    collection_id: Mapped[str] = mapped_column(ForeignKey("file_corpora.id", ondelete="CASCADE"), nullable=False)
+    subject: Mapped[str] = mapped_column(String, nullable=False)
+    refresh_id: Mapped[UUID | None] = mapped_column(sa.Uuid(), nullable=True)
+    verified_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cursor: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class DocumentReaderFile(Base):
+    __tablename__ = "document_reader_files"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["connection_id", "user_id"],
+            ["document_reader_access.connection_id", "document_reader_access.user_id"],
+            ondelete="CASCADE",
+        ),
+        sa.Index("ix_document_reader_files_file", "file_id"),
+    )
+
+    connection_id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    file_id: Mapped[str] = mapped_column(ForeignKey("corpus_files.id", ondelete="CASCADE"), primary_key=True)
+    file_sha256: Mapped[str] = mapped_column(String, nullable=False)
