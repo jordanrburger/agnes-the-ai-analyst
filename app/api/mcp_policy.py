@@ -761,16 +761,22 @@ def enforce_action_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authori
     return reader
 
 
+def reconnect_href(source_id: str) -> str:
+    from urllib.parse import quote
+
+    return f"/settings/connections?source={quote(str(source_id), safe='')}"
+
+
 # Remedy message templates. Web-first when a public URL is configured so a
 # user in web chat / Cowork gets a clickable path; CLI fallback otherwise so an
 # unset public URL degrades gracefully instead of emitting a broken link. Both
 # live here as constants so every transport emits identical text.
 _REMEDY_WEB = (
-    "You are not connected to {label!r}. Open {base}/settings/connections?source={sid} and add your token, then try again."
+    "You are not connected to {label!r}. Open {base}{path} and add your token, then try again."
 )
 _REMEDY_CLI = "You are not connected to {label!r}. Run `agnes mcp my-secret set {sid}` to connect your own account."
 _REMEDY_WEB_OAUTH = (
-    "You are not connected to {label!r}. Open {base}/settings/connections?source={sid}, choose "
+    "You are not connected to {label!r}. Open {base}{path}, choose "
     '"Connect with {label}" to sign in with your own account, then try again.'
 )
 _REMEDY_CLI_OAUTH = (
@@ -794,7 +800,7 @@ class PerUserCredentialMissing(Exception):
         base = get_public_url()
         if base:
             template = _REMEDY_WEB_OAUTH if oauth else _REMEDY_WEB
-            msg = template.format(label=source_label, base=base, sid=source_id)
+            msg = template.format(label=source_label, base=base, sid=source_id, path=reconnect_href(source_id))
         else:
             template = _REMEDY_CLI_OAUTH if oauth else _REMEDY_CLI
             msg = template.format(label=source_label, sid=source_id)
@@ -975,7 +981,7 @@ def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
         ("mcp_user_oauth_token", source_id, caller_user_id),
         lambda: mcp_user_oauth_tokens_repo().get(source_id, caller_user_id),
     )
-    if row is None:
+    if row is None or row.get("rejected_at"):
         return True
     expires_at = row.get("expires_at")
     if expires_at is None:
@@ -1340,7 +1346,7 @@ def _failure_reason(diag: Any, source_id: str) -> str:
     if diag.personal_credential:
         return (
             f"your sign-in for this source was rejected (HTTP {diag.http_status}). "
-            f"Reconnect it at /connections/{source_id}."
+            f"Reconnect it at {reconnect_href(source_id)}."
         )
     if outcome == "unreachable":
         return f"could not connect ({diag.error_class}{detail})."
@@ -1396,7 +1402,7 @@ def _slack_connection_remedy(source: dict[str, Any], error: str) -> str | None:
         return "Slack could not open that conversation. Check the link and your access in Slack."
     if codes & {"invalid_auth", "missing_authorization_header", "not_authed", "token_expired", "token_revoked"}:
         if uses_personal_login(source):
-            return f"Slack rejected your sign-in. Reconnect Slack at /connections/{source['id']}."
+            return f"Slack rejected your sign-in. Reconnect Slack at {reconnect_href(source['id'])}."
         return "Slack rejected the connection's credential. Ask your administrator to check the Slack connection."
     return None
 

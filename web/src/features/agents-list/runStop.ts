@@ -1,7 +1,7 @@
 import { retryWhileServerIsAway } from '../../api/queryClient'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
-import type { ToastKind } from '../../patterns/toast'
+import { toast, type ToastKind } from '../../patterns/toast'
 import type { AgentsListApi } from './api'
 
 export const AGENTS_INDEX_KEY = ['agents-index'] as const
@@ -55,4 +55,20 @@ export function stopFailure(e: Error): StopFailure {
       finished: false,
     }
   return { text: 'Could not stop the run. Try again in a moment.', kind: 'error', finished: false }
+}
+
+export function useStopRun(client: AgentsListApi, onChanged: () => void, onStopped?: () => void) {
+  return useMutation({
+    mutationFn: (runId: string) => client.stopRun(runId),
+    onSuccess: () => {
+      toast('Stopping the run. It ends at its next safe point.', 'success')
+      onStopped?.()
+      onChanged()
+    },
+    onError: (e: Error) => {
+      const failure = stopFailure(e)
+      toast(failure.text, failure.kind)
+      if (failure.finished) onChanged()
+    },
+  })
 }

@@ -73,6 +73,7 @@ export interface ConversationPaneProps {
   onDelete?: () => void
   onListing?: () => void
   onSchedulesChanged?: () => void
+  onMarkHandled?: (schedule: ScheduleRow) => void
   onAgentCreated?: () => void
   onAgentDeleted?: (agentId: string) => void
 }
@@ -100,6 +101,7 @@ interface PaneLink {
   connectionAvailable: (key: string, agentId: string, available: boolean) => void
   connectionsChanged: (key: string, agentId: string | null) => void
   schedulesChanged: (key: string, agentId: string) => void
+  markHandled: (key: string, schedule: ScheduleRow) => void
   agentCreated: (key: string) => void
   agentDeleted: (key: string, agentId: string) => void
   unsaved: (key: string, unsaved: boolean) => void
@@ -158,6 +160,7 @@ const KeptConversation = memo(function KeptConversation({
         link.connectionAvailable(key, agentId, available),
       onConnectionsChanged: (agentId: string | null) => link.connectionsChanged(key, agentId),
       onSchedulesChanged: (agentId: string) => link.schedulesChanged(key, agentId),
+      onMarkHandled: (schedule: ScheduleRow) => link.markHandled(key, schedule),
       onAgentCreated: () => link.agentCreated(key),
       onAgentDeleted: (agentId: string) => link.agentDeleted(key, agentId),
       onUnsavedChange: (unsaved: boolean) => link.unsaved(key, unsaved),
@@ -289,6 +292,9 @@ export function ConversationPane(props: ConversationPaneProps) {
       },
       schedulesChanged: (key, agent) => {
         if (live(key) && ours(agent)) latest.current.onSchedulesChanged?.()
+      },
+      markHandled: (key, schedule) => {
+        if (live(key)) latest.current.onMarkHandled?.(schedule)
       },
       agentCreated: (key) => {
         if (live(key)) latest.current.onAgentCreated?.()
