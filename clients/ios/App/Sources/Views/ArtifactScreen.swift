@@ -748,7 +748,7 @@ struct ArtifactScreen: View {
     } else if status == 401 || (status == 403 && info?.passwordActive == true) {
       protected = true
     } else {
-      failure = ServerSignal.statuses.contains(status) ? ServerText.maybe : PhoneText.artifactFailed
+      failure = ServerSignal.statuses.contains(status) ? ServerText.readerAway : PhoneText.artifactFailed
     }
   }
 

@@ -56,10 +56,10 @@ final class ServerWatchTests: XCTestCase {
 
   func testEveryScreenSharesOneProbeAndTheReturnIsToldOnce() async {
     let server = FakeGateway()
-    let watch = ServerWatch(probe: server.probe, sleep: server.sleep, jitter: { 0 })
+    let watch = ServerWatch(probe: server.probe, sleep: server.sleep, jitter: { 0 }, clock: server.clock)
     watch.active = true
     let origin = a
-    for _ in 0..<5 { watch.heard(.updating(retryAfter: 15), origin: origin, started: .now) }
+    for _ in 0..<5 { watch.heard(.updating(retryAfter: 15), origin: origin, started: server.clock()) }
     let slept = await eventually { await server.sleeping == 1 }
     XCTAssertTrue(slept)
     await server.answer(.updating(retryAfter: 15))
@@ -76,7 +76,7 @@ final class ServerWatchTests: XCTestCase {
     let back = await eventually { !watch.isAway(origin) }
     XCTAssertTrue(back)
     XCTAssertEqual(watch.returns(origin), 1)
-    watch.heard(.updating(retryAfter: 15), origin: origin, started: .now - .seconds(60))
+    watch.heard(.updating(retryAfter: 15), origin: origin, started: server.clock() - .seconds(60))
     XCTAssertFalse(watch.isAway(origin))
   }
 
@@ -123,11 +123,12 @@ final class ServerWatchTests: XCTestCase {
   func testAfterFiveMinutesItSaysSoAndAsksForATryThatChecksAtOnce() async {
     let server = FakeGateway()
     await server.answer(.updating(retryAfter: 30))
-    let watch = ServerWatch(probe: server.probe, sleep: server.sleep, jitter: { 0 })
+    let watch = ServerWatch(probe: server.probe, sleep: server.sleep, jitter: { 0 }, clock: server.clock)
     watch.active = true
     let origin = a
-    watch.heard(.updating(retryAfter: 30), origin: origin, started: .now)
+    watch.heard(.updating(retryAfter: 30), origin: origin, started: server.clock())
     for round in 1...10 {
+      if round == 4 { await server.answer(nil) }
       let sleeping = await eventually { await server.delays.count == round }
       XCTAssertTrue(sleeping)
       XCTAssertEqual(watch.outage(origin)?.slow, false)
@@ -142,6 +143,46 @@ final class ServerWatchTests: XCTestCase {
     let back = await eventually { !watch.isAway(origin) }
     XCTAssertTrue(back)
     await server.wake()
+  }
+
+  func testAProbeAskedBeforeANewerRefusalDoesNotEndTheOutage() async {
+    let server = FakeGateway()
+    await server.holdProbes()
+    await server.answer(.answered)
+    let watch = ServerWatch(probe: server.probe, sleep: server.sleep, jitter: { 0 }, clock: server.clock)
+    watch.active = true
+    let origin = a
+    watch.heard(.updating(retryAfter: 15), origin: origin, started: server.clock())
+    _ = await eventually { await server.sleeping == 1 }
+    await server.wake()
+    let asking = await eventually { await server.probing == 1 }
+    XCTAssertTrue(asking)
+    server.advance(1)
+    watch.heard(.updating(retryAfter: 15), origin: origin, started: server.clock())
+    await server.releaseProbes()
+    let waitsAgain = await eventually { await server.sleeping == 1 }
+    XCTAssertTrue(waitsAgain)
+    XCTAssertTrue(watch.isAway(origin))
+    XCTAssertEqual(watch.returns(origin), 0)
+    await server.wake()
+    _ = await eventually { await server.probing == 1 }
+    await server.releaseProbes()
+    let back = await eventually { watch.returns(origin) == 1 }
+    XCTAssertTrue(back)
+  }
+
+  func testALateFailureIsTriedOnceMoreAndOnlyMaintenanceLooksCalm() {
+    let outage = ServerOutage(certain: true)
+    XCTAssertTrue(ServerText.triesByItself(ServerText.updating, outage: nil))
+    XCTAssertTrue(ServerText.triesByItself(ServerText.maybe, outage: nil))
+    XCTAssertFalse(ServerText.triesByItself(ServerText.updating, outage: outage))
+    XCTAssertFalse(ServerText.triesByItself(ServerText.readerAway, outage: nil))
+    XCTAssertTrue(ServerText.showsCalm(ServerText.readerAway, outage: nil))
+    let denied = APIError.server(status: 403, code: "insufficient_level", message: "You cannot open this.").userMessage
+    XCTAssertFalse(ServerText.showsCalm(denied, outage: outage))
+    let noConnection = APIError.transport("").userMessage
+    XCTAssertTrue(ServerText.showsCalm(noConnection, outage: outage))
+    XCTAssertFalse(ServerText.showsCalm(noConnection, outage: nil))
   }
 
   func testTheArtifactsHomeKeepsWhatItShowsAndOtherwiseUsesTheSavedCopies() {
@@ -160,6 +201,20 @@ private actor FakeGateway {
   private(set) var delays: [TimeInterval] = []
   private var next: ServerSignal? = .updating(retryAfter: 15)
   private var held: [CheckedContinuation<Void, Never>] = []
+  private var asking: [CheckedContinuation<Void, Never>] = []
+  private var holdsProbes = false
+  private let time = FakeTime()
+
+  nonisolated var clock: @MainActor () -> ContinuousClock.Instant { { [time] in time.now } }
+  nonisolated func advance(_ seconds: TimeInterval) { time.advance(seconds) }
+  var probing: Int { asking.count }
+  func holdProbes() { holdsProbes = true }
+
+  func releaseProbes() {
+    let waiting = asking
+    asking = []
+    waiting.forEach { $0.resume() }
+  }
 
   var sleeping: Int { held.count }
 
@@ -174,13 +229,23 @@ private actor FakeGateway {
     waiting.forEach { $0.resume() }
   }
 
-  private func take(_ origin: String) -> ServerSignal? {
+  private func take(_ origin: String) async -> ServerSignal? {
     asked.append(origin)
+    if holdsProbes { await withCheckedContinuation { asking.append($0) } }
     return next
   }
 
   private func hold(_ delay: TimeInterval) async {
     delays.append(delay)
     await withCheckedContinuation { held.append($0) }
+    time.advance(delay)
   }
+}
+
+private final class FakeTime: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value = ContinuousClock.now
+
+  var now: ContinuousClock.Instant { lock.withLock { value } }
+  func advance(_ seconds: TimeInterval) { lock.withLock { value += .seconds(seconds) } }
 }

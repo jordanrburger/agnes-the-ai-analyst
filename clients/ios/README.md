@@ -132,7 +132,7 @@ App/
       ArtifactBrowse.swift          the navigation of the Artifacts tab across a fold, its list and home models
       ArtifactReading.swift         embed URL, reader-host check, search snippet runs, relative times
       ReaderLinkGate.swift          whether a link activation in the reader may open something: a recent touch, the touched link, or a confirmation
-    Server/
+    Availability/
       ServerWatch.swift             what the gateway answers while a server restarts, one probe per server
       ServerViews.swift             its calm placeholder and slim line at the bottom, and the refresh of the visible screen when it is back
     Comments/
@@ -497,7 +497,7 @@ In `APIError` both stay `.server` with the codes `server_upgrading` and `gateway
 switched-off feature and not a denial, a comment's `POST` is still of unknown outcome, and a saved copy's check is *unavailable*. `ServerWatch` (in `AppModel`, per server origin) keeps the outage and one probe,
 `GET /api/health` without the token: after `retry_after` (5 to 30 s), then 1.5 times longer up to 30 s, up to a fifth more at random, only in the foreground, at once when the app comes back, and never after the
 account is gone. An answer ends it only if it was asked for after the outage was last seen. `onServerReturn` then reloads the screen on view, hidden ones when they are opened; the Artifacts home's own look for an unreachable server
-and the reconnects of a conversation stand still meanwhile. After 300 s of waiting the text offers **Try again**. A `502`-`504` of the reader host alone shows the calm text with **Try again** and starts no probe.
+and the reconnects of a conversation stand still meanwhile. A failure that arrives after the return is tried once more by its placeholder; only failures of these two kinds (and no connection meanwhile) look calm, a denial stays itself. After 300 s in the foreground, whether the probe is answered or not, the text offers **Try again**. A `502`-`504` of the reader host alone shows the calm text with **Try again** and starts no probe.
 
 ### Needs you
 

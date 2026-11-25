@@ -253,7 +253,8 @@ final class ArtifactCommentsModel: Identifiable {
       case .requiresPostgres:
         listing = nil
         phase = .unavailable
-      default: phase = .failed("\(CommentText.loadFailed) \(failure.userMessage)")
+      default:
+        phase = .failed(failure.isServerAway ? failure.userMessage : "\(CommentText.loadFailed) \(failure.userMessage)")
       }
     }
   }
