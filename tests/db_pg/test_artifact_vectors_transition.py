@@ -102,6 +102,7 @@ def test_the_index_job_builds_the_target_rows_beside_the_serving_ones_and_drops_
     from src.artifacts.links import run_index_job
 
     serving = {"key": "bge-small"}
+    monkeypatch.setattr("src.artifacts.links._resting", lambda: False)
     monkeypatch.setattr(emb, "transition_enabled", lambda: True)
     monkeypatch.setattr(emb, "serving_model_key", lambda: serving["key"])
     monkeypatch.setattr(emb, "target_model_key", lambda: "bge-m3")
