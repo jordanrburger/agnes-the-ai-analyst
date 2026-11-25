@@ -26960,6 +26960,30 @@ class SourceFileCell(BaseModel):
     last_run: SourceLastRun | None = None
 
 
+class SourceDriveResult(BaseModel):
+    added: int = 0
+    updated: int = 0
+    unchanged: int = 0
+    deleted: int = 0
+    failed_count: int = 0
+
+
+class SourceDriveCell(BaseModel):
+    """A Google Drive connection: its folder, Collection, schedule and last sync."""
+
+    folder_id: str
+    folder_name: str | None = None
+    recursive: bool = False
+    schedule: str
+    collection_id: str | None = None
+    collection_name: str | None = None
+    collection_slug: str | None = None
+    last_run_at: str | None = None
+    last_result: SourceDriveResult | None = None
+    last_error: str | None = None
+    deletion_refused: bool = False
+
+
 class SourceNextStep(BaseModel):
     """The one move that gets a source's data to a person."""
 
@@ -27001,6 +27025,7 @@ class DataSourceCard(BaseModel):
     semantic: SourceSemanticCell | None = None
     cost: SourceCostCell | None = None
     file_source: SourceFileCell | None = None
+    drive_sync: SourceDriveCell | None = None
     feeds: SourceFeedsCell | None = None
     keboola_import: KeboolaImport | None = None
 
@@ -27010,6 +27035,7 @@ class DataSourcesOverview(BaseModel):
 
     can_store_secrets: bool
     admin_uploads_shared: bool = False
+    google_drive_available: bool = False
     sources: list[DataSourceCard]
 
 
@@ -27099,6 +27125,8 @@ def _connection_subtitle(row: dict) -> str | None:
     source_type = row.get("source_type")
     if source_type == "sharepoint":
         return _sharepoint_identity(config)
+    if source_type == "google_drive":
+        return f"folder {config.get('folder_name') or config.get('folder_id') or '(none)'}"
     bits: list[str] = []
     if source_type == "bigquery":
         bits.append(f"project {config['project']}" if config.get("project") else "no project")
@@ -27141,6 +27169,7 @@ def _data_source_card(row: dict, cells: dict) -> DataSourceCard:
         semantic=cells.get("semantic"),
         cost=cells.get("cost"),
         file_source=_file_source_cell(file_source) if file_source else None,
+        drive_sync=cells.get("drive_sync"),
         feeds=cells.get("feeds"),
         keboola_import=_keboola_import(row),
     )
@@ -27159,6 +27188,8 @@ def get_data_sources_overview(
     from app.secrets_vault import can_store_secrets
     from app.switches import switch_value
     from app.web.source_state import source_inventory
+    from connectors.google_drive.loader import google_drive_dependencies
+    from src.repositories import use_pg
 
     inventory = source_inventory(user=user)
     pipelines = inventory["pipelines"]
@@ -27166,6 +27197,7 @@ def get_data_sources_overview(
     return DataSourcesOverview(
         can_store_secrets=can_store_secrets(),
         admin_uploads_shared=bool(switch_value("library_auto_share_admin_uploads")),
+        google_drive_available=use_pg() and google_drive_dependencies()[0],
         sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
     )
 

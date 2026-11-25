@@ -33,13 +33,29 @@ other document in {{ brand }}.
 2. **Share the folder.** In Google Drive, share the folder with the service
    account's `client_email` (an address ending in `iam.gserviceaccount.com`) as
    a **Viewer**. A Shared Drive folder works the same way.
-3. **Pick or create the Collection** that should receive the documents, and
-   note its id. A Collection that a Google Drive connection feeds is managed by
-   it, so uploads by hand into it are refused.
-4. **Add the connection.** The server needs the `gdrive` extra (`agnes[gdrive]`,
-   or an image that includes it); without it adding the connection answers
-   with a message naming the missing packages. It also needs the Postgres
-   app-state backend.
+3. **Add the connection.** In **Admin > Sources**, choose **Add source**, then
+   **Google Drive**. The server needs the `gdrive` extra (`agnes[gdrive]`, or an
+   image that includes it) and the Postgres app-state backend; without them the
+   option is not offered, and adding the connection from the command line
+   answers with a message naming what is missing.
+
+   - **Connect:** name the connection, paste the folder's link from the browser
+     address bar (or its id), choose whether sub-folders are read, and paste the
+     service account key. The key is stored encrypted and is never shown
+     again. Only a Google service account key whose `token_uri` is
+     `https://oauth2.googleapis.com/token` is accepted. The panel shows the
+     account's email, the address the folder must be shared with.
+   - **Destination:** pick the Collection that receives the documents, or create
+     one, and choose how often to sync. A Collection that a Google Drive
+     connection feeds is managed by it, so uploads by hand into it are refused.
+     A new Collection is private to you: share it from the Library so people
+     can find the documents.
+   - **Save, test & sync** saves the connection, tests that the folder is
+     readable by the account (naming the account to share it with when it is
+     not), and starts the first sync. The result shows in the panel and in the
+     connection's details.
+
+   The same steps from the command line:
 
    ```bash
    agnes admin connection add --name team-handbook --source-type google_drive \
@@ -48,21 +64,24 @@ other document in {{ brand }}.
    agnes admin connection test <connection-id>
    ```
 
-   The key is stored encrypted and is never shown again. Only a Google
-   service account key whose `token_uri` is `https://oauth2.googleapis.com/token`
-   is accepted. The test names the account the folder must be shared with when
-   Drive refuses it.
-5. **Wait for the first run**, or start it now:
+4. **Wait for the first run**, or start it now with **Sync now** in the
+   connection's details in **Admin > Sources**, or from the command line:
 
    ```bash
    agnes admin jobs enqueue document-source-sync --payload '{"connection_id": "<connection-id>"}'
    ```
 
+The connection's details show the folder, the Collection, the schedule, the time and
+result of the last sync (added, updated, unchanged, removed, failed) and, when
+the last run failed, why. **Edit** changes the folder, the Collection, the
+schedule or the key, and keeps the sync history.
+
 ## Schedule
 
-A connection syncs every 6 hours by default. Set `schedule` in its config to
-change it: `every 1h`, `daily 03:00`, a `cron` line, or `manual` to sync only
-when you start it. Runs must be at least 15 minutes apart. The scheduler looks
+A connection syncs every 6 hours by default. Choose another schedule in the
+panel (every hour, every 6 hours, every day at 03:00 UTC, or only when you start
+it), or set `schedule` in its config from the command line: `every 1h`,
+`daily 03:00`, a `cron` line, or `manual`. Runs must be at least 15 minutes apart. The scheduler looks
 for due connections every 5 minutes, and at most 10 connections run each time.
 
 Editing the connection keeps its sync history. Each connection's last run, its
@@ -79,7 +98,9 @@ Google Doc with no text is skipped and is not an error.
 If a run would remove more than half of the documents the connection has
 synced (at least 10 of them), it stops without removing anything and says so.
 That protects the Collection from a folder that was emptied or unshared by
-mistake. When the folder really did shrink, start one run that may remove them:
+mistake. The connection's details show the stopped run; when the folder really did
+shrink, choose **Remove them and sync** and confirm. From the command line, start
+one run that may remove them:
 
 ```bash
 agnes admin jobs enqueue document-source-sync --payload '{"connection_id": "<connection-id>", "force": true}'

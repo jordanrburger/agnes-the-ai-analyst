@@ -23,6 +23,7 @@ MAX_CONNECTIONS_PER_SWEEP = 10
 SWEEP_BUDGET_SECONDS = 1200
 EMPTY_DOCUMENT = "EmptyDocument"
 FAILURE_SAMPLE_CHARS = 200
+DELETION_REFUSED = "Nothing was deleted"
 
 
 class SyncUnavailable(RuntimeError):
@@ -145,7 +146,7 @@ def _sync_connection(row: dict[str, Any], *, force: bool, job_id: Any) -> tuple[
         }
         error = _failure_text(result.failed)
     except UnsafeDeletion as exc:
-        error = f"{exc}. Nothing was deleted; if the folder really shrank, run a one-off sync with force set to true."
+        error = f"{exc}. {DELETION_REFUSED}. Check that the folder is still shared, then confirm the removal."
     except (SyncUnavailable, ServiceAccountMissing, ServiceAccountInvalid) as exc:
         error = str(exc)
     except Exception as exc:
