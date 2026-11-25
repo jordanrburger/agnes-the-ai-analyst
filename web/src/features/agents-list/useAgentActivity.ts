@@ -12,12 +12,10 @@ import {
   type ConversationsByAgent,
   type MainSessionByAgent,
 } from './activity'
+import { ACTIVITY_FRESH_MS, ACTIVITY_KEY, readActivity, type ActivityRead } from './activityQuery'
 
-const ACTIVITY_KEY = ['agents-activity'] as const
-const RAIL_KEY = ['chat', 'rail'] as const
 const REFRESH_MS = 30_000
 const NONE: ConversationActivity[] = []
-const CONVERSATIONS_OFF: ReadonlySet<number> = new Set([409, 501])
 
 export interface AgentActivity {
   activity: ActivityByAgent
@@ -26,11 +24,6 @@ export interface AgentActivity {
   conversations: boolean | undefined
   markRead: (agentId: string) => Promise<void>
   markUnread: (agentId: string) => Promise<void>
-}
-
-interface ActivityRead {
-  ok: boolean
-  rows: ConversationActivity[]
 }
 
 const isActivity = (row: unknown): row is ConversationActivity =>
@@ -48,14 +41,8 @@ export function useAgentActivity(api: ApiClient, enabled: boolean): AgentActivit
   const query = useQuery({
     queryKey: ACTIVITY_KEY,
     enabled,
-    queryFn: async (): Promise<ActivityRead> => {
-      const { data, response } = await api.GET('/api/v1/agent-conversations')
-      if (CONVERSATIONS_OFF.has(response.status)) return { ok: false, rows: NONE }
-      if (!response.ok) throw new Error(`agent conversations: ${response.status}`)
-      const rows = Array.isArray(data) ? data : NONE
-      queryClient.setQueryData(RAIL_KEY, rows)
-      return { ok: true, rows }
-    },
+    queryFn: () => readActivity(api, queryClient),
+    staleTime: ACTIVITY_FRESH_MS,
     refetchInterval: REFRESH_MS,
     meta: { errorShownInline: true },
   })
