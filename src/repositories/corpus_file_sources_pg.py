@@ -53,6 +53,17 @@ class CorpusFileSourcesPgRepository:
             )
         return row["corpus_file_id"] if row else None
 
+    def stable_ids(self, corpus_id: str, prefix: str) -> set[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT source_stable_id FROM corpus_file_sources "
+                    "WHERE corpus_id = :corpus_id AND starts_with(source_stable_id, :prefix)"
+                ),
+                {"corpus_id": corpus_id, "prefix": prefix},
+            )
+            return {row[0] for row in rows}
+
     def get(self, corpus_file_id: str) -> dict[str, Any] | None:
         """Fetch the mapping row for a given ``corpus_files.id``, or None."""
         with self._engine.connect() as conn:
