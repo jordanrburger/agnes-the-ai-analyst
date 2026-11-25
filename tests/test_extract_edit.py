@@ -1,7 +1,4 @@
 import os
-import subprocess
-import sys
-import textwrap
 from pathlib import Path
 
 import duckdb
@@ -11,17 +8,16 @@ from src.extract_edit import edit_extract
 
 
 def _db_with_uncheckpointed_row(db_file: Path) -> Path:
-    script = f"""
-        import duckdb, os
-        conn = duckdb.connect({str(db_file)!r})
+    conn = duckdb.connect(str(db_file))
+    try:
         conn.execute("CREATE TABLE t (id INTEGER)")
         conn.execute("INSERT INTO t VALUES (1)")
         conn.execute("CHECKPOINT")
-        conn.execute("SET checkpoint_threshold = '10GB'")
+        conn.execute("PRAGMA disable_checkpoint_on_shutdown")
+        conn.execute("SET wal_autocheckpoint = '1GB'")
         conn.execute("INSERT INTO t VALUES (2)")
-        os._exit(0)
-    """
-    subprocess.run([sys.executable, "-c", textwrap.dedent(script)], check=True)
+    finally:
+        conn.close()
     wal = db_file.with_name(f"{db_file.name}.wal")
     assert wal.stat().st_size > 0
     return wal
