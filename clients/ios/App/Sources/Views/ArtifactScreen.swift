@@ -22,7 +22,7 @@ struct ArtifactScreen: View {
   @State private var pinnedVersion: Int?
   @State private var homeIsIndex = false
   @State private var isSpace = false
-  @State private var members: [String] = []
+  @State private var members: [String]?
   @State private var removingMembers = false
   @State private var shown: LoadKey?
   @State private var pageCheck: Task<Void, Never>?
@@ -306,7 +306,7 @@ struct ArtifactScreen: View {
   }
 
   private var spaceMembers: [String] {
-    let listed = members.isEmpty ? (offline.index ?? savedCopy?.manifest.index)?.members.map(\.id) ?? [] : members
+    let listed = members ?? (offline.index ?? savedCopy?.manifest.index)?.members.map(\.id) ?? []
     return listed.filter { $0 != route.id }
   }
 
