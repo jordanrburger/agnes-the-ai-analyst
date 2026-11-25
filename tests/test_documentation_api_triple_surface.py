@@ -2334,6 +2334,14 @@ _EXEMPT: dict[str, str] = {
         "the viewer's Download Markdown file response; agents read the same text through `artifact_content` "
         "(MCP) and `agnes artifact read` (same byte-stream download exemption as the archive route below)"
     ),
+    "/api/artifacts/{artifact_id}/read-aloud": (
+        "the viewer's play button: how many audio parts a version is read in and in which language; no CLI or MCP "
+        "twin by design, since an agent reads the text itself through `artifact_content` and `agnes artifact read`"
+    ),
+    "/api/artifacts/{artifact_id}/read-aloud/{index}": (
+        "one audio part of a version read aloud, played by the viewer; no CLI or MCP twin by design: the response "
+        "is an MP3 byte stream for a person listening, not a JSON-shaped tool result"
+    ),
     "/api/artifacts/{artifact_id}/archive": (
         "whole-artifact ZIP download, reached by `agnes artifact export`; no MCP tool by design: the response "
         "is a binary archive, not a JSON-shaped tool result (same binary byte-stream exemption as the other "
@@ -2903,6 +2911,10 @@ _EXEMPT: dict[str, str] = {
     "/api/issue-connector/v1/answer": (
         "the answer-first hold (#7488): the answer-first connector answers a held report with its own scoped token. "
         "The caller is a machine; people answer through `agnes admin issue reply` and issue_comment"
+    ),
+    "/api/issue-connector/v1/followups": (
+        "the answer-first hold: the answer-first connector adds a follow-up answer to a report it answered, with its "
+        "own scoped token. The caller is a machine; people reply through `agnes admin issue reply` and issue_comment"
     ),
     "/api/issue-connector/v1/feed": (
         "the Issue Connector API (#7448): a connector reads the events of its linked reports with its own scoped "

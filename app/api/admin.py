@@ -2948,6 +2948,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "engagement",
         "admin_overview",
         "live_cursors",
+        "read_aloud",
         "handover",
         "readable_link",
         "mcp_fetch_tools",
@@ -2986,6 +2987,10 @@ _ARTIFACTS_EDITABLE_ADMIN_OVERVIEW_KEYS: dict[str, tuple[int, int]] = {
     "retry_cap": (1, 5000),
     "cache_seconds": (0, 3600),
 }
+
+_ARTIFACTS_EDITABLE_READ_ALOUD_KEYS: frozenset[str] = frozenset(
+    {"model_url", "cpu_threads", "cache_max_mb", "download_deadline_s"}
+)
 
 _ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS: dict[str, tuple[int, int]] = {
     "max_sockets_per_user": (1, 50),
@@ -3273,6 +3278,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         _validate_artifacts_admin_overview(patch["admin_overview"])
     if "live_cursors" in patch:
         _validate_artifacts_live_cursors(patch["live_cursors"])
+    if "read_aloud" in patch:
+        _validate_artifacts_read_aloud(patch["read_aloud"])
     if "handover" in patch:
         _validate_artifacts_handover(patch["handover"])
     if "readable_link" in patch:
@@ -3401,6 +3408,44 @@ def _validate_artifacts_live_cursors(live_cursors: Any) -> None:
             raise HTTPException(
                 status_code=422, detail=f"artifacts.live_cursors.{key} must be an integer from {low} to {high}"
             )
+
+
+_ARTIFACTS_READ_ALOUD_INT_RANGES: dict[str, tuple[int, int]] = {
+    "cpu_threads": (1, 16),
+    "cache_max_mb": (100, 1_000_000),
+    "download_deadline_s": (60, 7200),
+}
+
+
+def _validate_artifacts_read_aloud(read_aloud: Any) -> None:
+    if not isinstance(read_aloud, dict):
+        raise HTTPException(status_code=422, detail="artifacts.read_aloud must be an object")
+    for key, value in read_aloud.items():
+        if key not in _ARTIFACTS_EDITABLE_READ_ALOUD_KEYS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.read_aloud.{key} cannot be changed here; only "
+                    f"{', '.join(sorted(_ARTIFACTS_EDITABLE_READ_ALOUD_KEYS))} are."
+                ),
+            )
+        if value is None:
+            continue
+        if key == "model_url" and (
+            not isinstance(value, str)
+            or not value.startswith(("https://", "http://"))
+            or "{file}" not in value
+            or len(value) > 500
+        ):
+            raise HTTPException(
+                status_code=422, detail="artifacts.read_aloud.model_url must be an http(s) URL that contains {file}"
+            )
+        if key in _ARTIFACTS_READ_ALOUD_INT_RANGES:
+            low, high = _ARTIFACTS_READ_ALOUD_INT_RANGES[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                raise HTTPException(
+                    status_code=422, detail=f"artifacts.read_aloud.{key} must be an integer from {low} to {high}"
+                )
 
 
 def _validate_artifacts_handover(handover: Any) -> None:
@@ -5561,6 +5606,10 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("engagement", "max_new_visits_per_hour"),
         ("admin_overview", "retry_cap"),
         ("admin_overview", "cache_seconds"),
+        ("read_aloud", "model_url"),
+        ("read_aloud", "cpu_threads"),
+        ("read_aloud", "cache_max_mb"),
+        ("read_aloud", "download_deadline_s"),
         ("live_cursors", "max_sockets_per_user"),
         ("live_cursors", "max_sockets_per_room"),
         ("live_cursors", "max_sockets_per_process"),
@@ -9058,6 +9107,36 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 60,
                     "hint": "Seconds one computed overview section is reused; 0 computes every request.",
+                },
+            },
+        },
+        "read_aloud": {
+            "kind": "object",
+            "hint": (
+                "Read aloud on artifact pages (switch features.artifact_read_aloud): the open ZONOS3-Mini voice "
+                "model runs on this instance and makes the audio in a background job. Read on every job, so a save "
+                "applies to the next one."
+            ),
+            "fields": {
+                "model_url": {
+                    "kind": "string",
+                    "default": "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/{revision}/gguf/{file}",
+                    "hint": "Where the voice model files are downloaded from once, checked against pinned checksums.",
+                },
+                "cpu_threads": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": "CPU cores the voice engine may use while it makes audio, at low priority.",
+                },
+                "cache_max_mb": {
+                    "kind": "int",
+                    "default": 5000,
+                    "hint": "Most disk space kept for made audio; the least recently heard versions go first.",
+                },
+                "download_deadline_s": {
+                    "kind": "int",
+                    "default": 1800,
+                    "hint": "Longest time the one-off model download may take before it is retried later.",
                 },
             },
         },

@@ -4,8 +4,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0654_fast_path_decisions"
-down_revision = "0653_embedding_serving"
+revision = "0655_fast_path_decisions"
+down_revision = "0654_issue_comment_automated"
 branch_labels = None
 depends_on = None
 
