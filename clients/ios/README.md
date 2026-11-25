@@ -724,9 +724,10 @@ stopped, or came during another Page's save, waits in memory (20 at most) and is
 Kept means a manual save that reuses the complete Pages it has; the automatic copy stays until that commit. A job carries a fence the store checks inside
 the commit, so a cancelled one replaces nothing.
 After each commit and around each pass the store removes in its queue the copies whose last opening is 14 days old, then the least recently opened above
-1 GB of files no manual copy uses, per server and person. Age is measured only with the server's time: the `Date` of the last artifact answer of this session.
-Without one nothing is removed for age, so a recently read copy is removed at the next connection after 14 days without opening. `dates.json` holds the openings by the phone's clock: each
-fresh server time pulls an opening dated later back to it once, and an opening of this session made by a clock over an hour behind is dated with it. Until then a later date shows **kept** without a day. It also holds the last attempted check of each copy. Automatic copies do not use the 30-day rule. A `dates.json` that cannot be read removes nothing and is read
+1 GB of files no manual copy uses, per server and person. Age is measured only with the server's time: the `Date` of the last check of this session that carried one.
+Without one nothing is removed for age. `dates.json` holds each opening by the phone's clock, marked unanchored; the next server time moves every
+unanchored opening to that time, and nothing else moves one. An unanchored copy is never removed for age, so a copy opened without a connection stays up to 14 days after the phone connects again.
+A row whose opening has no usable date says **kept**. The size limit orders by the stored dates. It also holds the last attempted check of each copy. Automatic copies do not use the 30-day rule. A `dates.json` that cannot be read removes nothing and is read
 again; a damaged one restarts the 14 days and removes nothing at that pass. **Remove all** and turning the switch off first write `cleared`, which empties the
 account at the next read whatever happens to the app. The setting is a preference in `UserDefaults` and stays after sign-out.
 An artifact that is held (an open `OfflineContent`, a running save) is never evicted; taking it and marking the copy evicted share one lock, so a

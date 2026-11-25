@@ -145,7 +145,23 @@ struct OfflineShelfLimits: Sendable {
 
 struct OfflineDates: Codable, Equatable, Sendable {
   var opened: [String: Date] = [:]
+  var unanchored: Set<String> = []
   var tried: [String: Date] = [:]
+
+  mutating func open(_ artifactID: String, at date: Date) {
+    opened[artifactID] = date
+    unanchored.insert(artifactID)
+  }
+
+  mutating func anchor(to serverTime: Date) {
+    for id in unanchored where opened[id] != nil { opened[id] = serverTime }
+    unanchored = []
+  }
+
+  func isExpired(_ artifactID: String, serverTime: Date?, keep: TimeInterval) -> Bool {
+    guard let serverTime, let date = opened[artifactID], !unanchored.contains(artifactID) else { return false }
+    return serverTime.timeIntervalSince(date) >= keep
+  }
 }
 
 struct OfflineShelfFiles: Sendable {
@@ -302,6 +318,7 @@ final class OfflineStore: @unchecked Sendable {
     }
     state.withLock {
       dates[path]?.opened = [:]
+      dates[path]?.unanchored = []
       dates[path]?.tried = [:]
     }
     collect(path)
@@ -403,6 +420,7 @@ final class OfflineStore: @unchecked Sendable {
     state.withLock {
       for id in artifacts {
         dates[path]?.opened[id] = nil
+        dates[path]?.unanchored.remove(id)
         dates[path]?.tried[id] = nil
       }
     }
@@ -421,7 +439,7 @@ final class OfflineStore: @unchecked Sendable {
     let dates = state.withLock { () -> OfflineDates in
       var current = dates[path] ?? OfflineDates()
       for manifest in automatic where current.opened[manifest.artifactID] == nil {
-        current.opened[manifest.artifactID] = max(now, serverTime ?? now)
+        current.open(manifest.artifactID, at: now)
       }
       dates[path] = current
       return current
@@ -431,13 +449,11 @@ final class OfflineStore: @unchecked Sendable {
       return []
     }
     func opened(_ manifest: OfflineManifest) -> Date { dates.opened[manifest.artifactID] ?? now }
-    func expired(_ manifest: OfflineManifest) -> Bool {
-      serverTime.map { $0.timeIntervalSince(opened(manifest)) >= limits.keep } ?? false
-    }
     automatic.sort { opened($0) < opened($1) }
     var victims: [OfflineManifest] = []
     for manifest in automatic {
-      guard expired(manifest) || OfflineUsage(kept).automatic > limits.bytes else { break }
+      let expired = dates.isExpired(manifest.artifactID, serverTime: serverTime, keep: limits.keep)
+      guard expired || OfflineUsage(kept).automatic > limits.bytes else { continue }
       let free = state.withLock { () -> Bool in
         guard holds[path]?[manifest.artifactID] == nil else { return false }
         evicted.insert(manifest.copyID)
@@ -468,6 +484,7 @@ final class OfflineStore: @unchecked Sendable {
     if shelf.complete {
       let known = Set(shelf.manifests.map(\.artifactID))
       current.opened = current.opened.filter { known.contains($0.key) }
+      current.unanchored.formIntersection(known)
       current.tried = current.tried.filter { known.contains($0.key) }
     }
     let file = folder(path, "dates.json")

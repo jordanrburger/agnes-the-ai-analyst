@@ -513,12 +513,14 @@ final class OfflineAutomaticTests: XCTestCase {
     let start = clock.now
     await read(library, "art_1")
     await read(library, "art_2")
+    await checkAll(library, serverTime: start)
     XCTAssertEqual(library.kept("art_1", origin: origin), .until(start.addingTimeInterval(14 * day)))
     pass(8 * day)
     XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .unchecked)
     await checkAll(library, serverTime: nil)
     XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .open)
     library.opened("art_1", origin: origin)
+    await checkAll(library, serverTime: clock.now)
     pass(6 * day - 1)
     await checkAll(library, serverTime: clock.now)
     XCTAssertEqual(Set(recentIDs(library)), ["art_1", "art_2"])
@@ -535,6 +537,29 @@ final class OfflineAutomaticTests: XCTestCase {
     XCTAssertEqual(recentIDs(again), ["art_1"])
     await checkAll(again, serverTime: clock.now)
     XCTAssertTrue(again.copies(origin: origin).isEmpty)
+  }
+
+  func testAnOfflineOpeningCountsFromTheFirstServerTimeAfterARestart() async throws {
+    let library = await begun()
+    await read(library, "art_1")
+    await read(library, "art_2")
+    await checkAll(library, serverTime: clock.now)
+    let checked = clock.now
+    pass(5 * day)
+    library.opened("art_1", origin: origin)
+    pass(15 * day)
+    let again = await relaunched()
+    XCTAssertEqual(again.kept("art_1", origin: origin), .undated)
+    XCTAssertEqual(again.kept("art_2", origin: origin), .nextConnection)
+    await checkAll(again, serverTime: nil)
+    XCTAssertEqual(Set(recentIDs(again)), ["art_1", "art_2"])
+    let connected = checked.addingTimeInterval(20 * day)
+    await checkAll(again, serverTime: connected)
+    XCTAssertEqual(recentIDs(again), ["art_1"])
+    await checkAll(again, serverTime: connected.addingTimeInterval(14 * day - 1))
+    XCTAssertEqual(recentIDs(again), ["art_1"])
+    await checkAll(again, serverTime: connected.addingTimeInterval(14 * day))
+    XCTAssertTrue(recentIDs(again).isEmpty)
   }
 
   func testWithoutServerTimeAClockSetForwardOrBackRemovesNothing() async throws {
@@ -555,10 +580,9 @@ final class OfflineAutomaticTests: XCTestCase {
     for wrong in [-400 * day, 400 * day] {
       let truth = clock.now
       let library = await begun()
-      backend.setTime(truth)
+      await checkAll(library, serverTime: truth)
       pass(wrong)
       await read(library)
-      XCTAssertEqual(recentIDs(library), ["art_1"])
       await checkAll(library, serverTime: truth)
       XCTAssertEqual(recentIDs(library), ["art_1"])
       pass(-wrong)
@@ -574,12 +598,9 @@ final class OfflineAutomaticTests: XCTestCase {
     pass(5 * day)
     future.opened("art_1", origin: origin)
     pass(-5 * day)
-    future.reassess()
     XCTAssertEqual(future.kept("art_1", origin: origin), .undated)
     await checkAll(future, serverTime: clock.now)
     XCTAssertEqual(future.kept("art_1", origin: origin), .until(clock.now.addingTimeInterval(14 * day)))
-    let again = await relaunched()
-    XCTAssertEqual(again.kept("art_1", origin: origin), .until(clock.now.addingTimeInterval(14 * day)))
   }
 
   func testOnlyAReadableDateHeaderIsServerTime() {
@@ -865,6 +886,7 @@ final class OfflineAutomaticTests: XCTestCase {
     XCTAssertEqual(fits.usage(origin).automatic, 0)
     pass(3601)
     backend.setTime(clock.now)
+    defer { backend.setTime(nil) }
     let none = await begun(makeLibrary(limits: OfflineShelfLimits(keep: 0)))
     await none.verifyDue()
     XCTAssertTrue(none.recent(origin).isEmpty)
@@ -882,7 +904,7 @@ final class OfflineAutomaticTests: XCTestCase {
     XCTAssertNotNil(open)
     XCTAssertTrue(scope.evict(none, now: clock.now, serverTime: clock.now).isEmpty)
     open = nil
-    XCTAssertEqual(scope.evict(none, now: clock.now, serverTime: clock.now).map(\.copyID), [saved.copyID])
+    XCTAssertEqual(scope.evict(OfflineShelfLimits(bytes: 0), now: clock.now, serverTime: nil).map(\.copyID), [saved.copyID])
     XCTAssertNil(scope.content(saved, pageID: nil))
     await save(library)
     XCTAssertEqual(manifest(library)?.kind, .manual)

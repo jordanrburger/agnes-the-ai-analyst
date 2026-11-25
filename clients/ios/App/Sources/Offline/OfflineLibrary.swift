@@ -103,7 +103,6 @@ final class OfflineLibrary {
     var automaticRest: Date?
     var waiting: [Waiting] = []
     let clock = OfflineServerClock()
-    var openedHere: Set<String> = []
     var strikes: [OfflineRead: Int] = [:]
     var misses = 0
 
@@ -311,7 +310,8 @@ final class OfflineLibrary {
     let now = device.now()
     if opened > now { return .undated }
     let until = opened.addingTimeInterval(limits.keep)
-    return until > now ? .until(until) : .nextConnection
+    if until > now { return .until(until) }
+    return shelf.scope.dates?.unanchored.contains(artifactID) == false ? .nextConnection : .undated
   }
 
   func apply(_ network: OfflineNetwork) {
@@ -471,41 +471,21 @@ final class OfflineLibrary {
 
   func opened(_ artifactID: String, origin: String) {
     guard let shelf = shelves[origin], shelf.manifests[artifactID]?.kind == .automatic else { return }
-    let date = openingDate(shelf)
-    shelves[origin]?.openedHere.insert(artifactID)
-    shelf.scope.change(saving: true) { $0.opened[artifactID] = max(date, $0.opened[artifactID] ?? date) }
-    revision += 1
-  }
-
-  private func openingDate(_ shelf: Shelf) -> Date {
     let now = device.now()
-    guard let time = shelf.clock.time, time.timeIntervalSince(now) > OfflineAccess.clockTolerance else { return now }
-    return time
+    shelf.scope.change(saving: true) { $0.open(artifactID, at: now) }
+    revision += 1
   }
 
   private func heardTime(_ shelf: Shelf, _ time: Date?) {
-    let origin = shelf.account.origin
-    guard let time, let latest = shelves[origin] else { return }
-    let behind = time.timeIntervalSince(device.now()) > OfflineAccess.clockTolerance
-    let before = shelf.scope.dates
-    shelf.scope.change(saving: false) { dates in
-      for (id, date) in dates.opened where date > time || (behind && latest.openedHere.contains(id)) {
-        dates.opened[id] = time
-      }
-    }
-    shelves[origin]?.openedHere = []
-    if shelf.scope.dates != before { shelf.scope.change(saving: true) { _ in } }
+    guard let time else { return }
+    shelf.clock.note(time)
+    guard shelf.scope.dates?.unanchored.isEmpty == false else { return }
+    shelf.scope.change(saving: true) { $0.anchor(to: time) }
     revision += 1
   }
 
-  private func isExpired(_ artifactID: String, shelf: Shelf) -> Bool {
-    guard let time = shelf.clock.time, let opened = shelf.scope.dates?.opened[artifactID] else { return false }
-    return time.timeIntervalSince(opened) >= limits.keep
-  }
-
   func saveRead(_ read: OfflineRead, origin: String) {
-    guard let shelf = shelves[origin] else { return }
-    saveRead(Waiting(read: read, opened: openingDate(shelf)), origin: origin)
+    saveRead(Waiting(read: read, opened: device.now()), origin: origin)
   }
 
   private func saveRead(_ wanted: Waiting, origin: String) {
@@ -748,7 +728,7 @@ final class OfflineLibrary {
     let capture = OfflineCapture(
       artifactID: artifactID, origin: origin, kind: job.kind, base: base, reuse: job.reuse || promotes,
       scope: shelf.scope, backend: backend(shelf.api), fetcher: fetcher, device: device,
-      replay: metered ? { _ in .unfinished } : replay, total: total, read: job.read, fence: fence, clock: shelf.clock,
+      replay: metered ? { _ in .unfinished } : replay, total: total, read: job.read, fence: fence,
       policy: shelf.scope.policy(artifactID))
     let outcome: Result<OfflineManifest, Error>
     do {
@@ -848,9 +828,7 @@ final class OfflineLibrary {
       shelves[origin]?.misses = 0
       if let read = job.read { shelves[origin]?.strikes[read] = nil }
       if let asked = job.opened {
-        let behind = shelf.clock.time.map { $0.timeIntervalSince(device.now()) > OfflineAccess.clockTolerance } ?? false
-        let opened = behind ? openingDate(shelf) : asked
-        scope.change(saving: true) { $0.opened[id] = max(opened, $0.opened[id] ?? opened) }
+        scope.change(saving: true) { if $0.opened[id] == nil { $0.open(id, at: asked) } }
         revision += 1
       }
       if let read = job.read, manifest.document(pageID: read.pageID)?.gaps.isEmpty == false { rest(job, origin: origin) }
@@ -993,7 +971,6 @@ final class OfflineLibrary {
     guard current(shelf) else { return .closed }
     switch outcome {
     case .success(let found):
-      shelf.clock.note(clock.time)
       heardTime(shelf, clock.time)
       await heard(found.offered ? true : nil, ask)
     case .failure(let error) where OfflineFailure.of(error) == .refused(.turnedOff):
@@ -1146,7 +1123,9 @@ final class OfflineLibrary {
   private func refresh(_ artifactID: String, origin: String, kind: OfflineKind, reuse: Bool) {
     guard let shelf = shelves[origin] else { return }
     let locked = shelf.manifests[artifactID]?.suspended ?? false
-    if kind == .automatic, isExpired(artifactID, shelf: shelf) { return }
+    if kind == .automatic,
+      shelf.scope.dates?.isExpired(artifactID, serverTime: shelf.clock.time, keep: limits.keep) == true
+    { return }
     guard mayRefresh, kind == .manual || allowsAutomatic(origin), !backedOff(shelf), locked || !rests(artifactID, origin: origin) else {
       shelves[origin]?.outdated.insert(artifactID)
       return
