@@ -309,6 +309,39 @@ final class OfflineSpaceTests: XCTestCase {
         id: "l", title: "Title", summary: nil, coverURL: nil, updatedAt: nil, locked: true, requestAccessURL: nil))
   }
 
+  func testTwoSpacesSavedAtOnceBothOwnTheSharedMember() async throws {
+    let library = await begun()
+    await saveSpace(library)
+    for id in ["b1", "b2", "b3"] { backend.setSpace(id, space(["a1", "a2"], isIndex: false)) }
+    for id in ["b1", "b2", "b3"] { library.saveSpace(id, origin: origin) }
+    await settle(library)
+    let relaunched = await begun()
+    for shelf in [library, relaunched] {
+      for id in ["a1", "a2"] {
+        XCTAssertEqual(shelf.copy(id, origin: origin)?.manifest.savedBySpace, ["sp", "b1", "b2", "b3"])
+      }
+    }
+    for id in ["b1", "b2", "b3"] { XCTAssertEqual(library.spaceSave(id, origin: origin)?.saved, 2) }
+  }
+
+  func testSavingASpaceHearsTheSwitchOffAndAMissingFieldDeletesNothing() async throws {
+    let library = await begun()
+    await saveSpace(library)
+    backend.set("offline_copies", nil)
+    await saveSpace(library)
+    XCTAssertEqual(state(library)?.phase, .stopped(.notOffered))
+    XCTAssertEqual(kept(library), ["sp", "a1", "a2", "a3"])
+    XCTAssertNil(library.offered(origin))
+    backend.set("offline_copies", .bool(true))
+    await library.heard(true, library.ask(origin))
+    backend.set("offline_copies", .bool(false))
+    await saveSpace(library)
+    XCTAssertEqual(kept(library), [])
+    XCTAssertEqual(library.offered(origin), false)
+    let relaunched = await begun()
+    XCTAssertEqual(kept(relaunched), [])
+  }
+
   func testAMeteredNetworkAsksFirstAndTheSizeQuestionComesBeforeTheNextMember() async throws {
     let library = await begun()
     library.apply(OfflineNetwork(expensive: true))
