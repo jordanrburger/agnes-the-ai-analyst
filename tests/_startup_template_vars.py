@@ -85,6 +85,7 @@ BASE_VARS: dict = {
     "kai_agent_model": "claude-opus-5-5",
     "kai_agent_utility_model": "claude-haiku-5-5",
     "extraction_worker_enabled": False,
+    "extraction_worker_enables_sharepoint": True,
     "extraction_worker_image": "",
     "extraction_worker_mem_limit": "1g",
     "extraction_worker_cpus": "0.5",

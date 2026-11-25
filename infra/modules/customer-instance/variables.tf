@@ -303,6 +303,9 @@ variable "prod_instance" {
     # already run the Postgres app-state backend and boots refuse loudly on a
     # DuckDB instance — deliberate: migrate the backend first, then flip this.
     extraction_worker_enabled = optional(bool, false)
+
+    extraction_worker_enables_sharepoint = optional(bool, true)
+
     # Worker container resource ceiling, written to /opt/agnes/.env like
     # kai_agent_mem_limit above (TF field, not a .env hand-edit — the startup
     # script rewrites .env from scratch on every boot). "auto" (the default,
@@ -635,6 +638,9 @@ variable "dev_instances" {
     extraction_worker_enabled   = optional(bool, false)
     extraction_worker_mem_limit = optional(string, "auto")
     extraction_worker_cpus      = optional(string, "2.0")
+
+    extraction_worker_enables_sharepoint = optional(bool, true)
+
     # Per-VM extraction-worker replica count — see prod_instance for the full
     # rationale (TCRD-296 gap #76); same default (1, byte-identical to
     # today), same "must be on the type" rule as the fields above.

@@ -235,9 +235,16 @@ startup script starts Redis as the coordination backend and the
   replaces the VM and the data disk stays (the fleet's
   `docs/runbooks/instance-settings.md`, section *The extraction lane*).
 
+The module defaults `extraction_worker_enables_sharepoint` to `true` for both
+production and development VMs. Setting it to `false` keeps the worker and
+Redis available for jobs such as fact extraction from ordinary Collections.
+The startup script omits its SharePoint environment override, so the
+instance's existing `sharepoint.enabled` setting controls the connector.
+This module input takes effect on VM replacement.
+
 How to check whether an instance serves the lane:
 
-- From outside, as an admin: `GET /api/admin/sharepoint/extraction/runs`
+- From outside, as an admin with SharePoint enabled, `GET /api/admin/sharepoint/extraction/runs`
   returns `jobs` as `{kind: {queued, running}}` for `corpus-extraction` and
   `sharepoint-facts-extraction`. A job that stays queued for more than a few
   minutes while both show `running: 0` points to a missing worker. It does not
