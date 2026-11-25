@@ -144,7 +144,8 @@ Prerequisites:
    origin live in Postgres only. On the DuckDB app-state backend the
    `/api/source-credentials` routes answer the typed `501
    requires_postgres_backend`. The stored Google grants are encrypted with
-   `AGNES_VAULT_KEY`; without it the connect step stops before Google's
+   `AGNES_VAULT_KEY`; without it (outside local development mode, where an
+   ephemeral key loses the grants at restart) the connect step stops before Google's
    consent with `vault_key_not_configured`, which `/settings/connections`
    shows for a connect started by hand; the offer right after sign-in silently
    returns the person to their page. The Terraform
@@ -172,7 +173,8 @@ Prerequisites:
    refuses any other with `identity_mismatch`. **Connect** on the
    instance's `/settings/connections` shows that refusal; the connect
    offered right after sign-in records it in the audit log and continues to
-   the page the person was going to, still unconnected. This holds however
+   the page the person was going to, still unconnected (within the ten
+   minutes the connect request stays valid). This holds however
    the person signs in to Agnes: signing in through Entra or Microsoft 365
    does not replace the Google identity, because BigQuery checks permissions
    against Google identities. With an **Internal** consent screen the

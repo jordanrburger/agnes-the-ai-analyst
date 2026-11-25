@@ -207,7 +207,8 @@ BigQuery checks permissions against Google identities, not Entra ones:
   with the redirect URI `https://<agnes-host>/api/source-credentials/callback`
   and the scopes `openid`, `email` and `cloud-platform.read-only`. It does not
   have to be a login method: leave `google` out of `auth.providers` (for
-  example `[sso, password]`; `microsoft` instead of `sso` for the native
+  example `[sso, password]` where password is already offered, otherwise
+  `[sso]`; `microsoft` instead of `sso` for the native
   provider) and the login page offers Entra and **Use email and password**,
   with no Google button. If `AGNES_AUTH_PROVIDERS` is set, it wins over
   `instance.yaml` and needs the same change, comma-separated

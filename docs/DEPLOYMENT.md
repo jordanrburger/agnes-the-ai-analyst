@@ -2521,7 +2521,9 @@ Google credential instead of the service identity. What it changes and every ref
   accepts only a Google account whose verified email equals the person's
   Agnes email and refuses any other as `identity_mismatch`: **Connect** on
   `/settings/connections` shows it, the connect offered right after sign-in
-  audits it and continues to the original page unconnected. This is true on
+  audits it and continues to the original page unconnected (within the
+  ten minutes the connect request stays valid; after that it lands on
+  `/settings/connections`). This is true on
   an instance where people sign in through Entra, Okta or another single
   sign-on too: Agnes sign-in and the Google identity BigQuery checks are
   separate. Use Google Workspace or Cloud Identity users in the organization
@@ -2539,8 +2541,9 @@ Google credential instead of the service identity. What it changes and every ref
   check `auth.providers`. To keep the Google button off the login page, set
   the effective provider list explicitly (unset or empty offers
   Google sign-in once the client is configured) and leave `google` out of it, keeping whichever
-  provider the instance already signs in with: `providers: [sso, password]`
-  under `auth:` in `instance.yaml`, or `AGNES_AUTH_PROVIDERS=sso,password`
+  provider the instance already signs in with and adding none it does not
+  offer yet: `providers: [sso, password]` under `auth:` in `instance.yaml`
+  on an instance that already offers both, or `AGNES_AUTH_PROVIDERS=sso,password`
   where that override is set, since it wins (`microsoft` instead of `sso` in
   either form for the native Microsoft provider); the
   Google sign-in routes then answer `404`, and only
