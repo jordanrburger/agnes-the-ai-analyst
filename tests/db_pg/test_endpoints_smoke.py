@@ -7236,21 +7236,26 @@ class TestAgentListingSmoke:
         )
 
         env = seeded_app_both
-        shared_id, used_id, greeted_id, own_id = (str(_uuid.uuid4()) for _ in range(4))
+        shared_id, used_id, greeted_id, thread_id, own_id = (str(_uuid.uuid4()) for _ in range(5))
         group = user_groups_repo().create(name="smoke-listing", description="listing", created_by="test")
         user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="test")
         for agent_id, slug in (
             (shared_id, "listing-shared"),
             (used_id, "listing-used"),
             (greeted_id, "listing-greeted"),
+            (thread_id, "listing-thread"),
         ):
             agents_repo().create(id=agent_id, owner_user_id="admin1", name=slug, slug=slug)
             agents_repo().update(agent_id, status="ready")
             resource_grants_repo().create(group["id"], "agent", agent_id, assigned_by="test")
         agents_repo().create(id=own_id, owner_user_id="analyst1", name="Own Smoke", slug="own-smoke")
-        for agent_id, role in ((used_id, "user"), (greeted_id, "assistant")):
+        for agent_id, role, surface in (
+            (used_id, "user", Surface.WEB),
+            (greeted_id, "assistant", Surface.WEB),
+            (thread_id, "user", Surface.SLACK_THREAD),
+        ):
             session = chat_session_repo().create_session(
-                user_email="analyst@test.com", surface=Surface.WEB, agent_id=agent_id
+                user_email="analyst@test.com", surface=surface, agent_id=agent_id
             )
             chat_message_repo().append_message(session_id=session.id, role=role, content="hello")
         analyst = _analyst_headers(env)
@@ -7266,6 +7271,7 @@ class TestAgentListingSmoke:
         assert before[used_id] is True
         assert before[shared_id] is not pg
         assert before[greeted_id] is not pg
+        assert before[thread_id] is not pg
         added = env["client"].put(f"/api/v1/agents/{shared_id}/listing", json={"listed": True}, headers=analyst)
         if not pg:
             assert added.status_code == 501, added.text

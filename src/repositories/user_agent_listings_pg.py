@@ -16,6 +16,7 @@ class UserAgentListingsPgRepository:
                 sa.text(
                     "SELECT DISTINCT s.agent_id FROM chat_sessions s "
                     "WHERE s.user_email = :e AND s.agent_id IS NOT NULL "
+                    "AND s.surface IN ('web', 'slack_dm', 'teams_dm') AND s.delegation_depth = 0 "
                     "AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user')"
                 ),
                 {"e": user_email},
