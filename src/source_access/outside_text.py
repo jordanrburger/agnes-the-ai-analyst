@@ -97,7 +97,7 @@ _ALLOWED_POST_PATHS = (
     re.compile(r"^/api/query(/[A-Za-z0-9_-]+)?$"),
     re.compile(r"^/api/v1/agent-posts$"),
     re.compile(r"^/api/v1/agent-tasks/(wait|continue|ask)$"),
-    re.compile(r"^/api/graph/(search|neighbors|edges|aggregate)$"),
+    re.compile(r"^/api/(graph|facts)/(search|neighbors|edges|aggregate)$"),
 )
 
 
