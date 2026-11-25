@@ -451,6 +451,24 @@ const leafBlock = (type: LeafType, raw: unknown, path: string, walk: Walk): View
   }
 }
 
+const EMPTY_WHEN: Record<string, string> = {
+  chart: 'data',
+  checklist: 'items',
+  timeline: 'items',
+  steps: 'items',
+  progress: 'items',
+  list: 'items',
+  metrics: 'items',
+}
+
+const isEmptyResult = (raw: unknown): boolean => {
+  if (!isRecord(raw) || typeof raw.type !== 'string') return false
+  const field = EMPTY_WHEN[raw.type]
+  if (!field) return false
+  const value = raw[field]
+  return Array.isArray(value) && value.length === 0
+}
+
 const blocksOf = (raws: unknown[], depth: number, walk: Walk, prefix: string): ViewBlock[] => {
   const out: ViewBlock[] = []
   raws.forEach((raw, index) => {
@@ -459,6 +477,7 @@ const blocksOf = (raws: unknown[], depth: number, walk: Walk, prefix: string): V
       walk.dropped += 1
       return
     }
+    if (isEmptyResult(raw)) return
     const type = isRecord(raw) ? raw.type : undefined
     let block: ViewBlock | null = null
     if (type === 'tabs' && depth < MAX_DEPTH) {

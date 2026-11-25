@@ -1212,6 +1212,7 @@ SCENARIOS: dict[str, list[dict]] = {
             "- viewkpi: how did revenue do this month?\n"
             "- viewcard: the same view with an answer card\n"
             "- cardonly: an answer card with no view\n"
+            "- vxsources, vxnosources, vxinvalid, vxpartial, vxempty, vxlarge, vxtwoviews, vxslow, vxcutoff, vxsteps: view states\n"
             "```\n"
         ),
         {"type": "finish"},
@@ -1731,6 +1732,262 @@ _VIEW_SCENARIOS: dict[str, list[dict]] = {
             "filter: paid orders only | origin: judgment\n"
             "table: orders\n"
             "```"
+        ),
+        {"type": "finish"},
+    ],
+    # Demo states for interactive views: every source kind and verdict, a view
+    # with no sources, invalid and partly invalid views, empty data, a large
+    # table, two views, a slow stream, an error after a view, and a view that
+    # follows query steps. Keys start with "vx" so no older key matches them.
+    "vxsources": [
+        _tool_call(
+            "call_vs1",
+            "Bash",
+            {
+                "command": 'agnes query "SELECT month, SUM(amount_czk) FROM orders JOIN customers USING (customer_id) GROUP BY 1"'
+            },
+        ),
+        _tool_output("call_vs1", {"columns": ["month", "revenue"], "rows": [["2026-10", 1037000]]}),
+        _tool_call("call_vs2", "mcp__agnes__metric_get", {"slug": "revenue/net"}),
+        _tool_output("call_vs2", _mcp_envelope({"slug": "revenue/net", "sql": "SUM(amount_czk)"})),
+        _tool_call("call_vs3", "mcp__agnes__glossary_get", {"term": "active customer"}),
+        _tool_output(
+            "call_vs3", _mcp_envelope({"term": "active customer", "definition": "Ordered in the last 90 days"})
+        ),
+        _tool_call("call_vs4", "mcp__agnes__collections_search", {"query": "pricing policy"}),
+        _tool_output("call_vs4", _mcp_envelope({"hits": [{"name": "Pricing policy 2026.pdf"}]})),
+        _text(
+            "October was the best month since July. Active customers grew faster than revenue, so the average order shrank a little.\n\n"
+            "- The price change in September is in the pricing policy [source: Pricing policy 2026.pdf]\n"
+            "- Refunds are not netted out yet [source: refunds]\n\n"
+        ),
+        *_view_fence(_VIEW_KPI),
+        _text(
+            "```sources\n"
+            "table: orders\n"
+            "table: customers\n"
+            "table: refunds\n"
+            "metric: revenue/net\n"
+            "glossary: active customer\n"
+            "document: Pricing policy 2026.pdf\n"
+            "assumption: paid orders only | origin: user | why: you asked about revenue\n"
+            "assumption: CZ market = shipping country | origin: judgment | why: orders carry no market column\n"
+            "assumption: net revenue excludes VAT | origin: definition\n"
+            "assumption: October data complete as of the 1st | origin: data\n"
+            "assumption: forecast is a straight line\n"
+            "```"
+        ),
+        {"type": "finish"},
+    ],
+    "vxnosources": [
+        _text("October was the best month since July.\n\n"),
+        *_view_fence(_VIEW_KPI),
+        {"type": "finish"},
+    ],
+    "vxinvalid": [
+        _text("October revenue was 1.42M EUR, up 9% on September.\n\n"),
+        _text('```agnes-view\n{"title": "Revenue", "blocks": [{"type": "metrics", "items": "not a list"}\n```\n\n'),
+        _text(
+            "```sources\n"
+            "headline: October revenue was 1.42M EUR, up 9% on September.\n"
+            "kpi: Revenue | 1.42M EUR | ↑ 9% vs September\n"
+            "period: October 2026\n"
+            "table: orders\n"
+            "```"
+        ),
+        {"type": "finish"},
+    ],
+    "vxpartial": [
+        _text("Here are the October figures. Two parts of the view were not valid and are left out.\n\n"),
+        *_view_fence(
+            {
+                "title": "October, partly valid",
+                "blocks": [
+                    {
+                        "type": "metrics",
+                        "items": [
+                            {"label": "Revenue", "value": 1037000, "unit": "CZK"},
+                            {"label": "Orders", "value": 4016},
+                        ],
+                    },
+                    {"type": "sparkline", "values": [1, 2, 3]},
+                    {"type": "table", "columns": "wrong", "rows": []},
+                    {"type": "note", "tone": "info", "text": "The rest of the view still works."},
+                ],
+            }
+        ),
+        _text("```sources\ntable: orders\n```"),
+        {"type": "finish"},
+    ],
+    "vxempty": [
+        _text("Nothing matched last week: no orders from DE, and the forecast isn't available yet.\n\n"),
+        *_view_fence(
+            {
+                "title": "DE orders, last week",
+                "blocks": [
+                    {
+                        "type": "metrics",
+                        "items": [
+                            {"label": "Orders", "value": 0},
+                            {"label": "Revenue", "value": 0, "unit": "EUR"},
+                            {"label": "Forecast", "value": "—", "basis": "unavailable"},
+                        ],
+                    },
+                    {
+                        "type": "chart",
+                        "kind": "bar",
+                        "title": "Orders by day",
+                        "x": "day",
+                        "series": ["orders"],
+                        "data": [],
+                    },
+                    {
+                        "type": "table",
+                        "title": "Orders",
+                        "search": True,
+                        "columns": [
+                            {"key": "id", "label": "Order"},
+                            {"key": "amount", "label": "Amount", "kind": "number"},
+                        ],
+                        "rows": [],
+                    },
+                    {"type": "checklist", "items": []},
+                ],
+            }
+        ),
+        _text("```sources\ntable: orders\nassumption: last week = Mon 16 to Sun 22 Nov | origin: judgment\n```"),
+        {"type": "finish"},
+    ],
+    "vxlarge": [
+        _text("60 accounts renew in the next two quarters, worth 3.1M EUR. 14 are at risk.\n\n"),
+        *_view_fence(
+            {
+                "title": "Renewals, next two quarters",
+                "summary": "60 accounts, 14 at risk",
+                "blocks": [
+                    {
+                        "type": "metrics",
+                        "items": [
+                            {"label": "Accounts", "value": 60},
+                            {"label": "ARR", "value": 3100000, "unit": "EUR"},
+                            {"label": "At risk", "value": 14, "change": "+3 vs last quarter"},
+                            {"label": "Healthy", "value": 38},
+                            {"label": "Watch", "value": 8},
+                            {"label": "Avg ARR", "value": 51667, "unit": "EUR", "basis": "calculated"},
+                            {"label": "Churn risk", "value": "620K", "unit": "EUR", "basis": "estimate"},
+                            {"label": "Renewed early", "value": 5},
+                        ],
+                    },
+                    {
+                        "type": "control",
+                        "id": "health",
+                        "label": "Health",
+                        "kind": "segmented",
+                        "field": "health",
+                        "options": [
+                            {"label": "All", "value": None},
+                            {"label": "At risk", "value": "At risk"},
+                            {"label": "Watch", "value": "Watch"},
+                            {"label": "Healthy", "value": "Healthy"},
+                        ],
+                    },
+                    {
+                        "type": "table",
+                        "search": True,
+                        "sort": {"key": "arr", "dir": "desc"},
+                        "columns": [
+                            {"key": "account", "label": "Account"},
+                            {"key": "owner", "label": "Owner"},
+                            {"key": "region", "label": "Region"},
+                            {"key": "renews", "label": "Renews", "kind": "date"},
+                            {"key": "arr", "label": "ARR (EUR)", "kind": "number"},
+                            {"key": "health", "label": "Health", "kind": "status"},
+                        ],
+                        "rows": [
+                            {
+                                "account": f"{name} {suffix}",
+                                "owner": ["Jana", "Tomas", "Petra", "Ondrej"][i % 4],
+                                "region": ["CZ", "DE", "US", "PL", "AT"][i % 5],
+                                "renews": f"2027-{(i % 6) + 1:02d}-{(i % 27) + 1:02d}",
+                                "arr": 12000 + (i * 7919) % 140000,
+                                "health": "At risk"
+                                if i % 4 == 1 and i < 56
+                                else ("Watch" if i % 7 == 3 else "Healthy"),
+                            }
+                            for i, (name, suffix) in enumerate(
+                                (n, sfx)
+                                for sfx in ("Group", "Labs", "Retail", "Logistics")
+                                for n in (
+                                    "Northwind",
+                                    "Bluebird",
+                                    "Cedar",
+                                    "Harbor",
+                                    "Juniper",
+                                    "Maple",
+                                    "Orbit",
+                                    "Pioneer",
+                                    "Quartz",
+                                    "Summit",
+                                    "Tidal",
+                                    "Vertex",
+                                    "Willow",
+                                    "Zenith",
+                                    "Alder",
+                                )
+                            )
+                        ],
+                    },
+                ],
+            }
+        ),
+        _text("```sources\ntable: crm_accounts\ntable: crm_renewals\n```"),
+        {"type": "finish"},
+    ],
+    "vxtwoviews": [
+        _text("Revenue first, then the renewals that matter for it.\n\n"),
+        *_view_fence(_VIEW_KPI),
+        _text("And the renewals:\n\n"),
+        *_view_fence(_VIEW_RECORDS),
+        _text("```sources\ntable: orders\ntable: crm_renewals\n```"),
+        {"type": "finish"},
+    ],
+    "vxslow": [
+        _text("Pulling October together.\n\n"),
+        _pause(6),
+        _text("```agnes-view\n"),
+        _pause(8),
+        *[
+            _text(part)
+            for part in (
+                json.dumps(_VIEW_KPI, ensure_ascii=False)[i : i + 400]
+                for i in range(0, len(json.dumps(_VIEW_KPI, ensure_ascii=False)), 400)
+            )
+        ],
+        _pause(8),
+        _text("\n```\n\nThat's the month.\n\n"),
+        _text("```sources\ntable: orders\n```"),
+        {"type": "finish"},
+    ],
+    "vxcutoff": [
+        _text("October was the best month since July.\n\n"),
+        *_view_fence(_VIEW_KPI),
+        _text("Now the breakdown by product line"),
+        {"type": "error", "errorText": "upstream model overloaded"},
+    ],
+    "vxsteps": [
+        _tool_call("call_vt1", "Bash", {"command": "agnes catalog --json"}),
+        _tool_output("call_vt1", {"columns": ["id", "rows"], "rows": [["orders", 48211]]}),
+        _tool_call(
+            "call_vt2", "Bash", {"command": 'agnes query "SELECT region, SUM(amount_czk) FROM orders GROUP BY 1"'}
+        ),
+        _tool_output(
+            "call_vt2", {"columns": ["region", "revenue"], "rows": [["CZ", 471000], ["DE", 318000], ["US", 248000]]}
+        ),
+        _text("I checked the catalog and ran the numbers.\n\n"),
+        *_view_fence(_VIEW_KPI),
+        _text(
+            "```next_actions\n- Break October down by product line\n- Why did DE dip in October?\n```\n\n"
+            "```sources\ntable: orders\nassumption: paid orders only | origin: user\n```"
         ),
         {"type": "finish"},
     ],

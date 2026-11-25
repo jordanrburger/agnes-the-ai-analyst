@@ -120,11 +120,29 @@ describe('ChatViewBlock', () => {
     expect(screen.getByText("This part of the answer couldn't be drawn.")).toBeInTheDocument()
   })
 
+  it('shows an empty table without search or export', () => {
+    show(
+      source([
+        {
+          type: 'table',
+          title: 'Orders',
+          search: true,
+          columns: [{ key: 'id', label: 'Order' }],
+          rows: [],
+        },
+      ]),
+    )
+    expect(screen.getByText('No rows to show.')).toBeInTheDocument()
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Copy rows' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Download CSV' })).not.toBeInTheDocument()
+  })
+
   it('tells the reader when part of a view was left out', () => {
     show(
       source([
         { type: 'note', text: 'Kept' },
-        { type: 'metrics', items: [] },
+        { type: 'metrics', items: 'not a list' },
       ]),
     )
     expect(screen.getByText('Kept')).toBeInTheDocument()

@@ -38,6 +38,18 @@ describe('parseView', () => {
     expect(parsed?.dropped).toBe(2)
   })
 
+  it('leaves out a block with nothing in it without calling it broken', () => {
+    const parsed = parseView(
+      view([
+        { type: 'chart', kind: 'bar', x: 'day', series: ['orders'], data: [] },
+        { type: 'checklist', items: [] },
+        { type: 'note', text: 'Nothing matched last week.' },
+      ]),
+    )
+    expect(parsed?.view.blocks).toEqual([{ type: 'note', text: 'Nothing matched last week.' }])
+    expect(parsed?.dropped).toBe(0)
+  })
+
   it('refuses unsafe links and javascript urls', () => {
     const parsed = parseView(
       view([

@@ -7,4 +7,8 @@
   the web chat, Slack and Teams leave out the card's figure tile and keep its "Based on" line.
 
 ### Fixed
+- **An empty result no longer reads as an error in a view.** A chart with no data or a checklist with nothing on it
+  is left out quietly instead of "2 parts of this view couldn't be shown", and an empty table drops its search,
+  copy, download and expand controls.
+- **Dates, numbers and statuses in a view table stay on one line**, so rows keep an even height.
 - **`agnes chat` prints an interactive view as readable text** (headings, figures, tables) instead of raw JSON.

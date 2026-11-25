@@ -340,6 +340,10 @@
   font-size: var(--fs-13, 13px);
 }
 
+.chat-view .chat-data__table .chat-view-table__nowrap {
+  white-space: nowrap;
+}
+
 .chat-view-table__sort {
   margin: -4px -8px;
   color: inherit;
@@ -1074,6 +1078,7 @@ thead .chat-compare__cell {
 .chat-view__control-label {
   color: var(--ds-text-muted);
   font-size: var(--fs-13, 13px);
+  white-space: nowrap;
 }
 
 .chat-metrics .chat-metrics__cell > dt,
