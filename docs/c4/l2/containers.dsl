@@ -106,7 +106,7 @@ fetchSqlRunner = container "Artifact fetch SQL runner" "Short-lived Python child
     tags "Ephemeral"
 }
 
-readAloudEngine = container "Read-aloud voice engine" "zonos3-server, a C++ binary built into the image from Zyphra's ZONOS3 (MIT code, Apache-2.0 model weights): one child process per artifact-read-aloud-render job, started by the worker at low CPU priority with artifacts.read_aloud.cpu_threads threads, listening on 127.0.0.1 only. It loads the ZONOS3-Mini model from DATA_DIR/read_aloud/models, takes each part's text with the voice's reference codes over HTTP, returns WAV, and is stopped when the job ends." "C++, ggml" {
+readAloudEngine = container "Read-aloud voice engine" "zonos3-server, a C++ binary built into the image from Zyphra's ZONOS3 (MIT code, Apache-2.0 model weights): one child process per artifact-read-aloud-render job, at most one per instance (a file lock in DATA_DIR), started by the worker at low CPU priority, listening on 127.0.0.1 only. It loads the ZONOS3-Mini model from DATA_DIR/read_aloud/models, takes each part's text with the voice's reference codes over HTTP, returns WAV, and is stopped when the job ends." "C++, ggml" {
     tags "Ephemeral"
 }
 
