@@ -4,6 +4,7 @@ import pytest
 import sqlalchemy as sa
 
 from src.ingest import embeddings as emb
+from src.knowledge_repository.indexer import VectorSource
 from tests.helpers.read_scope import collection_scope
 
 SMALL = [0.1] * 384
@@ -175,3 +176,69 @@ def test_the_package_fingerprint_changes_when_the_serving_model_flips(world):
     assert emb.promote_if_complete() is True
 
     assert corpus_fingerprint("c1") != before
+
+    assert emb.transition_enabled() is False
+    assert emb.serving_model_key() == "bge-m3"
+    assert emb.vector_model_key() is None
+
+
+@pytest.fixture
+def memory(world, monkeypatch):
+    from src.knowledge_repository.reader import RepositoryReader
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    monkeypatch.setattr(emb, "_source_repos", lambda: [_repos()[0], VectorSource()])
+    with world.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO knowledge_repository_files (user_id, path, blob_sha, commit_sha, visibility) "
+                "VALUES ('u1', 'a.md', 'b', 'c', 'private')"
+            )
+        )
+        for ordinal, vector in enumerate((SMALL, SMALL)):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO knowledge_repository_chunks (user_id, path, ordinal, text, tsv, embedding) "
+                    "VALUES ('u1', 'a.md', :o, 'alpha beta', to_tsvector('simple', 'alpha beta'), :v)"
+                ),
+                {"o": ordinal, "v": vector},
+            )
+    return index, RepositoryReader.indexer("u1"), RepositoryReader.owner("u1")
+
+
+def _memory_vectors(index, owner):
+    return [len(row["embedding"]) for row in index.search_candidates(reader=owner, query="alpha")]
+
+
+def test_memory_queries_keep_the_stored_model_until_every_note_has_the_target_vector(memory):
+    index, indexer, owner = memory
+    assert emb.serving_model_key() == "bge-small"
+    assert _memory_vectors(index, owner) == [384, 384]
+    assert VectorSource().has_missing_embeddings("bge-m3") is True
+
+    rows = index.list_missing_embeddings(reader=indexer, model="bge-m3", limit=10)
+    assert len(rows) == 2
+    assert index.set_missing_embeddings({rows[0]["id"]: LARGE}, reader=indexer, model="bge-m3") == 1
+    assert emb.promote_if_complete() is False
+    assert _memory_vectors(index, owner) == [384, 384]
+    assert index.paths_with_other_embeddings(reader=indexer, dimension=384, model="bge-small") == []
+
+    assert index.set_missing_embeddings({rows[1]["id"]: LARGE}, reader=indexer, model="bge-m3") == 1
+    assert emb.promote_if_complete() is True
+    assert _memory_vectors(index, owner) == [1024, 1024]
+    assert index.paths_with_other_embeddings(reader=indexer, dimension=1024, model="bge-m3") == []
+    assert VectorSource().stored_models() == {"bge-small", "bge-m3"}
+
+
+def test_the_index_job_fills_the_target_vectors_and_then_switches_the_model(memory, monkeypatch):
+    from src.knowledge_repository import indexer
+
+    index, _, owner = memory
+    monkeypatch.setattr("src.ingest.embeddings.embed_builtin_texts", lambda texts, model_key=None: [LARGE] * len(texts))
+    assert emb.serving_model_key() == "bge-small"
+
+    assert indexer.fill_target_vectors("u1") == 2
+
+    assert emb.serving_model_key() == "bge-m3"
+    assert _memory_vectors(index, owner) == [1024, 1024]
