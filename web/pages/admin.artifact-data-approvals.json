@@ -1,0 +1,16 @@
+{
+  "path": "/admin/artifact-data-approvals",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Data approvals",
+    "chrome": "admin",
+    "admin": true,
+    "guard": "artifact_data_approvals"
+  },
+  "gate": {
+    "skip": "Raises 404 unless the artifact_data_approvals switch is on; the gate server runs the default config."
+  }
+}

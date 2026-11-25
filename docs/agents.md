@@ -450,7 +450,13 @@ the `/agents` builder as clients, and run one-shot with
   It is a plain `/api/v1` caller with no privileged backchannel.
 - **Delegation.** During a live, user-driven turn an agent may delegate one sub-request to
   another agent the caller can run: the in-sandbox `delegate_to_agent` tool calls
-  `POST /api/v1/agents/{slug}/delegate`, and `ChatManager.handle_delegation` spawns the
+  `POST /api/v1/agents/{slug}/delegate` (the body's `agent`, when given, overrides `{slug}` so a
+  name with a `/` still arrives), naming the agent by slug, id or name (the same matching as a
+  handoff, over the agents the caller owns or was granted; once the conversation is private,
+  candidates list only the caller's own agents and a match on a shared agent is refused as
+  `session_private`). No match or several answer `agent_not_runnable` with `candidates`
+  (`id`, `slug`, `name`) and do not use up the turn's delegation; an Agent Exchange answering
+  run's consult rules are checked against the resolved agent. `ChatManager.handle_delegation` spawns the
   delegate as a fresh child session under the original caller's identity, never either
   agent owner's. Row-level access policies therefore bind to the caller, so a delegation
   cannot widen what the caller sees. Delegation is depth-1 (a delegate cannot delegate) and
@@ -469,6 +475,13 @@ the `/agents` builder as clients, and run one-shot with
   `agent_handoffs.max_chain`; and `POST /api/v1/agent-handoff-chains/{id}/stop` cancels every
   task in the chain. A question to one of your own agents is a handoff whose result is the
   answer; a question to someone else's agent is an Agent Exchange.
+  The approval card for `agent_ask` is skipped, with `chat.approval_auto_allowed` audited
+  as `app_agent_handoff:<slug>`, only in a `data-app-ask` session bound to an app
+  (`profile_subject_id`) whose `allowed_agent_ids` hold both the session's agent and the
+  named agent, while agent access is on and the person can open the app
+  (`approval_policy.agent_handoff_apps`). There is no separate switch; plain chats and other
+  apps' conversations keep the card. Only the card is skipped: the target runs under the
+  same caller, access and approvals as before.
 
 ## Inbound triggers
 

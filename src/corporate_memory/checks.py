@@ -65,7 +65,6 @@ def _eligible(proposal_ids: Sequence[str], config: Mapping) -> tuple[list[dict],
 
 
 def check_queue() -> list[dict]:
-    from src.corporate_memory.check_recovery import recovery_on
     from src.repositories import improvement_proposals_repo
     from src.session_analysis.skill_checks import checked_target_kinds
 
@@ -74,23 +73,7 @@ def check_queue() -> list[dict]:
         max_evaluations=MAX_EVALUATIONS_WAITING_ON_BUDGET,
         reader=MemoryReader.organisation(),
         target_kinds=checked_target_kinds(),
-        recovering=recovery_on(),
     )
-
-
-def requeue_budget_waiting(limit: int) -> list[str]:
-    from src.repositories import improvement_proposals_repo
-    from src.session_analysis.skill_checks import checked_target_kinds
-    from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED
-
-    proposals = improvement_proposals_repo()
-    head = [row["id"] for row in check_queue() if row["status"] == STATUS_UNVERIFIED][:limit]
-    kinds = checked_target_kinds()
-    return [
-        pid
-        for pid in head
-        if proposals.requeue_for_evaluation(pid, statuses=(STATUS_UNVERIFIED,), target_kinds=kinds)
-    ]
 
 
 def requeue_now_checkable(limit: int, *, max_evaluations: int) -> list[str]:

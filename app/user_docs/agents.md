@@ -225,9 +225,12 @@ task — not how to query data.
 Then test it in Preview with the questions real users will ask, including
 one it should refuse.
 
-When an admin has turned on shorter chat answers, {{ brand }} also tells the
-agent to lead with the answer and keep it under about 120 words unless the
-person asks for detail or the task needs a table, code or a list of records.
+{{ brand }} also tells every agent how to talk: like a colleague texting, with
+a short line before it starts working and a short answer last that leads with
+the result, under about 60 words unless the person asks for detail or the task
+needs a table, code or a list of records. Where a reply arrives as one message
+(Slack, Teams, the agent API), the agent writes only the answer. The tone you
+pick for the agent still applies.
 
 Each earlier version of the instructions is kept, and you can restore one. See
 [Instruction history](/documentation/instruction-history).
@@ -1220,7 +1223,10 @@ reconnect it if not. This needs the Postgres backend.
 ## Handing a request to another agent
 
 During a live conversation an agent can pass one sub-request to another agent
-you are allowed to run. Delegation goes one hop only: the agent that receives
+you are allowed to run. Tell it which agent by name; it finds the agent among
+the ones you own or that were shared with you, and asks you which one you mean
+when the name fits several. Once a conversation has read data only you can see,
+it can hand requests only to your own agents. Delegation goes one hop only: the agent that receives
 the request cannot hand it on again, and this limit holds across server
 restarts. Conversations started through the agent API before this release
 cannot delegate; start a new conversation to delegate. With the Copilot engine

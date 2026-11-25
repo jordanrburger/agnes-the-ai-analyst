@@ -102,8 +102,8 @@ class DraftedCheck:
     replaces: str | None = None
 
 
-def system_prompt(*, fair: bool = False) -> str:
-    policy = f"{DRAFT_POLICY}\n{GIVEAWAY_RULE}" if fair else DRAFT_POLICY
+def system_prompt() -> str:
+    policy = f"{DRAFT_POLICY}\n{GIVEAWAY_RULE}"
     return f"{TRUST_PREAMBLE}\n\n{policy}\n\n{OUTPUT_CONTRACT}"
 
 
@@ -262,7 +262,6 @@ def draft_checks(
     known_tables: Collection[str],
     known_metrics: Collection[str],
     timeout_s: float | None,
-    fair: bool = False,
 ) -> list[DraftedCheck]:
     try:
         with llm_context(workload="corporate_memory", purpose="memory_check_draft", subject_id=str(proposal["id"])):
@@ -271,7 +270,7 @@ def draft_checks(
                 max_tokens=MAX_DRAFT_TOKENS,
                 json_schema=DRAFT_SCHEMA,
                 schema_name="memory_check_draft",
-                system=system_prompt(fair=fair),
+                system=system_prompt(),
                 timeout_s=timeout_s,
             )
     except PER_CALL_LLM_ERRORS:

@@ -121,8 +121,9 @@ conversations and topics with an agent you own use a lightweight conversation.
 These conversations keep the smaller model throughout an answer, including
 follow-up questions; they do not switch
 to a stronger tier within that answer. An explicitly chosen agent model takes
-precedence. Shared conversations and unattended work use their existing model
-selection.
+precedence. You can keep working in the same lightweight conversation past
+one hour, including while an answer is in progress. Shared conversations and
+unattended work use their existing model selection.
 
 With the Copilot engine enabled, the assistant can hand a piece of work to a
 subagent, as it does on the default engine, including the agents the plugins
@@ -194,37 +195,24 @@ does not mean the remaining work finished.
 
 ### Following what {{ brand }} is doing
 
-An answer can start with a short sentence explaining what {{ brand }} will
-check next. It continues working without waiting for another message; any
-required approvals still appear for you to confirm.
-
-While {{ brand }} works, a single line under its message says what it is
-doing right now, such as "Querying orders", with a timer once a step takes a
-while. When the answer is done, the line folds into a short summary such as
-"4 steps · 1 retried". Open it to see each step by name, the result of a
-query as a table, or what went wrong in plain words. In the new look, each
-finished step shows an icon for what it worked with, the same icons used across {{ brand }}:
-data, definitions, documents, files, artifacts, apps, agents,
-skills, the web, a plan, a command, or a plug for a connected tool. If a step needed a
-connection you don't have yet, a line under the steps says which one and
-links to where you can connect it.
-
-Where your admin has switched on agent work in the main chat, the line names
-the step in plain words while it runs, such as "Querying orders…", and folds
-into a one-line summary such as "Queried data 3 times · 2 more steps" when the
-answer is done. It does not open into a list of steps.
-
-Your administrator can also have {{ brand }} talk the way a colleague texts.
-It then writes short messages, each in its own bubble: a line when it finds
+{{ brand }} talks the way a colleague texts. It writes short messages, each in
+its own bubble: a line before it starts working, a line when it finds
 something worth telling you, such as the table it picked, and a short answer
 last, with a card, chart or view under it when a number says it best. Each
-message arrives whole, not word by word. While it works, one pulsing line in
-its own words says what it is doing, such as "Calculating MRR", and changes
-with each step; it disappears when the answer arrives, and the steps are not
-listed afterwards. When the work ended on a step that failed, or a
-step came back with a warning about a definition, a line with the reason or
-warning stays. Sources, questions and requests for permission show as
-before.
+message arrives whole, not word by word. It continues working without waiting
+for another message; any required approvals still appear for you to confirm,
+and a line it writes after you approve something shows below that approval.
+
+While it works, one pulsing line in its own words says what it is doing, such
+as "Calculating MRR", and changes with each step; it disappears when the
+answer arrives, and the steps are not listed afterwards. When the work ended
+on a step that failed, or a step came back with a warning about a definition,
+a line with the reason or warning stays. If a step needed a connection you
+don't have yet, a line says which one and links to where you can connect it.
+Sources, questions and requests for permission show as before.
+
+In Slack, Teams and other places where a reply arrives as one message,
+{{ brand }} sends only the answer.
 
 ### Commands {{ brand }} will not run
 
@@ -261,6 +249,16 @@ question, with buttons named for what happens: **Share** /
 **Don't share**, **Run** / **Don't run**, or **Approve plan** / **Keep
 planning** for a proposed plan. Read what it wants to do before approving.
 Saying no is always safe: {{ brand }} stops that action and tells you.
+
+Where chat runs on the Copilot engine, a request waits until you answer
+it. {{ brand }}'s reply ends at the request and the conversation shows that
+it needs you; you can close the chat and answer hours or days later, and
+{{ brand }} carries on from there in a new reply. Sending a new message
+instead of answering counts as not answering: that action is not done,
+{{ brand }} handles your message, and asks again at the end of its reply if
+the action is still needed. Elsewhere a request you do not answer within a
+few minutes expires and nothing is done.
+
 Creating something only you can see, or a new version of your own private
 artifact, doesn't ask: the result appears in the conversation with **Open**
 and **Undo**. In a conversation about an artifact, every write asks.

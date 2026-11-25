@@ -90,3 +90,11 @@ The next time you write to the agent, it is shown what it posted since your
 last message, so you can answer a post without repeating it. When the agent
 finishes a reply while you are not looking at the conversation, the
 conversation counts as unread.
+
+## Questions asked from an app
+
+When you ask an app's agent a question in the app's Ask panel, that chat is
+listed among the agent's earlier conversations, labelled "asked in" followed by
+the app's name. You can open it to read it. The agent's menu (Share, Edit
+agent, Duplicate, Delete) works from the moment the agent exists, before
+anyone has chatted with it.

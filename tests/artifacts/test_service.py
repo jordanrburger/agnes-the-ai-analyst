@@ -2439,6 +2439,7 @@ def test_data_settings_changes_do_not_need_the_head_queries_when_no_identity_che
 def test_data_settings_default_to_off(svc):
     pub = _create(svc)
     assert svc.data_settings(pub["id"]) == {
+        "certified_locks": [],
         "data_mode": "none",
         "data_identity_user_id": None,
         "refresh_min_interval_s": 3600,

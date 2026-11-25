@@ -378,3 +378,21 @@ def test_a_malformed_queries_document_is_refused_and_keeps_the_existing_queries(
     )
     view = c.get(f"/api/artifacts/{pub['id']}/data", headers=tok).json()
     assert [q["name"] for q in view["queries"]] == ["one"]
+
+
+def test_version_locks_need_the_manage_level(state_backend, seeded_app_both, fake_store):
+    _skip_unless_pg(state_backend)
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash", "instance_audience": "everyone"}, headers=owner).json()
+    path = f"/api/artifacts/{pub['id']}/data-settings"
+    unlocked = c.put(path, json={"certified_locks": {"big": False}}, headers=owner)
+    assert unlocked.status_code == 200 and unlocked.json()["certified_locks"] == []
+    assert c.put(path, json={"certified_locks": {"big": True}}, headers=owner).status_code == 422
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    users_repo().create(id="reader1", email="reader@test.com", name="Reader")
+    reader = _auth(create_access_token("reader1", "reader@test.com"))
+    assert c.put(path, json={"certified_locks": {"big": False}}, headers=reader).status_code in (403, 404)
+    body = {"markdown": "# Dash", "data_settings": {"certified_locks": {"big": True}}}
+    assert c.post("/api/artifacts", json=body, headers=owner).status_code == 422

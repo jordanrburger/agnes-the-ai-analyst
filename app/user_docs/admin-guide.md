@@ -105,7 +105,15 @@ three kinds of table:
   a copy on a schedule, and analysts can copy it to their laptops with
   `agnes pull`.
 - **Live** (query mode `remote`): every query goes straight to the source
-  and nothing is copied. This suits very large tables.
+  and nothing is copied. This suits very large tables. On Tables a live
+  table reads "Live" in the Sync column, with no sync time, row count or
+  size, because nothing is stored. If its last sync failed or was skipped,
+  that status shows in place of "Live". A live Keboola table
+  is read in full before each query runs, so one with more than the **Largest
+  Live Keboola table that can be queried** setting (800,000 rows by default,
+  `data_source.keboola.remote_max_rows`, 0 turns it off) is refused with a
+  pointer to materialized registration; register such a table as
+  materialized with a date window instead.
 - **Server only**: a synced table that can be queried but is never copied
   to laptops. A row or column access policy can only be attached to a live
   or server-only table.
@@ -231,9 +239,14 @@ one is refused) and shows it; it never computes or changes a score. Every
 label and sentence comes from your tool and is shown as plain text, links only
 when they start with `https://`, and table entries count only for tables that
 are in the package. `agnes admin data-package quality-report-delete <package>`
-removes a report. The document's fields are listed in the
-[API reference](/documentation/api). Reports are stored in Postgres, so an
-instance on the DuckDB app-state backend answers these calls with 501.
+removes a report. Readers see reports only while **Quality reports on data
+packages** is on in [Instance settings](/admin/server-config) (off by
+default): you can send reports first, check what was stored with
+`GET /api/admin/data-packages/{id}` (its `quality_report`), and turn the
+setting on when you are ready. The document's fields are listed in the
+[API reference](/documentation/api). Reports are stored in Postgres, so on an
+instance on the DuckDB app-state backend sending or removing a report answers
+501 and package details carry no report.
 
 ### Recipes
 
@@ -1665,6 +1678,16 @@ is off nothing is measured. It needs a Postgres-backed instance.
   only where Artifact handover would show it, everything else is "Hidden
   artifact". The same numbers: `agnes admin artifacts overview --section usage`
   and the `admin_artifacts_overview` tool.
+- [Data approvals](/admin/artifact-data-approvals): shown where **Live data
+  decided per person** is on. Everyone an admin allowed to see the live data of
+  one artifact although its service account may not serve them: the person, the
+  artifact, the service account and its tables, who allowed it and until when.
+  An approval that no longer holds says why, also one that a newer approval
+  replaced. A title shows only where you can open the artifact. Search by person or
+  filter by state. **Revoke…** takes one away; the
+  person keeps the document. Allow data in the artifact's Share dialog. The same
+  list: `agnes admin artifacts data-approvals` and the
+  `admin_artifacts_data_approvals` tool.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
@@ -1739,8 +1762,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   (Filter → Action → Resolve conflict, which adds an Items involved column;
   settled ones are under Applied and Rejected), and Loop health and Impact are
   one [Health & impact](/admin/improvement/health) tab with an "Is it running"
-  and an "Is it helping" section under one 7, 14 or 30 day window. With **Honest numbers on Health & impact**
-  on under Corporate memory in [Instance settings](/admin/server-config), "Is it helping" counts the items
+  and an "Is it helping" section under one 7, 14 or 30 day window. "Is it helping" counts the items
   behind the conversations an item reached, so the two numbers agree; a Theme, Category or Topic shows its
   success rates only when both sides have at least 10 conversations, and counts otherwise. Where
   conversations an item reached succeeded at least 15 points less often than ones it didn't, a warning names
@@ -1748,7 +1770,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   must also hold inside its Topics, weighted by the conversations an item reached, so a place isn't flagged
   only because items reach its harder Topics more often. This is not a measure of effect,
   since who an item reaches isn't random, but it is where to look for an item that is wrong or out of date.
-  With **Compare only conversations people started** on, both sides count only conversations a person
+  Both sides count only conversations a person
   started that ran at least one turn. Scheduled, delegated and API runs and notification feeds are left
   out, because they reach different items, or none, and succeed at different rates for reasons unrelated
   to memory. The note under "Is it helping" says so.

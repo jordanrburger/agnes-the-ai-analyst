@@ -30,6 +30,7 @@ class _Answer:
     result: asyncio.Future = field(default_factory=lambda: asyncio.get_running_loop().create_future())
     sent: bool = False
     closed: bool = False
+    reopened: bool = False
 
 
 @dataclass(frozen=True)
@@ -126,7 +127,7 @@ class CardAnswers:
             entry.result.set_result(result)
         if self._pending.get(card) is entry:
             del self._pending[card]
-        if release:
+        if release or entry.reopened:
             return
         if _uncertain(result):
             if not entry.closed:
@@ -136,6 +137,15 @@ class CardAnswers:
         self._settled.move_to_end(card)
         while len(self._settled) > self._limit:
             self._settled.popitem(last=False)
+
+    def reopen(self, chat_id: str, request_id: str) -> None:
+        for kind in ("approval", "question"):
+            card = (chat_id, kind, request_id)
+            self._settled.pop(card, None)
+            self._held.pop(card, None)
+            pending = self._pending.get(card)
+            if pending is not None:
+                pending.reopened = True
 
     def card_closed(self, chat_id: str, request_id: str) -> None:
         for kind in ("approval", "question"):

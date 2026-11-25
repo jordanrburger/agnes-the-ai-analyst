@@ -5,7 +5,6 @@ from typing import Any
 from app.chat import approval_level
 from src.agent_chat_setup.check_before import check_before_of
 
-SWITCH = "settings_follow_approval_level"
 ASK_LEVEL = "ask_level"
 ASK_DEFAULT = "ask_default"
 ALWAYS = "always"
@@ -13,12 +12,6 @@ CRITICAL = "critical"
 BROWSER_ONLY = "browser_only"
 BROWSER_ONLY_FIELDS = ("triggers",)
 SCHEDULE_TERMS = ("schedule", "timezone", "prompt")
-
-
-def enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
 
 
 def level_for(owner: dict[str, Any], agent_id: str) -> str:
@@ -116,12 +109,10 @@ __all__ = [
     "BROWSER_ONLY",
     "BROWSER_ONLY_FIELDS",
     "CRITICAL",
-    "SWITCH",
     "always_asks",
     "ask_mark",
     "check_before_changes",
     "critical",
-    "enabled",
     "level_for",
     "schedules_widen",
     "waits",

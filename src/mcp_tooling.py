@@ -1213,6 +1213,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "monitoring_snooze": "Update Finding Snooze",
     "monitoring_delivered": "Update Finding Delivery Receipts",
     "connection_offer": "Show A Connection Card In Chat",
+    "package_access_offer": "Show A Package Access Card In Chat",
     "connections_list": "List Connections For This Chat",
     "artifact_space_curate": "Update Space Organization",
     "artifact_space_map": "Read Space Map",
@@ -1768,10 +1769,7 @@ MIN_PASSTHROUGH_MAX_CHARS = 1_000
 
 def passthrough_max_chars() -> int:
     from app.instance_config import get_value
-    from app.switches import switch_value
 
-    if not switch_value("mcp_passthrough_cap"):
-        return 0
     try:
         configured = int(get_value("mcp", "passthrough_max_chars", default=DEFAULT_PASSTHROUGH_MAX_CHARS))
     except (TypeError, ValueError):

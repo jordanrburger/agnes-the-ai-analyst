@@ -13,6 +13,14 @@ const send = async (page: Page, text: string) => {
   await composer(page).press('Enter')
 }
 
+const isToken = (payload: string | Buffer) => {
+  try {
+    return (JSON.parse(String(payload)) as { type?: unknown }).type === 'token'
+  } catch {
+    return false
+  }
+}
+
 const sessionOf = (page: Page) => new URL(page.url()).searchParams.get('session')
 
 test.describe('chat on the scripted engine', () => {
@@ -49,11 +57,16 @@ test.describe('chat on the scripted engine', () => {
   })
 
   test('Stop ends a running answer before it finishes', async ({ page }) => {
+    const streaming = new Promise<void>((resolve) => {
+      page.on('websocket', (socket) =>
+        socket.on('framereceived', ({ payload }) => {
+          if (isToken(payload)) resolve()
+        }),
+      )
+    })
     await openChat(page)
     await send(page, 'longanswer')
-    await expect(page.getByRole('heading', { name: 'Section 1', exact: true })).toBeVisible({
-      timeout: 30_000,
-    })
+    await streaming
     const stop = page.getByRole('button', { name: 'Stop' })
     await expect(stop).toBeVisible()
     await stop.click()

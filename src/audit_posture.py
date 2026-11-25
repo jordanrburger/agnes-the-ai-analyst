@@ -927,6 +927,10 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/data-packages/{pkg_id}/tools": "data_package.add_tool",
     "PUT /api/admin/data-packages/{pkg_id}": "data_package.update",
     "PUT /api/admin/data-packages/{pkg_id}/quality-report": "data_package.quality_report.set",
+    "POST /api/data-packages/{slug}/access-requests": "package_access_request.create",
+    "POST /api/admin/data-packages/access-requests/decision": "package_access_request.decide",
+    "PUT /api/admin/access-requests/webhook-secret": "access_requests.webhook_secret.update",
+    "DELETE /api/admin/access-requests/webhook-secret": "access_requests.webhook_secret.update",
     # -- app.api.db_state ------------------------------------------------------
     "POST /api/admin/db/cancel/{job_id}": "db_migration.cancel",
     "POST /api/admin/db/migrate": "db_migration.start",
@@ -1281,6 +1285,7 @@ POSTURE: dict[str, str] = {
     "POST /api/issue-connector/v1/comments": "issue.connector_comment_added",
     "POST /api/issue-connector/v1/resolve": "issue.connector_resolved",
     "POST /api/issue-connector/v1/answer": "issue.connector_answered",
+    "POST /api/issue-connector/v1/followups": "issue.connector_followup_added",
     "POST /api/issue-connector/v1/acks": "issue.connector_acked",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
@@ -1440,6 +1445,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.delete",
     "POST /api/artifacts/{artifact_id}/comment-images": "artifact.comment.image_upload",
     "POST /api/admin/artifacts/{artifact_id}/transfer-ownership": "artifact.ownership.transfer",
+    "POST /api/admin/artifact-data-approvals": "artifact.data_approval.granted",
+    "POST /api/admin/artifact-data-approvals/{approval_id}/revoke": "artifact.data_approval.revoked",
     "POST /api/admin/artifacts/reassign": "artifact.ownership.bulk_reassign",
     "POST /api/admin/artifacts/{artifact_id}/code-review": "artifact.code_review.override",
     "POST /api/admin/artifacts/{artifact_id}/public-link/off": "artifact.public_link.admin_off",
@@ -1970,6 +1977,7 @@ READ_POSTURE: dict[str, str] = {
     # no secrets, no other user's data. Same class as the extraction
     # observability counters exempted above.
     "GET /api/admin/sharepoint/connections/{connection_id}/facts-graph-counts": "exempt:ui_support",
+    "GET /api/admin/sharepoint/server-credentials": "exempt:ui_support",
     "GET /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scopes_read",
     "GET /api/sharepoint/connections/{connection_id}/sites": "sharepoint_site.list",
     "GET /api/admin/sharepoint/connections/{connection_id}/tree": "sharepoint_connection.tree_browse",
@@ -1986,6 +1994,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
     "GET /api/admin/session-analysis/sensitivity/provider-key": "sensitivity.provider_key.read",
     "GET /api/admin/ai/key": "ai.key.read",
+    "GET /api/admin/access-requests/webhook-secret": "access_requests.webhook_secret.read",
     "GET /api/admin/ai/providers/{name}/key": "ai.key.read",
     "GET /api/admin/ai/chat-gateway/key": "ai.key.read",
     # -- app.api.admin_slack_secrets --
@@ -2321,6 +2330,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/sessions/{chat_id}/cost": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/messages": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/status": "exempt:self",
+    "GET /api/chat/sessions/{chat_id}/follow-up": "exempt:self",
     # The memory follow-up drawn under an answer (spec 2026-09-16 §2.4): a
     # UI affordance over the caller's own turn, no sensitive content.
     "GET /api/chat/landing": "exempt:ui_support",
@@ -2707,6 +2717,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/share-requests": "exempt:ui_support",
     "GET /api/v1/chat-connections": "exempt:self",
     "GET /api/v1/chat-connections/card": "exempt:self",
+    "GET /api/v1/package-access/card": "exempt:self",
     "GET /api/v1/agent-settings-changes": "agent.settings_change.read",
     "GET /api/v1/agent-settings-changes/current": "exempt:self",
     "GET /api/v1/agent-settings-changes/secret-card": "agent.settings_change.read",
@@ -2992,6 +3003,8 @@ READ_POSTURE: dict[str, str] = {
     # per-query data reads, the same action as every other artifact read.
     "GET /api/artifacts/{artifact_id}/content": "artifact.read",
     "GET /api/artifacts/{artifact_id}/markdown": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/read-aloud": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/read-aloud/{index}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/sheet": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/workbook": "artifact.sheet.read",
     "GET /api/artifacts/{artifact_id}/sheet/range": "artifact.sheet.read",
@@ -3003,6 +3016,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/artifacts/usage": "artifact.usage",
     "GET /api/admin/artifacts/overview": "artifact.admin.overview",
     "GET /api/admin/artifacts/deactivated-owners": "artifact.ownership.deactivated_owners",
+    "GET /api/admin/artifact-data-approvals": "artifact.data_approval.list",
     "GET /api/admin/artifacts/owned-by/{user_id}": "artifact.ownership.owned_list",
     # The switch's state + the configured provider/model name (never a key).
     "GET /api/admin/artifacts/summaries": "exempt:ui_support",
@@ -3390,6 +3404,7 @@ JOB_POSTURE: dict[str, str] = {
     "data-refresh": "job.run",
     "marketplaces-sync": "job.run",
     "session-collector": "job.run",
+    "brain-fast-path": "job.run",
     "corporate-memory-improve": "job.run",
     "corporate-memory-check": "job.run",
     "corporate-memory-recheck": "job.run",
@@ -3402,6 +3417,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifact-webhook-deliver": "job.run",
     "data-app-alert-deliver": "job.run",
     "artifact-mention-deliver": "job.run",
+    "artifact-read-aloud-render": "job.run",
     "artifact-reply-deliver": "job.run",
     # Readers' watch digests and the relay of a watch agent's answer.
     "artifact-watch-deliver": "job.run",
@@ -3524,6 +3540,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-expiry-reminders": "job.run",
     "artifacts-access-ends": "job.run",
     "certified-queries-check": "job.run",
+    "certified-query-recertified": "job.run",
     # Workspace usage telemetry (spec 2026-09-26 §2): drains the outbox to the
     # admin-configured OTLP endpoint / queues the daily summary. Content-free.
     "artifacts-usage-telemetry-flush": "job.run",
@@ -3933,6 +3950,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_secret_offer": "exempt:self",
     "connections_list": "exempt:self",
     "connection_offer": "exempt:self",
+    "package_access_offer": "exempt:self",
     "agent_schedule_list": "exempt:self",
     "agent_computer": "exempt:self",
     "agent_computer_start": "computer.start",
@@ -4240,6 +4258,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_artifacts_transfer": "artifact.ownership.transfer",
     "admin_artifacts_reassign": "artifact.ownership.bulk_reassign",
     "admin_artifacts_owned_by": "artifact.ownership.owned_list",
+    "admin_artifacts_data_approvals": "artifact.data_approval.list",
     "admin_artifacts_deactivated_owners": "artifact.ownership.deactivated_owners",
     "admin_agents_transfer": "agent.admin_transfer",
     # Readers' watches: the caller's own channels and watches.

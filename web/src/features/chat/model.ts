@@ -61,6 +61,7 @@ export type ApprovalDecision =
   | 'timeout'
   | 'cancelled'
   | 'unattended'
+  | 'superseded'
 
 export type ApprovalChoice = 'allow' | 'allow_session' | 'deny'
 
@@ -92,6 +93,7 @@ export interface ApprovalCard {
   sending: boolean
   submitted?: ApprovalChoice
   sessionAllowed?: boolean
+  durable?: boolean
 }
 
 export interface QuestionCard {

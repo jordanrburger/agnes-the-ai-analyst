@@ -381,7 +381,7 @@ async def _forward_with_gates(
         from app.api.mcp_policy import redact_response
 
         text, data = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
-    text, data = cap_passthrough_result(text, data, tool_name=call.original_name)
+    text, data = await asyncio.to_thread(cap_passthrough_result, text, data, tool_name=call.original_name)
     return passthrough_tool_result(with_image_summary(text, images, tool_name=call.original_name), data, images.wire())
 
 
@@ -579,13 +579,18 @@ def _graph_hidden_tool_names(graph_disabled_fn: Optional[Callable[[], bool]]) ->
     return set(GRAPH_TOOL_NAMES)
 
 
-def current_admin_hidden_tool_names() -> set[str]:
+def current_admin_hidden_tool_names(mcp_instance: Optional[MCPServer] = None) -> set[str]:
     try:
-        from app.api.mcp_streamable import _admin_gate_closed, _current_caller_id
+        from app.api.mcp_streamable import _admin_gate_closed, _admin_reads_only, _current_caller_id
 
         if _admin_gate_is_closed(_admin_gate_closed):
             return _admin_hidden_tool_names(None)
         caller_user_id = _current_caller_id()
+        if caller_user_id and _admin_gate_reads_only(_admin_reads_only):
+            writes = (
+                _admin_write_tool_names(mcp_instance) if mcp_instance is not None else _admin_hidden_tool_names(None)
+            )
+            return _lifted_admin_hidden_tool_names(caller_user_id) | writes
         if caller_user_id:
             return _admin_hidden_tool_names(caller_user_id)
     except Exception:
@@ -610,6 +615,38 @@ def _admin_gate_is_closed(admin_closed_fn: Optional[Callable[[], bool]]) -> bool
     except Exception:
         logger.exception("admin gate resolution failed; hiding every admin-gated tool")
         return True
+
+
+def _admin_gate_reads_only(admin_reads_only_fn: Optional[Callable[[], bool]]) -> bool:
+    if admin_reads_only_fn is None:
+        return False
+    try:
+        return bool(admin_reads_only_fn())
+    except Exception:
+        logger.exception("admin read resolution failed; listing no admin tools for a chat")
+        return False
+
+
+def _lifted_admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
+    from app.auth.admin_gate import run_with_gate_state
+
+    return run_with_gate_state(None, _admin_hidden_tool_names, caller_user_id)
+
+
+def _read_only_names(tools: list[Any]) -> frozenset[str]:
+    return frozenset(
+        tool.name for tool in tools if getattr(getattr(tool, "annotations", None), "read_only_hint", None) is True
+    )
+
+
+def _admin_write_tool_names(mcp_instance: MCPServer) -> set[str]:
+    try:
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+
+        return set(ADMIN_TOOL_NAMES) - _read_only_names(mcp_instance._tool_manager.list_tools())
+    except Exception:
+        logger.exception("admin write tools/list filtering failed; hiding every admin-gated tool")
+        return _admin_hidden_tool_names(None)
 
 
 def _chat_session_hidden_tool_names(caller_may_remember_fn: Optional[Callable[[], bool]]) -> set[str]:
@@ -769,6 +806,7 @@ def _foundation_hidden(
     caller_has_interactive_session_fn: Optional[Callable[[], bool]] = None,
     caller_has_shared_notes_fn: Optional[Callable[[], bool]] = None,
     caller_is_person_fn: Callable[[], bool] | None = None,
+    admin_reads_only_fn: Optional[Callable[[], bool]] = None,
 ) -> set[str]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
@@ -782,7 +820,10 @@ def _foundation_hidden(
     except Exception:
         logger.exception("feature-gated tools/list filtering failed; listing every foundation tool")
         hidden = set()
-    hidden |= _admin_hidden_tool_names(caller_user_id)
+    if not _admin_gate_is_closed(admin_closed_fn) and _admin_gate_reads_only(admin_reads_only_fn):
+        hidden |= _lifted_admin_hidden_tool_names(caller_user_id)
+    else:
+        hidden |= _admin_hidden_tool_names(caller_user_id)
     if _admin_gate_is_closed(admin_closed_fn):
         hidden |= _admin_hidden_tool_names(None)
     hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
@@ -811,6 +852,7 @@ def install_passthrough(
     caller_has_interactive_session_fn: Optional[Callable[[], bool]] = None,
     caller_has_shared_notes_fn: Optional[Callable[[], bool]] = None,
     caller_is_person_fn: Callable[[], bool] | None = None,
+    admin_reads_only_fn: Optional[Callable[[], bool]] = None,
 ) -> Callable[[], Any]:
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
@@ -861,10 +903,13 @@ def install_passthrough(
             caller_has_interactive_session_fn,
             caller_has_shared_notes_fn,
             caller_is_person_fn,
+            admin_reads_only_fn,
         )
 
     def _visible(tools: list[Any]) -> list[Any]:
         hidden = _hidden()
+        if _admin_gate_reads_only(admin_reads_only_fn):
+            hidden |= _admin_write_tool_names(mcp_instance)
         return [tool for tool in tools if tool.name not in hidden] if hidden else tools
 
     def _edge_visible(tools: list[Any]) -> list[Any]:
@@ -970,6 +1015,7 @@ def install_passthrough(
 def install_tool_call_audit(
     mcp_instance: MCPServer,
     caller_id_fn: Optional[Callable[[], Any]] = None,
+    chat_session_fn: Optional[Callable[[], Optional[str]]] = None,
 ) -> Callable[..., Any]:
     """Wrap every ``tools/call`` request with one ``mcp.tool_call`` audit
     row (F2c — audit-full-coverage plan, Task 5).
@@ -1041,6 +1087,7 @@ def install_tool_call_audit(
             args_hash = None if private else hash_args(arguments)
             user_agent = _user_agent_of(context)
             edge_params = _edge_audit_params(context) if edge else {}
+            chat_session_id = _chat_session_of(chat_session_fn)
 
             def _record() -> None:
                 client = _current_client_name() or ("edge" if edge else None)
@@ -1053,6 +1100,7 @@ def install_tool_call_audit(
                         **({"args_hash": args_hash} if args_hash is not None else {}),
                         **({"driven_by": driven_by} if driven_by and driven_by != caller_user_id else {}),
                         **({"client": client} if client else {}),
+                        **({"chat_session_id": chat_session_id} if chat_session_id else {}),
                         **edge_params,
                         **image_params,
                     },
@@ -1079,6 +1127,17 @@ def install_tool_call_audit(
 
     mcp_instance.call_tool = _audited_call_tool  # type: ignore[method-assign]
     return _audited_call_tool
+
+
+def _chat_session_of(chat_session_fn: Optional[Callable[[], Optional[str]]]) -> str | None:
+    if chat_session_fn is None:
+        return None
+    try:
+        session_id = chat_session_fn()
+    except Exception:
+        logger.debug("MCP tool-call audit: chat session unavailable", exc_info=True)
+        return None
+    return session_id if isinstance(session_id, str) and session_id else None
 
 
 def _current_client_name() -> str | None:

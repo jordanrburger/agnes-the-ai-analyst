@@ -455,6 +455,7 @@ export interface MenuHandlers {
   chatHref?: string | null
   presentUrl?: string | null
   narrow: boolean
+  readAloud?: OverflowMenuItem[]
   present?: () => void
   cursor?: OverflowMenuItem
   brand: string
@@ -515,6 +516,7 @@ export function viewerMenu(
   const view: OverflowMenuItem[] = []
   if (live && on.newTabHref && on.narrow)
     view.push({ label: 'Open full page', href: on.newTabHref, external: true })
+  if (live && on.readAloud && on.narrow) view.push(...on.readAloud)
   if (live && on.present) view.push({ label: 'Present', onSelect: on.present })
   if (on.versions && !hides.has('versions'))
     view.push({ label: 'All versions…', onSelect: on.versions })

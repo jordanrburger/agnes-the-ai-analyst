@@ -162,3 +162,22 @@ def test_a_failing_check_request_never_fails_the_improve_job(monkeypatch):
     out = mod.run_corporate_memory_improve({"only": "direct"})
     assert out["status"] == "ok"
     assert out["checks"] == {"status": "error", "reason": "internal_error"}
+
+
+def test_a_queued_fast_path_job_stops_when_the_switch_is_off_and_the_hourly_run_does_not(monkeypatch):
+    import app.worker.kinds_corporate_memory as mod
+
+    monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: {"model": "m1"})
+    monkeypatch.setattr(mod, "_require_postgres", lambda: None)
+    monkeypatch.setattr(mod, "_build_extractor", lambda: "extractor")
+    monkeypatch.setattr(mod, "get_memory_improvement_policy_text", lambda: "policy")
+    monkeypatch.setattr(mod, "default_embedder", lambda: None)
+    monkeypatch.setattr(mod, "switch_value", lambda name: False)
+    monkeypatch.setattr(mod, "run_improvement", lambda extractor, **kwargs: {"created": 0})
+    monkeypatch.setattr(
+        mod, "improve_conversation", lambda *a, **k: pytest.fail("a fast-path job ran with the switch off")
+    )
+    fast = {"only": "conversation", "source": "analyst", "thread_id": "t1", "fast_path_turn": 2}
+    assert mod.run_corporate_memory_improve(fast) == {"status": "skipped", "reason": "brain_fast_path off"}
+    assert mod.run_corporate_memory_improve({})["status"] == "ok"

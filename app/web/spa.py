@@ -62,11 +62,8 @@ from app.instance_config import (
     get_artifacts_apps_merged_enabled,
     get_compact_agent_panel_enabled,
     get_contribute_skill_enabled,
-    get_data_app_discuss_chat_enabled,
     get_agent_data_app_access_enabled,
-    get_data_app_trash_enabled,
     get_inline_agent_output_enabled,
-    get_texting_style_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_logo_svg,
@@ -292,6 +289,12 @@ def _debug_enabled() -> bool:
     return _is_debug()
 
 
+def _artifact_data_approvals_enabled() -> bool:
+    from src.artifacts.audience import data_approvals_enabled
+
+    return bool(artifacts_nav_enabled() and data_approvals_enabled())
+
+
 def _open_counts_enabled() -> bool:
     from app.switches import switch_value
 
@@ -402,6 +405,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "service_accounts_v2": service_accounts_v2_enabled,
     "data_app_jobs": _data_app_jobs_enabled,
     "open_counts": _open_counts_enabled,
+    "artifact_data_approvals": _artifact_data_approvals_enabled,
     "issue_triage": _issue_triage_enabled,
     "debug": _debug_enabled,
     "people": _people_enabled,
@@ -435,6 +439,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "agent_workflows_authoring",
         "telemetry_health",
         "open_counts",
+        "artifact_data_approvals",
         "debug",
         "password_provider",
         "password_change",
@@ -2266,12 +2271,11 @@ def build_bootstrap(
         "metric_governance": get_metric_governance_enabled(),
         "company_decisions": company_decisions_available(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
-        "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
-        "agent_data_app_access": get_agent_data_app_access_enabled() and use_pg(),
+        "agent_data_app_access": get_agent_data_app_access_enabled(),
         "data_app_viewer": get_agent_data_app_access_enabled(),
         "semantic_source_vault_token": get_semantic_source_vault_token_enabled(),
         "semantic_ossie_0_3": _ossie_0_3_available(),
-        "data_app_trash": get_data_app_trash_enabled() and use_pg(),
+        "data_app_trash": use_pg(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
@@ -2281,7 +2285,6 @@ def build_bootstrap(
         "learned_check_results": get_learned_check_results_enabled(),
         "watch_channel_edit": get_watch_channel_edit_enabled(),
         "inline_agent_output": get_inline_agent_output_enabled(),
-        "texting_style": get_texting_style_enabled(),
         "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
         "compact_agent_panel": get_compact_agent_panel_enabled(),
@@ -2479,6 +2482,13 @@ def _sheet_engine_version() -> str:
     return ENGINE_VERSION
 
 
+def _read_aloud_enabled() -> bool:
+    from app.switches import switch_value
+    from src.artifacts.read_aloud_engine import available
+
+    return bool(switch_value("artifact_read_aloud")) and available()
+
+
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
@@ -2491,6 +2501,7 @@ def _artifact_settings() -> dict[str, Any]:
         "web_editor": bool(switch_value("artifact_web_editor")),
         "editor_assistant": _editor_assistant_settings(),
         "sheets": bool(switch_value("artifact_sheets")),
+        "read_aloud": _read_aloud_enabled(),
         "sheet_engine_version": _sheet_engine_version(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": bool(switch_value("artifact_static_previews")),

@@ -7,15 +7,18 @@ import { StateView } from '../../../patterns/StateView'
 import { toast } from '../../../patterns/toast'
 import { packageDetailApi } from '../../../features/catalog-package-detail/api'
 import { headerActions } from '../../../features/catalog-package-detail/HeaderActions'
+import { packageAccessApi } from '../../../features/package-access/api'
+import { RequestAccessDialog } from '../../../features/package-access/RequestAccessDialog'
 import {
   AvailabilityNote,
+  canRequestAccess,
   availabilityStatus,
   headerFacts,
   mainSections,
   WatchOut,
 } from '../../../features/catalog-package-detail/sections'
-import { QualityNote } from '../../../features/catalog-package-detail/quality'
 import type { DataPackageDetail } from '../../../features/catalog-package-detail/types'
+import { tableLabel } from '../../../features/catalog-package-detail/format'
 import { humanError } from '../../../api/errorMessages'
 
 type PackageDetailSearch = { from?: string; source?: string }
@@ -42,7 +45,9 @@ function CatalogPackageDetailRoute() {
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
   const client = useMemo(() => packageDetailApi(api), [api])
   const queryClient = useQueryClient()
+  const accessClient = useMemo(() => packageAccessApi(api), [api])
   const [tableSearch, setTableSearch] = useState('')
+  const [requesting, setRequesting] = useState<string[] | null>(null)
 
   const queryKey = ['catalog-package-detail', slug, source ?? null]
   const query = useQuery({
@@ -84,6 +89,28 @@ function CatalogPackageDetailRoute() {
     onError: (e: Error) => toast('Failed to remove local copy: ' + humanError(e), 'error'),
   })
 
+  const requestable = (query.data?.tables ?? []).filter(canRequestAccess)
+  const destination = query.data?.request_access?.destination
+  const openRequest = (tableId?: string) =>
+    setRequesting(tableId ? [tableId] : requestable.map((t) => t.id))
+  const dialog =
+    requesting && query.data && destination ? (
+      <RequestAccessDialog
+        slug={slug}
+        packageName={query.data.name}
+        destination={destination}
+        tables={requestable.map((t) => ({
+          id: t.id,
+          name: tableLabel(t),
+          state: t.access?.state ?? 'no_access',
+        }))}
+        preselected={requesting}
+        client={accessClient}
+        onRequested={() => void invalidate()}
+        onClose={() => setRequesting(null)}
+      />
+    ) : null
+
   return (
     <DetailPage<DataPackageDetail>
       query={query}
@@ -109,10 +136,17 @@ function CatalogPackageDetailRoute() {
         <>
           <AvailabilityNote pkg={pkg} />
           <WatchOut pkg={pkg} />
-          <QualityNote pkg={pkg} />
+          {dialog}
         </>
       )}
-      sections={(pkg) => mainSections(pkg, canChat, { term: tableSearch, setTerm: setTableSearch })}
+      sections={(pkg) =>
+        mainSections(
+          pkg,
+          canChat,
+          { term: tableSearch, setTerm: setTableSearch },
+          pkg.request_access ? openRequest : undefined,
+        )
+      }
       wide
       variant="showcase"
       loading="Loading package…"

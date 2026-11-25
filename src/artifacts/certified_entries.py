@@ -32,6 +32,8 @@ CHECK_OVERDUE = "check_overdue"
 DATA_TOO_OLD = "data_too_old"
 TRUNCATED = "truncated"
 FEATURE_DISABLED = "feature_disabled"
+LOCKED_TO_EARLIER_DEFINITION = "locked_to_earlier_definition"
+LOCK_REVOKED_TEXT = "the locked version was revoked, numbers are hidden; unlock to follow"
 NOT_FOLLOWED_TEXT = (
     "this query was certified again; reports do not follow a new certification "
     "while metric governance is turned off on this instance"
@@ -95,6 +97,8 @@ class Current:
     sql: str | None = None
     values: dict[str, Any] | None = None
     frozen: bool = False
+    locked: bool = False
+    behind: bool = False
 
     @property
     def has_inputs(self) -> bool:
@@ -166,11 +170,11 @@ def _bind(definition: dict[str, Any], params: dict[str, Any], bindings: frozense
     )
 
 
-def pin_entry(query: Query) -> tuple[Query, str, frozenset[str]]:
+def pin_entry(query: Query, artifact_id: str | None = None) -> tuple[Query, str, frozenset[str]]:
     from app.api.query import resolve_table_dependencies
     from app.instance_config import get_metric_governance_enabled
     from src.artifacts.mcp_fetch_admission import CertifiedInputsDisabled
-    from src.repositories import certified_queries_repo, table_registry_repo
+    from src.repositories import artifact_certified_locks_repo, certified_queries_repo, table_registry_repo
 
     if not get_metric_governance_enabled():
         raise ArtifactError(
@@ -181,19 +185,32 @@ def pin_entry(query: Query) -> tuple[Query, str, frozenset[str]]:
     definition = repo.get_by_slug(slug)
     if definition is None:
         raise MetricRefused(f"certified query {slug!r} does not exist")
+    lock = None
+    if artifact_id is not None and query.lock is not False:
+        lock = artifact_certified_locks_repo().get(artifact_id, query.name, definition["id"])
+    if lock is not None:
+        definition = _overlaid(definition, lock)
+        cert = repo.get_certification(lock["certification_id"])
+        certified = cert is not None and cert.get("revoked_at") is None
+    else:
+        cert = repo.newest_active_certifications([definition["id"]]).get(definition["id"])
+        certified = (
+            cert is not None
+            and cert["definition_hash"] == definition["definition_hash"]
+            and cert["reference_owner_user_id"] == definition.get("owner_user_id")
+        )
     if definition.get("inputs") and not query_inputs.enabled():
         raise CertifiedInputsDisabled()
-    cert = repo.newest_active_certifications([definition["id"]]).get(definition["id"])
-    if (
-        cert is None
-        or cert["definition_hash"] != definition["definition_hash"]
-        or cert["reference_owner_user_id"] != definition.get("owner_user_id")
-    ):
+    if cert is None or not certified:
         raise ArtifactError(
             "certified_query_not_certified",
             422,
-            f"certified query {slug!r} has no current certification",
-            hint="ask its owner or an admin to certify it, then publish again",
+            f"certified query {slug!r} has no current certification"
+            if lock is None
+            else f"the version of certified query {slug!r} this entry is locked to is no longer certified",
+            hint="ask its owner or an admin to certify it, then publish again"
+            if lock is None
+            else 'unlock the entry, or publish it with "lock": false',
         )
     try:
         bound = _bind(definition, (query.certified or {}).get("params") or {}, _input_bindings(definition))
@@ -212,6 +229,29 @@ def pin_entry(query: Query) -> tuple[Query, str, frozenset[str]]:
         "tables": sorted(tables),
     }
     return replace(query, certified={"slug": slug, "params": dict(bound.values)}, pin=pin), bound.sql, input_names
+
+
+def _overlaid(definition: dict[str, Any], lock: dict[str, Any]) -> dict[str, Any]:
+    return {**definition, **{key: lock[key] for key in ("sql", "parameters", "inputs", "definition_hash")}}
+
+
+def assess_locked(
+    query: Query,
+    lock: dict[str, Any],
+    definition: dict[str, Any] | None,
+    newest: dict[str, Any] | None,
+    cert: dict[str, Any] | None,
+) -> Current:
+    if definition is None or cert is None or cert.get("revoked_at") is not None:
+        shown = _overlaid(definition, lock) if definition is not None else None
+        return replace(_lapsed(shown, CERTIFICATION_REVOKED, LOCK_REVOKED_TEXT), locked=True, behind=True)
+    behind = (
+        newest is None
+        or newest["id"] != cert["id"]
+        or definition["definition_hash"] != cert["definition_hash"]
+        or definition.get("owner_user_id") != cert["reference_owner_user_id"]
+    )
+    return replace(_bound_state(query, _overlaid(definition, lock), cert), locked=True, behind=behind)
 
 
 def assess(query: Query, definition: dict[str, Any] | None, cert: dict[str, Any] | None) -> Current:
@@ -235,6 +275,10 @@ def _newest(query: Query, definition: dict[str, Any] | None, cert: dict[str, Any
         "owner_user_id"
     ):
         return _lapsed(definition, DEFINITION_CHANGED)
+    return _bound_state(query, definition, cert)
+
+
+def _bound_state(query: Query, definition: dict[str, Any], cert: dict[str, Any]) -> Current:
     try:
         bindings = _input_bindings(definition)
     except CertifiedQueryError as exc:
@@ -256,28 +300,113 @@ def query_id(query: Query) -> str:
     return str((query.pin or {}).get("certified_query_id") or "")
 
 
+def pinned(query: Query) -> dict[str, Any]:
+    pin = query.pin or {}
+    return {"id": pin.get("certification_id"), "definition_hash": pin.get("definition_hash")}
+
+
 def current(query: Query) -> Current:
-    return scoped(("certified_current", *entry_key(query)), lambda: fresh(query))
+    return scoped(("certified_current", *entry_key(query)), lambda: _resolve(query, *_known_lock(query)))
 
 
-def entry_key(query: Query) -> tuple[str, str]:
-    return query_id(query), json.dumps((query.certified or {}).get("params") or {}, sort_keys=True, default=str)
+def entry_key(query: Query) -> tuple[str | None, str, bool, str, str]:
+    params = json.dumps((query.certified or {}).get("params") or {}, sort_keys=True, default=str)
+    return query.artifact_id, query.name, query.lock is False, query_id(query), params
 
 
 def fresh(query: Query) -> Current:
+    from src.repositories import artifact_certified_locks_repo, certified_queries_repo
+
+    artifact_id = _artifact_of(query)
+    lock = None
+    if query.lock is not False:
+        lock = artifact_certified_locks_repo().get(artifact_id, query.name, query_id(query))
+    return _resolve(
+        query, lock, certified_queries_repo().get_certification(lock["certification_id"]) if lock is not None else None
+    )
+
+
+def _artifact_of(query: Query) -> str:
+    if query.artifact_id is None:
+        raise RuntimeError(f"certified entry {query.name!r} was resolved without its artifact")
+    return query.artifact_id
+
+
+LockPair = tuple[dict[str, Any] | None, dict[str, Any] | None]
+
+
+def _known_lock(query: Query) -> LockPair:
+    artifact_id = _artifact_of(query)
+    if query.lock is False:
+        return None, None
+    held = scoped(("certified_locks", artifact_id), lambda: _held_locks(artifact_id))
+    return held.get((query.name, query_id(query)), (None, None))
+
+
+def _held_locks(artifact_id: str) -> dict[tuple[str, str], LockPair]:
+    from src.repositories import artifact_certified_locks_repo, certified_queries_repo
+
+    locks = artifact_certified_locks_repo().all(artifact_id)
+    certifications = certified_queries_repo().certifications([lock["certification_id"] for lock in locks])
+    return {
+        (lock["query_name"], lock["certified_query_id"]): (lock, certifications.get(lock["certification_id"]))
+        for lock in locks
+    }
+
+
+def _resolve(query: Query, lock: dict[str, Any] | None, own: dict[str, Any] | None) -> Current:
     from src.repositories import certified_queries_repo
 
     repo = certified_queries_repo()
     definition = repo.get(query_id(query))
     cert = repo.newest_active_certifications([definition["id"]]).get(definition["id"]) if definition else None
-    return assess(query, definition, cert)
+    return _assess_entry(query, lock, definition, cert, own)
+
+
+def _assess_entry(
+    query: Query,
+    lock: dict[str, Any] | None,
+    definition: dict[str, Any] | None,
+    newest: dict[str, Any] | None,
+    own: dict[str, Any] | None,
+) -> Current:
+    if lock is None:
+        return assess(query, definition, newest)
+    return assess_locked(query, lock, definition, newest, own)
 
 
 def locked_current(conn: Any, queries: list[Query]) -> dict[str, Current]:
-    from src.repositories import certified_queries_repo
+    from src.repositories import artifact_certified_locks_repo, certified_queries_repo
 
-    found = certified_queries_repo().lock_current_in(conn, [query_id(q) for q in queries])
-    return {q.name: assess(q, *found.get(query_id(q), (None, None))) for q in queries}
+    if not queries:
+        return {}
+    repo = certified_queries_repo()
+    found = repo.lock_current_in(conn, [query_id(q) for q in queries])
+    following = {q.name for q in queries if q.lock is False}
+    rows = artifact_certified_locks_repo().all_in(conn, _artifact_of(queries[0]))
+    stored = {(r["query_name"], r["certified_query_id"]): r for r in rows if r["query_name"] not in following}
+    certifications = repo.certifications_in(conn, [lock["certification_id"] for lock in stored.values()])
+    states: dict[str, Current] = {}
+    for query in queries:
+        lock = stored.get((query.name, query_id(query)))
+        own = certifications.get(lock["certification_id"]) if lock is not None else None
+        definition, newest = found.get(query_id(query), (None, None))
+        states[query.name] = _assess_entry(query, lock, definition, newest, own)
+    return states
+
+
+def version_locks(manifest: Any) -> dict[str, dict[str, Any]]:
+    locks: dict[str, dict[str, Any]] = {}
+    for query in getattr(manifest, "queries", None) or ():
+        if getattr(query, "certified", None) is not None:
+            state = current(query)
+            locks[query.name] = {
+                "certified_query": query.certified_slug,
+                "locked": state.locked,
+                "behind": state.behind,
+                "revoked": state.locked and state.lapse == CERTIFICATION_REVOKED,
+            }
+    return locks
 
 
 def reads_inputs(query: Any) -> bool:
@@ -386,7 +515,7 @@ def refreshable_on_open(
         return True
     if _is_certified(evidence) and (evidence.get("failed") or not matches(evidence, state)):
         return True
-    if not (state.definition or {}).get("refresh_on_open"):
+    if state.behind or not (state.definition or {}).get("refresh_on_open"):
         return False
     check = certified_queries_repo().get_check(state.certification["id"])
     if evaluate_health(state.definition, state.certification, check, now).state != HEALTHY:
@@ -515,6 +644,7 @@ def projection(
     evidence: dict[str, Any] | None = None,
     result_id: str | None = None,
     health: dict[str, Any] | None = None,
+    state: Current | None = None,
 ) -> dict[str, Any]:
     evidence = evidence or {}
     health = health or {}
@@ -530,6 +660,8 @@ def projection(
         "certified_by_email": evidence.get("certified_by_email"),
         "check_health": health.get("health"),
         "last_check_at": _iso(health.get("last_check_at")),
+        "locked": state is not None and state.locked,
+        "behind": state is not None and state.behind,
         "data_as_of": evidence.get("data_as_of"),
         "expires_at": evidence.get("expires_at"),
         "checked_at": now.isoformat(),
@@ -548,11 +680,16 @@ def facts(query: Query, now: datetime) -> dict[str, Any]:
     definition, cert = state.definition, state.certification
     if definition is None or cert is None:
         return {}
+    out = {
+        "certified_query_title": definition["title"],
+        "certified_by_email": users_repo().get_by_ids([cert["certified_by"]]).get(cert["certified_by"]),
+    }
+    if state.behind:
+        return out
     check = scoped(("certified_check", cert["id"]), lambda: certified_queries_repo().get_check(cert["id"]))
     health = evaluate_health(definition, cert, check, now)
     return {
-        "certified_query_title": definition["title"],
-        "certified_by_email": users_repo().get_by_ids([cert["certified_by"]]).get(cert["certified_by"]),
+        **out,
         "check_health": health.state,
         "last_check_at": _iso(health.last_check_at),
     }
@@ -571,44 +708,55 @@ def evaluate(
     if not isinstance(evidence, dict) or evidence.get("kind") != KIND:
         evidence = None
     result_id = row.get("result_id")
+    state = current(query)
+
+    def shown(
+        status: str,
+        reason: str | None,
+        known: dict[str, Any] | None = evidence,
+        found_id: str | None = result_id,
+        health: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return projection(query, status, reason, now, known, found_id, health, state)
+
     held = hold(query, evidence, mode=mode)
     if held is not None:
-        status = "unverified" if held.reason == FEATURE_DISABLED else "lapsed"
-        return projection(query, status, held.reason, now, evidence, result_id)
+        return shown("unverified" if held.reason == FEATURE_DISABLED else "lapsed", held.reason)
     if evidence is None or evidence.get("failed"):
-        return projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now)
+        return shown("unverified", provenance.PROVENANCE_UNKNOWN, None, None)
     from app.instance_config import get_metric_governance_enabled
     from src.repositories import certified_queries_repo
 
     if not get_metric_governance_enabled():
-        return projection(query, "unverified", FEATURE_DISABLED, now, evidence, result_id)
-    state = current(query)
+        return shown("unverified", FEATURE_DISABLED)
     definition, cert = state.definition, state.certification
     assert cert is not None
-    check = scoped(("certified_check", cert["id"]), lambda: certified_queries_repo().get_check(cert["id"]))
-    health = evaluate_health(definition, cert, check, now)
-    view = health.as_dict()
-    if health.state == MISSING:
-        return projection(query, "unverified", CHECK_MISSING, now, evidence, result_id, view)
-    if health.state != HEALTHY:
-        return projection(
-            query, "lapsed", _CHECK_LAPSES.get(health.reason or "", CHECK_ERROR), now, evidence, result_id, view
-        )
+    view: dict[str, Any] | None = None
+    if not state.behind:
+        check = scoped(("certified_check", cert["id"]), lambda: certified_queries_repo().get_check(cert["id"]))
+        health = evaluate_health(definition, cert, check, now)
+        view = health.as_dict()
+        if health.state == MISSING:
+            return shown("unverified", CHECK_MISSING, health=view)
+        if health.state != HEALTHY:
+            return shown("lapsed", _CHECK_LAPSES.get(health.reason or "", CHECK_ERROR), health=view)
     if not has_object or not (result_id or evidence.get("inputs_fetched_at")):
-        return projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now, evidence, result_id, view)
+        return shown("unverified", provenance.PROVENANCE_UNKNOWN, health=view)
     if evidence.get("unverified"):
-        return projection(query, "unverified", str(evidence["unverified"]), now, evidence, result_id, view)
+        return shown("unverified", str(evidence["unverified"]), health=view)
     if row.get("truncated"):
-        return projection(query, "unverified", TRUNCATED, now, evidence, result_id, view)
+        return shown("unverified", TRUNCATED, health=view)
     expires = evidence.get("expires_at")
     if not expires:
-        return projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now, evidence, result_id, view)
+        return shown("unverified", provenance.PROVENANCE_UNKNOWN, health=view)
     if datetime.fromisoformat(expires) <= _aware(now):
-        return projection(query, "lapsed", DATA_TOO_OLD, now, evidence, result_id, view)
+        return shown("lapsed", DATA_TOO_OLD, health=view)
     standing = provenance.scope_status(evidence)
     if standing is None:
-        return projection(query, "unverified", provenance.SCOPE_UNKNOWN, now, evidence, result_id, view)
-    return projection(query, standing, None, now, evidence, result_id, view)
+        return shown("unverified", provenance.SCOPE_UNKNOWN, health=view)
+    if state.behind:
+        return shown("unverified", LOCKED_TO_EARLIER_DEFINITION)
+    return shown(standing, None, health=view)
 
 
 def detail(evidence: Any) -> dict[str, Any] | None:

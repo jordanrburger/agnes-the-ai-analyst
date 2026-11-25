@@ -1041,36 +1041,6 @@ def test_list_tools_shows_the_data_app_tools_once_data_apps_are_on(seeded_app, m
     assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1") == {"catalog", *names}
 
 
-def test_data_app_trash_listing_follows_live_switches(seeded_app, monkeypatch):
-    import asyncio
-    import os
-    from pathlib import Path
-
-    from mcp.server.mcpserver import MCPServer
-
-    from app.api.mcp.tools_generator import install_passthrough
-
-    overlay = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
-    overlay.parent.mkdir(parents=True, exist_ok=True)
-    mcp = MCPServer("Test", instructions="t")
-
-    def stand_in(slug: str = "") -> dict:
-        return {"slug": slug}
-
-    names = {"data_app_trash", "data_app_restore"}
-    for name in names | {"catalog"}:
-        mcp.add_tool(stand_in, name=name, description=name)
-    filtered = install_passthrough(mcp, caller_id_fn=lambda: "analyst1")
-    monkeypatch.delenv("AGNES_DATA_APPS_ENABLED", raising=False)
-
-    for apps_on, trash_on in [(True, False), (True, True), (True, False), (False, True), (False, False)]:
-        overlay.write_text(
-            json.dumps({"data_apps": {"enabled": apps_on}, "features": {"data_app_trash_enabled": trash_on}})
-        )
-        listed = {tool.name for tool in asyncio.run(filtered())}
-        assert listed == ({"catalog", *names} if apps_on and trash_on else {"catalog"})
-
-
 def test_secret_offer_stays_listed_for_app_secrets_while_agent_chat_setup_is_off(seeded_app, monkeypatch):
     names = ("agent_secret_offer", "agent_settings_get")
     assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1") == {"catalog", "agent_secret_offer"}

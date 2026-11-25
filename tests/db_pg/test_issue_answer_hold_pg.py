@@ -587,3 +587,116 @@ def test_resolve_after_counts_seven_working_days(answered, resolves):
     from src.issue_answer_hold import resolve_after
 
     assert resolve_after(answered) == resolves
+
+
+def _followup(fake: FakeConnector, **body) -> object:
+    return fake._call("post", "/followups", json=body)
+
+
+def test_a_followup_is_stored_like_the_answer_restarts_the_wait_and_is_not_echoed(env):
+    client, fake = env["client"], env["fake"]
+    path = f"/api/admin/issue-connectors/{env['connector']['id']}"
+    assert client.patch(path, json={"match_email_domains": ["test.com"]}, headers=env["admin"]).status_code == 200
+    thread = fake.file({**ANA, "email": "analyst@test.com"}, "Charts are blank")
+    issue_id = thread.report_id
+    run_triage(issue_id)
+    answer = {"thread_ref": thread.thread_ref, "message_id": "A1", "body": "Refresh the table.", "verdict": "solved"}
+    assert _answer(fake, **answer).status_code == 200
+    backdate_hold(issue_id, "resolve_after")
+    fake.poll()
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_comments SET automated = false WHERE issue_id = :i"), {"i": issue_id})
+    notified = _notified("analyst1", "issue_support_reply", issue_id)
+
+    body = {"thread_ref": thread.thread_ref, "message_id": "F1", "body": "Then reopen the chart."}
+    r = _followup(fake, **body)
+    assert r.status_code == 201, r.text
+    added = r.json()
+    hold = answer_hold(issue_id)
+    assert (hold["state"], repo().get(issue_id)["status"]) == ("solved", "awaiting_customer")
+    assert hold["resolve_after"] - datetime.now(UTC) > timedelta(days=8)
+    comments = client.get(f"/api/issues/{issue_id}", headers=auth(env["analyst_token"])).json()["comments"]
+    assert [(c["automated"], c["author_kind"], c["author_display_name"]) for c in comments] == [
+        (True, "admin", "Answer bot")
+    ] * 2
+    assert comments[1]["id"] == added["comment_id"]
+    assert fake.poll() == [] and fake.links()["data"][0]["pending_comments"] == []
+    assert _notified("analyst1", "issue_support_reply", issue_id) == notified + 1
+
+    replay = _followup(fake, **body)
+    assert replay.status_code == 200 and replay.json() == {**added, "replayed": True}, replay.text
+    for taken in ({**body, "body": "Something else."}, {**body, "message_id": "A1", "body": "Refresh the table."}):
+        refused = _followup(fake, **taken)
+        assert refused.status_code == 409 and refused.json()["detail"]["error"] == "message_id_taken", refused.text
+    assert len(client.get(f"/api/issues/{issue_id}", headers=env["admin"]).json()["comments"]) == 2
+
+
+def test_a_followup_needs_an_answer_from_this_connector_and_changes_no_other_hold(env):
+    from src.db_pg import get_engine
+    from src.repositories.issue_triage_pg import insert_move
+
+    client, admin, fake = env["client"], env["admin"], env["fake"]
+    created = client.post("/api/admin/issue-connectors", json={"name": "Help desk"}, headers=admin)
+    desk = FakeConnector(client, created.json()["token"]["token"])
+    thread = desk.file(ANA, "Export is empty")
+    issue_id = thread.report_id
+    run_triage(issue_id)
+    body = {"report_id": issue_id, "message_id": "F1", "body": "Also check the filter."}
+
+    assert _followup(fake, **body).json()["detail"]["error"] == "not_answered"
+    assert _followup(fake, **{**body, "report_id": "isr_missing"}).status_code == 404
+    answered = _answer(fake, report_id=issue_id, message_id="A1", body="Widen the range.", verdict="escalate")
+    assert answered.status_code == 200, answered.text
+    refused = _followup(desk, thread_ref=thread.thread_ref, message_id="D1", body="Hi")
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "not_answered", refused.text
+    before = answer_hold(issue_id)
+    added = _followup(fake, **body)
+    assert added.status_code == 201, added.text
+    assert answer_hold(issue_id) == before and repo().get(issue_id)["status"] == "open"
+    comments = [e["data"] for e in desk.poll() if e["type"] == "comment.created"]
+    assert [(c["body"], c["automated"]) for c in comments][-1] == ("Also check the filter.", True)
+
+    silent = fake.file(ANA, "No answer coming")
+    run_triage(silent.report_id)
+    assert _answer(fake, thread_ref=silent.thread_ref, verdict="escalate").status_code == 200
+    refused = _followup(fake, thread_ref=silent.thread_ref, message_id="F2", body="Hi")
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "not_answered", refused.text
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_reports SET external_replies_closed = true WHERE id = :i"), {"i": issue_id})
+    closed = _followup(fake, **{**body, "message_id": "F3"})
+    assert closed.status_code == 409 and closed.json()["detail"]["error"] == "replies_closed", closed.text
+    with get_engine().begin() as conn:
+        move_id = insert_move(
+            conn,
+            issue_id,
+            move="duplicate",
+            from_responder_id=None,
+            to_id="data",
+            to_kind="group",
+            confidence=None,
+            reason=None,
+            actor_id=None,
+            related_issue_id=silent.report_id,
+        )
+        conn.execute(
+            sa.text("INSERT INTO issue_duplicates (issue_id, original_id, move_id) VALUES (:i, :o, :m)"),
+            {"i": issue_id, "o": silent.report_id, "m": move_id},
+        )
+    duplicate = _followup(fake, **{**body, "message_id": "F4"})
+    assert duplicate.status_code == 409 and duplicate.json()["detail"]["error"] == "marked_duplicate", duplicate.text
+
+
+def test_followups_count_against_the_connectors_comment_cap(env):
+    client, fake = env["client"], env["fake"]
+    path = f"/api/admin/issue-connectors/{env['connector']['id']}"
+    assert client.patch(path, json={"comment_cap_per_min": 1}, headers=env["admin"]).status_code == 200
+    issue_id = fake.file(ANA, "Login loops").report_id
+    run_triage(issue_id)
+    assert (
+        _answer(fake, report_id=issue_id, message_id="A1", body="Clear cookies.", verdict="solved").status_code == 200
+    )
+    capped = _followup(fake, report_id=issue_id, message_id="F1", body="Then sign in again.")
+    assert capped.status_code == 429 and capped.json()["detail"]["error"] == "rate_limited", capped.text

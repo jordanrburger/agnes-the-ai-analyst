@@ -20,6 +20,11 @@ Open **Settings → Notifications** and find **Agent approvals**. There are thre
 - **Everything.** No cards, including for runs nobody is
   watching.
 
+Your admin sets the highest of these that people may choose on your instance. By default it is
+**Everything except critical**, so **Everything** is offered only where the admin allows it. Settings
+shows only the choices your admin allows. If you chose a level that is now above the limit, the limit
+applies instead, and your choice comes back if the admin raises the limit again.
+
 Some actions always ask, whatever you choose:
 
 - deleting an agent,

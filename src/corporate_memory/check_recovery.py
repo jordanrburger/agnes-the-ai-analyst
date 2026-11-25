@@ -10,7 +10,6 @@ from src.corporate_memory.scope import MemoryReader
 
 logger = logging.getLogger(__name__)
 
-SWITCH = "memory_check_recovery"
 MEASURED_ESTIMATE_SWITCH = "memory_check_measured_estimate"
 MAX_BUDGET_DAYS = 7
 NEEDS_BUDGET = "budget_too_small"
@@ -25,12 +24,6 @@ _TOLERANCE = 1e-9
 FAILING_CHECK_KEY = "failing_check"
 _ARMS = 2
 _OLDEST = datetime.min.replace(tzinfo=UTC)
-
-
-def recovery_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
 
 
 @dataclass(frozen=True)

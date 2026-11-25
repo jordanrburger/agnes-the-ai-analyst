@@ -25,7 +25,9 @@ struct NeedsYouView: View {
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
       .navigationTitle(PhoneText.needsYouTitle)
+      .serverBanner(shown: model.phase == .loaded)
       .refreshable { await app.refreshNeedsYou() }
+      .onServerReturn(visible: app.tab == .needsYou) { Task { await app.refreshNeedsYou() } }
       .task { await app.refreshNeedsYou() }
       .toolbar {
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
@@ -102,10 +104,7 @@ struct NeedsYouView: View {
         SkeletonRow().listRowBackground(Paper.surface)
       }
     case .failed(let message):
-      ListMessage(
-        title: nil, message: "\(PhoneText.loadFailed) \(message)", tone: Paper.dangerInk,
-        actionTitle: PhoneText.tryAgain
-      ) { Task { await app.refreshNeedsYou() } }
+      LoadFailure(message: message) { Task { await app.refreshNeedsYou() } }
       .listRowBackground(Color.clear)
     case .loaded:
       if model.items.isEmpty {

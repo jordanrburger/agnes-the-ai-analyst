@@ -648,11 +648,7 @@ reach there; `get_accessible_ids`, the plugin leg and decision rights pass
 the user id and consult membership alone, as before) and the pause. Memory delivery
 (`src/corporate_memory/delivery.py::audience_for`), `StackResolver.stack`
 and the memory overview ask it as is, so a paused admin receives, browses
-and counts only their groups' memory domains, as since #4720. The paths the
-`admin_pause_covers_reads` rollout switch
-(`features.admin_pause_covers_reads`, off by default) still gates ask it
-with `rolling_out=True`, where the pause applies only while the switch is
-on: the table access policy bypass (`src/access_policy.py::is_admin_bypass`,
+and counts only their groups' memory domains, as since #4720. So do the table access policy bypass (`src/access_policy.py::is_admin_bypass`,
 `app/auth/access.py::is_unrestricted_admin` and `app/api/query.py`'s
 `_caller_is_unrestricted_admin`), the SharePoint document read scope, table
 visibility (`src/rbac.py::can_access_table`, `get_accessible_tables`, which
@@ -728,8 +724,7 @@ In collection mode `GET /api/me/effective-access` still names a file shared
 with the caller on its own, outside any collection they can open. Complete grant management needs
 a full-surface credential: a browser session (the `/admin/access` page), a
 regular PAT or `agnes init --as-admin`. A full-surface admin whose collection
-reach is narrowed anyway (a paused admin while `admin_pause_covers_reads` is
-on, or an admin who is not a super admin while super-admin mode is on) gets
+reach is narrowed anyway (a paused admin, or an admin who is not a super admin while super-admin mode is on) gets
 the same partial lists.
 
 Sharing someone else's item follows too (`app/api/sharing.py::_admin_shares_for_others`,
@@ -775,6 +770,46 @@ elevated via the contextvar default. Each god-mode grant of a
 resource the admin holds no explicit grant for emits a deduplicated
 `god_mode_bypass` log line — the observability data for deciding where
 explicit grants should replace god-mode reliance.
+
+### Admin rights in a chat
+
+A chat sandbox's own credential (the replay identity the broker mints for the
+`agnes` CLI, and the token the `agnes-foundation` tools call the API with)
+carries the `admin_gate_closed` claim for a person's solo chat, so the chat
+acts without that person's admin rights: `require_admin` refuses it and the
+Admin god-mode on grants does not apply (ADR
+[0012](adr/0012-native-sandbox-foundation-mcp.md)). The one existing opening
+is a read-only admin route the broker replays under `chat_broker_admin_reads`.
+Co-sessions (participant intersection), agent sessions (`AgentPrincipal`) and
+channel threads never carry an admin identity at all. The embedded kai
+engine's tool token (`app/auth/run_identity.py`, `KAI_ENGINE`) carries no such
+claim, so a kai-engine chat's tools already act with the person's admin rights
+on the `stack` surface; nothing below changes that.
+
+The person's admin status is reported separately from the chat's: `GET
+/api/me` (`whoami`) and `server_info` carry `person_is_admin` beside
+`is_admin`, and a refusal of a chat credential whose person is an admin says
+the chat acts without their admin rights (`require_admin`, and
+`access_denied_detail` for a grant check such as Build apps) instead of "not
+enabled for your account".
+
+With the `chat_admin_reads` rollout switch on (needs `chat_broker_admin_reads`),
+`app.auth.admin_gate.chat_admin_reads_open` lifts the closure for one request
+when all hold: the method is GET or HEAD; the token is a plain identity token
+(`typ` `session`, `scope=chat`) carrying the claim and a `chat_session_id`; and
+that session is the person's own single-person web chat (surface `web`, not a
+co-session, no channel thread, not delegated, not an action-mode or workflow
+step, its user is the token's subject, and no agent or the person's own
+unrestricted agent). `AdminGateClosedMiddleware` and the token resolver ask
+this one function, so the CLI's replays and the tools' calls agree, and the
+`agnes-foundation` listing shows the admin tools marked read-only. The data
+surface stays `stack`. Any other method keeps the closure, so changes that need
+admin rights, including a grant check that only admin god-mode satisfies, are
+refused from a chat in every case: the chat's approval card is decided inside
+the sandbox, and a process the agent starts can reach the broker without it,
+so the card is not a server-side guarantee for an admin write. Each tool call
+writes `mcp.tool_call` with `params.chat_session_id`; a brokered CLI read
+writes its rows with `client_kind` `broker` and `params.broker_session_id`.
 
 ---
 

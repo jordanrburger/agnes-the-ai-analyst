@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   override init() {
     super.init()
     AgnesAPI.removeStaleShareFiles()
+    Task { [drafts = model.commentDrafts] in drafts.prune() }
     UNUserNotificationCenter.current().delegate = self
     UNUserNotificationCenter.current().setNotificationCategories(PushCategory.all)
   }
@@ -84,6 +85,8 @@ struct AgnesPhoneApp: App {
         .task { await delegate.model.restore() }
         .onChange(of: scenePhase, initial: true) { _, phase in
           delegate.model.sceneActive = phase == .active
+          if phase == .active { delegate.model.offline.enterForeground() }
+          if phase == .background { delegate.model.offline.enterBackground() }
         }
         .onChange(of: scenePhase) { _, phase in
           if phase == .active { Task { await delegate.model.didBecomeActive() } }

@@ -627,6 +627,55 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 3,
     },
+    "features.package_access_requests": {
+        "label": "Show restricted tables on packages",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "A table of a data package that an access policy gives the reader no rows of shows as locked with a "
+        "reason, and a query that touches such a table says it is restricted instead of answering no data. Off by default.",
+        "control": "toggle",
+    },
+    "access_requests.destination": {
+        "label": "Where access requests go",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "What the Request access button does on a data package. Off shows no button. Needs the restricted "
+        "tables switch above.",
+        "control": "radio",
+        "option_labels": {
+            "off": ["Off", "No Request access button"],
+            "url": ["Open a web address", "Opens your request form in a new tab"],
+            "webhook": ["Send to a webhook", "Delivers the request, signed, to your system"],
+        },
+    },
+    "access_requests.url_template": {
+        "label": "Request form address",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An https address. It can contain {package}, {package_id}, {table}, {user_email} and {reason}.",
+        "control": "text",
+    },
+    "access_requests.webhook_url": {
+        "label": "Webhook address",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An https address that receives each request. Set its signing secret with agnes admin "
+        "access-requests webhook-secret-set.",
+        "control": "text",
+    },
+    "access_requests.decided_by_text": {
+        "label": "Who decides access to a package",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "One sentence, up to 200 characters, shown under a locked table of a data package. Leave empty for "
+        "the generic line. Needs the restricted tables switch above.",
+        "control": "text",
+    },
     "support.intake_url": {
         "label": "Support tracker intake URL",
         "area": "integrations",
@@ -1186,6 +1235,35 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Cursor connections on one app process still waiting for their ticket. Above it, new ones are refused.",
     },
+    "artifacts.read_aloud.model_url": {
+        "label": "Read aloud model download address",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Where the voice model is downloaded from once; {revision} and {file} are filled in, and every file is "
+        "checked against its pinned checksum. Point it at an internal mirror on an instance without internet access.",
+    },
+    "artifacts.read_aloud.cpu_threads": {
+        "label": "Read aloud decoder threads",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Threads the voice engine's audio decoder uses while it makes audio in the background. The model itself uses up to 4 cores; everything runs at low priority.",
+    },
+    "artifacts.read_aloud.cache_max_mb": {
+        "label": "Read aloud audio storage (MB)",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Most disk space kept for made audio; the versions heard least recently are removed first.",
+    },
+    "artifacts.read_aloud.download_deadline_s": {
+        "label": "Read aloud model download time limit (s)",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Longest the one-off model download may take; past it the download is retried by the next job.",
+    },
     "artifacts.readable_link.burst": {
         "label": "Readable link lookups before the slowdown",
         "area": "integrations",
@@ -1422,7 +1500,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Ops export",
         "tier": "advanced",
         "unit": "hours",
-        "help": "Hours between runs, 1 to 168.",
+        "help": "Hours between runs, 1 to 168. At 24, 48 or another whole number of days a run starts shortly after midnight UTC.",
     },
     "ops_export.window_days": {
         "label": "Days re-sent each run",
@@ -2903,17 +2981,6 @@ FIELDS: dict[str, _Field] = {
         "evidenced this way are hidden from everyone while permissions are read per document.",
         "control": "toggle",
     },
-    "graph.type_first_edges": {
-        "label": "Read one relationship type from its own edges",
-        "area": "knowledge",
-        "group": "Knowledge Graph",
-        "tier": "advanced",
-        "help": "While SharePoint permissions are read per document, a list of one relationship type starts from that "
-        "type's own edges. The answers are the same. It keeps the list within the time limit when a person can see "
-        "only a few of a large type's relationships, and makes it a few seconds slower when they can see most of them. "
-        "Off, lists run as before.",
-        "control": "toggle",
-    },
     "graph.exact_answers": {
         "label": "Exact answers from the graph",
         "area": "knowledge",
@@ -2956,6 +3023,15 @@ FIELDS: dict[str, _Field] = {
         "final value wins over a provisional one, and exact answers leave provisional values out and say how many. "
         "Off, document status is ignored.",
         "control": "toggle",
+    },
+    "graph.facet_types": {
+        "label": "Library filter types",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Node types the Library filter menu lists by default, at most 12. "
+        "Empty means the first four types of the ontology that are not person types.",
     },
     "graph.document_status_attributes": {
         "label": "Document status attributes",
@@ -3348,15 +3424,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Most fact extraction may spend in one UTC day; 50 when unset, 0 for no cap. At this "
         "amount it stops until the next day or until you raise it.",
     },
-    "extraction.facts.table_parts_enabled": {
-        "label": "Read long tables in parts",
-        "area": "knowledge",
-        "group": "Fact extraction",
-        "tier": "advanced",
-        "help": "Reads a long table one table part at a time, each with the table's "
-        "header row, so a long price list keeps its facts.",
-        "control": "toggle",
-    },
     "extraction.facts.table_relationships_enabled": {
         "label": "Relationships from table rows",
         "area": "knowledge",
@@ -3450,33 +3517,6 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
     },
-    "extraction.facts.ledger_rows_enabled": {
-        "label": "Extraction ledger in rows",
-        "area": "knowledge",
-        "group": "Fact extraction",
-        "tier": "advanced",
-        "help": "Keeps the extraction ledger as one row per document, so a checkpoint writes only the "
-        "documents that changed. A connection stays on rows once it has moved.",
-        "control": "toggle",
-    },
-    "extraction.facts.canonical_id_prefix_enabled": {
-        "label": "Keep ids spelled differently",
-        "area": "knowledge",
-        "group": "Fact extraction",
-        "tier": "advanced",
-        "help": "Keeps a fact whose id spells its type with a hyphen, space or other case, "
-        "such as product-category for product_category, instead of dropping it.",
-        "control": "toggle",
-    },
-    "extraction.facts.empty_reply_guard_enabled": {
-        "label": "Retry empty replies",
-        "area": "knowledge",
-        "group": "Fact extraction",
-        "tier": "advanced",
-        "help": "A long document whose reply holds no facts keeps the facts it had and is read once more "
-        "in sections, instead of losing them.",
-        "control": "toggle",
-    },
     "extraction.facts.empty_reply_min_chars": {
         "label": "Empty reply check from",
         "area": "knowledge",
@@ -3564,6 +3604,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "The daily Topic check also lists named agents whose conversations keep failing across Topics, and whether each could get an Instruction Proposal. A finding changes nothing by itself. Needs Topic findings on. Off by default.",
+        "control": "toggle",
+    },
+    "features.package_quality_report": {
+        "label": "Quality reports on data packages",
+        "area": "data",
+        "group": "Stack & packages",
+        "tier": "advanced",
+        "help": "Package pages show the score your own quality tool sent, with the full report on click. "
+        "Packages without a report say Not scored yet. Off, reports are kept but not shown.",
         "control": "toggle",
     },
     "features.stack_auto_membership": {
@@ -3821,14 +3870,6 @@ FIELDS: dict[str, _Field] = {
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
     },
-    "features.data_app_discuss_chat_enabled": {
-        "label": "Show Discuss in Agnes on data apps",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
-        "opening a chat seeded with that app. Off by default.",
-    },
     "features.semantic_source_vault_token_enabled": {
         "label": "Store semantic source git tokens in the vault",
         "area": "knowledge",
@@ -3889,15 +3930,6 @@ FIELDS: dict[str, _Field] = {
         "control": "number",
         "help": "Most resizes the agent makes to one app per day, 1 to 10. Applies without a restart.",
     },
-    "features.data_app_labels_enabled": {
-        "label": "My labels on apps",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Lets people keep private labels on apps, shown in the Artifacts list and shared with their "
-        "page labels. Needs a Postgres-backed instance. Off by default.",
-        "control": "toggle",
-    },
     "features.agent_data_app_access": {
         "label": "Agents read hosted apps",
         "area": "integrations",
@@ -3906,26 +3938,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets an app owner allow agents to read the app through its description, over REST, the CLI and "
         "MCP, under the app's data identity. Also opens apps inside Agnes with an Ask Agnes bar and lets "
         "people pin an app or a page of an app to the left menu. Needs a Postgres-backed instance. Off by default.",
-        "control": "toggle",
-    },
-    "features.data_app_trash_enabled": {
-        "label": "Move apps to trash",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Lets an owner or admin move an app to trash instead of deleting it, restore it, or delete it "
-        "permanently. A trashed app is stopped, keeps its code and keeps its slug reserved. Needs a "
-        "Postgres-backed instance. Off by default.",
-        "control": "toggle",
-    },
-    "features.data_app_owner_alerts_enabled": {
-        "label": "Owner alerts for apps",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Tells the owner of an app when a deploy succeeds or fails and when the app errors, on the "
-        "Agnes bell, their own Telegram chat, Slack channels and signed webhooks. Needs a Postgres-backed "
-        "instance. Off by default.",
         "control": "toggle",
     },
     "features.review_status_column": {
@@ -4422,16 +4434,6 @@ FIELDS: dict[str, _Field] = {
         "agnes update.",
         "control": "toggle",
     },
-    "features.telemetry_honours_content_export": {
-        "label": "Apply the workspace export policy to telemetry",
-        "area": "privacy",
-        "group": "Session telemetry",
-        "tier": "advanced",
-        "help": "A session started in a workspace whose session_content_export is false is marked private as it "
-        "starts: its content is erased and its usage still counts. Sessions in other folders are unaffected. Applied "
-        "on each person's next agnes update.",
-        "control": "toggle",
-    },
     "features.telemetry_opt_in": {
         "label": "Let people choose where session telemetry is sent",
         "area": "privacy",
@@ -4468,6 +4470,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets an admin mark a table retired and name the table that replaces it. Every read of a retired "
         "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
+        "control": "toggle",
+    },
+    "features.chat_admin_reads": {
+        "label": "Admin reads in an admin's own chat",
+        "area": "chat",
+        "group": "Chat approvals",
+        "tier": "advanced",
+        "help": "Lets the tools and the CLI of an admin's own web chat read with that admin's rights, so the "
+        "chat can look up admin-only data and reports itself as admin. Changes that need admin rights stay "
+        "refused from a chat. Needs Admin reads inside chat sandbox on. Off by default.",
         "control": "toggle",
     },
     "features.data_request_source_hints": {
@@ -4796,6 +4808,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Your Keboola stack address, for example "
         "https://connection.keboola.com. Checked against internal "
         "addresses when saved.",
+    },
+    "data_source.keboola.remote_max_rows": {
+        "label": "Largest Live Keboola table that can be queried",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "A question on a Live (remote) Keboola table with more rows than this is refused with a pointer to "
+        "materialized registration, because Live tables are read in full first and would time out. "
+        "0 turns the refusal off. Default 800,000.",
     },
     "data_source.keboola.local_rows_warning_threshold": {
         "label": "Warn when a large Keboola table is registered as Direct extract",
@@ -5153,24 +5175,14 @@ FIELDS: dict[str, _Field] = {
         "and is offered to the metric's owner as a suggested change. On by default.",
         "control": "toggle",
     },
-    "features.memory_keep_quoted_evidence": {
-        "label": "Keep evidence a re-read misses but the conversation still says",
+    "features.brain_fast_path": {
+        "label": "Fast path for corrections",
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "When a conversation is re-read and the new read misses a lesson, its evidence stays if the quote is "
-        "still in the conversation word for word, so an applied item is not proposed for retirement over a missed "
-        "read. Off by default.",
-        "control": "toggle",
-    },
-    "features.memory_reconcile_earlier_captures": {
-        "label": "Reconcile evidence when a conversation is captured again later",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "When someone keeps working in a conversation and it is captured again, proposal evidence from the "
-        "earlier capture is re-pointed to the new capture, kept if its quote is still there, or withdrawn, so a "
-        "proposal never shows evidence nothing backs. Off by default.",
+        "help": "Scores each new message on the server. When a person corrects Agnes or teaches a fact, the "
+        "conversation is analysed at once instead of after the quiet period, so the fact can reach others in "
+        "minutes. Approval rules do not change. Off by default.",
         "control": "toggle",
     },
     "features.memory_team_hint_scope": {
@@ -5183,16 +5195,6 @@ FIELDS: dict[str, _Field] = {
         "reaching everyone on one person's word. Off by default.",
         "control": "toggle",
     },
-    "features.memory_group_checks": {
-        "label": "Check knowledge kept for one group",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Memory checks run for knowledge kept for one group, reading only what that group's members see. "
-        "A group that was deleted or has no members is never checked as everyone, and its proposals wait for a "
-        "person. Off by default.",
-        "control": "toggle",
-    },
     "corporate_memory_v2.knowledge_groups": {
         "label": "Groups that keep their own knowledge",
         "area": "knowledge",
@@ -5201,15 +5203,6 @@ FIELDS: dict[str, _Field] = {
         "help": "For example one group per company in a group of companies. Someone in several of them waits "
         "for a person to choose; someone in none stays organization-wide, and admins are told.",
         "control": "checks",
-    },
-    "features.memory_check_recovery": {
-        "label": "Recover memory checks that wait for ever",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Checks that ran out of the daily check budget run again once there is room, proposals whose "
-        "checks never run go to a person, and Loop health shows what waits on a person and what is stuck.",
-        "control": "toggle",
     },
     "features.memory_check_backfill": {
         "label": "Check items applied without a memory check",
@@ -5349,24 +5342,13 @@ FIELDS: dict[str, _Field] = {
         "next group sync. Off by default: a group appears when its first member is synced.",
         "control": "toggle",
     },
-    "features.texting_style": {
-        "label": "Agents talk like a colleague texting",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Agents write short messages instead of one long reply. In the web chat each one is a bubble "
-        "that arrives whole, one pulsing line in the agent's words says what it is doing while it works, and "
-        "finished steps are not listed. Off by default.",
-        "control": "toggle",
-    },
     "features.inline_agent_output": {
         "label": "Agent work in the main chat",
         "area": "chat",
         "group": "Chat",
         "tier": "advanced",
-        "help": "While an agent works, chat shows one progress line that replaces itself, and finished steps "
-        "collapse into one summary line. The Agents page side panel opens closed and has no Runs tab; run history "
-        "stays on the agent's schedules and in admin. Off by default.",
+        "help": "The Agents page side panel opens closed and has no Runs tab, and run details show in the chat; "
+        "run history stays on the agent's schedules and in admin. Off by default.",
         "control": "toggle",
     },
     "features.compact_agent_panel": {
@@ -5444,16 +5426,6 @@ FIELDS: dict[str, _Field] = {
         "keeps it. Off by default.",
         "control": "toggle",
     },
-    "features.short_answers": {
-        "label": "Shorter chat answers",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Chat agents, including agents with their own instructions, lead with the answer and keep it under "
-        "about 120 words unless asked for detail. An instance with its own saved workspace prompt keeps it for the "
-        "default agent. Off by default.",
-        "control": "toggle",
-    },
     "features.monitored_indicators": {
         "label": "Monitored indicators",
         "area": "ai",
@@ -5495,26 +5467,6 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
-    "features.chat_schedule_browser_timezone": {
-        "label": "Schedules set from chat use the browser's time zone",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "A schedule an agent sets from the web chat for a person who has not chosen a time zone uses the "
-        "time zone of their browser instead of the instance default, without saving it to their profile. "
-        "Off by default.",
-        "control": "toggle",
-    },
-    "features.settings_follow_approval_level": {
-        "label": "Agent settings changes follow the approval level",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "Changes an agent makes to its own settings and schedules from a person's chat follow how much that "
-        "person lets the agent do without asking. Deleting an agent, raising its autonomy, sharing with everyone "
-        "and removing every limit always ask. Off by default.",
-        "control": "toggle",
-    },
     "features.agent_opens_ready": {
         "label": "New agents open ready to use",
         "area": "ai",
@@ -5533,6 +5485,22 @@ FIELDS: dict[str, _Field] = {
         "critical, or everything. Deleting an agent, sharing with everyone and plans always ask; spending over a "
         "wallet budget is refused by the wallet. Off by default.",
         "control": "toggle",
+    },
+    "features.approval_level_limit": {
+        "label": "Agents may act without asking, at most",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "The highest level a person may choose in their settings. A level someone chose above it counts as "
+        "this limit until you raise it again. Deleting an agent, sharing with everyone and plans always ask. Tools "
+        "an agent's owner pre-approved for it keep skipping the card at every limit. Used only while approval levels "
+        "are on.",
+        "control": "radio",
+        "option_labels": {
+            "ask": ["Always ask", "Every action waits, except tools an agent's owner pre-approved"],
+            "except_critical": ["Everything except critical", "Live chat requests run without a card"],
+            "everything": ["Everything", "Also scheduled, triggered and delegated runs"],
+        },
     },
     "features.agent_surface_parity": {
         "label": "Manage agents from the CLI and Claude too",
@@ -5562,16 +5530,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Every approval card in chat says in one plain sentence what the agent wants to do, for every tool "
         "and sandbox command; the raw call stays under Details. Off by default.",
-        "control": "toggle",
-    },
-    "features.approval_ask_again": {
-        "label": "Try again on expired approvals",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "An approval card nobody answered in time stays in the chat as expired, with a Try again button "
-        "that asks the agent to request it again. The agent no longer writes its own note about the timeout in "
-        "web chat. Off by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {
@@ -5729,15 +5687,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Which AI tier reviews uploads. Haiku is cheapest and fastest. Sonnet "
         "and Opus catch subtler problems at higher cost per upload.",
-    },
-    "features.store_review_gates": {
-        "label": "Fairer AI check of large uploads",
-        "area": "knowledge",
-        "group": "Marketplace & Store",
-        "tier": "advanced",
-        "help": "The AI check reads up to 256 KB of an upload, sends an upload it could not read in full to an "
-        "admin, gets a second opinion before blocking for security, and tells the uploader which check stopped "
-        "it. Off by default.",
     },
     "guardrails.blocked_quota_per_day": {
         "label": "Blocked uploads per person per day",
@@ -6013,15 +5962,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Most data one preview on BigQuery may process, estimated before it runs. "
         "Default 10 GiB; 0 removes the cap.",
     },
-    "features.access_policy_remote_surfaces": {
-        "label": "Apply policies to previews and snapshots of live tables",
-        "area": "access",
-        "group": "Access policies",
-        "tier": "advanced",
-        "help": "Preview data and snapshot create apply a table's access policy on a live BigQuery or "
-        "Databricks table instead of refusing it, and a snapshot estimate prices the filtered statement.",
-        "control": "toggle",
-    },
     "features.admin_server_resources": {
         "label": "Show server resources to admins",
         "area": "server",
@@ -6195,6 +6135,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "How long an app stays in trash before a daily cleanup deletes it permanently, freeing its slug. "
         "Zero keeps apps in trash until someone deletes them. The cleanup never deletes the data an app collected.",
+    },
+    "data_apps.max_apps_per_user": {
+        "label": "Apps per person",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "apps",
+        "help": "How many apps one person may own at once. Drafts and apps in trash do not count, "
+        "and admins are not limited.",
     },
     "artifacts.enabled": {
         "label": "Artifacts on",
@@ -6560,15 +6509,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets chat sandboxes use Agnes's built-in tools; turn off to cut "
         "that access, including for chats already running.",
     },
-    "features.knowledge_search_relevance_floor": {
-        "label": "Hide weak search results",
-        "area": "knowledge",
-        "group": "Knowledge & memory",
-        "tier": "advanced",
-        "help": "Search returns only results that match the query, and shows each result's own score "
-        "instead of a 0 to 1 rescale per source.",
-        "control": "toggle",
-    },
     "features.mcp_skill_read": {
         "label": "Read skills over MCP",
         "area": "integrations",
@@ -6576,15 +6516,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An assistant connected over MCP can read one skill's full instructions, in parts, "
         "and is told to load a matching skill before it acts.",
-        "control": "toggle",
-    },
-    "features.mcp_passthrough_cap": {
-        "label": "Shorten oversized MCP tool results",
-        "area": "integrations",
-        "group": "MCP access",
-        "tier": "advanced",
-        "help": "A tool result from a connected MCP source that is larger than the size below is "
-        "shortened, with a note saying so, before the chat model sees it.",
         "control": "toggle",
     },
     "features.mcp_passthrough_images": {
@@ -6667,8 +6598,17 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "Each person gets their own history of the artifacts they opened in the browser. Only they "
-        "can see it, shorten how long it is kept or clear it.",
+        "help": "Each person gets their own history of the artifacts they opened in the browser or in an iPhone "
+        "app version that counts them. Only they can see it, shorten how long it is kept or clear it.",
+        "control": "toggle",
+    },
+    "features.artifact_offline_copies": {
+        "label": "Saved copies in the iPhone app",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "People can save an artifact on their iPhone and read it without a connection for up to 14 days "
+        "after the last check. Turning this off deletes the copies on a phone the next time it connects.",
         "control": "toggle",
     },
     "features.artifact_live_cursors": {
@@ -6781,6 +6721,14 @@ FIELDS: dict[str, _Field] = {
         "help": "A search finds artifacts with any of its words, ranked by relevance. With an embedding model below it also ranks by meaning and shows the section that matched best. Off by default.",
         "control": "toggle",
     },
+    "features.bge_m3_default": {
+        "label": "BGE-M3 as the default search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Off: an instance that sets no built-in search model keeps BGE-small and embeds no stored text again. On: it moves to BGE-M3 and embeds its stored texts again in the background. Off by default.",
+        "control": "toggle",
+    },
     "search.embeddings.builtin_model": {
         "label": "Built-in search model",
         "area": "integrations",
@@ -6789,12 +6737,24 @@ FIELDS: dict[str, _Field] = {
         "help": "The model built into the image. It reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Changing it re-embeds the stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
-            "bge-m3": ["BGE-M3", "Many languages, 1024 numbers per text. The default."],
             "bge-small": [
                 "BGE-small",
-                "English only, 384 numbers per text. For instances that already hold large embedded collections.",
+                "English only, 384 numbers per text. Used while the switch bge_m3_default is off.",
+            ],
+            "bge-m3": [
+                "BGE-M3",
+                "Many languages, 1024 numbers per text. About 10 times slower on a CPU: set it on one instance and watch the CPU.",
             ],
         },
+    },
+    "search.embeddings.background_cpu_percent": {
+        "label": "Background embedding CPU share",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "How much of a CPU the built-in model may use to embed stored texts in the background. A smaller number leaves more room for the app and takes longer. Not used with a model address below.",
+        "unit": "percent",
+        "control": "number",
     },
     "search.embeddings.url": {
         "label": "Embedding model address",
@@ -7053,17 +7013,6 @@ FIELDS: dict[str, _Field] = {
         "reports and conversations stay private.",
         "control": "toggle",
     },
-    "features.admin_pause_covers_reads": {
-        "label": "Paused admin mode also applies to reads",
-        "area": "access",
-        "group": "Access policies",
-        "tier": "advanced",
-        "help": "An admin who paused admin mode is filtered by table access policies like an analyst and reads "
-        "the usage tables, hidden data packages and other people's collections only as their groups allow, and "
-        "sees only the tables and plugins their groups reach, until they resume. Commands signed in with a "
-        "token stay admins.",
-        "control": "toggle",
-    },
     "features.artifact_web_editor": {
         "label": "Browser editor for artifacts",
         "area": "integrations",
@@ -7083,6 +7032,16 @@ FIELDS: dict[str, _Field] = {
         "help": "People and agents with edit access create spreadsheet artifacts with formulas, edit one shared draft "
         "together and publish it as a read-only page with an xlsx download. Off: Sheets cannot be created or changed; "
         "published Sheets stay readable.",
+        "control": "toggle",
+    },
+    "features.artifact_read_aloud": {
+        "label": "Read aloud",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A speaker button on an artifact page reads it aloud in an open voice that runs on this instance, in the "
+        "document's language or one the reader picks. The text never leaves the instance; each voice is downloaded once. "
+        "Off: the button is hidden.",
         "control": "toggle",
     },
     "features.artifact_content_and_design_separation": {
@@ -7105,14 +7064,6 @@ FIELDS: dict[str, _Field] = {
         "that Editor sees; readers keep seeing the published version until the Editor publishes the working copy "
         "or discards it. Needs the artifact viewer and the edit operations switches. Off: working copies cannot "
         "be read, changed or published.",
-        "control": "toggle",
-    },
-    "features.data_app_query_cost": {
-        "label": "Track query cost per data app",
-        "area": "server",
-        "group": "Integrations",
-        "tier": "basic",
-        "help": "Shows each hosted app how many queries it ran, how long they ran and how much data they scanned, and labels its BigQuery jobs with the app.",
         "control": "toggle",
     },
     "artifacts.editor_assistant.model": {
@@ -7558,15 +7509,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keeps track of every running answer, so a restart or a lost server marks it "
         "interrupted instead of leaving it spinning. Needs a Postgres-backed server.",
-    },
-    "features.channel_answer_scratch_filter_enabled": {
-        "label": "Leave the agent's lead-in note out of channel answers",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "A short line such as Let me check, which the agent writes right before a tool call, is not "
-        "posted into the team channel with the answer. Off by default: the whole answer is posted.",
-        "control": "toggle",
     },
     "features.chat_merge_follow_ups_enabled": {
         "label": "Answer follow-up messages together",
@@ -8694,25 +8636,6 @@ FIELDS: dict[str, _Field] = {
         "checks again once when they fail with and without it.",
         "control": "toggle",
     },
-    "corporate_memory_v2.check_fair_scoring": {
-        "label": "Score memory checks fairly",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Flag checks that may give their answer away, let a reliable neighbouring item's check fail a "
-        "proposal only when it clearly got worse, and hold proposals whose only evidence was withdrawn.",
-        "control": "toggle",
-    },
-    "corporate_memory_v2.keep_unchanged_capture": {
-        "label": "Keep lessons when an unchanged conversation is read again",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "When session analysis reads an unchanged conversation again at the same prompt, keep the lessons it "
-        "already captured, so proposal evidence and used lessons stay as they are. Capture on request still "
-        "replaces them.",
-        "control": "toggle",
-    },
     "corporate_memory_v2.proposal_merge": {
         "label": "Merge related memory proposals",
         "area": "knowledge",
@@ -8791,26 +8714,6 @@ FIELDS: dict[str, _Field] = {
         "or a metric note in one step, tell the people who asked, and export the Improvement Summary for a period.",
         "control": "toggle",
     },
-    "corporate_memory_v2.impact_honest_numbers": {
-        "label": "Honest numbers on Health & impact",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Make the item and conversation counts agree, show success rates only from 10 conversations on "
-        "each side, flag where conversations an item reached do worse, and split automatic approvals from a "
-        "reviewer's.",
-        "control": "toggle",
-    },
-    "corporate_memory_v2.impact_interactive_only": {
-        "label": "Compare only conversations people started",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "On Health & impact and the Conversation Taxonomy, count only conversations a person started that "
-        "ran at least one turn, so scheduled, delegated and API runs and notification feeds don't skew the "
-        "comparison of conversations an item reached with those it didn't.",
-        "control": "toggle",
-    },
     "corporate_memory_v2.use_judge": {
         "label": "Memory use judge",
         "area": "knowledge",
@@ -8872,6 +8775,14 @@ FIELDS: dict[str, _Field] = {
         "stops passing opens a proposal to update the item. 0 re-checks only when one is requested. Between 0 and "
         "365.",
     },
+    "corporate_memory_v2.fast_path_catch_target": {
+        "label": "Share of corrections the fast path catches",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The share of conversations with a correction or a taught fact that should be analysed early. "
+        "0.9 catches about 9 in 10 and analyses about half of all conversations early. Between 0.5 and 0.99.",
+    },
     "corporate_memory_v2.keep_quoted_min_chars": {
         "label": "Shortest quote that keeps evidence",
         "area": "knowledge",
@@ -8921,7 +8832,6 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ),
         {"key": "push.apns.enabled", "values": [True]},
     ),
-    (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
     (("render.previews.",), {"key": "features.artifact_static_previews", "values": [True]}),
     (("search.",), {"key": "features.better_search", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
@@ -8959,8 +8869,8 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.agent_run_cancel", "values": [True]},
     ),
     (
-        ("corporate_memory_v2.keep_quoted_min_chars",),
-        {"key": "features.memory_keep_quoted_evidence", "values": [True]},
+        ("corporate_memory_v2.fast_path_catch_target",),
+        {"key": "features.brain_fast_path", "values": [True]},
     ),
     (
         ("corporate_memory_v2.min_distinct_users", "corporate_memory_v2.auto_audience_hints"),
