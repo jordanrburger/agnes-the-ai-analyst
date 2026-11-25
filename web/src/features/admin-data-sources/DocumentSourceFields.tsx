@@ -23,6 +23,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { configOf } from './SourceActions'
+import { configScopeRows } from './spSettings'
 import {
   CONFLUENCE_DOWNLOAD_HOSTS,
   DOCUMENT_FIELDS,
@@ -221,8 +222,8 @@ function SharePointFolderFields({
             tone="neutral"
             action={{ label: 'Reload folders', onClick: () => void scopes.refetch() }}
           >
-            This connection has no confirmed folders eligible for reader access. Choose another
-            connection or{' '}
+            This connection has no confirmed folders eligible for reader access. A folder needs an
+            active original collection and compatible settings. Choose another connection or{' '}
             <AppLink external href="/documentation/admin-sharepoint#choose-what-to-connect">
               review its folder settings
             </AppLink>
@@ -604,7 +605,12 @@ export function DocumentScopeSummary({
     typeof config.sharepoint_connection_id === 'string' ? config.sharepoint_connection_id : ''
   const { connections, scopes, folders } = useSharePointFolders(client, connectionId, sharePoint)
   const sharePointConnection = connections.data?.find((row) => row.id === connectionId)
-  const folder = folders.find((item) => item.value === config.source_scope_id)
+  const savedScopeId = typeof config.source_scope_id === 'string' ? config.source_scope_id : ''
+  const folder = folders.find((item) => item.value === savedScopeId)
+  const savedScopes = configScopeRows(configOf(sharePointConnection)).filter(
+    (scope) => scope.key === savedScopeId,
+  )
+  const savedFolder = savedScopes.length === 1 ? savedScopes[0].path : savedScopeId
   const folderChanged = scopes.isSuccess && !folder
   const loadingScope =
     sharePoint && (connections.isPending || (!!sharePointConnection && scopes.isPending))
@@ -618,7 +624,8 @@ export function DocumentScopeSummary({
           },
           {
             label: 'Confirmed folder',
-            value: folder?.label ?? (scopes.isError ? 'Load failed' : 'Unavailable'),
+            value:
+              folder?.label ?? (savedFolder || (scopes.isError ? 'Load failed' : 'Unavailable')),
           },
         ]
       : []
@@ -688,8 +695,9 @@ export function DocumentScopeSummary({
         </Note>
       ) : sharePoint && (folderChanged || (connections.isSuccess && !sharePointConnection)) ? (
         <Note tone="warn">
-          This SharePoint folder is unavailable for reader access. Check the original SharePoint
-          connection and its confirmed scope.
+          This SharePoint folder is unavailable for reader access. Check that the original
+          connection still confirms it, its settings allow reader access and its original collection
+          is active.
         </Note>
       ) : null}
       {options.isError && (
