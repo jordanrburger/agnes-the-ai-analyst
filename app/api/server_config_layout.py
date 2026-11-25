@@ -6704,7 +6704,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "Each person gets their own history of the artifacts they opened in the browser. Only they "
+        "help": "Each person gets their own history of the artifacts they opened in the browser or in the iPhone app. Only they "
         "can see it, shorten how long it is kept or clear it.",
         "control": "toggle",
     },

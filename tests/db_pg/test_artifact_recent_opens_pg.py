@@ -829,6 +829,64 @@ def test_a_service_accounts_login_is_refused(env, pg_engine):
     assert env["c"].get(LIST, headers=login).status_code == 403
 
 
+def test_the_persons_own_login_records_an_open(env, pg_engine):
+    pub = _create(env)
+    _token_id, login = _login(READER_ID, "other@test.com")
+    opened = f"/api/artifacts/{pub['id']}/opened"
+    assert env["c"].post(opened, headers={**login, "Sec-Purpose": "prefetch"}).status_code == 204
+    env["switch"]["recent"] = False
+    assert env["c"].post(opened, headers=login).status_code == 204
+    env["switch"]["recent"] = True
+    assert _rows(pg_engine, READER_ID) == []
+    assert env["c"].post(opened, headers=login).status_code == 204
+    assert [row["artifact_id"] for row in _rows(pg_engine, READER_ID)] == [pub["id"]]
+    hidden = _create(env, instance_audience="shared")
+    assert env["c"].post(f"/api/artifacts/{hidden['id']}/opened", headers=login).status_code == 404
+    assert len(_rows(pg_engine, READER_ID)) == 1
+
+
+@pytest.mark.parametrize(
+    ("scope", "claims"),
+    [
+        ("mcp-headless", None),
+        ("cowork", None),
+        ("general", None),
+        ("cli-login", {"scopes": ["issue-connector"]}),
+        ("cli-login", {"chat_session_id": "someone-elses-chat"}),
+    ],
+)
+def test_no_other_token_records_an_open(env, pg_engine, scope, claims):
+    pub = _create(env)
+    _token_id, headers = _login(READER_ID, "other@test.com", scope=scope, claims=claims)
+    assert env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=headers).status_code in (204, 401, 403)
+    assert _rows(pg_engine, READER_ID) == []
+
+
+def test_a_service_accounts_login_an_agent_and_view_as_record_no_open(env, pg_engine, monkeypatch):
+    from src.artifacts import recent_opens
+
+    pub = _create(env)
+    _sql(pg_engine, "UPDATE users SET kind = 'service' WHERE id = :id", id=READER_ID)
+    _token_id, login = _login(READER_ID, "other@test.com")
+    env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=login)
+    assert _rows(pg_engine, READER_ID) == []
+    person = {
+        "id": OWNER_ID,
+        "email": "analyst@test.com",
+        "token_type": "pat",
+        "credential_surface": "stack",
+        "pat_kind": "pat",
+        "pat_scope": "cli-login",
+    }
+    _token_id, own = _login(OWNER_ID, "analyst@test.com")
+    request = SimpleNamespace(headers={"authorization": own["Authorization"]}, cookies={}, state=SimpleNamespace())
+    assert recent_opens.open_qualifies(request, person) is True
+    for agent in ({"agent_id": "a1"}, {"pat_kind": "agent_pat"}, {"token_type": "agent_pat"}):
+        assert recent_opens.open_qualifies(request, {**person, **agent}) is False
+    monkeypatch.setattr("app.auth.view_as.active_ticket", lambda: SimpleNamespace(target_user_id=READER_ID))
+    assert recent_opens.open_qualifies(request, person) is False
+
+
 def test_the_agent_page_is_one_query_whatever_it_hides(env, pg_engine, as_principal, monkeypatch):
     from app.api import artifact_recent_opens as api
     from src.personal_agent.provisioning import ensure_personal_agent
