@@ -422,7 +422,14 @@ function AgentsRoute() {
     simpleList || (bootstrap.switches?.compact_agent_panel ?? false),
   )
   const prefetchSession =
-    search.open && !search.session && !search.ask ? mainSessions.get(search.open) : undefined
+    search.open &&
+    !search.session &&
+    !search.ask &&
+    !search.schedule &&
+    !search.drawer &&
+    search.view !== 'templates'
+      ? mainSessions.get(search.open)
+      : undefined
   useEffect(() => {
     if (prefetchSession) void prefetchMainHistory(queryClient, api, prefetchSession)
   }, [prefetchSession, queryClient, api])

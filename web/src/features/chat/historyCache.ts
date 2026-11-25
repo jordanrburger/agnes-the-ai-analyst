@@ -14,7 +14,9 @@ export const prefetchMainHistory = (queryClient: QueryClient, api: ApiClient, ch
       queryKey: historyKey(chatId),
       queryFn: async () => {
         const page = await chatApi(api).messages(chatId, true)
-        prefetched.set(chatId, Date.now())
+        const now = Date.now()
+        for (const [id, at] of prefetched) if (now - at > PREFETCH_FRESH_MS) prefetched.delete(id)
+        prefetched.set(chatId, now)
         return page
       },
       staleTime: PREFETCH_FRESH_MS,
