@@ -23803,7 +23803,7 @@ def policy_builder_columns(
     table_id: str,
     background: BackgroundTasks,
     user: dict = Depends(require_admin_all_surface),
-    _full_data: dict = Depends(require_full_data_right),
+    _full_data: dict = Depends(require_full_data_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     bq: BqAccess = Depends(get_bq_access),
 ):
