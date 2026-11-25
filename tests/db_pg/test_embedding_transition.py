@@ -316,20 +316,29 @@ def test_note_ranking_follows_the_serving_model_before_and_after_the_flip(memory
     assert (before, first()) == (ids[1], ids[0])
 
 
-def test_a_finished_fill_queues_one_delayed_continuation_in_the_real_job_queue(memory, world):
-    from datetime import UTC, datetime
+def test_a_finished_fill_queues_one_delayed_continuation_in_the_real_job_queue(memory, world, monkeypatch):
+    from datetime import UTC, datetime, timedelta
 
+    from app.worker.runtime import _maybe_continue_note_fill
     from src.knowledge_repository import indexer
 
+    now = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
+
+    class _Fixed(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(indexer, "datetime", _Fixed)
     job = {"kind": "knowledge-repository-index", "payload_json": {"user_id": "u1"}}
     result = {"status": "current", "fill_rest_seconds": 600.0}
 
-    indexer.continue_fill(job, result)
-    indexer.continue_fill(job, result)
+    _maybe_continue_note_fill({"kind": "corpus-chunks-embed", "payload_json": {"user_id": "u1"}}, result)
+    _maybe_continue_note_fill(job, result)
+    _maybe_continue_note_fill(job, result)
 
     with world.connect() as conn:
         rows = conn.execute(
             sa.text("SELECT idempotency_key, run_after FROM jobs WHERE kind = 'knowledge-repository-index'")
         ).all()
-    assert [r[0] for r in rows] == ["knowledge-repository-index:u1:fill"]
-    assert rows[0][1] > datetime.now(UTC)
+    assert [(r[0], r[1]) for r in rows] == [("knowledge-repository-index:u1:fill", now + timedelta(seconds=600))]
