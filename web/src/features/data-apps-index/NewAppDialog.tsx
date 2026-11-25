@@ -11,8 +11,7 @@ type CreateAppBody = components['schemas']['CreateDataAppRequest']
 
 export type NewAppKind = 'hosted' | 'linked'
 
-export const NEW_APP_HINT =
-  'Agnes hosts it for you. Ask Agnes in chat to build it, or push your own code.'
+export const NEW_APP_HINT = 'Agnes hosts it for you. Build it with Agnes, or push your own code.'
 export const LINK_APP_HINT =
   'Lists an app that already runs elsewhere, such as a BI report, so people find it here.'
 
@@ -108,7 +107,7 @@ export function NewAppDialog({
       body={
         linked
           ? 'For something that already runs elsewhere, such as a BI report or an internal tool. Agnes lists it and controls who can find it; it hosts nothing for it.'
-          : 'Agnes hosts this app, from a small tool to a full application. It starts empty with its own git repository: ask Agnes in chat to build it, or push your own code, then deploy.'
+          : 'Agnes hosts this app, from a small tool to a full application. It starts empty with its own git repository: build it with Agnes, or push your own code, then deploy.'
       }
       initialFocusId="new-app-name"
       error={server.rest}
