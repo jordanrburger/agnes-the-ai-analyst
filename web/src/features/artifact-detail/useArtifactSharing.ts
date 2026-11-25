@@ -19,11 +19,15 @@ import {
   savePreview,
   saveRefusal,
   skippedIds,
+  waitingForData,
   type LeftOut,
   type OutcomeLine,
 } from '../share-dialog/outcome'
 import { useShareCheck } from '../share-dialog/useShareCheck'
-import { extendsEnd } from './accessEnds'
+import type { AllowTarget, DataApprovalWrite } from '../data-approvals/AllowData'
+import type { RevokeTarget } from '../data-approvals/RevokeApproval'
+import { pluralize } from '../../patterns/pluralize'
+import { extendsEnd, hasEnded } from './accessEnds'
 import {
   SharingConflict,
   SharingSaveFailure,
@@ -97,11 +101,15 @@ export function useArtifactSharing({
     setEndProblems({})
     setQuery('')
     setLeftOut([])
+    setAllowing(null)
+    setRevoking(null)
   }, [id, enabled])
   const actual = state.data?.artifact.id === id ? state.data : null
   const saved = actual ? sharingDraft(actual) : null
   const draft = pending ?? saved
   const dirty = Boolean(draft && saved && sharingDirty(draft, saved))
+  const [allowing, setAllowing] = useState<AllowTarget | null>(null)
+  const [revoking, setRevoking] = useState<RevokeTarget | null>(null)
   const [leftOut, setLeftOut] = useState<LeftOut[]>([])
   const check = useShareCheck({
     id,
@@ -119,6 +127,29 @@ export function useArtifactSharing({
       })
     : undefined
   const outcomeOf = personOutcomes(check.data)
+  const personOf = (userId: string) =>
+    draft?.grants.find((g) => g.kind === 'person' && g.id === userId && !g.removed)
+  const waiting =
+    active && check.fresh
+      ? waitingForData(check.data, (userId) => {
+          const person = personOf(userId)
+          return Boolean(person) && !hasEnded(person?.endsAt)
+        })
+      : null
+  const linkUnsaved =
+    linkPending || Boolean(draft?.audience === 'public' && draft.passwordMode !== 'keep')
+  const startAllowing = () => {
+    if (!waiting || linkUnsaved || busy) return
+    setAllowing({
+      people: waiting.ids.map((userId) => ({
+        id: userId,
+        name: personOf(userId)?.name ?? 'A person',
+        isNew: !saved?.grants.some((held) => held.key === `person:${userId}`),
+      })),
+      tables: waiting.tables.tables,
+      fingerprint: waiting.tables.fingerprint,
+    })
+  }
   const clearLeftOut = (key: string) =>
     setLeftOut((current) => current.filter((p) => p.key !== key))
   const edit = (change: (value: SharingDraft) => SharingDraft) => {
@@ -247,8 +278,9 @@ export function useArtifactSharing({
     queryClient.setQueryData(KEYS.context(id), next.context)
     queryClient.setQueryData(KEYS.share(id), next.state)
   }
-  const save = async () => {
-    if (!draft || !actual || !dirty || refusal || saving.current || !active) return
+  const save = async (approval?: DataApprovalWrite) => {
+    if (!draft || !actual || saving.current || !active) return
+    if (!approval && (!dirty || refusal)) return
     saving.current = true
     setBusy(true)
     setProblem(null)
@@ -257,7 +289,12 @@ export function useArtifactSharing({
     const nameOf = (userId: string) =>
       draft.grants.find((g) => g.kind === 'person' && g.id === userId)?.name ?? 'A person'
     try {
-      const { outcomes, ...next } = await saveSharing(client, baseline ?? actual, draft)
+      const { outcomes, ...next } = await saveSharing(
+        client,
+        baseline ?? actual,
+        draft,
+        approval,
+      )
       const left = leftOutOf(outcomes, nameOf)
       publish(next)
       setBaseline(null)
@@ -276,7 +313,9 @@ export function useArtifactSharing({
                 sharingDraft(baseline ?? actual),
               ),
             )
-          : 'Sharing saved.',
+          : approval
+            ? `${pluralize(approval.approve_data.length, 'person', 'people')} can now see the numbers.`
+            : 'Sharing saved.',
       )
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(id) })
     } catch (error) {
@@ -301,7 +340,9 @@ export function useArtifactSharing({
           setPending(reconciled)
         }
         setFeedback(
-          `Sharing was not fully saved. Current access: ${audienceSummary(sharingDraft(current))}. Your unsaved changes are still here.`,
+          approval && !dirty
+            ? null
+            : `Sharing was not fully saved. Current access: ${audienceSummary(sharingDraft(current))}. Your unsaved changes are still here.`,
         )
       } catch (refreshError) {
         if (refreshError instanceof SharingConflict) {
@@ -314,6 +355,32 @@ export function useArtifactSharing({
     } finally {
       saving.current = false
       setBusy(false)
+      if (approval) {
+        setAllowing(null)
+        check.retry()
+      }
+    }
+  }
+  const afterRevoke = async () => {
+    if (!actual || !draft) return
+    setBusy(true)
+    try {
+      const current = await readSharing(client, id)
+      const next = pending
+        ? reconcileSharing(sharingDraft(baseline ?? actual), draft, sharingDraft(current))
+        : null
+      publish(current)
+      setBaseline(next ? current : null)
+      setPending(next)
+    } catch (error) {
+      setProblem(
+        error instanceof SharingConflict
+          ? error.message
+          : 'Current access could not be refreshed. Retry before saving again.',
+      )
+    } finally {
+      setBusy(false)
+      check.retry()
     }
   }
   const cancel = () => {
@@ -397,6 +464,28 @@ export function useArtifactSharing({
     check,
     linkPending,
     refusal,
+    waitingCount: waiting?.ids.length ?? 0,
+    linkUnsaved,
+    allowing,
+    startAllowing,
+    stopAllowing: () => {
+      if (!busy) setAllowing(null)
+    },
+    allowData: (write: DataApprovalWrite) => save(write),
+    revoking,
+    stopRevoking: () => setRevoking(null),
+    afterRevoke,
+    revokeOf: (grant: SharingDraft['grants'][number]): (() => void) | null => {
+      if (grant.kind !== 'person' || grant.removed || !check.data?.data_tables) return null
+      const held = actual?.state.users?.find((u) => u.user_id === grant.id)?.data_approval
+      if (!held || !outcomeOf(grant)?.approved_by) return null
+      return () =>
+        setRevoking({
+          id: held.id,
+          person: grant.name,
+          artifact: artifact?.title ? `“${artifact.title}”` : 'this artifact',
+        })
+    },
     leftOut,
     dismissLeftOut: clearLeftOut,
     outcomeLineOf: (grant: SharingDraft['grants'][number]): OutcomeLine | null => {

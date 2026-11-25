@@ -1,7 +1,8 @@
 import type { ArtifactDetail, ArtifactDetailApi, PageContext, ShareState, ShareTarget } from './api'
 import { reachOf, serverMessage, type Reach } from './access'
 import { sharingTooltip } from '../../patterns/sharing'
-import { SHARE_CHANGED } from '../share-dialog/model'
+import { approvalSaveError, SHARE_CHANGED } from '../share-dialog/model'
+import type { DataApprovalWrite } from '../data-approvals/AllowData'
 import type { CheckBody, PersonOutcome } from '../share-dialog/outcome'
 import {
   endChange,
@@ -242,6 +243,7 @@ export class SharingSaveFailure extends Error {
   ) {
     super(
       (changedSince(error) ? SHARE_CHANGED : undefined) ??
+        approvalSaveError((error as { detail?: unknown } | null)?.detail) ??
         endField?.message ??
         (error instanceof Error ? serverMessage(error) : 'Could not save sharing.'),
     )
@@ -284,7 +286,7 @@ const grantState = (state: ShareState, everyoneEnd: boolean): string =>
     (state.users ?? []).map((u) => [u.user_id, u.level, u.ends_at ?? null]).sort(),
   ])
 
-export function grantsBody(previous: SharingDraft, draft: SharingDraft) {
+export function grantsBody(previous: SharingDraft, draft: SharingDraft, everyPerson = false) {
   const active = draft.grants.filter((g) => !g.removed)
   const groups = active.filter((g) => g.kind === 'group')
   const held = new Map(previous.grants.map((g) => [g.key, g]))
@@ -306,6 +308,7 @@ export function grantsBody(previous: SharingDraft, draft: SharingDraft) {
         .sort(),
     )
   const peopleChanged =
+    everyPerson ||
     roles(previous.grants) !== roles(active) ||
     [...personEnds.values()].some((change) => change !== undefined)
   const endKeys = [
@@ -366,6 +369,7 @@ export async function saveSharing(
   client: ArtifactDetailApi,
   baseline: SharingSnapshot,
   draft: SharingDraft,
+  approval?: DataApprovalWrite,
 ): Promise<SharingSaved> {
   const id = baseline.artifact.id
   const fresh = await readSharing(client, id)
@@ -402,7 +406,7 @@ export async function saveSharing(
     changed: grantsTouched,
     peopleChanged,
     endKeys,
-  } = grantsBody(previous, draft)
+  } = grantsBody(previous, draft, Boolean(approval))
   const publicEnd = publicEndChange(draft, previous)
   const everyoneEnd = everyoneEndChange(draft, previous)
   const grantToAudience =
@@ -457,7 +461,7 @@ export async function saveSharing(
       touched = true
       await setEveryoneAudience()
     }
-    if (grantsTouched) {
+    if (grantsTouched || approval) {
       stage = 'sharing'
       const current = touched ? await client.shareState(id) : fresh.state
       const sendsEveryoneEnd = grants.group_ends_at?.everyone !== undefined
@@ -471,6 +475,7 @@ export async function saveSharing(
         : (current.share_generation ?? fresh.artifact.share_generation)
       const saved = await client.setSharing(id, {
         ...grants,
+        ...approval,
         skip_uncovered: true,
         ...(generation != null ? { expected_share_generation: generation } : {}),
         confirm_broad_share: false,

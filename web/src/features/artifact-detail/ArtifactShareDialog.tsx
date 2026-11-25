@@ -6,23 +6,27 @@ import { pluralize } from '../../patterns/pluralize'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { SHARING_LABEL } from '../../patterns/sharing'
 import { copyText } from '../../patterns/useCopy'
+import type { ApiClient } from '../../api/client'
 import type { AccessRequestItem, ArtifactDetail, ArtifactDetailApi, PageContext } from './api'
 import type { Reach } from './access'
 import { AccessRequestsSection } from './AccessRequestsSection'
 import { GuestsSection } from './GuestsSection'
 import {
   AfterSaving,
+  AllowDataNote,
   BlockedNote,
   CheckFailedNote,
   LeftOutNote,
   OutcomeText,
 } from '../share-dialog/OutcomeNotes'
 import { AccessRow } from './AccessRow'
+import { DataDecisions, RevokeDataButton } from './DataDecisions'
 import { SHARING_ROLES, shareTargets, type ShareTargetOption } from './shareTargets'
 import { useArtifactSharing } from './useArtifactSharing'
 
 export interface ArtifactShareDialogProps {
   open: boolean
+  api: ApiClient
   client: ArtifactDetailApi
   artifact: ArtifactDetail
   context: PageContext
@@ -65,6 +69,7 @@ function AudienceIcon({ audience }: { audience: Reach }) {
 
 export function ArtifactShareDialog({
   open,
+  api,
   client,
   artifact,
   context,
@@ -95,6 +100,7 @@ export function ArtifactShareDialog({
   const audiences = audienceItems(brand, sharing.publicLinks || draft?.audience === 'public')
   const audienceHint = audiences.find((item) => item.value === draft?.audience)?.hint
   const close = () => {
+    if (sharing.allowing || sharing.revoking) return
     sharing.cancel()
     onClose()
   }
@@ -131,6 +137,11 @@ export function ArtifactShareDialog({
         <LeftOutNote people={sharing.leftOut} onDismiss={sharing.dismissLeftOut} />
         <BlockedNote check={sharing.check} linkPending={sharing.linkPending} linkFirst />
         <CheckFailedNote check={sharing.check} />
+        <AllowDataNote
+          count={sharing.waitingCount}
+          saveFirst={sharing.linkUnsaved}
+          onAllow={sharing.startAllowing}
+        />
       </>
       <Combobox<ShareTargetOption>
         key={pickerKey}
@@ -233,7 +244,9 @@ export function ArtifactShareDialog({
                     Undo
                   </Button>
                 ) : (
-                  <div className="tw:w-36">
+                  <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-2">
+                    <RevokeDataButton sharing={sharing} grant={grant} />
+                    <div className="tw:w-36">
                     <Select
                       aria-label={`Role for ${grant.name}`}
                       items={[
@@ -258,6 +271,7 @@ export function ArtifactShareDialog({
                         else if (value === 'remove') sharing.remove(grant.key)
                       }}
                     />
+                    </div>
                   </div>
                 )
               }
@@ -305,6 +319,7 @@ export function ArtifactShareDialog({
     </div>
   )
   return (
+    <>
     <DialogShell
       open={open}
       title={title}
@@ -355,5 +370,7 @@ export function ArtifactShareDialog({
         </>
       }
     />
+    <DataDecisions api={api} sharing={sharing} />
+    </>
   )
 }
