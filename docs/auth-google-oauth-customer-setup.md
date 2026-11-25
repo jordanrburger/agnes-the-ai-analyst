@@ -177,7 +177,8 @@ Then walk all three refusals, because they fail in different places:
 
 - **The client is theirs.** They can rotate the secret, change the audience,
   or delete it. On a client that serves Google sign-in, a secret that no
-  longer works shows as `/login?error=oauth_failed` for every user, and the
+  longer works shows as `/login?error=oauth_failed` for anyone signing in
+  through Google, and the
   app log names only the failed token exchange, so check which client and
   secret version the deployment loaded; a deleted client or a narrowed
   audience stops people on Google's own page before Agnes sees them. A
