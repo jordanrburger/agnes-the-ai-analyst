@@ -4747,7 +4747,7 @@ def run_facts_extraction(
     connection = source_connections_repo().get(connection_id)
     if connection is None or connection.get("source_type") != "sharepoint":
         raise FactsExtractionUnavailable(f"facts extraction: unknown SharePoint connection {connection_id!r}")
-    if use_pg() and has_managed_document_collections(collection_ids_for(connection)):
+    if use_pg() and has_managed_document_collections(set(collection_ids_for(connection))):
         raise FactsExtractionUnavailable("facts extraction: managed Collections require a reader-scoped producer")
 
     ontology_models = _ontology_models()

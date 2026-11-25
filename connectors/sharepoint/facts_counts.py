@@ -81,7 +81,7 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
     if connection is None or connection.get("source_type") != "sharepoint":
         return 0, 0
     corpus_ids = collection_ids_for(connection)
-    if use_pg() and has_managed_document_collections(corpus_ids):
+    if use_pg() and has_managed_document_collections(set(corpus_ids)):
         return 0, 0
 
     ontology_models = _ontology_models()
