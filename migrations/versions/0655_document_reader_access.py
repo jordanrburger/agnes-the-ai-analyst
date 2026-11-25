@@ -62,6 +62,15 @@ def upgrade() -> None:
 def downgrade() -> None:
     conn = op.get_bind()
     conn.execute(sa.text("LOCK TABLE document_source_collections IN ACCESS EXCLUSIVE MODE"))
+    drained = conn.execute(
+        sa.text(
+            "SELECT COALESCE(bool_and(pg_try_advisory_xact_lock("
+            "hashtextextended('document-reader-collection:' || collection_id, 0))), true) "
+            "FROM document_source_collections"
+        )
+    ).scalar_one()
+    if not drained:
+        raise RuntimeError("Wait for managed document refreshes to stop before downgrading.")
     protected = conn.execute(
         sa.text(
             "SELECT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE "

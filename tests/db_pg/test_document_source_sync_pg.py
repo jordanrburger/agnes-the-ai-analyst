@@ -759,6 +759,8 @@ def test_managed_collection_retirement_waits_for_projection_writers_and_drains_l
     monkeypatch.setattr(collections, "_purge_derived_tabular_row_for_file", lambda *_: None)
     with access.collection_lock(CORPUS_ID, shared=True) as acquired:
         assert acquired
+        with pytest.raises(RuntimeError, match="Wait for managed document refreshes"):
+            command.downgrade(cfg, "0654_issue_comment_automated")
         with pytest.raises(HTTPException, match="document_source_refresh_in_progress"):
             collections.delete_collection(CORPUS_ID, {"id": "u"})
         assert access.visible_file_ids("managed", "u") == {file_id}
