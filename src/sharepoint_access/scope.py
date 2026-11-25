@@ -771,21 +771,41 @@ class ReadScope:
             readers.add(self.principal.owner_user_id)
         return tuple(sorted(readers))
 
+    def _managed_authority_rule(self, reader: str, connection: str) -> Sql:
+        from app.auth.access import accessible_collection_ids
+        from src.request_memo import without_request_memo
+        from src.sharepoint_access.managed_authority import (
+            managed_reader_authority_params,
+            managed_reader_authority_sql,
+        )
+
+        params: dict[str, Any] = managed_reader_authority_params()
+        original_access = "FALSE"
+        if params["managed_sp_policy"] is not None:
+            with without_request_memo():
+                readable = accessible_collection_ids(self.principal, self.conn, admin_sees_all=False)
+            if readable is not None:
+                params["rs_sp_original"] = sorted(without_anchor_collections(readable))
+                original_access = "sp_original.id = ANY(:rs_sp_original)"
+        return Sql(managed_reader_authority_sql(reader, connection, original_access), params)
+
     def managed_snapshot_complete(self, collection_id: str) -> bool:
         readers = self._managed_reader_ids()
         if not self.managed_documents or not readers or not self.can_read_corpus(collection_id):
             return False
+        authority = self._managed_authority_rule("dra", "dsc")
         query = sa.text(
-            """
+            f"""
             SELECT count(DISTINCT dra.user_id)
             FROM document_reader_access dra
-            JOIN users dru ON dru.id = dra.user_id AND dru.active
+            JOIN users dru ON dru.id = dra.user_id AND dru.active AND dru.deactivated_at IS NULL
             JOIN source_connections dsc ON dsc.id = dra.connection_id AND dsc.config = dra.connection_config
             JOIN file_corpora dfc ON dfc.id = dra.collection_id AND dfc.deleted_at IS NULL
             WHERE dra.collection_id = :rs_managed_collection
               AND dra.user_id = ANY(:rs_managed_readers)
               AND dra.verified_until > statement_timestamp()
               AND dra.evidence_verified_until = dra.verified_until
+              AND {authority.text}
               AND (dra.credential_name IS NULL OR EXISTS (
                   SELECT 1 FROM system_secrets ds WHERE ds.name = dra.credential_name
                     AND ds.updated_at = dra.credential_updated_at
@@ -798,7 +818,9 @@ class ReadScope:
               )
             """
         )
-        rows = self._execute(query, {"rs_managed_collection": collection_id, "rs_managed_readers": list(readers)})
+        rows = self._execute(
+            query, {**authority.params, "rs_managed_collection": collection_id, "rs_managed_readers": list(readers)}
+        )
         return rows[0][0] == len(readers)
 
     def _managed_file_rule(self, corpus_col: str, file_col: str) -> Sql:
@@ -808,6 +830,7 @@ class ReadScope:
         readers = self._managed_reader_ids()
         if not readers:
             return Sql(ordinary)
+        authority = self._managed_authority_rule("dra", "dconn")
         return Sql(
             f"({ordinary} OR ("
             " SELECT count(DISTINCT dra.user_id)"
@@ -815,7 +838,7 @@ class ReadScope:
             " JOIN document_reader_access dra USING (collection_id, connection_id)"
             " JOIN file_corpora dfc ON dfc.id = dra.collection_id AND dfc.deleted_at IS NULL"
             " JOIN document_reader_files drf USING (connection_id, user_id)"
-            " JOIN users dru ON dru.id = dra.user_id AND dru.active"
+            " JOIN users dru ON dru.id = dra.user_id AND dru.active AND dru.deactivated_at IS NULL"
             " JOIN source_connections dconn ON dconn.id = dra.connection_id AND dconn.config = dra.connection_config"
             " JOIN corpus_files df ON df.id = drf.file_id AND df.sha256 = drf.file_sha256"
             f" WHERE dsc.collection_id = {corpus_col} AND drf.file_id = {file_col}"
@@ -825,8 +848,9 @@ class ReadScope:
             " SELECT 1 FROM system_secrets ds WHERE ds.name = dra.credential_name"
             " AND ds.updated_at = dra.credential_updated_at))"
             " AND dra.user_id = ANY(:rs_managed_readers)"
+            f" AND {authority.text}"
             ") = :rs_managed_reader_count)",
-            {"rs_managed_readers": list(readers), "rs_managed_reader_count": len(readers)},
+            {**authority.params, "rs_managed_readers": list(readers), "rs_managed_reader_count": len(readers)},
         )
 
     def readable_files(self, alias: str) -> Sql:

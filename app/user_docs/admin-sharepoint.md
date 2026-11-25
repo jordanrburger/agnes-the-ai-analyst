@@ -416,6 +416,23 @@ the Library with just those files: under the *Collection* read model the groups
 you granted it to keep reading it, under the *Document* read model only admins do.
 A collection another SharePoint connection still uses is left as it is.
 
+## SharePoint documents pilot
+
+When **SharePoint with reader access** is enabled for your instance, open **Admin → Data Sources → Add source**
+and select that source type. Choose an existing SharePoint connection and one of its eligible folders.
+Enter the SharePoint site hostname and the Entra application client ID, then select a separate
+destination collection for the pilot. The ordinary SharePoint connection continues its own crawl.
+Pick a folder with supported documents within the instance's size limits. If a visible file cannot
+be verified or prepared, the refresh stops before making any files from that run available.
+
+Under **Reader access**, select the team member and enter their linked Entra object ID. Ask your
+identity administrator to provision the client secret and a delegated refresh token for that person
+with Microsoft Graph `Files.Read`, `User.Read` and `offline_access`. Enter those credentials in
+the reader form and run a refresh. Confirm that the member can read both the original and the
+destination collection. Each reader's search results follow the files SharePoint allowed that account
+to open during its most recent verification. The verification lasts five minutes, and a new refresh
+can temporarily suspend access while it checks the folder.
+
 ## SharePoint read model
 
 This applies only when you have connected SharePoint. The **SharePoint read

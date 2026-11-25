@@ -123,7 +123,7 @@ import {
   isDocumentSource,
   type DocumentSourceType,
 } from './documentSources'
-import { DocumentSourceFields } from './DocumentSourceFields'
+import { DocumentSourceFields, useSharePointFolders } from './DocumentSourceFields'
 
 type Family =
   | DocumentSourceType
@@ -408,6 +408,11 @@ export function AddSourcePanel({
     queryFn: client.documentDestinations,
     enabled: open && !!documentKind,
   })
+  const sharePointFolders = useSharePointFolders(
+    client,
+    documentDraft.fields.sharepoint_connection_id ?? '',
+    open && documentKind === 'sharepoint_documents',
+  )
   const [form, setForm] = useState<KeboolaForm>(EMPTY_KEBOOLA_FORM)
   const [savedId, setSavedId] = useState<string | null>(null)
   const [failure, setFailure] = useState<ConnectError | null>(null)
@@ -1550,6 +1555,7 @@ export function AddSourcePanel({
           Object.keys(documentDraftErrors(documentKind, documentDraft)).length === 0,
         body: (
           <DocumentSourceFields
+            catalog={sharePointFolders}
             kind={documentKind}
             value={documentDraft}
             onChange={setDocumentDraft}
@@ -1604,6 +1610,23 @@ export function AddSourcePanel({
         return Promise.resolve('Check the highlighted fields.')
       if (!destinations.data?.some((option) => option.value === documentDraft.collection_id))
         return Promise.resolve('Choose an available destination collection.')
+      if (documentKind === 'sharepoint_documents') {
+        const { connections, scopes, folders } = sharePointFolders
+        if (connections.isError)
+          return Promise.resolve('Reload the SharePoint connection before saving.')
+        if (connections.isPending)
+          return Promise.resolve('Wait for the SharePoint connections to load.')
+        if (
+          !connections.data.some((row) => row.id === documentDraft.fields.sharepoint_connection_id)
+        )
+          return Promise.resolve('Choose an available SharePoint connection.')
+        if (scopes.isError) return Promise.resolve('Reload the SharePoint folders before saving.')
+        if (scopes.isPending) return Promise.resolve('Wait for the SharePoint folders to load.')
+        const folder = folders.find((item) => item.value === documentDraft.fields.source_scope_id)
+        if (!folder) return Promise.resolve('Choose an available SharePoint folder.')
+        if (folder.collectionId === documentDraft.collection_id)
+          return Promise.resolve('Choose a separate empty collection for reader access.')
+      }
       return client
         .createDocumentDraft(draftSettings(documentKind, documentDraft))
         .then((connection) => {

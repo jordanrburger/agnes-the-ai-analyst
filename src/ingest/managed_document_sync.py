@@ -7,10 +7,11 @@ import time
 from collections.abc import Generator, Iterator, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from pathlib import PurePosixPath
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+from uuid import UUID
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
@@ -27,17 +28,35 @@ from src.ingest.document_source_config import (
     ConfluenceConfig,
     DominoConfig,
     DriveConfig,
+    SharePointDocumentConfig,
     available_document_source_types,
 )
 from src.ingest.source_sync import CollectionSink, IncomingDocument, SourceChange
 from src.repositories import document_reader_access_repo, source_connections_repo, system_secrets_repo, users_repo
 
+if TYPE_CHECKING:
+    from src.ingest.sharepoint_document_scope import SharePointDocumentScope
+
 MAX_DOCUMENTS = 500
 ACCESS_LIFETIME = timedelta(minutes=5)
+_MICROSOFT_DOCUMENT_SCOPES = (
+    "https://graph.microsoft.com/Files.Read https://graph.microsoft.com/User.Read offline_access"
+)
 
 
 class ManagedDocumentSyncError(RuntimeError):
     pass
+
+
+class SharePointReaderIdentityError(ManagedDocumentSyncError):
+    pass
+
+
+@dataclass(frozen=True)
+class SharePointReaderBinding:
+    subject: str
+    scope: SharePointDocumentScope
+    authority: dict[str, Any]
 
 
 class _SnapshotSource(Protocol):
@@ -94,6 +113,57 @@ def connection_binding(source_type: str, config: Mapping[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def configured_sharepoint_scope(config: SharePointDocumentConfig) -> SharePointDocumentScope:
+    from src.ingest.sharepoint_document_scope import resolve_sharepoint_document_scope
+
+    return resolve_sharepoint_document_scope(
+        config.sharepoint_connection_id, config.source_scope_id, config.site_host, config.collection_id
+    )
+
+
+def _canonical_guid(value: object) -> str:
+    if isinstance(value, str):
+        try:
+            return str(UUID(value.strip()))
+        except ValueError:
+            pass
+    return ""
+
+
+def sharepoint_reader_binding(config: SharePointDocumentConfig, user_id: str, subject: str) -> SharePointReaderBinding:
+    from app.auth.access import can_access_collection
+    from connectors.sharepoint.access.memberships import entra_provider_type
+    from src.ingest.sharepoint_document_scope import SharePointDocumentScopeError
+    from src.repositories import user_external_identities_repo
+
+    scope = configured_sharepoint_scope(config)
+    current = user_external_identities_repo().get_by_user_id(user_id) or {}
+    linked_at = current.get("linked_at")
+    canonical = _canonical_guid(subject)
+    if (
+        not canonical
+        or current.get("provider_type") != entra_provider_type()
+        or _canonical_guid(current.get("tenant_id")) != scope.tenant_id
+        or _canonical_guid(current.get("subject")) != canonical
+        or not isinstance(linked_at, datetime)
+        or linked_at.utcoffset() is None
+    ):
+        raise SharePointReaderIdentityError("The reader does not have the matching linked Entra identity")
+    if not can_access_collection(user_id, scope.collection_id, admin_sees_all=False):
+        raise SharePointDocumentScopeError("The reader cannot access the original SharePoint Collection")
+    authority = {
+        "parent_connection_id": config.sharepoint_connection_id,
+        "source_scope_id": config.source_scope_id,
+        "tenant_id": scope.tenant_id,
+        "drive_id": scope.drive_id,
+        "original_collection_id": scope.collection_id,
+        "scope_config": scope.scope_config,
+        "policy_key": scope.policy_key,
+        "linked_at": linked_at.isoformat(),
+    }
+    return SharePointReaderBinding(canonical, scope, authority)
+
+
 def _prepare(profile: str) -> DocumentPreparer:
     if profile == "default":
         return preparation_with_workbook_evidence(partial(prepare_document, page_ocr=lambda *_: {}))
@@ -121,6 +191,56 @@ async def _google_token(client_id: str, credential: dict[str, str]) -> str:
             client=client,
         )
     return tokens.access_token
+
+
+def _sharepoint_tokens(
+    config: SharePointDocumentConfig, binding: SharePointReaderBinding, credential: dict[str, str]
+) -> tuple[str, str | None]:
+    from connectors.sharepoint.graph_client import GRAPH_BASE, LOGIN_BASE
+    from src.net.ssrf_safe_client import build_client
+
+    tenant = binding.scope.tenant_id
+    with build_client(https_only=True, follow_redirects=False) as client:
+        response = client.post(
+            f"{LOGIN_BASE}/{tenant}/oauth2/v2.0/token",
+            data={
+                "grant_type": "refresh_token",
+                "client_id": config.client_id,
+                "client_secret": credential["client_secret"],
+                "refresh_token": credential["refresh_token"],
+                "scope": _MICROSOFT_DOCUMENT_SCOPES,
+            },
+        )
+        response.raise_for_status()
+        tokens = response.json()
+        access_token = tokens.get("access_token") if isinstance(tokens, dict) else None
+        if (
+            not isinstance(access_token, str)
+            or not access_token.strip()
+            or str(tokens.get("token_type")).lower() != "bearer"
+        ):
+            raise ManagedDocumentSyncError("Microsoft did not return a delegated reader token")
+        headers = {"Authorization": f"Bearer {access_token}"}
+        identity = client.get(f"{GRAPH_BASE}/me", params={"$select": "id"}, headers=headers)
+        identity.raise_for_status()
+        organization = client.get(f"{GRAPH_BASE}/organization", params={"$select": "id"}, headers=headers)
+        organization.raise_for_status()
+        person = identity.json()
+        payload = organization.json()
+        organizations = payload.get("value") if isinstance(payload, dict) else None
+        if (
+            not isinstance(person, dict)
+            or _canonical_guid(person.get("id")) != binding.subject
+            or not isinstance(organizations, list)
+            or len(organizations) != 1
+            or not isinstance(organizations[0], dict)
+            or _canonical_guid(organizations[0].get("id")) != tenant
+        ):
+            raise SharePointReaderIdentityError("Microsoft did not confirm the linked Entra tenant and reader")
+        rotated = tokens.get("refresh_token")
+        if rotated is not None and (not isinstance(rotated, str) or not rotated.strip()):
+            raise ManagedDocumentSyncError("Microsoft returned an invalid refresh token")
+        return access_token, rotated
 
 
 def _provider_documents(source: _SnapshotSource, progress: _SnapshotProgress) -> Iterator[IncomingDocument]:
@@ -240,6 +360,37 @@ def _documents(
         ).documents()
 
 
+def _sharepoint_documents(
+    connection_id: str,
+    config: SharePointDocumentConfig,
+    binding: SharePointReaderBinding,
+    token: str,
+    progress: _SnapshotProgress,
+) -> Generator[IncomingDocument, None, None]:
+    from connectors.sharepoint.delegated_document_source import DelegatedSharePointSource
+    from src.net.ssrf_safe_client import build_client
+
+    scope = binding.scope
+    with build_client(https_only=True, follow_redirects=False, headers={"Authorization": f"Bearer {token}"}) as client:
+        yield from _provider_documents(
+            DelegatedSharePointSource(
+                client,
+                connection_id=connection_id,
+                tenant_id=scope.tenant_id,
+                site_host=config.site_host,
+                drive_id=scope.drive_id,
+                folder_id=scope.folder_id,
+                reader_object_id=binding.subject,
+                known_files={key: revision.fingerprint for key, revision in progress.previous.reusable().items()},
+                prepare=_prepare(config.preparation_profile),
+                profile=f"{preparation_recipe(config.preparation_profile)}:workbook-evidence-v1",
+                maximum_file_bytes=scope.maximum_file_bytes,
+                unsupported_extensions=scope.unsupported_extensions,
+            ),
+            progress,
+        )
+
+
 def _project(connection_id: str, user_id: str, document: IncomingDocument) -> IncomingDocument:
     key = hashlib.sha256(f"{connection_id}\0{user_id}\0{document.stable_id}".encode()).hexdigest()
     base = PurePosixPath(document.path).name or document.markdown_filename
@@ -279,6 +430,10 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
         repo.note_refresh_attempt(connection_id, user_id)
         row = source_connections_repo().get(connection_id)
         source_type = row.get("source_type") if row else None
+        if source_type == "sharepoint_documents":
+            if not locks.enter_context(repo.connection_lock(connection_id, shared=True)):
+                return {"status": "connection_busy"}
+            row = source_connections_repo().get(connection_id)
         person = users_repo().get_by_id(user_id)
         if not row or not person or not person.get("active") or source_type not in available_document_source_types():
             repo.revoke(connection_id, user_id)
@@ -294,7 +449,7 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
             repo.revoke(connection_id, user_id)
             raise ManagedDocumentSyncError("Document reader connection or credential is invalid") from None
 
-        if not isinstance(model, (DriveConfig, ConfluenceConfig, DominoConfig)):
+        if not isinstance(model, (DriveConfig, ConfluenceConfig, DominoConfig, SharePointDocumentConfig)):
             repo.revoke(connection_id, user_id)
             raise ManagedDocumentSyncError("Unsupported document source configuration")
         if secret.binding != connection_binding(source_type, row["config"]):
@@ -307,9 +462,35 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
         if file_corpora_repo().get(model.collection_id) is None:
             repo.revoke(connection_id, user_id)
             raise ManagedDocumentSyncError("Document reader collection is unavailable")
+        sharepoint = None
+        sharepoint_token = None
+        if isinstance(model, SharePointDocumentConfig):
+            from src.net.ssrf_safe_client import SSRFRejected
+
+            try:
+                sharepoint = sharepoint_reader_binding(model, user_id, secret.subject)
+                if repo.configured_authority(connection_id, user_id) != sharepoint.authority:
+                    raise SharePointReaderIdentityError("The SharePoint reader credential needs to be renewed")
+                credential = _secret_fields(secret, {"client_secret", "refresh_token"})
+                sharepoint_token, rotated = _sharepoint_tokens(model, sharepoint, credential)
+                if (
+                    sharepoint_reader_binding(model, user_id, secret.subject) != sharepoint
+                    or vault.get(secret_name) != value
+                ):
+                    raise SharePointReaderIdentityError("The SharePoint reader binding changed during verification")
+                if rotated is not None and rotated != credential["refresh_token"]:
+                    credential["refresh_token"] = rotated
+                    value = json.dumps({"subject": secret.subject, "binding": secret.binding, "credential": credential})
+                    vault.upsert(secret_name, value)
+            except (ManagedDocumentSyncError, ValueError, httpx.HTTPError, SSRFRejected):
+                repo.revoke(connection_id, user_id)
+                raise ManagedDocumentSyncError("The SharePoint reader authorization could not be verified") from None
         refresh = repo.begin_refresh(connection_id, user_id, secret.subject, credential_name=secret_name)
         if refresh is None or refresh.collection_id != model.collection_id:
             raise ManagedDocumentSyncError("Document reader has not been bound to this collection")
+        if sharepoint is not None and refresh.authority != sharepoint.authority:
+            repo.fail_refresh(refresh)
+            raise ManagedDocumentSyncError("The SharePoint reader binding changed before preparation")
 
         deadline = time.monotonic() + ACCESS_LIFETIME.total_seconds()
         prepared: dict[str, tuple[str, str]] = {}
@@ -318,7 +499,11 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
             sink = CollectionSink(managed_connection_id=connection_id)
             files = corpus_files_repo()
             progress = _SnapshotProgress(_previous_checkpoint(refresh.cursor, refresh.collection_id))
-            iterator = _documents(connection_id, model, secret, progress)
+            if isinstance(model, SharePointDocumentConfig):
+                assert sharepoint is not None and sharepoint_token is not None
+                iterator = _sharepoint_documents(connection_id, model, sharepoint, sharepoint_token, progress)
+            else:
+                iterator = _documents(connection_id, model, secret, progress)
             for raw in iterator:
                 if len(prepared) == MAX_DOCUMENTS:
                     raise ManagedDocumentSyncError("Reader snapshot exceeded its pilot size limit")
@@ -369,6 +554,10 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
             current_connection = source_connections_repo().get(connection_id)
             if current_connection != row or vault.get(secret_name) != value:
                 raise ManagedDocumentSyncError("Document reader configuration changed during synchronization")
+            if isinstance(model, SharePointDocumentConfig) and (
+                sharepoint_reader_binding(model, user_id, secret.subject) != sharepoint
+            ):
+                raise ManagedDocumentSyncError("The SharePoint reader binding changed during synchronization")
             if not repo.publish(
                 refresh,
                 revisions,

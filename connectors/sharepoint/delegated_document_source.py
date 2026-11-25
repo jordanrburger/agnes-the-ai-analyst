@@ -146,9 +146,13 @@ class DelegatedSharePointSource:
         known_files: Mapping[str, str],
         prepare: DocumentPreparer = prepare_document,
         profile: str = "default",
+        maximum_file_bytes: int = MAX_UPLOAD_BYTES,
+        unsupported_extensions: frozenset[str] = frozenset(),
     ) -> None:
         if not _SITE_HOST.fullmatch(site_host):
             raise ValueError("Select a SharePoint Online site host")
+        if not 0 < maximum_file_bytes <= MAX_UPLOAD_BYTES:
+            raise ValueError("SharePoint document size limit is invalid")
         self._client = client
         self._site_host = site_host
         self._tenant_id = _guid(tenant_id)
@@ -163,6 +167,8 @@ class DelegatedSharePointSource:
         self._known = dict(known_files)
         self._prepare = prepare
         self._profile = profile
+        self._maximum_file_bytes = maximum_file_bytes
+        self._unsupported_extensions = unsupported_extensions
         self._files: dict[str, _Document] = {}
         self._downloaded: set[str] = set()
         self._checked: set[str] = set()
@@ -253,8 +259,9 @@ class DelegatedSharePointSource:
             if (
                 suffix not in TIER1_EXTENSIONS
                 or suffix == "xlsm"
+                or suffix in self._unsupported_extensions
                 or type(size) is not int
-                or not 0 < size <= MAX_UPLOAD_BYTES
+                or not 0 < size <= self._maximum_file_bytes
             ):
                 raise DelegatedSharePointError("SharePoint inventory contains a file the pilot cannot prepare")
         return _Item(

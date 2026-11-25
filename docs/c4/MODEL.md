@@ -3071,9 +3071,11 @@ Keeps a drive whose permissions have been read current. A change notification or
 
 *Component · Python, HTTPS, PostgreSQL*
 
-Worker jobs reconcile an approved source scope in the identity of one bound reader. A publication points to indexed file revisions, expires after a bounded interval and is withdrawn on credential or connection changes. Supported workbooks retain separate typed cell evidence bound to the readable revision.
+Worker jobs reconcile an approved source scope in the identity of one bound reader. A publication points to indexed file revisions, expires after a bounded interval and is withdrawn on credential or connection changes. Delegated SharePoint reads also bind the current Entra identity and original scope policy. Supported workbooks retain separate typed cell evidence bound to the readable revision.
 
 - Uses:
+  - → `sharepoint` Microsoft SharePoint — Reads the bound reader’s approved folder, file revisions and content [Microsoft Graph]
+  - → `entra` Microsoft Entra ID — Exchanges a delegated refresh token and verifies its reader and tenant [OAuth 2.0, Microsoft Graph]
   - → `googleWorkspace` Google Workspace — Reads a delegated reader’s Google Drive inventory, file versions and exports [HTTPS]
   - → `confluenceCloud` Confluence Cloud — Reads a delegated reader’s pages and attachment revisions [HTTPS]
   - → `domino` HCL Domino — Reads a delegated reader’s authorized view, notes and attachments [HTTPS]
@@ -4390,8 +4392,8 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
 - **Claude Enterprise Analytics API** — `claudeAnalytics`: Anthropic REST API read with an Analytics API key: per-user token usage and engagement of a Claude Enterprise organization; no prompt content. Linked to: `agnes`, `wkClaudeEnterprise`.
 - **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`, `apiWorkflows`.
-- **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
-- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
+- **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkDocumentSources`, `wkSpFreshness`, `wkSpPermissions`.
+- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkDocumentSources`, `wkSpFreshness`, `wkSpPermissions`.
 - **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiDirectorySync`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`, `wkDocumentSources`.
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.

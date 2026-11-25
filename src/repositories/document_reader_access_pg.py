@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -11,15 +12,18 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.sharepoint_access.managed_authority import managed_reader_authority_params, managed_reader_authority_sql
+
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
 
 
-_READER_STATE = """
+_READER_STATE = f"""
     SELECT dra.user_id, dru.name, dru.email, dru.active AND dru.deactivated_at IS NULL AS active,
-           dra.refresh_id, dra.verified_until,
+           dra.refresh_id, dra.verified_until, dra.authority->>'original_collection_id' AS original_collection_id,
            dra.verified_until > statement_timestamp() AND sc.config = dra.connection_config
-           AND (dra.credential_name IS NULL OR ss.updated_at = dra.credential_updated_at) AS valid
+           AND (dra.credential_name IS NULL OR ss.updated_at = dra.credential_updated_at)
+           AND {managed_reader_authority_sql("dra", "sc")} AS valid
     FROM document_reader_access dra
     JOIN source_connections sc ON sc.id = dra.connection_id
     JOIN users dru ON dru.id = dra.user_id
@@ -30,11 +34,21 @@ _READER_STATE = """
 def _reader_status(row: sa.Row | None) -> dict[str, str | datetime | None]:
     if row is None or not row.active:
         return {"status": "unconfigured", "verified_until": None}
-    if row.valid:
+    if row.valid and _can_use_bound_original(row.user_id, row.original_collection_id):
         return {"status": "ready", "verified_until": row.verified_until}
     if row.refresh_id is not None:
         return {"status": "refreshing", "verified_until": None}
     return {"status": "expired" if row.verified_until else "awaiting_refresh", "verified_until": None}
+
+
+def _can_use_bound_original(user_id: str, collection_id: str | None) -> bool:
+    if collection_id is None:
+        return True
+    from app.auth.access import can_access_collection
+    from src.request_memo import without_request_memo
+
+    with without_request_memo():
+        return can_access_collection(user_id, collection_id, admin_sees_all=False)
 
 
 @dataclass(frozen=True)
@@ -46,6 +60,7 @@ class DocumentReaderRefresh:
     refresh_id: UUID
     cursor: str | None
     started_at: datetime
+    authority: dict[str, Any] | None = None
 
 
 class DocumentReaderAccessPgRepository:
@@ -162,17 +177,32 @@ class DocumentReaderAccessPgRepository:
                 == 1
             )
 
-    def set_reader(self, connection_id: str, user_id: str, collection_id: str, subject: str) -> bool:
-        params = {"connection": connection_id, "user": user_id, "collection": collection_id, "subject": subject}
+    def set_reader(
+        self,
+        connection_id: str,
+        user_id: str,
+        collection_id: str,
+        subject: str,
+        *,
+        authority: Mapping[str, Any] | None = None,
+    ) -> bool:
+        params = {
+            "connection": connection_id,
+            "user": user_id,
+            "collection": collection_id,
+            "subject": subject,
+            "authority": json.dumps(dict(authority)) if authority is not None else None,
+        }
         with self._engine.begin() as conn:
             changed = (
                 conn.execute(
                     sa.text(
                         """
-                    INSERT INTO document_reader_access (connection_id, user_id, collection_id, subject)
-                    VALUES (:connection, :user, :collection, :subject)
+                    INSERT INTO document_reader_access (connection_id, user_id, collection_id, subject, authority)
+                    VALUES (:connection, :user, :collection, :subject, CAST(:authority AS jsonb))
                     ON CONFLICT (connection_id, user_id) DO UPDATE SET
-                        subject = EXCLUDED.subject, refresh_id = NULL, verified_until = NULL, cursor = NULL
+                        subject = EXCLUDED.subject, authority = EXCLUDED.authority,
+                        refresh_id = NULL, verified_until = NULL, cursor = NULL
                     WHERE document_reader_access.collection_id = :collection
                     """
                     ),
@@ -187,11 +217,20 @@ class DocumentReaderAccessPgRepository:
                 )
         return bool(changed)
 
+    def configured_authority(self, connection_id: str, user_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT authority FROM document_reader_access WHERE connection_id = :connection AND user_id = :user"
+                ),
+                {"connection": connection_id, "user": user_id},
+            ).scalar_one_or_none()
+
     def reader_status(self, connection_id: str, user_id: str) -> dict[str, str | datetime | None]:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(_READER_STATE + " WHERE dra.connection_id = :connection AND dra.user_id = :user"),
-                {"connection": connection_id, "user": user_id},
+                {"connection": connection_id, "user": user_id, **managed_reader_authority_params()},
             ).first()
         return _reader_status(row)
 
@@ -207,12 +246,12 @@ class DocumentReaderAccessPgRepository:
                     ORDER BY dra.user_id LIMIT :limit
                     """
                 ),
-                {"connection": connection_id, "after": after, "limit": limit},
-            )
-            return [
-                {"id": row.user_id, "name": row.name, "email": row.email, "active": row.active, **_reader_status(row)}
-                for row in rows
-            ]
+                {"connection": connection_id, "after": after, "limit": limit, **managed_reader_authority_params()},
+            ).all()
+        return [
+            {"id": row.user_id, "name": row.name, "email": row.email, "active": row.active, **_reader_status(row)}
+            for row in rows
+        ]
 
     def fail_refresh(self, refresh: DocumentReaderRefresh) -> None:
         with self._engine.begin() as conn:
@@ -231,7 +270,7 @@ class DocumentReaderAccessPgRepository:
             return (
                 conn.execute(
                     sa.text(
-                        """
+                        f"""
                     UPDATE document_reader_access dra SET cursor = :checkpoint
                     FROM source_connections sc, file_corpora fc
                     WHERE dra.connection_id = :connection AND dra.user_id = :user
@@ -239,6 +278,7 @@ class DocumentReaderAccessPgRepository:
                       AND dra.subject = :subject AND dra.verified_until IS NULL
                       AND sc.id = dra.connection_id AND sc.config = dra.connection_config
                       AND fc.id = dra.collection_id AND fc.deleted_at IS NULL
+                      AND {managed_reader_authority_sql("dra", "sc")}
                       AND (dra.credential_name IS NULL OR EXISTS (
                           SELECT 1 FROM system_secrets ss
                           WHERE ss.name = dra.credential_name AND ss.updated_at = dra.credential_updated_at
@@ -252,6 +292,7 @@ class DocumentReaderAccessPgRepository:
                         "refresh": refresh.refresh_id,
                         "subject": refresh.subject,
                         "checkpoint": checkpoint,
+                        **managed_reader_authority_params(),
                     },
                 ).rowcount
                 == 1
@@ -278,7 +319,7 @@ class DocumentReaderAccessPgRepository:
                     FROM document_reader_access dra
                     JOIN document_source_collections dsc USING (collection_id, connection_id)
                     JOIN file_corpora fc ON fc.id = dra.collection_id AND fc.deleted_at IS NULL
-                    JOIN users u ON u.id = dra.user_id AND u.active
+                    JOIN users u ON u.id = dra.user_id AND u.active AND u.deactivated_at IS NULL
                     JOIN system_secrets ss ON ss.name = 'document_sources/' || dra.connection_id || '/' || dra.user_id
                     ORDER BY dra.connection_id, dra.user_id
                     """
@@ -293,7 +334,7 @@ class DocumentReaderAccessPgRepository:
         with self._engine.begin() as conn:
             row = conn.execute(
                 sa.text(
-                    """
+                    f"""
                     UPDATE document_reader_access dra
                     SET refresh_id = :refresh_id, verified_until = NULL, connection_config = sc.config,
                         credential_name = :credential, credential_updated_at = ss.updated_at,
@@ -303,7 +344,8 @@ class DocumentReaderAccessPgRepository:
                     WHERE dra.connection_id = sc.id AND sc.id = :connection
                       AND dra.user_id = :user AND dra.subject = :subject
                       AND (:credential IS NULL OR ss.name IS NOT NULL)
-                    RETURNING dra.collection_id, dra.cursor, dra.last_attempt_at
+                      AND {managed_reader_authority_sql("dra", "sc")}
+                    RETURNING dra.collection_id, dra.cursor, dra.last_attempt_at, dra.authority
                     """
                 ),
                 {
@@ -312,12 +354,20 @@ class DocumentReaderAccessPgRepository:
                     "subject": subject,
                     "refresh_id": refresh_id,
                     "credential": credential_name,
+                    **managed_reader_authority_params(),
                 },
             ).first()
         if row is None:
             return None
         return DocumentReaderRefresh(
-            connection_id, user_id, row.collection_id, subject, refresh_id, row.cursor, row.last_attempt_at
+            connection_id,
+            user_id,
+            row.collection_id,
+            subject,
+            refresh_id,
+            row.cursor,
+            row.last_attempt_at,
+            row.authority,
         )
 
     def remove_reader(self, connection_id: str, user_id: str) -> None:
@@ -383,12 +433,13 @@ class DocumentReaderAccessPgRepository:
             "files": list(revisions),
             "verified_count": len(revisions),
             "revisions": list(revisions.values()),
+            **managed_reader_authority_params(),
         }
         with self._engine.begin() as conn:
             authorized = (
                 conn.execute(
                     sa.text(
-                        """
+                        f"""
                     UPDATE document_reader_access
                     SET refresh_id = NULL, verified_until = :until, evidence_verified_until = :until,
                         verified_count = :verified_count, cursor = :cursor
@@ -401,6 +452,7 @@ class DocumentReaderAccessPgRepository:
                       AND EXISTS (
                           SELECT 1 FROM source_connections sc
                           WHERE sc.id = :connection AND sc.config = document_reader_access.connection_config
+                            AND {managed_reader_authority_sql("document_reader_access", "sc")}
                       )
                       AND (credential_name IS NULL OR EXISTS (
                           SELECT 1 FROM system_secrets ss
@@ -497,16 +549,17 @@ class DocumentReaderAccessPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    """
-                    SELECT access_file.file_id
+                    f"""
+                    SELECT access_file.file_id, access.authority->>'original_collection_id' AS original_collection_id
                     FROM document_reader_files access_file
                     JOIN document_reader_access access USING (connection_id, user_id)
-                    JOIN users person ON person.id = access.user_id AND person.active
+                    JOIN users person ON person.id = access.user_id AND person.active AND person.deactivated_at IS NULL
                     JOIN file_corpora fc ON fc.id = access.collection_id AND fc.deleted_at IS NULL
                     JOIN source_connections sc ON sc.id = access.connection_id AND sc.config = access.connection_config
                     JOIN corpus_files file ON (file.id, file.sha256) = (access_file.file_id, access_file.file_sha256)
                     WHERE access.connection_id = :connection AND access.user_id = :user
                       AND access.verified_until > statement_timestamp()
+                      AND {managed_reader_authority_sql("access", "sc")}
                       AND (access.credential_name IS NULL OR EXISTS (
                           SELECT 1 FROM system_secrets ss
                           WHERE ss.name = access.credential_name AND ss.updated_at = access.credential_updated_at
@@ -514,6 +567,8 @@ class DocumentReaderAccessPgRepository:
                       AND file.corpus_id = access.collection_id AND file.processing_status = 'indexed'
                     """
                 ),
-                {"connection": connection_id, "user": user_id},
-            ).scalars()
-            return frozenset(rows)
+                {"connection": connection_id, "user": user_id, **managed_reader_authority_params()},
+            ).all()
+        if not rows or not _can_use_bound_original(user_id, rows[0].original_collection_id):
+            return frozenset()
+        return frozenset(row.file_id for row in rows)

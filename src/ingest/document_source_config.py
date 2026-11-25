@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Annotated, Any, Self
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
@@ -53,6 +54,26 @@ class DriveConfig(DocumentSourceConfig):
         if not (self.root_id or self.drive_id):
             raise ValueError("set root_id, drive_id, or both")
         return self
+
+
+class SharePointDocumentConfig(DocumentSourceConfig):
+    sharepoint_connection_id: Text
+    source_scope_id: Text
+    site_host: Text
+    client_id: Text
+
+    @field_validator("client_id")
+    @classmethod
+    def _client_id(cls, value: str) -> str:
+        return str(UUID(value))
+
+    @field_validator("site_host")
+    @classmethod
+    def _site_host(cls, value: str) -> str:
+        host = value.lower()
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.sharepoint\.com", host):
+            raise ValueError("expected a SharePoint Online site hostname")
+        return host
 
 
 class ConfluenceConfig(DocumentSourceConfig):
@@ -123,6 +144,7 @@ DOCUMENT_SOURCE_CONFIGS: dict[str, type[DocumentSourceConfig]] = {
     "google_drive": DriveConfig,
     "confluence": ConfluenceConfig,
     "domino": DominoConfig,
+    "sharepoint_documents": SharePointDocumentConfig,
 }
 
 
@@ -130,7 +152,7 @@ def validate_available_types(value: object) -> list[str]:
     if not isinstance(value, list) or any(
         not isinstance(item, str) or item not in DOCUMENT_SOURCE_CONFIGS for item in value
     ):
-        raise ValueError("document_sources.available_types accepts google_drive, confluence and domino")
+        raise ValueError("document_sources.available_types accepts " + ", ".join(DOCUMENT_SOURCE_CONFIGS))
     return list(dict.fromkeys(value))
 
 

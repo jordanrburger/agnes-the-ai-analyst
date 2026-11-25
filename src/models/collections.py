@@ -31,12 +31,13 @@ PG notes:
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy import REAL, BigInteger, DateTime, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
-from sqlalchemy.dialects.postgresql import TSVECTOR
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -265,6 +266,7 @@ class DocumentReaderAccess(Base):
     credential_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     verified_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=_text("0"))
     cursor: Mapped[str | None] = mapped_column(String, nullable=True)
+    authority: Mapped[dict[str, Any] | None] = mapped_column(JSONB(), nullable=True)
 
 
 class DocumentReaderFile(Base):

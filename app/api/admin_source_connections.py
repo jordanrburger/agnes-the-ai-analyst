@@ -132,7 +132,11 @@ from connectors.keboola.storage_api import (
     redact_storage_token,
 )
 from src.audit_helpers import log_safe
-from src.ingest.document_source_config import DOCUMENT_SOURCE_CONFIGS, available_document_source_types
+from src.ingest.document_source_config import (
+    DOCUMENT_SOURCE_CONFIGS,
+    SharePointDocumentConfig,
+    available_document_source_types,
+)
 from src.keboola_chat_tools import (
     build_stdio_spec,
     derived_source_id,
@@ -3509,6 +3513,7 @@ _READER_CREDENTIAL_KEYS = {
     "google_drive": {"client_secret", "refresh_token"},
     "confluence": {"email", "api_token"},
     "domino": {"access_token"},
+    "sharepoint_documents": {"client_secret", "refresh_token"},
 }
 
 
@@ -3585,6 +3590,18 @@ def set_document_reader(
         row, _ = _reader_context(connection_id, user_id, admitting=True)
         config = _validate_config_for_source_type(source_type, row.get("config"))
         collection_id = config["collection_id"]
+        subject, authority = body.subject.strip(), None
+        if source_type == "sharepoint_documents":
+            from src.ingest.managed_document_sync import SharePointReaderIdentityError, sharepoint_reader_binding
+            from src.ingest.sharepoint_document_scope import SharePointDocumentScopeError
+
+            try:
+                reader = sharepoint_reader_binding(SharePointDocumentConfig.model_validate(config), user_id, subject)
+            except SharePointReaderIdentityError as exc:
+                raise HTTPException(status_code=409, detail="document_reader_identity_mismatch") from exc
+            except SharePointDocumentScopeError as exc:
+                raise HTTPException(status_code=409, detail="document_reader_scope_unavailable") from exc
+            subject, authority = reader.subject, reader.authority
         if access.reservation_for(collection_id) != connection_id:
             if (
                 not access.reserve_collection(connection_id, collection_id)
@@ -3597,12 +3614,12 @@ def set_document_reader(
             access.revoke(connection_id, user_id)
             access.remove_reader(connection_id, user_id)
             envelope = {
-                "subject": body.subject.strip(),
+                "subject": subject,
                 "binding": connection_binding(source_type, row["config"]),
                 "credential": values,
             }
             vault.upsert(name, json.dumps(envelope))
-            if not access.set_reader(connection_id, user_id, collection_id, envelope["subject"]):
+            if not access.set_reader(connection_id, user_id, collection_id, subject, authority=authority):
                 vault.delete(name)
                 raise HTTPException(status_code=409, detail="document_reader_binding_changed")
     log_safe(

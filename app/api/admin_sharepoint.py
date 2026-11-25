@@ -922,6 +922,7 @@ def _scope_out(
     connection: Optional[Dict[str, Any]] = None,
     *,
     grants_by_collection: Optional[Dict[str, List[str]]] = None,
+    document_reader_scopes: frozenset[str] | None = None,
 ) -> Dict[str, Any]:
     """``grants_by_collection``, when the caller precomputed it, is passed
     straight through to :func:`_group_ids_for_collection` — see its
@@ -1012,6 +1013,8 @@ def _scope_out(
     summary = _acl_sync_summary(connection, scope)
     if summary is not None:
         out["acl_sync_last_run"] = summary
+    if document_reader_scopes is not None:
+        out["document_reader_eligible"] = bool(collection) and scope.get("source_scope_id") in document_reader_scopes
     return out
 
 
@@ -1687,6 +1690,8 @@ def list_scopes(
     for the exact projection).
 
     """
+    from src.ingest.sharepoint_document_scope import sharepoint_document_eligible_scope_ids
+
     row = _sharepoint_connection_or_404(connection_id)
     declared = _latest_run_anonymized_corpus_ids()  # one lookup for the whole list, not per row
     # Same rationale, for grants: one `resource_grants` read for the whole
@@ -1695,8 +1700,18 @@ def list_scopes(
     grants_by_collection: Dict[str, List[str]] = {}
     for g in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value):
         grants_by_collection.setdefault(g["resource_id"], []).append(g["group_id"])
+    document_reader_scopes = sharepoint_document_eligible_scope_ids(row)
     return {
-        "items": [_scope_out(s, declared, row, grants_by_collection=grants_by_collection) for s in _scopes(row)],
+        "items": [
+            _scope_out(
+                scope,
+                declared,
+                row,
+                grants_by_collection=grants_by_collection,
+                document_reader_scopes=document_reader_scopes,
+            )
+            for scope in _scopes(row)
+        ],
         "zones": [_zone_out(z) for z in zone_rows(row)],
     }
 
@@ -1990,7 +2005,10 @@ def confirm_scope(
         collection_id,
     )
     updated_row = next(s for s in scopes if s.get("source_scope_id") == body.source_scope_id)
-    return _scope_out(updated_row, connection=row)
+    from src.ingest.sharepoint_document_scope import sharepoint_document_eligible_scope_ids
+
+    document_reader_scopes = sharepoint_document_eligible_scope_ids({**row, "config": new_config})
+    return _scope_out(updated_row, connection=row, document_reader_scopes=document_reader_scopes)
 
 
 @router.delete("/connections/{connection_id}/scopes", response_model=ScopeRemovalOut)

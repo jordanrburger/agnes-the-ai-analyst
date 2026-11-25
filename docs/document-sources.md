@@ -72,20 +72,21 @@ instance `sync_documents` stops when it builds its sink, before it reads a chang
   function: call it from the job and persist `result.cursor`.
 - Credentials, paging, rate limits and the source's own change feed.
 - Access: ordinary collection documents follow collection and file grants. SharePoint can also
-  enforce its source permissions (`src/sharepoint_access`). Managed Google Drive, Confluence
-  Cloud and Domino pilots require a verified document inventory per reader and content revision.
+  enforce its source permissions (`src/sharepoint_access`). Managed SharePoint, Google Drive,
+  Confluence Cloud and Domino pilots require a verified document inventory per reader and content revision.
 - Creating the collection and connecting it to the source.
 
 ## Limits that stay open
 
-- The knowledge graph is built from collection files only through a SharePoint connection
-  (`run_facts_extraction`), so a new source fills search but not the graph until TEAG-2045.
+- The knowledge graph is built from collection files through the existing SharePoint crawler
+  (`run_facts_extraction`). The managed source pilot makes its documents available for search and
+  cited calculations. Graph ingest refuses managed Collections until a consumer can enforce the same reader scope.
 - The shared ontology builder samples ordinary Collections. Managed pilot Collections require
   per-reader access and stay outside the builder's document previews and proposals.
 - Chunking is 3200 characters with 400 overlap, with no awareness of headings or table rows, and
   the embedded text carries no title (TEAG-2397).
-- SharePoint still uses its own writer (`connectors/sharepoint/crawler.py::_Ingestor`); moving it
-  onto this contract is the rest of TEAG-2400.
+- The existing SharePoint crawler uses its own writer (`connectors/sharepoint/crawler.py::_Ingestor`).
+  The separate delegated SharePoint document source prepares and indexes through this contract.
 - The document write lock fences a collection by its SharePoint routing. A document source passes
   `fenced=False` and the sink checks only that the collection exists and is not deleted.
 
@@ -138,6 +139,25 @@ the source permissions. Shared chats, delegates and general agent credentials
 cannot read the protected document content.
 
 
+### Delegated SharePoint pilot
+
+Enable `sharepoint_documents` in the instance's existing `document_sources.available_types`
+setting to offer **SharePoint with reader access** in **Admin → Data Sources**. Select an existing
+SharePoint connection and a confirmed folder scope, and choose a distinct destination Collection.
+The existing connection keeps its own crawler, permissions and schedule. The pilot currently
+offers scopes without anonymization, exclusions, active ACL zones, date cutoffs or an applicable
+Purview sensitivity label filter. Its worker uses the existing SharePoint file-size and format limits.
+Use a pilot folder that contains only supported documents within those limits. If any visible
+item cannot be verified or prepared, refresh stops and the inventory stays unpublished.
+
+Use the Microsoft 365 site hostname and the client ID of a confidential Entra application with
+Microsoft Graph delegated `Files.Read` and `User.Read`. An administrator provisions each
+reader's delegated refresh token with `offline_access` and enters it with the application's client
+secret in **Reader access**. Select the team member's linked Entra identity and enter their Entra
+object ID. The worker verifies the account and tenant with Microsoft Graph before reading the folder.
+The reader needs access to the original SharePoint Collection and the destination Collection.
+The source identity, folder policy and credential must still match at publication and as results are read.
+
 ### Recurring reader refresh
 
 Set the connection's `schedule` explicitly to enable recurring refresh.
@@ -157,7 +177,7 @@ indexed before the new checkpoint is committed. When preparation is interrupted,
 the next run can reuse already indexed revisions after checking each against a
 new delegated inventory and access to its content. An interrupted run neither
 advances the provider cursor nor makes any part of the new inventory visible.
-Domino performs a new delegated read for each run. A scope change revokes the stored checkpoint and requires
+Domino and delegated SharePoint perform a new delegated read for each run. A scope change revokes the stored checkpoint and requires
 new reader authorization. A schedule edit keeps the credential. Switching
 from standard preparation to Docling reprocesses the documents. A saved
 `docling-cuda` setting uses the same preparation recipe and ongoing CPU

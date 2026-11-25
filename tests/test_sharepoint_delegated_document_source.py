@@ -107,7 +107,9 @@ class Graph:
         return httpx.Response(200, json=self.items[item_id])
 
 
-def _source(client: httpx.Client, known_files: dict[str, str] | None = None) -> source.DelegatedSharePointSource:
+def _source(
+    client: httpx.Client, known_files: dict[str, str] | None = None, **limits
+) -> source.DelegatedSharePointSource:
     return source.DelegatedSharePointSource(
         client,
         connection_id="fixture",
@@ -118,6 +120,7 @@ def _source(client: httpx.Client, known_files: dict[str, str] | None = None) -> 
         reader_object_id=_READER,
         known_files=known_files or {},
         prepare=preparation_with_workbook_evidence(prepare_document),
+        **limits,
     )
 
 
@@ -188,3 +191,13 @@ def test_delegated_checkpoint_rechecks_inventory_and_permissions_after_preparati
             expected = "inventory changed during preparation"
         with pytest.raises(source.DelegatedSharePointError, match=expected):
             connector.completed_checkpoint()
+
+
+@pytest.mark.parametrize("limits", [{"maximum_file_bytes": 1}, {"unsupported_extensions": frozenset({"xlsx"})}])
+def test_delegated_source_refuses_content_excluded_by_the_original_scope_limits(limits):
+    graph = Graph()
+    with graph.client() as client:
+        connector = _source(client, **limits)
+        with pytest.raises(source.DelegatedSharePointError, match="file the pilot cannot prepare"):
+            list(connector.changes(None))
+    assert not any(path.endswith("/content") for _, path in graph.requests)

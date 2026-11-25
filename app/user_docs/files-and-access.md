@@ -20,13 +20,15 @@ how to decide who can read them. An admin can connect SharePoint by following
   the admin can also make {{ brand }} follow the SharePoint permissions:
   each person then sees only the documents they can open in SharePoint.
 - **Connect a pilot document source.** Where enabled, an admin can connect
-  Google Drive, Confluence Cloud or Domino under **Admin → Data Sources**.
+  a SharePoint folder, Google Drive, Confluence Cloud or Domino under **Admin → Data Sources**.
   A reader needs access to both the collection and the source documents.
   The source reader's documents appear after a successful verification and
   disappear when verification expires or is withdrawn. The admin can see
   configured readers and their current verification status under **Reader access**.
   Select a reader to refresh or remove their access, or use **Team member**
   to add someone. A refresh schedule also checks the configured readers automatically.
+  To open documents from the SharePoint pilot, the reader also needs access to the original
+  SharePoint collection and a linked Microsoft Entra account.
 
 ## Best practices in short
 

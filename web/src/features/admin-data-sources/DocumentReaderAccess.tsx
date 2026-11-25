@@ -18,7 +18,7 @@ import {
 import type { PersonOption } from '../../patterns/PersonPicker'
 import { AdminPersonPicker } from '../artifact-handover/AdminPersonPicker'
 import type { AdminDataSourcesClient } from './api'
-import { DOCUMENT_SOURCES, type DocumentSourceType } from './documentSources'
+import { DOCUMENT_SOURCES, isEntraGuid, type DocumentSourceType } from './documentSources'
 import type { DocumentReaderStatus } from './types'
 
 const STATES: Record<
@@ -62,6 +62,8 @@ const READER_ERRORS: Record<string, string> = {
   document_reader_credential_needs_renewal:
     'The source settings have changed. Replace this reader’s credential, then refresh access.',
   document_reader_refresh_in_progress: 'A refresh is running. Wait for it to finish and try again.',
+  document_reader_scope_unavailable:
+    'This SharePoint folder is no longer available for reader access. Check the source settings.',
   active_document_reader_not_found: 'This person is no longer active. Select another team member.',
   vault_unavailable:
     'The credential vault is unavailable. Check the vault configuration and try again.',
@@ -88,6 +90,14 @@ const INPUTS = {
     subject: 'Domino identity (sub)',
     hint: 'Use the sub value returned by Domino REST userinfo for this reader.',
     fields: [['access_token', 'Delegated access token']],
+  },
+  sharepoint_documents: {
+    subject: 'Microsoft Entra object ID',
+    hint: 'Use the Object ID from the Microsoft Entra user profile.',
+    fields: [
+      ['refresh_token', 'Delegated refresh token'],
+      ['client_secret', 'Entra application client secret'],
+    ],
   },
 } as const
 
@@ -142,11 +152,20 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
   const [subject, setSubject] = useState('')
   const [credential, setCredential] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
+  const [identityError, setIdentityError] = useState('')
   const [attempted, setAttempted] = useState(false)
   const fields = INPUTS[kind]
+  const subjectError =
+    kind === 'sharepoint_documents' && !isEntraGuid(subject)
+      ? 'Enter the reader’s Microsoft Entra object ID as a GUID.'
+      : !subject.trim()
+        ? 'Enter this reader’s provider identity.'
+        : ''
+  const displayedSubjectError = attempted ? subjectError || identityError : ''
   const close = () => {
     setDialog(null)
     setError('')
+    setIdentityError('')
     setSubject('')
     setCredential({})
     setAttempted(false)
@@ -154,9 +173,10 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
   const act = async (action: 'write' | 'remove' | 'refresh') => {
     if (action === 'write') {
       setAttempted(true)
-      if (!subject.trim() || fields.fields.some(([key]) => !credential[key]?.trim())) return
+      if (subjectError || fields.fields.some(([key]) => !credential[key]?.trim())) return
     }
     setError('')
+    setIdentityError('')
     setBusy(true)
     setJobId(null)
     try {
@@ -174,6 +194,12 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
       ])
     } catch (failure) {
       const detail = failure instanceof ApiError ? failure.detail : undefined
+      if (action === 'write' && detail === 'document_reader_identity_mismatch') {
+        setIdentityError(
+          'Check the object ID and have this reader sign in to Agnes with the matching Microsoft Entra account, then try again.',
+        )
+        return
+      }
       setError(
         (typeof detail === 'string' ? READER_ERRORS[detail] : null) ??
           (action === 'refresh'
@@ -292,28 +318,48 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
             </>
           }
         >
-          <p>
-            Use the {DOCUMENT_SOURCES[kind].name} identity belonging to{' '}
-            {person.name || person.email}. Each reader uses their own credential.
-          </p>
+          {kind === 'sharepoint_documents' ? (
+            <p>
+              Have {person.name || person.email} grant delegated access to the Entra app configured
+              for this source. Use the refresh token from your organization’s credential
+              provisioning process and the Entra user object ID linked to this reader’s Agnes
+              account.
+            </p>
+          ) : (
+            <p>
+              Use the {DOCUMENT_SOURCES[kind].name} identity belonging to{' '}
+              {person.name || person.email}. Each reader uses their own credential.
+            </p>
+          )}
           {row.status === 'ready' && (
             <Note tone="warn">
               Replacing this credential hides this source’s documents from this reader until a new
               refresh succeeds.
             </Note>
           )}
-          <FormGroup state={attempted && !subject.trim() ? 'error' : 'default'}>
+          <FormGroup state={displayedSubjectError ? 'error' : 'default'}>
             <Label htmlFor="doc-reader-subject">{fields.subject}</Label>
             <TextInput
               id="doc-reader-subject"
               autoComplete="off"
               spellCheck={false}
               value={subject}
-              onValueChange={setSubject}
+              aria-invalid={!!displayedSubjectError}
+              aria-describedby={
+                displayedSubjectError
+                  ? 'doc-reader-subject-help doc-reader-subject-error'
+                  : 'doc-reader-subject-help'
+              }
+              onValueChange={(value) => {
+                setIdentityError('')
+                setSubject(value)
+              }}
             />
-            <FormGroup.Help>{fields.hint}</FormGroup.Help>
-            {attempted && !subject.trim() && (
-              <FormGroup.Error>Enter this reader’s provider identity.</FormGroup.Error>
+            <FormGroup.Help id="doc-reader-subject-help">{fields.hint}</FormGroup.Help>
+            {displayedSubjectError && (
+              <FormGroup.Error id="doc-reader-subject-error">
+                {displayedSubjectError}
+              </FormGroup.Error>
             )}
           </FormGroup>
           {fields.fields.map(([key, label]) => (
@@ -331,7 +377,11 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
                 onValueChange={(value) => setCredential({ ...credential, [key]: value })}
               />
               {attempted && !credential[key]?.trim() && (
-                <FormGroup.Error>Enter the {label.toLowerCase()}.</FormGroup.Error>
+                <FormGroup.Error>
+                  {kind === 'sharepoint_documents' && key === 'client_secret'
+                    ? 'Enter the Entra application client secret.'
+                    : `Enter the ${label.toLowerCase()}.`}
+                </FormGroup.Error>
               )}
             </FormGroup>
           ))}

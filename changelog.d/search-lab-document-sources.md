@@ -5,4 +5,5 @@
 
 ### Changed
 - SharePoint can use a document preparation profile for an individual scope where the optional Docling runtime is installed.
+- When enabled, SharePoint documents can be indexed in a separate pilot Collection with access verified against each reader's linked Microsoft Entra account.
 - Interrupted Google Drive and Confluence imports can reuse verified preparations on the next refresh.

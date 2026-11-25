@@ -62,6 +62,113 @@ def _doc(stable_id: str, markdown: str, **extra) -> IncomingDocument:
     )
 
 
+def test_delegated_sharepoint_lease_requires_live_parent_scope_and_entra_binding(
+    repos, indexed, pg_engine_at_head, monkeypatch
+):
+    from app.auth.elevation import admin_reach
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.ingest import document_source_config, sharepoint_document_scope
+    from src.repositories.graph_pg import IngestUnresolvedDocIds
+    from src.request_memo import request_memo
+    from src.sharepoint_access.graph_ingest import IngestManagedDocumentScope
+    from src.sharepoint_access.scope import read_scope_for_request
+
+    policy = "original-policy"
+    monkeypatch.setattr(document_source_config, "available_document_source_types", lambda: ["sharepoint_documents"])
+    monkeypatch.setattr(sharepoint_document_scope, "sharepoint_document_policy_key", lambda: policy)
+    users = repos.users_repo()
+    users.create("u", "u@example.org", "Reader")
+    users.create("other", "other@example.org", "Other reader")
+    admin_group = repos.user_groups_repo().create(SYSTEM_ADMIN_GROUP, is_system=True)
+    repos.user_group_members_repo().add_member("u", admin_group["id"], source="system_seed")
+    assert admin_reach("u", rolling_out=True)
+    original = repos.file_corpora_repo().create(
+        name="Original", slug="source-folder", description=None, created_by="other"
+    )
+    grants = repos.resource_grants_repo()
+    grant_id = grants.create(admin_group["id"], "collection", original, assigned_by="other")
+    tenant = "1d4b8011-0559-4df9-8ece-2aba386d9874"
+    subject = "c98ded67-c484-442d-b7d9-8cbef42241b7"
+    scope_config = {"source_scope_id": "folder", "drive_id": "drive", "collection_id": original}
+    parent = {"tenant_id": tenant, "scopes": [scope_config]}
+    connections = repos.source_connections_repo()
+    connections.create(id="original", name="Original", source_type="sharepoint", config=parent)
+    connections.create(
+        id="delegated",
+        name="Delegated",
+        source_type="sharepoint_documents",
+        config={"collection_id": CORPUS_ID, "sharepoint_connection_id": "original", "source_scope_id": "folder"},
+    )
+    links = repos.user_external_identities_repo()
+    links.link(
+        user_id="u", provider_type="entra_oidc", tenant_id=tenant, subject=subject, email_at_link="u@example.org"
+    )
+    linked_at = links.get_by_user_id("u")["linked_at"].isoformat()
+    authority = {
+        "parent_connection_id": "original",
+        "source_scope_id": "folder",
+        "tenant_id": tenant,
+        "drive_id": "drive",
+        "original_collection_id": original,
+        "scope_config": scope_config,
+        "policy_key": policy,
+        "linked_at": linked_at,
+    }
+    access = repos.document_reader_access_repo()
+    assert access.reserve_collection("delegated", CORPUS_ID)
+    assert access.set_reader("delegated", "u", CORPUS_ID, subject, authority=authority)
+    assert access.configured_authority("delegated", "u") == authority
+    file = CollectionSink(managed_connection_id="delegated").ingest(CORPUS_ID, _doc("record", "Protected table"))
+    assert indexed == [file.file_id]
+    revision = repos.corpus_files_repo().get(file.file_id)["sha256"]
+    refresh = access.begin_refresh("delegated", "u", subject)
+    assert refresh and refresh.authority == authority
+    assert access.publish(
+        refresh, {file.file_id: revision}, "cursor", verified_at=refresh.started_at, lifetime=timedelta(minutes=5)
+    )
+    assert access.visible_file_ids("delegated", "u") == {file.file_id}
+    scoped = read_scope_for_request({"id": "u", "email": "u@example.org"}).narrowed([CORPUS_ID])
+    assert scoped.managed_snapshot_complete(CORPUS_ID)
+    assert scoped.sp_allows_file(file.file_id)
+    source_doc = repos.corpus_file_sources_repo().get(file.file_id)["source_doc_id"]
+    with pytest.raises(IngestManagedDocumentScope):
+        repos.graph_repo().ingest_batch(documents=[{"corpus_id": CORPUS_ID, "doc_id": source_doc}])
+    with pytest.raises(IngestUnresolvedDocIds):
+        repos.graph_repo().ingest_batch(full_documents=[source_doc])
+
+    with request_memo():
+        assert scoped.sp_allows_file(file.file_id)
+        assert grants.delete(grant_id)
+        assert not scoped.managed_snapshot_complete(CORPUS_ID)
+        assert not scoped.sp_allows_file(file.file_id)
+        assert access.reader_status("delegated", "u")["status"] == "expired"
+        assert not access.visible_file_ids("delegated", "u")
+    grants.create(admin_group["id"], "collection", original, assigned_by="other")
+    assert scoped.sp_allows_file(file.file_id)
+
+    connections.update("original", config={**parent, "scopes": [{**scope_config, "rel_root": "worker hint"}]})
+    assert scoped.managed_snapshot_complete(CORPUS_ID)
+    connections.update("original", config={**parent, "scopes": [{**scope_config, "anonymize": True}]})
+    assert not scoped.sp_allows_file(file.file_id)
+    assert access.begin_refresh("delegated", "u", subject) is None
+    connections.update("original", config=parent)
+    assert scoped.sp_allows_file(file.file_id)
+
+    policy = "changed-purview-policy"
+    assert not scoped.managed_snapshot_complete(CORPUS_ID)
+    assert not access.visible_file_ids("delegated", "u")
+    policy = authority["policy_key"]
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE user_external_identities SET linked_at = linked_at + interval '1 second' WHERE user_id = 'u'"
+            )
+        )
+    assert not scoped.sp_allows_file(file.file_id)
+    assert access.begin_refresh("delegated", "u", subject) is None
+    assert access.reader_status("delegated", "u")["status"] == "expired"
+
+
 class Wiki:
     def __init__(self) -> None:
         self.documents: dict[str, IncomingDocument] = {}
@@ -591,6 +698,226 @@ def test_managed_worker_indexes_only_the_current_reader_snapshot(repos, indexed,
     assert repo.reader_status("managed", "u")["status"] == "awaiting_refresh"
     assert not mine.sp_allows_file(my_file)
     assert repo.visible_file_ids("managed", "other") == {other_file}
+
+
+def test_sharepoint_reader_proves_the_bound_tenant_before_rotating_or_publishing(repos, monkeypatch, tmp_path):
+    import hashlib
+    import io
+    import json
+    from urllib.parse import parse_qs
+
+    import httpx
+    from cryptography.fernet import Fernet
+    from fastapi import HTTPException
+
+    from app.api import admin_source_connections as admin
+    from src.ingest import managed_document_sync as worker
+    from src.ingest.exhaustive import ExhaustiveQuery
+    from src.ingest.exhaustive_snapshot import run_exhaustive_for_collections
+    from src.sharepoint_access.scope import read_scope_for_request
+
+    state = tmp_path / "state"
+    state.mkdir(exist_ok=True)
+    (state / "instance.yaml").write_text("document_sources:\n  available_types: [sharepoint_documents]\n")
+    monkeypatch.setenv("STATE_DIR", str(state))
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+
+    tenant = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    reader = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    client_id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    wrong = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    site = "example.sharepoint.com"
+    drive = "b!fixture"
+    folder = "confirmed-folder"
+    repos.users_repo().create("u", "u@example.org", "Reader")
+    repos.user_external_identities_repo().link(
+        user_id="u", provider_type="entra_oidc", tenant_id=tenant, subject=reader, email_at_link="u@example.org"
+    )
+    original = repos.file_corpora_repo().create(name="Original", slug="original", description=None, created_by="u")
+    sources = repos.source_connections_repo()
+    sources.create(
+        id="sharepoint-parent",
+        name="Original SharePoint source",
+        source_type="sharepoint",
+        config={
+            "tenant_id": tenant,
+            "client_id": client_id,
+            "scopes": [{"source_scope_id": folder, "drive_id": drive, "collection_id": original}],
+        },
+    )
+    sources.create(
+        id="sharepoint-managed",
+        name="Managed SharePoint source",
+        source_type="sharepoint_documents",
+        config={
+            "collection_id": CORPUS_ID,
+            "sharepoint_connection_id": "sharepoint-parent",
+            "source_scope_id": folder,
+            "site_host": site,
+            "client_id": client_id,
+        },
+    )
+    credential = {"client_secret": "synthetic-app-secret", "refresh_token": "synthetic-reader-seed"}
+    secret_name = worker.reader_secret_name("sharepoint-managed", "u")
+    vault = repos.system_secrets_repo()
+    access = repos.document_reader_access_repo()
+    with pytest.raises(HTTPException, match="document_reader_identity_mismatch") as refusal:
+        admin.set_document_reader(
+            "sharepoint-managed", "u", admin.DocumentReaderCredential(subject=wrong, credential=credential), {"id": "u"}
+        )
+    assert refusal.value.status_code == 409
+    assert access.reservation_for(CORPUS_ID) is None and not vault.has(secret_name)
+    admin.set_document_reader(
+        "sharepoint-managed",
+        "u",
+        admin.DocumentReaderCredential(subject=reader.upper(), credential=credential),
+        {"id": "u"},
+    )
+    assert json.loads(vault.get(secret_name))["subject"] == reader
+    assert (access.configured_authority("sharepoint-managed", "u") or {})["tenant_id"] == tenant
+    organization = wrong
+    requests = []
+
+    workbook = pytest.importorskip("openpyxl").Workbook()
+    sheet = workbook.active
+    sheet.title = "Ledger"
+    sheet.append(["Invoice ID", "Amount", "Currency"])
+    sheet.append(["00047", 10.2, "CZK"])
+    sheet.append(["00048", 0.03, "CZK"])
+    stream = io.BytesIO()
+    workbook.save(stream)
+    content = stream.getvalue()
+
+    def folder_item(item_id, parent_id=None):
+        result = {
+            "id": item_id,
+            "name": item_id,
+            "eTag": f'"{{{item_id}}},1"',
+            "lastModifiedDateTime": "2026-11-01T10:00:00Z",
+            "webUrl": f"https://{site}/sites/records/documents/{item_id}",
+            "sharepointIds": {"tenantId": tenant, "siteUrl": f"https://{site}/sites/records"},
+            "folder": {},
+        }
+        if parent_id is None:
+            result["root"] = {}
+        else:
+            result["parentReference"] = {"driveId": drive, "id": parent_id}
+        return result
+
+    def ledger_item():
+        result = folder_item("ledger", folder)
+        del result["folder"]
+        result.update(
+            name="Ledger.xlsx",
+            size=len(content),
+            webUrl=f"https://{site}/sites/records/documents/Ledger.xlsx",
+            file={"mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+        )
+        return result
+
+    def microsoft(request):
+        host, path = request.url.host, request.url.path
+        requests.append((host, path))
+        if host == "login.microsoftonline.com":
+            assert path == f"/{tenant}/oauth2/v2.0/token"
+            assert "authorization" not in request.headers
+            form = parse_qs(request.content.decode())
+            assert form == {
+                "grant_type": ["refresh_token"],
+                "client_id": [client_id],
+                "client_secret": [credential["client_secret"]],
+                "refresh_token": [credential["refresh_token"]],
+                "scope": [
+                    "https://graph.microsoft.com/Files.Read https://graph.microsoft.com/User.Read offline_access"
+                ],
+            }
+            return httpx.Response(
+                200,
+                json={"token_type": "Bearer", "access_token": "synthetic-bearer", "refresh_token": "synthetic-rotated"},
+            )
+        assert host == "graph.microsoft.com" and request.headers["Authorization"] == "Bearer synthetic-bearer"
+        if path == "/v1.0/me":
+            return httpx.Response(200, json={"id": reader})
+        if path == "/v1.0/organization":
+            return httpx.Response(200, json={"value": [{"id": organization}]})
+        prefix = f"/v1.0/drives/{drive}/items/"
+        assert path.startswith(prefix)
+        item, _, action = path.removeprefix(prefix).partition("/")
+        if action == "content":
+            assert item == "ledger"
+            return httpx.Response(200, content=content)
+        if action == "children":
+            return httpx.Response(
+                200, json={"value": [folder_item(folder, "root")] if item == "root" else [ledger_item()]}
+            )
+        if item == "ledger":
+            return httpx.Response(200, json=ledger_item())
+        return httpx.Response(200, json=folder_item(item, "root" if item == folder else None))
+
+    def mocked_client(*, https_only, follow_redirects, headers=None):
+        assert https_only and not follow_redirects
+        return httpx.Client(transport=httpx.MockTransport(microsoft), headers=headers, follow_redirects=False)
+
+    monkeypatch.setattr("src.net.ssrf_safe_client.build_client", mocked_client)
+    with pytest.raises(worker.ManagedDocumentSyncError, match="SharePoint reader authorization could not be verified"):
+        worker.run_document_reader_refresh("sharepoint-managed", "u")
+    assert requests == [
+        ("login.microsoftonline.com", f"/{tenant}/oauth2/v2.0/token"),
+        ("graph.microsoft.com", "/v1.0/me"),
+        ("graph.microsoft.com", "/v1.0/organization"),
+    ]
+    assert json.loads(vault.get(secret_name))["credential"] == credential
+    assert access.reader_status("sharepoint-managed", "u")["status"] == "awaiting_refresh"
+    organization = tenant
+    assert worker.run_document_reader_refresh("sharepoint-managed", "u") == {"status": "ready", "indexed": 1}
+    assert json.loads(vault.get(secret_name))["credential"] == {**credential, "refresh_token": "synthetic-rotated"}
+    assert access.reader_status("sharepoint-managed", "u")["status"] == "ready"
+    principal = {"id": "u", "email": "u@example.org"}
+    scope = read_scope_for_request(principal)
+    assert scope.managed_snapshot_complete(CORPUS_ID)
+    (file_id,) = access.visible_file_ids("sharepoint-managed", "u")
+    assert scope.sp_allows_file(file_id)
+    query = ExhaustiveQuery("sum", "ledger", "invoice_id", "amount", "CZK", unit_field="currency")
+    result = run_exhaustive_for_collections(principal, [CORPUS_ID], query, managed_only=True)
+    assert result.status == "complete" and result.total == "10.23"
+    assert [item.values[0] for item in result.items] == ["00047", "00048"]
+    citation = result.items[0].citations[0]
+    assert (citation.file_id, citation.sheet, citation.cells, citation.source_sha256) == (
+        file_id,
+        "Ledger",
+        ("A2", "B2", "C2"),
+        hashlib.sha256(content).hexdigest(),
+    )
+
+    reference = repos.file_corpora_repo().create(name="Reference", slug="reference", description=None, created_by="u")
+    sources.create(id="drive-reference", name="Drive reference", source_type="google_drive", config={})
+    assert access.reserve_collection("drive-reference", reference)
+    assert access.set_reader("drive-reference", "u", reference, "drive-subject")
+    table = "```agnes-evidence-v1 currency_names\ncurrency,name\nCZK,Czech koruna\n```"
+    ref = CollectionSink(managed_connection_id="drive-reference").ingest(reference, _doc("currencies", table))
+    refresh = access.begin_refresh("drive-reference", "u", "drive-subject")
+    assert refresh is not None
+    ref_sha = repos.corpus_files_repo().get(ref.file_id)["sha256"]
+    assert access.publish(
+        refresh, {ref.file_id: ref_sha}, None, verified_at=refresh.started_at, lifetime=timedelta(minutes=5)
+    )
+    relation = ExhaustiveQuery(
+        "join", "ledger", "invoice_id", "currency", join_table="currency_names", join_key="currency", join_field="name"
+    )
+    joined = run_exhaustive_for_collections(principal, [CORPUS_ID, reference], relation, managed_only=True)
+    assert joined.status == "complete" and [item.values for item in joined.items] == [
+        ("00047", "Czech koruna"),
+        ("00048", "Czech koruna"),
+    ]
+    assert {item.file_id for item in joined.items[0].citations} == {file_id, ref.file_id}
+
+    assert repos.user_external_identities_repo().unlink("u")
+    assert not scope.sp_allows_file(file_id)
+    assert scope.sp_allows_file(ref.file_id)
+    withheld = run_exhaustive_for_collections(principal, [CORPUS_ID], query, managed_only=True)
+    assert withheld.status == "incomplete" and withheld.reason == "scope_unavailable" and withheld.items == ()
+    withheld_join = run_exhaustive_for_collections(principal, [CORPUS_ID, reference], relation, managed_only=True)
+    assert withheld_join.status == "incomplete" and withheld_join.items == ()
 
 
 def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation(repos, indexed, monkeypatch):

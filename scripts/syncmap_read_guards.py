@@ -105,6 +105,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "scripts/graph/rebuild_typed_values.py",
         ),
         "functions": (
+            *_pairs("src/sharepoint_access/graph_ingest.py", "resolve_ordinary_document"),
             *_pairs(
                 "src/repositories/document_reader_access_pg.py",
                 "DocumentReaderAccessPgRepository.reserve_collection",

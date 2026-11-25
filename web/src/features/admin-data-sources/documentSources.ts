@@ -8,6 +8,10 @@ export const DOCUMENT_SOURCES = {
     name: 'HCL Domino (Lotus Notes)',
     description: 'Documents and attachments from a Domino view',
   },
+  sharepoint_documents: {
+    name: 'SharePoint with reader access',
+    description: 'One confirmed folder, with access checked for each reader',
+  },
 } as const
 
 export type DocumentSourceType = keyof typeof DOCUMENT_SOURCES
@@ -76,6 +80,28 @@ export const DOCUMENT_FIELDS: Record<DocumentSourceType, readonly Field[]> = {
     { key: 'title_field', label: 'Title field' },
     { key: 'body_field', label: 'Body field' },
   ],
+  sharepoint_documents: [
+    { key: 'sharepoint_connection_id', label: 'SharePoint connection' },
+    { key: 'source_scope_id', label: 'Confirmed folder' },
+    {
+      key: 'site_host',
+      label: 'SharePoint site host',
+      hint: 'Copy the hostname ending in .sharepoint.com from the selected folder’s address, such as example.sharepoint.com.',
+    },
+    {
+      key: 'client_id',
+      label: 'Microsoft Entra application ID',
+      hint: 'Use the application (client) ID of the Entra app that readers consent to.',
+    },
+  ],
+}
+
+export function isEntraGuid(value: string): boolean {
+  return /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value.trim())
+}
+
+export function isSharePointFolderField(key: string): boolean {
+  return key === 'sharepoint_connection_id' || key === 'source_scope_id'
 }
 
 export const PREPARATION_PROFILES = [
@@ -131,8 +157,16 @@ export function documentDraftErrors(kind: DocumentSourceType, draft: DocumentDra
     errors.preparation_profile = 'Choose Standard or Docling on CPU.'
   for (const field of DOCUMENT_FIELDS[kind]) {
     const value = (draft.fields[field.key] || '').trim()
-    if (!field.optional && !value) errors[field.key] = `Enter the ${field.label.toLowerCase()}.`
-    else if (field.key === 'root_id' && value && !/^[\w-]{1,256}$/.test(driveFolder(value)))
+    if (!field.optional && !value) {
+      if (field.key === 'sharepoint_connection_id')
+        errors.sharepoint_connection_id = 'Choose a SharePoint connection.'
+      else if (field.key === 'source_scope_id')
+        errors.source_scope_id = 'Choose a confirmed folder.'
+      else if (field.key === 'site_host') errors.site_host = 'Enter the SharePoint site host.'
+      else if (kind === 'sharepoint_documents' && field.key === 'client_id')
+        errors.client_id = 'Enter the Microsoft Entra application ID.'
+      else errors[field.key] = `Enter the ${field.label.toLowerCase()}.`
+    } else if (field.key === 'root_id' && value && !/^[\w-]{1,256}$/.test(driveFolder(value)))
       errors.root_id = 'Use a Google Drive folder link or ID.'
     else if (field.key === 'drive_id' && value && !/^[\w-]{1,256}$/.test(value))
       errors.drive_id = 'Enter a shared drive ID.'
@@ -153,6 +187,14 @@ export function documentDraftErrors(kind: DocumentSourceType, draft: DocumentDra
       }
     }
   }
+  if (kind === 'sharepoint_documents') {
+    const host = draft.fields.site_host?.trim()
+    const client = draft.fields.client_id?.trim()
+    if (host && !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.sharepoint\.com$/i.test(host))
+      errors.site_host = 'Enter a host such as example.sharepoint.com.'
+    if (client && !isEntraGuid(client))
+      errors.client_id = 'Enter the application (client) ID as a GUID.'
+  }
   if (kind === 'google_drive' && !draft.fields.root_id?.trim() && !draft.fields.drive_id?.trim())
     errors.root_id = 'Choose a Drive folder or enter a shared drive ID.'
   return errors
@@ -168,7 +210,9 @@ export function draftSettings(kind: DocumentSourceType, draft: DocumentDraft) {
         ? driveFolder(value)
         : field.key === 'space_ids'
           ? [...new Set(value.split(/[,\s]+/).filter(Boolean))]
-          : value
+          : field.key === 'site_host'
+            ? value.toLowerCase()
+            : value
   }
   const profile = configuredPreparationProfile(draft.fields.preparation_profile)
   if (profile && profile.value !== 'default') config.preparation_profile = profile.value

@@ -6112,7 +6112,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "array",
             "item_kind": "string",
             "default": [],
-            "hint": "Document connectors available for setup on this instance: google_drive, confluence, domino.",
+            "hint": (
+                "Document connectors available for setup on this instance: "
+                "google_drive, confluence, domino, sharepoint_documents."
+            ),
         },
     },
     "session_telemetry": {

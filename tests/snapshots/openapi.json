@@ -150662,6 +150662,17 @@
             ],
             "title": "Display Path"
           },
+          "document_reader_eligible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Reader Eligible"
+          },
           "drive_id": {
             "anyOf": [
               {

@@ -3503,6 +3503,8 @@ flowchart LR
   e_gwFileIntake -->|"Converts a deck to PDF with LibreOffice [in-process]"| e_wkConvert
   e_gwGuardRailGate -->|"Judges a use and drafts invitation guard rails on the instance's own model…"| e_wkLlmClient
   e_wkRuntime -->|"Runs delegated reader refresh jobs [in-process]"| e_wkDocumentSources
+  e_wkDocumentSources -->|"Reads the bound reader’s approved folder, file revisions and content…"| e_sharepoint
+  e_wkDocumentSources -->|"Exchanges a delegated refresh token and verifies its reader and tenant [OAuth…"| e_entra
   e_wkDocumentSources -->|"Reads a delegated reader’s Google Drive inventory, file versions and exports…"| e_googleWorkspace
   e_wkDocumentSources -->|"Reads a delegated reader’s pages and attachment revisions [HTTPS]"| e_confluenceCloud
   e_wkDocumentSources -->|"Reads a delegated reader’s authorized view, notes and attachments [HTTPS]"| e_domino
