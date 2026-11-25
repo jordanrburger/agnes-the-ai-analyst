@@ -12902,7 +12902,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "agents_inbox_next_enabled", False),
             "hint": (
                 "Inbox items resolved in place with Undo and keyboard keys, and one-click fixes on "
-                "failed runs. OFF by default."
+                "failed runs. ON by default."
             ),
         },
         "agent_instruction_history": {
