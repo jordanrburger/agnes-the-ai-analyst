@@ -1034,6 +1034,10 @@ SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP = {
     "0644_settings_change_withdrawn": "0643_pkg_quality_reports",
     "0645_settings_change_withdrawn": "0644_computer_held_profile",
     "0646_settings_change_withdrawn": "0645_session_facets_brain_use",
+    "0647_settings_change_withdrawn": "0646_artifact_data_approvals",
+    "0648_settings_change_withdrawn": "0647_cq_recertified_notices",
+    "0650_settings_change_withdrawn": "0649_ops_llm_user_daily_filter",
+    "0651_settings_change_withdrawn": "0650_artifact_certified_locks",
 }
 
 
