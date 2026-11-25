@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from src.ingest.exhaustive import (
@@ -44,6 +46,37 @@ def test_quotes_commas_empty_table_and_distinct_lists():
     result = run(query, document)
     assert result.status == "complete"
     assert [item.values for item in result.items] == [("Name, Inc.",)]
+
+
+def test_exact_scope_selects_current_versions_and_needs_every_requested_value():
+    invoices = table(
+        "invoices",
+        "invoice,campaign,amount,amount_unit,version",
+        "a,First,10,USD,1",
+        "b,Second,20,USD,1",
+        "change,First,50,USD,1",
+        "change,Other,55,USD,2",
+    )
+    query = ExhaustiveQuery(
+        "sum",
+        "invoices",
+        "invoice",
+        "amount",
+        "USD",
+        version_field="version",
+        where_field="campaign",
+        where_values=("First", "Second"),
+    )
+    result = run(query, invoices)
+    assert (result.status, result.total) == ("complete", "30")
+    assert [entry.citations[0].quote for entry in result.items] == ["a,First,10,USD,1", "b,Second,20,USD,1"]
+    partial = run(replace(query, where_values=("First", "Missing")), invoices)
+    assert (partial.status, partial.reason, partial.total, partial.items) == (
+        "incomplete",
+        "missing_evidence_filter_value",
+        None,
+        (),
+    )
 
 
 def test_equal_spreadsheet_rows_with_different_amount_types_are_incomplete():

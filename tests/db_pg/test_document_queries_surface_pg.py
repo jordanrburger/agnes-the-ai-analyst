@@ -9,7 +9,9 @@ import pytest
 pytestmark = pytest.mark.pg_only
 
 
-def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_both, cli_client_both, monkeypatch, tmp_path):
+def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
+    seeded_app_both, cli_client_both, monkeypatch, tmp_path
+):
     import src.repositories as repos
     from app.api.mcp import foundation_tools
     from cli.mcp.server import collections_exhaustive_query
@@ -40,7 +42,14 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_b
         refresh, {file_id: blob.sha256}, "cursor", verified_at=datetime.now(UTC), lifetime=timedelta(minutes=5)
     )
 
-    params = {"operation": "list", "table": "records", "key": "key", "field": "name"}
+    params = {
+        "operation": "list",
+        "table": "records",
+        "key": "key",
+        "field": "name",
+        "where_field": "key",
+        "where_values": ["sample"],
+    }
     client = seeded_app_both["client"]
     headers = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
     path = f"/api/collections/{collection_id}/exhaustive-query"
@@ -51,6 +60,10 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_b
     assert expected["items"][0]["citations"][0]["file_id"] == file_id
     assert expected["items"][0]["citations"][0]["filename"] == "sample.md"
     assert expected["items"][0]["citations"][0]["source_url"] == source_url
+    incomplete = client.post(path, headers=headers, json={"query": {**params, "where_values": ["sample", "absent"]}})
+    assert incomplete.status_code == 200
+    assert incomplete.json()["reason"] == "missing_evidence_filter_value"
+    assert incomplete.json()["items"] == []
 
     invoked = cli_client_both["invoke"](
         [
@@ -64,6 +77,10 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_b
             "key",
             "--field",
             "name",
+            "--where-field",
+            "key",
+            "--where-value",
+            "sample",
             "--json",
         ]
     )
@@ -109,6 +126,11 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(seeded_app_b
     local_card = collections_exhaustive_query(collection_id, **params, private_card=True)
     assert local_card == asyncio.run(foundation("missing", **params, private_card=True))
     assert local_card["render"] == "private_document_query" and "sample" not in json.dumps(local_card)
+    invalid = {**params, "where_values": []}
+    with pytest.raises(ValueError, match="invalid evidence filter values"):
+        collections_exhaustive_query(collection_id, **invalid, private_card=True)
+    with pytest.raises(ValueError, match="invalid evidence filter values"):
+        asyncio.run(foundation(collection_id, **invalid, private_card=True))
     card_headers = {**headers, "X-Agnes-Private-Chat": ordinary.id}
     revealed = client.post(path, headers=card_headers, json={"query": params})
     assert revealed.status_code == 200, revealed.text

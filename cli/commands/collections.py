@@ -203,6 +203,10 @@ def exhaustive_query(
     join_key: str | None = typer.Option(None),
     join_field: str | None = typer.Option(None),
     version_field: str | None = typer.Option(None, help="Integer record revision column."),
+    where_field: str | None = typer.Option(None, help="Column used to select records after revision resolution."),
+    where_values: list[str] | None = typer.Option(
+        None, "--where-value", help="Exact value in the selected column. Repeat for each required value."
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print the complete machine-readable result."),
     additional_collection_ids: list[str] | None = typer.Option(
         None, "--also", help="Include a second pilot Collection. Repeat as needed."
@@ -224,6 +228,8 @@ def exhaustive_query(
         version_field,
         additional_collection_ids,
         unit_field=unit_field,
+        where_field=where_field,
+        where_values=where_values or None,
     )
     try:
         result = api_post_json(f"/api/collections/{encode_segment(collection_id)}/exhaustive-query", payload)

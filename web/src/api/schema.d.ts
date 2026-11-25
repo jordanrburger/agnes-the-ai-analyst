@@ -38442,6 +38442,8 @@ export interface components {
             unit?: string | null;
             unit_field?: string | null;
             version_field?: string | null;
+            where_field?: string | null;
+            where_values?: string[] | null;
         };
         ExhaustiveResult: {
             items: components["schemas"]["EvidenceItem"][];

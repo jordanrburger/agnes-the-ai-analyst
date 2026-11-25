@@ -355,8 +355,10 @@ def collections_exhaustive_query(
     additional_collection_ids: list[str] | None = None,
     private_card: bool = False,
     unit_field: str | None = None,
+    where_field: str | None = None,
+    where_values: list[str] | None = None,
 ) -> dict:
-    """List distinct values, sum amounts with one unit, or join two complete named evidence tables in pilot Collections. key identifies records, field is the value or foreign key, and join_key and join_field name the target table's key and output. For sums use unit_field to select a unit column such as currency. Revisions use the highest integer version_field. Each result cites source lines or workbook cells. An incomplete result cannot answer the question. In web conversations set private_card=true to prepare a result that only the reader can open. Do not infer values from the card. Ordinary prose is unsupported."""
+    """List distinct values, sum amounts with one unit, or join two complete named evidence tables in pilot Collections. key identifies records, field is the value or foreign key, and join_key and join_field name the target table's key and output. For sums use unit_field to select a unit column such as currency. Revisions use the highest integer version_field. To select named subjects after resolving revisions, supply where_field and 1 to 32 exact where_values. Every requested value must have evidence. Each result cites source lines or workbook cells. An incomplete result cannot answer the question. In web conversations set private_card=true to prepare a result that only the reader can open. Do not infer values from the card. Ordinary prose is unsupported."""
     from cli.lib.document_query import (
         document_query_payload,
         private_document_query_card,
@@ -364,7 +366,7 @@ def collections_exhaustive_query(
     )
 
     if private_card:
-        return private_document_query_card()
+        return private_document_query_card(where_field=where_field, where_values=where_values)
     payload = document_query_payload(
         operation,
         table,
@@ -377,6 +379,8 @@ def collections_exhaustive_query(
         version_field,
         additional_collection_ids,
         unit_field=unit_field,
+        where_field=where_field,
+        where_values=where_values,
     )
     from cli.v2_client import V2ClientError, api_post_json
 

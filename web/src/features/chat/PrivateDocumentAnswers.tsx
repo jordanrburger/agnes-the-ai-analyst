@@ -40,6 +40,8 @@ const recipeSchema = z.object({
   join_table: column.nullish(),
   join_key: column.nullish(),
   join_field: column.nullish(),
+  where_field: column.nullish(),
+  where_values: z.array(column).min(1).max(32).nullish(),
 })
 type Recipe = z.infer<typeof recipeSchema>
 
@@ -161,6 +163,7 @@ function PrivateAnswer({
       <p className="tw:text-sm">
         {recipe.operation === 'sum' ? 'Total' : recipe.operation === 'join' ? 'Join' : 'List'} ·{' '}
         {recipe.table} · {recipe.field}
+        {recipe.where_field && ` · Selected by ${recipe.where_field}`}
       </p>
       <p className="tw:text-sm tw:text-muted-foreground">
         Use a conversation you own. Agnes makes it private before calculating, so sharing is blocked
@@ -186,6 +189,7 @@ function PrivateAnswer({
       </div>
       {result && (
         <div ref={answer} className="tw:flex tw:flex-col tw:gap-2 tw:wrap-anywhere">
+          {recipe.where_values && <p>Selected values · {recipe.where_values.join(' · ')}</p>}
           {result.total != null && (
             <strong>
               {result.total} {result.unit}

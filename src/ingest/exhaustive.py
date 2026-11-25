@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import csv
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
+
+from pydantic import Field
 
 if TYPE_CHECKING:
     from src.ingest.table_evidence import FlatTableEvidence, TableEvidence
@@ -18,6 +20,11 @@ MAX_ROWS = 25_000
 MAX_RESULT_ITEMS = 1_000
 MAX_CITATION_CHARS = 2_048
 MAX_RESPONSE_CHARS = 500_000
+MAX_WHERE_VALUES = 32
+MAX_WHERE_VALUE_CHARS = 128
+
+WhereValue = Annotated[str, Field(min_length=1, max_length=MAX_WHERE_VALUE_CHARS)]
+WhereValues = Annotated[tuple[WhereValue, ...], Field(min_length=1, max_length=MAX_WHERE_VALUES)]
 
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _FENCE = re.compile(r"```agnes-evidence-v1 ([a-z][a-z0-9_]{0,63})")
@@ -58,6 +65,8 @@ class ExhaustiveQuery:
     join_field: str | None = None
     version_field: str | None = None
     unit_field: str | None = None
+    where_field: str | None = None
+    where_values: WhereValues | None = None
 
 
 @dataclass(frozen=True)
@@ -113,11 +122,26 @@ def _validate(query: ExhaustiveQuery) -> None:
     for name in (query.table, query.key, query.field, *join_parts, query.version_field, query.unit_field):
         if name is not None and not _NAME.fullmatch(name):
             raise ValueError("invalid evidence table or column name")
+    validate_evidence_filter(query.where_field, query.where_values)
     if query.operation == "sum":
         if not query.unit or len(query.unit) > 32 or query.unit != query.unit.strip():
             raise ValueError("sum requires an explicit unit")
     elif query.unit is not None or query.unit_field is not None:
         raise ValueError("unexpected unit or unit column")
+
+
+def validate_evidence_filter(field: str | None, values: Sequence[str] | None) -> None:
+    if field is None and values is None:
+        return
+    if field is None or values is None:
+        raise ValueError("selecting records requires where_field and where_values")
+    if not _NAME.fullmatch(field):
+        raise ValueError("invalid evidence filter column name")
+    if isinstance(values, str) or not 0 < len(values) <= MAX_WHERE_VALUES or any(
+        not 0 < len(value) <= MAX_WHERE_VALUE_CHARS or value.strip() != value or not value.isprintable()
+        for value in values
+    ):
+        raise ValueError("invalid evidence filter values")
 
 
 def _cells(line: str) -> list[str]:
@@ -339,12 +363,30 @@ def _collect(
     return winners
 
 
+def _filter_rows(rows: dict[str, _Row], field: str, values: WhereValues) -> dict[str, _Row]:
+    wanted = set(values)
+    found: set[str] = set()
+    selected = {}
+    for key, row in rows.items():
+        value = _identity(row, field, "invalid_evidence_filter_value")
+        if value in wanted:
+            selected[key] = row
+            found.add(value)
+    if found != wanted:
+        raise _Incomplete("missing_evidence_filter_value")
+    return selected
+
+
 def _execute(query: ExhaustiveQuery, snapshot: EvidenceSnapshot) -> ExhaustiveResult:
     required = {query.key, query.field}
     unit_column = query.unit_field or f"{query.field}_unit"
     if query.operation == "sum":
         required.add(unit_column)
+    if query.where_field is not None:
+        required.add(query.where_field)
     rows = _collect(snapshot, query.table, query.key, required, query.version_field)
+    if query.where_field is not None and query.where_values is not None:
+        rows = _filter_rows(rows, query.where_field, query.where_values)
     right = {}
     if query.operation == "join":
         assert query.join_table and query.join_key and query.join_field

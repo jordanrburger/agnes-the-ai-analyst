@@ -1,6 +1,7 @@
 ### Added
 - Document source pilots can connect Google Drive, Confluence Cloud and Domino to Collections, with each reader's access verified against their source account.
 - Pilot Collections can return cited lists, totals and joins from complete sets of authorized tables.
+- Exact document calculations can select named subjects and require evidence for every requested value.
 - Supported connected XLSX workbooks retain exact cell values and cite the original sheet and cells.
 - Supported UTF-8 CSV files and plain HTML tables can supply exact source rows. Complete calculations require verified source coverage for every visible document.
 - Searches scoped to pilot document Collections include readable ontology aliases when embedding the question.

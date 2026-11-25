@@ -354,6 +354,9 @@ and cells. Direct UTF-8 CSV files and supported plain HTML tables cite their
 source rows. Use the file name without `.csv` to select a CSV table, the
 heading to select an HTML table and normalized headers to select columns.
 For sums, use the normalized header name for the unit column.
+For specific subjects, select a column with `--where-field` and repeat
+`--where-value` for each exact name or ID. A complete result requires a
+matching record for every requested value.
 
 An exact answer needs evidence for the full set of documents you can read.
 Mixed units, unverified conversions, free-form prose or changes in access

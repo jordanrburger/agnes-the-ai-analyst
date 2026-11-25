@@ -110,6 +110,12 @@ values. `join` uses the field as a foreign key into `--join-table` on
 `--join-key` and returns `--join-field`, citing both source rows.
 Use `--also COL2` to include another published pilot Collection.
 
+To restrict the left table to named subjects, use `--where-field` and repeat
+`--where-value` for every exact value. Agnes resolves record revisions first,
+then checks that every requested value has a current matching record. A missing
+value produces an incomplete result without partial values. REST and MCP take
+the same `where_field` and `where_values` array of at most 32 values.
+
 Directly downloaded XLSX files and attachments keep a separate evidence projection
 of their original cells. A visible worksheet can provide one contiguous
 table. Query names use the normalized sheet and header names, so `Invoice
@@ -166,6 +172,12 @@ derived facts, check that the reader still has that same file revision. A
 future producer also needs to carry evidence access into every fact, alias,
 relationship and citation it publishes. The general Collection producer
 is tracked in [TEAG-2045](https://linear.app/keboola/issue/TEAG-2045).
+
+An ordinary Collection producer must exclude managed Collections before
+scheduling, counting or creating document anchors, and at file selection.
+A Collection can be reserved for a managed source after an earlier check.
+Graph ingest must still reject managed writes until the consumer can keep
+the reader scope through publication and every derived read.
 
 
 ### Delegated SharePoint pilot
@@ -246,10 +258,11 @@ originals and the result when the batch finishes or expires.
 
 ### CUDA runtime for the first batch
 
-The upstream CUDA CLI release supplies a Linux AMD64 image with CUDA 13.0.3
-and cuDNN 9.14.0.64. Verify its attested index and import the AMD64 manifest
-into an approved private registry for the runner build. The upstream digests
-are pinned below. [Docling.rs CUDA release](https://github.com/docling-project/docling.rs/pkgs/container/docling-rs-cuda)
+The upstream CUDA CLI supplies a Linux AMD64 image with CUDA 13.0.3 and
+cuDNN 9.14.0.64. Verify its attested index and use the exact AMD64 child
+from the approved private mirror. Follow the [container image publishing
+procedure](container-images.md#keeping-a-version-available-automatically).
+[Docling.rs CUDA release](https://github.com/docling-project/docling.rs/pkgs/container/docling-rs-cuda)
 
 ```text
 index  sha256:f6099ee264c807e8dbbe90e5c22019ae70c8a1418c21e44f5d60acb82951f298
@@ -261,12 +274,24 @@ gh attestation verify 'oci://ghcr.io/docling-project/docling-rs-cuda@sha256:f609
   --repo docling-project/docling.rs --format json
 ```
 
-The private runner needs the Agnes revision being tested, the CUDA CLI at
-`/opt/agnes/docling/docling-rs`, and both ONNX Runtime provider libraries
-beside it. Preserve the CUDA and cuDNN runtime dependencies of the source
-image. Supply models under `/opt/agnes/docling/models` from the verified
-Agnes bundle. Check that `docling-rs --version` reports `2.86.14` with the
-`cuda` feature and that the GPU host runs NVIDIA driver 580 or newer.
+Build the runner from the exact Agnes commit. Set `DOCLING_CUDA_REPOSITORY`
+to the private mirror repository without a tag or digest and
+`AGNES_CUDA_RUNNER_TAG` to the approved private destination tag. The
+Dockerfile pins the base digest, installs Python wheels using hashes from
+`uv.lock`, and checks that the CUDA CLI and PDFium start without networking.
+
+```bash
+revision="$(git rev-parse HEAD)"
+git archive "$revision" Dockerfile.docling-cuda uv.lock src | \
+  docker buildx build --platform linux/amd64 --file Dockerfile.docling-cuda \
+    --build-arg "DOCLING_CUDA_REPOSITORY=${DOCLING_CUDA_REPOSITORY}" \
+    --label "org.opencontainers.image.revision=${revision}" \
+    --tag "${AGNES_CUDA_RUNNER_TAG}" --push -
+```
+
+Record the published manifest digest and pull it to the GPU host as
+`AGNES_CUDA_RUNNER_DIGEST` (`repository@sha256:…`). Supply the verified
+Agnes model bundle on the host. The GPU driver must support CUDA 13.
 [CUDA runtime requirements](https://github.com/docling-project/docling.rs/blob/v2.86.14/docs/MODELS.md#gpu-execution-providers-optional-off-by-default)
 
 Use the approved private runner digest and a single assigned GPU. The
@@ -283,13 +308,14 @@ docker run --rm --pull never --gpus "device=${DOC_SOURCE_GPU}" \
   --mount "type=bind,src=${DOC_SOURCE_GPU_INPUT},dst=/batch/input,readonly" \
   --mount "type=bind,src=${DOC_SOURCE_GPU_OUTPUT},dst=/batch/output" \
   --mount "type=bind,src=${DOCLING_BUNDLE}/models,dst=/opt/agnes/docling/models,readonly" \
-  --entrypoint python "${AGNES_CUDA_RUNNER_DIGEST}" \
-  -m src.ingest.docling_batch --device cuda \
+  "${AGNES_CUDA_RUNNER_DIGEST}" --device cuda \
   --manifest /batch/input/manifest.json --output /batch/output/result.json
 ```
 
-Run a one-page synthetic batch before admitting pilot files. Compare CPU
-and CUDA with the same PDFs, page selections and model bundle. Record
+Run a one-page synthetic batch before admitting pilot files. For the CPU
+check on the same image, omit `--gpus`, set `NVIDIA_VISIBLE_DEVICES=void`
+and use `--device cpu`. Use a fresh output filename for each run. Compare the
+same PDFs, page selections and model bundle on CPU and CUDA. Record
 wall time including transfer, peak device memory, any changed evidence
 and whether every manifest page was produced. Plan GPU time with the
 operator. The ONNX Runtime arena limit applies to each session separately.

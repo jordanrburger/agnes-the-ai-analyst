@@ -50,8 +50,14 @@ const result = {
 
 it('fetches in the browser, removes an old result on refresh, and discards a late response after hiding', async () => {
   const read = vi.fn<ReadPrivateDocumentQuery>().mockResolvedValueOnce(result)
-  render(<PrivateDocumentAnswers chatId="chat" parts={[part]} read={read} />)
+  const filtered = {
+    ...part,
+    args: { ...part.args, where_field: 'supplier', where_values: ['Selected supplier'] },
+  }
+  render(<PrivateDocumentAnswers chatId="chat" parts={[filtered]} read={read} />)
   expect(read).not.toHaveBeenCalled()
+  expect(screen.getByText(/Selected by supplier/)).toBeInTheDocument()
+  expect(screen.queryByText(/Selected supplier/)).toBeNull()
   const status = screen.getByRole('status')
   const show = screen.getByRole('button', { name: 'Show private result' })
   show.focus()
@@ -62,6 +68,7 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
   fireEvent.click(show)
   expect(read).toHaveBeenCalledTimes(1)
   expect(await screen.findByText('Protected supplier')).toBeInTheDocument()
+  expect(screen.getByText(/Selected values · Selected supplier/)).toBeInTheDocument()
   expect(status).toHaveTextContent('Private result shown.')
   fireEvent.click(screen.getByRole('button', { name: 'Source rows (2)' }))
   expect(screen.getByText('Exact source row')).toBeInTheDocument()
@@ -79,9 +86,14 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
   fireEvent.click(screen.getByRole('button', { name: 'File checksum (SHA-256) for Invoices.xlsx' }))
   expect(screen.getByText('0123456789abcdef'.repeat(4))).toBeInTheDocument()
   expect(read.mock.calls[0]?.slice(0, 2)).toEqual(['chat', 'collection'])
+  expect(read.mock.calls[0]?.[2].query).toMatchObject({
+    where_field: 'supplier',
+    where_values: ['Selected supplier'],
+  })
   read.mockResolvedValueOnce({ status: 'incomplete', items: [], reason: 'scope_unavailable' })
   fireEvent.click(screen.getByRole('button', { name: 'Refresh result' }))
   expect(screen.queryByText('Protected supplier')).toBeNull()
+  expect(screen.queryByText(/Selected supplier/)).toBeNull()
   expect(await screen.findByText(/This result is unavailable/)).toHaveAttribute('role', 'status')
   let resolve: ((answer: typeof result) => void) | undefined
   read.mockImplementationOnce(

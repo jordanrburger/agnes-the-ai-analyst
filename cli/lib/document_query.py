@@ -14,6 +14,8 @@ def document_query_payload(
     additional_collection_ids: list[str] | None,
     *,
     unit_field: str | None = None,
+    where_field: str | None = None,
+    where_values: list[str] | None = None,
 ) -> dict:
     query = {
         "operation": operation,
@@ -26,6 +28,8 @@ def document_query_payload(
         "join_field": join_field,
         "version_field": version_field,
         "unit_field": unit_field,
+        "where_field": where_field,
+        "where_values": where_values,
     }
     return {
         "query": {k: v for k, v in query.items() if v is not None},
@@ -33,7 +37,10 @@ def document_query_payload(
     }
 
 
-def private_document_query_card() -> dict:
+def private_document_query_card(*, where_field: str | None = None, where_values: list[str] | None = None) -> dict:
+    from src.ingest.exhaustive import validate_evidence_filter
+
+    validate_evidence_filter(where_field, where_values)
     return {
         "render": "private_document_query",
         "status": "awaiting_reader",
