@@ -201,6 +201,7 @@ In the Artifacts tab `BrowsePath` holds two paths: `path`, the one stack of both
 (Recently opened, Spaces, a Space's list). In the compact width `list` is the leading list part of `path`; in the regular width they change
 apart, and a list route inside `path` draws the placeholder, because taking a screen out from under the reader would recreate it (`NavigationStack` keys its screens by
 position). A list changed while reading returns when the reader is closed. A Space is one route in both: its screen in `path`, its list in the column (`spaceBeside`).
+On iOS 27.1 a fold to the closed iPhone Duo can leave the system side bar without the reader's buttons, so `BarAnchor` sets the bar's items again and shows the bar anew after every width change (at once and 0.4 s later), which leaves the screen alone.
 `ColumnsLayout` puts the list first, or below the reader when the hinge is horizontal, without changing the identity of either. `forcedDivision` in the environment stands in for the hinge where there is none.
 The list itself is rebuilt in its other place on a
 fold: `ListPlace` (one per list, in `PlaceBook`) scrolls it back to its top row, and its search text, filter and

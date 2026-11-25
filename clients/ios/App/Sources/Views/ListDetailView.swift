@@ -286,6 +286,7 @@ struct ListDetailView<Sidebar: View, Detail: View>: View {
   @State private var split = ColumnSplit(listLength: ColumnSplit.maxListWidth, gap: 1)
   @State private var places = PlaceBook()
   @State private var column = CommentsColumn()
+  @State private var folds = 0
 
   var body: some View {
     let columns = sizeClass == .regular
@@ -310,6 +311,7 @@ struct ListDetailView<Sidebar: View, Detail: View>: View {
             list
           }
         }
+        .background { BarAnchor(turn: folds).accessibilityHidden(true) }
         .navigationDestination(for: ScreenRoute.self) { route in
           Group {
             if !route.isListOnly {
@@ -321,6 +323,7 @@ struct ListDetailView<Sidebar: View, Detail: View>: View {
             }
           }
           .id(route)
+          .background { BarAnchor(turn: folds).accessibilityHidden(true) }
           .ignoresSafeArea(.container, edges: columns && !split.vertical ? .leading : [])
           .navigationBarBackButtonHidden(columns && hidesBack(route))
         }
@@ -335,7 +338,10 @@ struct ListDetailView<Sidebar: View, Detail: View>: View {
         UIApplication.shared.sendAction(#selector(UISearchTextField.endSearchEditing), to: nil, from: nil, for: nil)
       }
     }
-    .onChange(of: sizeClass) { _, _ in places.hold() }
+    .onChange(of: sizeClass) { _, _ in
+      places.hold()
+      folds += 1
+    }
     .onGeometryChange(for: ColumnSplit.self) { [forcedDivision] in ColumnSplit.read($0, forced: forcedDivision) } action: {
       split = $0
     }
