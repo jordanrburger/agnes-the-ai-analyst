@@ -180,6 +180,10 @@ def _self_call_client() -> httpx.AsyncClient:
         event_hooks={"request": [_route_gateway_paths]},
     )
     client._transport = _AdminChangeWaitTransport(client._transport)
+    client._mounts = {
+        pattern: _AdminChangeWaitTransport(transport) if transport is not None else None
+        for pattern, transport in client._mounts.items()
+    }
     return client
 
 

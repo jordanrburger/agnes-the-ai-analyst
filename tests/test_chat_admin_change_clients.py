@@ -136,3 +136,16 @@ def _wait_tool_result(monkeypatch, reply: httpx.Response) -> dict:
 def test_the_wait_tool_classifies_by_the_change_not_the_status(monkeypatch, reply, state):
     result = _wait_tool_result(monkeypatch, reply)
     assert result["state"] == state and result["source"] == "server"
+
+
+def test_the_self_call_client_waits_through_an_environment_proxy(monkeypatch):
+    from app.api.mcp import foundation_tools
+
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    client = foundation_tools._self_call_client()
+    transports = [client._transport, *(t for t in client._mounts.values() if t is not None)]
+    assert len(transports) > 1
+    assert all(isinstance(t, foundation_tools._AdminChangeWaitTransport) for t in transports)
