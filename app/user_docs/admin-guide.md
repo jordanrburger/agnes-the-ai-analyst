@@ -1236,7 +1236,9 @@ graph in **Server configuration**, save an ontology, then run
 `agnes admin graph collection extract <collection-id>`. Only documents that are
 new or changed since the last run are read, a plain upload counts as a document,
 and the daily spend cap still applies. A Collection that a SharePoint connection
-feeds is refused: use `agnes admin sharepoint facts-extract` for it.
+feeds is refused: use `agnes admin sharepoint facts-extract` for it. The command needs a
+full admin credential, so sign in with `agnes init --as-admin`; the token a plain
+`agnes login` issues is refused.
 
 ## Merge duplicate entities in the knowledge graph
 

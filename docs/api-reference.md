@@ -10100,7 +10100,7 @@ not an analyst query (no CLI/MCP analogue).
 **Extract facts from a Collection (TEAG-2045).** `POST /api/admin/graph/collections/{collection_id}/extract`
 (admin) enqueues the `sharepoint-facts-extraction` job for a Collection that no SharePoint connection feeds,
 under the ledger key `collection-<id>`. It reads the indexed documents that are new or changed since their last
-extraction, and gives a plain upload a source row first (`source_doc_id` from the content hash, an existing
+extraction, and gives a plain upload a source row first (`source_doc_id` is its file id, an existing
 `source_stable_id` kept). Responses: `202` with `job_id`, `status` and `jobs`; `404 collection_not_found`;
 `409 collection_fed_by_sharepoint` (use the connection's `facts-extract`); the readiness refusal when
 `extraction.facts.enabled` or `graph.enabled` is off; `409 facts_extraction_already_running` when the job is

@@ -80,6 +80,9 @@ def collection_extract(
     `extraction.facts.enabled` and `graph.enabled`, and stops at the daily
     spend cap. A Collection that a SharePoint connection feeds is refused:
     use `agnes admin sharepoint facts-extract` for it.
+
+    Needs a full admin credential: the token a plain `agnes login` issues is
+    narrowed and is refused, so sign in with `agnes init --as-admin`.
     """
     resp = api_post(f"/api/admin/graph/collections/{collection_id}/extract")
     if resp.status_code != 202:

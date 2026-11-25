@@ -344,6 +344,7 @@ class TestSharePointSwitch:
 
         monkeypatch.delenv("AGNES_SHAREPOINT_ENABLED", raising=False)
         monkeypatch.delenv("AGNES_EXTRACTION_FACTS_ENABLED", raising=False)
+        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
         with pytest.raises(RuntimeError, match="sharepoint.enabled is false"):
             kinds._run_sharepoint_facts_extraction({"connection_id": "conn-1"})
         with pytest.raises(FactsExtractionDisabled):
