@@ -319,7 +319,12 @@ final class UniversalLinks {
     switch outcome {
     case .route(let route): land(route, in: account, moved: app.loginRevision != revision)
     case .refused: browse(url)
-    case .unreachable(let message): ask(.unreachable(message))
+    case .unreachable(let message):
+      if let route = savedRoute(app.offline, link, account.origin) {
+        land(route, in: account, moved: app.loginRevision != revision)
+      } else {
+        ask(.unreachable(message))
+      }
     case .signIn: return
     }
   }
