@@ -9,7 +9,7 @@ import stat
 import sys
 import time
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, BinaryIO
@@ -28,6 +28,7 @@ MAX_RESULT_BYTES = MAX_MARKDOWN_BYTES * 6 + MAX_MANIFEST_BYTES
 STAGED_RESULT_TTL_SECONDS = 15 * 60
 STAGED_RESULT_DIR = "docling-offline"
 STAGED_RESULT_NAME = "result.json"
+STAGED_RESULTS_INDEX = "results"
 
 DocumentId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 PdfBasename = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,122}\.pdf$")]
@@ -163,31 +164,37 @@ def _unchanged(before: os.stat_result, after: os.stat_result) -> bool:
     )
 
 
-def _read_staged_result(data_dir: Path) -> tuple[BatchResult, float]:
-    owner = os.geteuid()
-    with _directory(data_dir.absolute()) as data:
-        base = os.fstat(data)
-        if base.st_uid not in (0, owner) or base.st_mode & 0o022:
-            raise InvalidBatch("Batch data directory allows untrusted writes")
-        directory = os.open(STAGED_RESULT_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=data)
-        try:
-            stage = os.fstat(directory)
-            if stage.st_uid != owner or stat.S_IMODE(stage.st_mode) not in (0o500, 0o700):
-                raise InvalidBatch("Batch staging directory must be private")
-            with _regular_input(directory, STAGED_RESULT_NAME, MAX_RESULT_BYTES) as source:
-                info = os.fstat(source.fileno())
-                if (
-                    info.st_uid != owner
-                    or stat.S_IMODE(info.st_mode) not in (0o400, 0o600)
-                    or info.st_nlink != 1
-                    or not _fresh(info.st_mtime)
-                ):
-                    raise InvalidBatch("Batch result must be private and fresh")
-                raw = source.read(MAX_RESULT_BYTES + 1)
-                if len(raw) > MAX_RESULT_BYTES or not _unchanged(info, os.fstat(source.fileno())):
-                    raise InvalidBatch("Batch result changed during the read")
-        finally:
-            os.close(directory)
+@contextmanager
+def _private_directory(parent: int, name: str) -> Iterator[int]:
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) not in (0o500, 0o700):
+            raise InvalidBatch("Batch staging directory must be private")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _indexed_result_name(digest: str, pages: Sequence[int]) -> str:
+    selection = ",".join(str(number) for number in sorted(pages))
+    key = hashlib.sha256(f"{digest}:{selection}".encode("ascii")).hexdigest()
+    return f"{key}.json"
+
+
+def _read_staged_result(directory: int, name: str) -> tuple[BatchResult, float]:
+    with _regular_input(directory, name, MAX_RESULT_BYTES) as source:
+        info = os.fstat(source.fileno())
+        if (
+            info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) not in (0o400, 0o600)
+            or info.st_nlink != 1
+            or not _fresh(info.st_mtime)
+        ):
+            raise InvalidBatch("Batch result must be private and fresh")
+        raw = source.read(MAX_RESULT_BYTES + 1)
+        if len(raw) > MAX_RESULT_BYTES or not _unchanged(info, os.fstat(source.fileno())):
+            raise InvalidBatch("Batch result changed during the read")
     payload = json.loads(raw, object_pairs_hook=_unique_object)
     if not isinstance(payload, dict) or "version" not in payload:
         raise InvalidBatch("Batch result requires a schema version")
@@ -214,18 +221,35 @@ def _fresh(modified: float) -> bool:
 def staged_batch_pages(path: Path, pages: tuple[int, ...]) -> dict[int, str] | None:
     if sys.platform not in ("darwin", "linux") or not 0 < len(pages) <= MAX_PAGES_CEILING:
         return None
+    requested = set(pages)
+    if len(requested) != len(pages):
+        return None
     from app.utils import get_data_dir
 
     try:
-        result, modified = _read_staged_result(get_data_dir())
-        requested = set(pages)
-        if len(requested) != len(pages):
-            return None
-        with _regular_input(None, path, MAX_STAGED_BYTES) as source:
-            before = os.fstat(source.fileno())
-            digest, total = _digest_pdf(source, MAX_STAGED_BYTES)
-            if total != before.st_size or not _unchanged(before, os.fstat(source.fileno())):
-                return None
+        with _directory(get_data_dir().absolute()) as data, ExitStack() as stack:
+            base = os.fstat(data)
+            if base.st_uid not in (0, os.geteuid()) or base.st_mode & 0o022:
+                raise InvalidBatch("Batch data directory allows untrusted writes")
+            stage = stack.enter_context(_private_directory(data, STAGED_RESULT_DIR))
+            try:
+                index = stack.enter_context(_private_directory(stage, STAGED_RESULTS_INDEX))
+            except FileNotFoundError:
+                index = None
+                result, modified = _read_staged_result(stage, STAGED_RESULT_NAME)
+            with _regular_input(None, path, MAX_STAGED_BYTES) as source:
+                before = os.fstat(source.fileno())
+                digest, total = _digest_pdf(source, MAX_STAGED_BYTES)
+                if total != before.st_size or not _unchanged(before, os.fstat(source.fileno())):
+                    return None
+            if index is not None:
+                try:
+                    result, modified = _read_staged_result(index, _indexed_result_name(digest, pages))
+                except FileNotFoundError:
+                    result, modified = _read_staged_result(stage, STAGED_RESULT_NAME)
+                else:
+                    if len(result.items) != 1:
+                        raise InvalidBatch("An indexed batch result must contain one document")
         matches = [
             item for item in result.items if item.sha256 == digest and {page.page for page in item.pages} == requested
         ]
@@ -269,7 +293,9 @@ def _publish(directory: int, name: str, output: BatchResult) -> None:
         os.unlink(temporary, dir_fd=directory)
 
 
-def run_batch(manifest_path: Path, output: Path, runtime: Path, device: OCRDevice) -> None:
+def run_batch(
+    manifest_path: Path, output: Path, runtime: Path, device: OCRDevice, *, separate_results: bool = False
+) -> None:
     if not manifest_path.name or not output.name or not runtime.is_absolute():
         raise InvalidBatch("Batch requires a manifest, an output file and an absolute runtime path")
     ocr = DoclingOcr(
@@ -281,16 +307,23 @@ def run_batch(manifest_path: Path, output: Path, runtime: Path, device: OCRDevic
     )
     with (
         _directory(manifest_path.parent) as source,
-        _directory(output.parent) as results,
+        _directory(output if separate_results else output.parent) as results,
         TemporaryDirectory(prefix="agnes-docling-batch-") as directory,
     ):
-        try:
-            os.stat(output.name, dir_fd=results, follow_symlinks=False)
-        except FileNotFoundError:
-            pass
-        else:
-            raise FileExistsError
         manifest = _read_manifest(source, manifest_path.name)
+        names = (
+            tuple(_indexed_result_name(item.sha256, item.pages) for item in manifest.items)
+            if separate_results
+            else (output.name,)
+        )
+        if len(set(names)) != len(names):
+            raise InvalidBatch("Batch originals and selected page sets must be distinct")
+        for name in names:
+            try:
+                os.stat(name, dir_fd=results, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            raise FileExistsError
         remaining = MAX_STAGED_BYTES
         documents = []
         for index, item in enumerate(manifest.items):
@@ -310,20 +343,32 @@ def run_batch(manifest_path: Path, output: Path, runtime: Path, device: OCRDevic
                 for item, pages in zip(manifest.items, recognized, strict=True)
             ],
         )
-        _publish(results, output.name, result)
+        if separate_results:
+            for name, item in zip(names, result.items, strict=True):
+                _publish(results, name, result.model_copy(update={"items": [item]}))
+        else:
+            _publish(results, output.name, result)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Recognize requested PDF pages in an isolated Docling batch.")
     parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
     parser.add_argument("--manifest", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    destination = parser.add_mutually_exclusive_group(required=True)
+    destination.add_argument("--output", type=Path)
+    destination.add_argument("--output-directory", type=Path)
     parser.add_argument("--runtime", type=Path, default=DOCLING_RUNTIME)
     args = parser.parse_args(argv)
     if sys.platform not in ("darwin", "linux"):
         parser.error("Docling batch requires macOS or Linux network isolation")
     try:
-        run_batch(args.manifest, args.output, args.runtime, args.device)
+        run_batch(
+            args.manifest,
+            args.output_directory or args.output,
+            args.runtime,
+            args.device,
+            separate_results=args.output_directory is not None,
+        )
     except (InvalidBatch, ScanOcrUnavailable) as exc:
         parser.exit(1, f"Docling batch failed: {exc}\n")
     except FileExistsError:

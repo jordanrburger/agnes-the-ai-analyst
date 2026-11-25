@@ -8,6 +8,7 @@
 - Approved Calculations let chat find and prepare a private list, total or join with a defined Collection scope and units.
 - Readers can check and correct selected names before running a private document calculation.
 - An approved sum of rates can display its total in percentage points.
+- Large GPU OCR imports can stage prepared pages from several batches at once.
 - Supported connected XLSX workbooks retain exact cell values and cite the original sheet and cells.
 - Supported UTF-8 CSV files and plain HTML tables can supply exact source rows. Complete calculations require verified source coverage for every visible document.
 - Searches scoped to pilot document Collections include readable ontology aliases when embedding the question.

@@ -400,11 +400,20 @@ The result is created only when all requested pages have completed. An
 operator can install it at `$DATA_DIR/docling-offline/result.json` with an
 atomic rename. The directory and file belong to the ingest runtime UID and
 use modes `0700` and `0600`. The result expires 15 minutes after installation.
+For a larger import, run as many bounded batches as needed with
+`--output-directory /batch/output` in place of `--output`. The runner writes
+one result per original SHA-256 and selected page set. Use an existing empty
+output directory for each batch. Install the resulting files by atomic rename
+into the instance's private `$DATA_DIR/docling-offline/results` directory with
+the same ownership and permissions. Copy each file without preserving its
+old modification time. Results from different batches can coexist. Keep the
+runner's filenames and publish each original and page set only once.
+If the runner reports a write failure, retry the batch in a fresh output directory.
 The `docling-cpu` profile uses its output only for the pinned version and an
-exact match of original file digest and requested page set. A miss uses
-CPU OCR. The connector still reads and verifies the current source revision
+exact match of original file digest and requested page set. Missing, expired or
+invalid results use CPU OCR. The connector still reads and verifies the current source revision
 and publishes through the same reader or SharePoint path. Retire the staged
-originals and the result when the batch finishes or expires.
+originals and result files when the import finishes or they expire.
 
 ### CUDA runtime for the first batch
 

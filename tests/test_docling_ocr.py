@@ -8,7 +8,13 @@ from pathlib import Path
 import pytest
 
 from src.ingest.docling_ocr import MODEL_FILES, DoclingOcr
-from src.ingest.docling_batch import STAGED_RESULT_DIR, STAGED_RESULT_NAME, STAGED_RESULT_TTL_SECONDS, main
+from src.ingest.docling_batch import (
+    STAGED_RESULT_DIR,
+    STAGED_RESULT_NAME,
+    STAGED_RESULT_TTL_SECONDS,
+    STAGED_RESULTS_INDEX,
+    main,
+)
 from src.ingest.scan_ocr import ScanOcrUnavailable
 
 
@@ -36,8 +42,13 @@ if [source.name for source in sources] == ['page-1.pdf', 'page-3.pdf']:
     (output / 'page-1.md').write_text('Recognized second PDF page')
     (output / 'page-3.md').write_text('Recognized fourth PDF page')
 else:
-    assert [source.name for source in sources] == ['document-0000-page-3.pdf', 'document-0001-page-0.pdf']
-    Path(sys.argv[0]).with_name('batch-runs').open('x').close()
+    names = [source.name for source in sources]
+    assert names in [
+        ['document-0000-page-3.pdf', 'document-0001-page-0.pdf'],
+        ['document-0000-page-0.pdf'],
+    ]
+    with Path(sys.argv[0]).with_name('batch-runs').open('a') as log:
+        print(','.join(names), file=log)
     for source in sources:
         (output / (source.stem + '.md')).write_text(source.stem)
 """,
@@ -126,7 +137,9 @@ def test_offline_batch_publishes_two_verified_pdf_results_with_one_ocr_call(tmp_
         )
         == 0
     )
-    assert (runtime[0].parent / "batch-runs").exists()
+    assert (runtime[0].parent / "batch-runs").read_text().splitlines() == [
+        "document-0000-page-3.pdf,document-0001-page-0.pdf"
+    ]
     assert json.loads(output.read_text()) == {
         "version": 1,
         "device": "cpu",
@@ -219,6 +232,64 @@ def test_cpu_preparation_reuses_batch_pages_for_both_originals(staged_pdfs, monk
         "Prepared blue page",
         "Prepared green page",
     ]
+
+
+def test_cpu_preparation_reuses_independent_batches_by_revision_and_pages(staged_pdfs, runtime, monkeypatch):
+    from src.ingest.document_preparation import preparation_with_docling
+
+    documents, legacy, payload = staged_pdfs
+    root = legacy.parent.parent
+    index = legacy.parent / STAGED_RESULTS_INDEX
+    index.mkdir(mode=0o700)
+    monkeypatch.setattr("src.ingest.docling_ocr._network_sandbox", lambda: ())
+    base_args = ["--device", "cpu", "--output-directory", str(index), "--runtime", str(runtime[0].parent)]
+
+    def publish(name, entries):
+        manifest = root / f"{name}.json"
+        manifest.write_text(json.dumps({"version": 1, "items": entries}))
+        return main([*base_args, "--manifest", str(manifest)])
+
+    extra = documents[0].with_name("unrelated.pdf")
+    extra.write_bytes(documents[0].read_bytes())
+    entries = [
+        {"id": doc.stem, "file": doc.name, "sha256": item["sha256"], "pages": [0]}
+        for doc, item in zip(documents, payload["items"], strict=True)
+    ]
+    assert publish("first-batch", entries[:1]) == 0
+    converter = preparation_with_docling()
+    assert converter(documents[0], "application/pdf").markdown == "document-0000-page-0"
+    assert converter(documents[1], "application/pdf").markdown == "Prepared green page"
+    legacy.unlink()
+    assert publish("second-batch", entries[1:]) == 0
+    assert len(list(index.iterdir())) == 2
+
+    files = {json.loads(path.read_text())["items"][0]["sha256"]: path for path in index.iterdir()}
+    blue_result = files[entries[0]["sha256"]]
+    green_result = files[entries[1]["sha256"]]
+    assert blue_result != green_result
+    with pytest.raises(SystemExit):
+        publish("duplicate-batch", [{**entries[0], "id": extra.stem, "file": extra.name}])
+    assert len(list(index.iterdir())) == 2
+    assert (runtime[0].parent / "batch-runs").read_text().splitlines() == ["document-0000-page-0.pdf"] * 2
+
+    cpu_calls = []
+
+    def cpu_pages(directory, path, pages):
+        assert directory == legacy.parent
+        cpu_calls.append((path, pages))
+        return {0: "Fresh CPU page"}
+
+    monkeypatch.setattr("src.ingest.docling_cpu_worker.request_cpu_ocr", cpu_pages)
+    assert [converter(path, "application/pdf").markdown for path in documents] == [
+        "document-0000-page-0",
+        "document-0000-page-0",
+    ]
+    assert cpu_calls == []
+    expired = time.time() - STAGED_RESULT_TTL_SECONDS - 5
+    os.utime(blue_result, (expired, expired))
+    assert converter(documents[0], "application/pdf").markdown == "Fresh CPU page"
+    assert converter(documents[1], "application/pdf").markdown == "document-0000-page-0"
+    assert cpu_calls == [(documents[0], (0,))]
 
 
 @pytest.mark.parametrize(
