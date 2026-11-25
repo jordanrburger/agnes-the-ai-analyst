@@ -1315,6 +1315,9 @@ _PLAIN_CODES = frozenset(
 )
 
 
+_PARAMETER_CODES = frozenset({"missing_parameter", "unknown_parameter", "invalid_parameter"})
+
+
 def _views_fail(resp, slug: str) -> None:
     raw = _raw_detail(resp)
     detail = raw.get("error") if isinstance(raw, dict) and raw.get("error") in _PLAIN_CODES else raw
@@ -1351,6 +1354,11 @@ def _views_fail(resp, slug: str) -> None:
         raise typer.Exit(1)
     if resp.status_code == 404 and detail == "view_not_found":
         typer.echo(f"Failed: no such view. Try: agnes app views list {slug}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 422 and isinstance(detail, dict) and detail.get("error") in _PARAMETER_CODES:
+        named = detail.get("parameter") or ", ".join(str(n) for n in detail.get("parameters") or [])
+        expected = f" (expected {detail['expected']})" if detail.get("expected") else ""
+        typer.echo(f"Failed: {detail['error']}: {named}{expected}. Try: agnes app agent-info {slug}", err=True)
         raise typer.Exit(1)
     _fail(resp)
 
