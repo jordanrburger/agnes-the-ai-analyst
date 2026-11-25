@@ -15677,7 +15677,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=True)
+    @tool(read_only=True, open_world=True)
     async def data_app_action_read(slug: str, action: str, parameters: dict | None = None) -> dict:
         """Read through one declared read-only action of a hosted data app, without an approval card.
 
@@ -15707,7 +15707,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=True)
+    @tool(read_only=True, open_world=True)
     async def data_app_ui_step(slug: str, target: str, parameters: dict | None = None) -> dict:
         """Ask the person's open view of a hosted data app to do one non-destructive UI step, without an approval card.
 

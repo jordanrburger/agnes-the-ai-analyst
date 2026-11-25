@@ -206,7 +206,8 @@ def test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations():
         and t.annotations.read_only_hint is True
         and not t.annotations.open_world_hint
     }
-    assert expected == set(runner._READ_ONLY_FOUNDATION_MCP_TOOLS), (
+    declaration_checked = {"data_app_action_read", "data_app_ui_step"}
+    assert expected | declaration_checked == set(runner._READ_ONLY_FOUNDATION_MCP_TOOLS), (
         "app/chat/runner.py::_READ_ONLY_FOUNDATION_MCP_TOOLS drifted from the foundation tools' "
         "readOnlyHint annotations — the sandbox's approval gate reads the copy"
     )
