@@ -201,7 +201,13 @@ export function useReadAloud(
         if (current.status === 'ready' && current.voice && index >= current.chunks) return current
         await wait(POLL_MS)
         if (ticket !== run.current) return null
+        const chose = !!current.voice
         current = await fetchPlan(current.voice ? { voice: current.voice } : {})
+        const saved = chose || start.voice ? null : savedVoice(current.language)
+        if (saved && saved !== current.voice) {
+          if (ticket !== run.current) return null
+          current = await fetchPlan({ voice: saved })
+        }
         setPlan(current)
       }
       throw new Error('The audio is taking too long to prepare. Try again later.')

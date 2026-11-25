@@ -2234,9 +2234,10 @@ def read_aloud_plan(
     pointer = read_aloud.read_default(pub["id"], number) or {}
     manifest = read_aloud.read_manifest(pub["id"], number, chosen.id) if chosen else None
     stalled = (
-        manifest is not None
+        chosen is not None
+        and manifest is not None
         and manifest.get("status") == "preparing"
-        and time.time() - float(manifest.get("updated_at") or 0) > read_aloud.STALLED_AFTER_S
+        and time.time() - read_aloud.last_progress(pub["id"], number, chosen.id, manifest) > read_aloud.STALLED_AFTER_S
     )
     if manifest is None or manifest.get("status") == "failed" or stalled or "marks" not in manifest:
         enqueue_render(pub["id"], number, chosen.id if chosen else None)

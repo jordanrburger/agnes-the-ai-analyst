@@ -222,8 +222,7 @@ def run_render_job(payload: dict) -> dict:
         return {"parts": len(manifest["texts"]), "made": 0}
     with _engine_slot() as free:
         if not free:
-            manifest["updated_at"] = time.time()
-            read_aloud.write_manifest(artifact_id, number, chosen.id, manifest)
+            read_aloud.mark_waiting(artifact_id, number, chosen.id)
             enqueue_render(artifact_id, number, chosen.id, continuation=continuation, delay_s=BUSY_RETRY_S)
             return {"deferred": "another read-aloud render is running"}
         return _synthesize(artifact_id, number, chosen, manifest, pending, continuation)

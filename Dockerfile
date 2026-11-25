@@ -11,15 +11,22 @@ FROM python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765
 
 ARG ZONOS3_COMMIT=a50e14117d99181ba7f28047b451ba03ba1a09a9
 ARG RUSTUP_VERSION=1.28.2
-ARG RUSTUP_SHA256=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c
+ARG RUSTUP_SHA256_X86_64=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c
+ARG RUSTUP_SHA256_AARCH64=e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c
 ARG RUST_TOOLCHAIN=1.91.0
 ENV CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup PATH=/opt/cargo/bin:$PATH
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake git ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
-RUN curl -fsSL -o /tmp/rustup-init \
-        "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
-    && echo "${RUSTUP_SHA256}  /tmp/rustup-init" | sha256sum -c - \
+RUN arch="$(uname -m)" \
+    && case "$arch" in \
+        x86_64) sum="$RUSTUP_SHA256_X86_64" ;; \
+        aarch64) sum="$RUSTUP_SHA256_AARCH64" ;; \
+        *) echo "unsupported architecture $arch" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /tmp/rustup-init \
+        "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${arch}-unknown-linux-gnu/rustup-init" \
+    && echo "${sum}  /tmp/rustup-init" | sha256sum -c - \
     && chmod +x /tmp/rustup-init \
     && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "${RUST_TOOLCHAIN}" \
     && rm /tmp/rustup-init

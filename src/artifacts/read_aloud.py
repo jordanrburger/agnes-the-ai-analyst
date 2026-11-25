@@ -425,6 +425,7 @@ _WORDS: dict[str, dict[str, str]] = {
         "or": "nebo",
         "per": "za",
         "to": "až",
+        "->": "na",
         "oclock": "hodin",
         "$": "dolarů",
         "€": "eur",
@@ -446,6 +447,7 @@ _WORDS: dict[str, dict[str, str]] = {
         "or": "alebo",
         "per": "za",
         "to": "až",
+        "->": "na",
         "oclock": "hodín",
         "$": "dolárov",
         "€": "eur",
@@ -467,6 +469,7 @@ _WORDS: dict[str, dict[str, str]] = {
         "or": "lub",
         "per": "na",
         "to": "do",
+        "->": "na",
         "oclock": "",
         "$": "dolarów",
         "€": "euro",
@@ -488,6 +491,7 @@ _WORDS: dict[str, dict[str, str]] = {
         "or": "oder",
         "per": "pro",
         "to": "bis",
+        "->": "auf",
         "oclock": "Uhr",
         "$": "Dollar",
         "€": "Euro",
@@ -509,6 +513,7 @@ _WORDS: dict[str, dict[str, str]] = {
         "or": "or",
         "per": "per",
         "to": "to",
+        "->": "to",
         "oclock": "o'clock",
         "$": "dollars",
         "€": "euros",
@@ -574,6 +579,7 @@ def speakable(text: str, language: str) -> str:
     )
     out = re.sub(r"\s*[(\[{]\s*", ", ", out)
     out = re.sub(r"\s*[)\]}]\s*", ", ", out)
+    out = re.sub(r"\s*(?:->|→|=>)\s*", f" {words['->']} ", out)
     out = out.replace(">=", "≥").replace("<=", "≤")
     for symbol in ("≤", "≥", "<", ">"):
         out = re.sub(rf"\s*{re.escape(symbol)}\s?(?=[-−]?\d)", f" {words[symbol]} ", out)
@@ -742,6 +748,21 @@ def version_dir(artifact_id: str, number: int) -> Path:
 
 def voice_dir(artifact_id: str, number: int, voice_id: str) -> Path:
     return version_dir(artifact_id, number) / _safe(voice_id)
+
+
+def mark_waiting(artifact_id: str, number: int, voice_id: str) -> None:
+    path = voice_dir(artifact_id, number, voice_id) / "waiting"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+
+
+def last_progress(artifact_id: str, number: int, voice_id: str, manifest: dict) -> float:
+    progress = float(manifest.get("updated_at") or 0)
+    try:
+        waiting = (voice_dir(artifact_id, number, voice_id) / "waiting").stat().st_mtime
+    except OSError:
+        return progress
+    return max(progress, waiting)
 
 
 def part_path(artifact_id: str, number: int, voice_id: str, index: int) -> Path:

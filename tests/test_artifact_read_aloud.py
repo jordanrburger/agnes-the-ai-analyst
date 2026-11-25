@@ -49,6 +49,7 @@ def test_speakable_text_drops_symbols_and_says_abbreviations():
         "Krysař, 1915, marže, 12 procent, změna minus 1,2 milionu korun."
     )
     assert speakable("Target >= 5, latency<=200 ms.", "en") == "Target at least 5, latency at most 200 ms."
+    assert speakable("Headcount: 14 -> 18.", "en") == "Headcount, 14 to 18."
 
 
 def test_a_long_document_is_cut_at_a_word_and_says_so(monkeypatch):
