@@ -61,6 +61,7 @@ class AgentToolApprovalsPgRepository:
         """
         wanted = sorted(set(keys))
         with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT id FROM agents WHERE id = :a FOR NO KEY UPDATE"), {"a": agent_id})
             if wanted:
                 conn.execute(
                     sa.text("DELETE FROM agent_tool_approvals WHERE agent_id = :a AND NOT (grant_key = ANY(:keys))"),
