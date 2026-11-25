@@ -747,6 +747,24 @@ def test_a_full_listing_then_a_change_leaves_the_same_ledger_as_a_full_re_listin
     assert by_content(first) == by_content(second) == {"sha-alpha": "done", "sha-beta-2": "done"}
 
 
+def test_purging_a_deleted_collection_drops_its_ledger_and_a_sharepoint_purge_keeps_it(pg_env):
+    from app.worker.kinds import _purge_released_content
+    from connectors.sharepoint.facts_extraction import load_state, save_state
+    from src.facts.collection_scope import ledger_key
+    from src.repositories import file_corpora_repo
+
+    _seed_collection()
+    key = ledger_key(CORPUS_A)
+    save_state(key, {"version": 1, "docs": {"cf_1": {"status": "done", "extracted_sha": "sha-1"}}})
+    file_corpora_repo().soft_delete(CORPUS_A)
+
+    _purge_released_content({"corpus_id": CORPUS_A}, "sharepoint")
+    assert set(load_state(key)["docs"]) == {"cf_1"}
+
+    _purge_released_content({"corpus_id": CORPUS_A}, "all")
+    assert load_state(key)["docs"] == {}
+
+
 # ---------------------------------------------------------------------------
 # Skips and refusals
 # ---------------------------------------------------------------------------

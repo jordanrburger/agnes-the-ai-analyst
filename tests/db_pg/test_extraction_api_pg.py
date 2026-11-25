@@ -2419,6 +2419,21 @@ def test_a_collection_extraction_is_refused_until_facts_are_on_then_enqueues_onc
     assert refused.status_code == 409
     assert refused.json()["detail"]["error"] == "facts_extraction_disabled"
 
+    fed = client.post("/api/collections", json={"name": "From SharePoint"}, headers=_auth(token)).json()["id"]
+    connection = client.post(
+        "/api/admin/source-connections",
+        json={
+            "name": "routes-a-collection",
+            "source_type": "sharepoint",
+            "config": {"tenant_id": "t1", "client_id": "c1", "scopes": [{"collection_id": fed}]},
+        },
+        headers=_auth(token),
+    )
+    assert connection.status_code == 201, connection.text
+    routed = client.post(url.format(fed), headers=_auth(token))
+    assert routed.status_code == 409
+    assert routed.json()["detail"]["error"] == "collection_fed_by_sharepoint"
+
     monkeypatch.setenv("AGNES_EXTRACTION_FACTS_ENABLED", "1")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     queued = client.post(url.format(collection_id), headers=_auth(token))
