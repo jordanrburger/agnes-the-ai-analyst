@@ -3404,6 +3404,7 @@ JOB_POSTURE: dict[str, str] = {
     "data-refresh": "job.run",
     "marketplaces-sync": "job.run",
     "session-collector": "job.run",
+    "brain-fast-path": "job.run",
     "corporate-memory-improve": "job.run",
     "corporate-memory-check": "job.run",
     "corporate-memory-recheck": "job.run",

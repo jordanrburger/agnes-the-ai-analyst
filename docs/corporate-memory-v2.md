@@ -1874,6 +1874,71 @@ and not re-verified in <N> days" and no evidence. An item with an open
 `retire` proposal, or one rejected within the window, is skipped. `auto`
 never applies `retire`, so a person decides each one.
 
+## The fast path
+
+Without it, a correction waits for the conversation to go quiet (5 minutes for chat, 30 for telemetry), then
+for the next analysis sweep, then for the hourly improvement run: hours end to end. With the `brain_fast_path`
+switch on:
+
+1. **Score.** When a chat turn ends (`app/chat/manager.py`, the `done` frame) or new telemetry events are
+   stored (`app/api/otlp.py`, `app/worker/otlp_inbox_drain.py`, after a 30-second delay), a `brain-fast-path`
+   job (`app/worker/kinds_brain_fast_path.py`, light lane, one queued job per conversation) scores every
+   message of the person not scored before. The window is the message (first 2,500 characters) and Agnes's
+   answer before it (last 1,200 characters). `src/corporate_memory/fast_path.py` embeds both with the
+   built-in model (`embed_builtin_texts`) and applies the logistic head trained for that model, from
+   `src/corporate_memory/fast_path_heads/<model>.json`: the message vector plus the cosine between message and
+   answer. No model call. A head ships for each built-in model, `bge-m3` and `bge-small`. The classifier always
+   embeds with the built-in model, also when search uses an embedding endpoint; when the built-in model is not
+   available, nothing is flagged and the reason is logged. The what-if counts only scores from the current
+   head, so a model switch does not mix the two heads' scores.
+   Measured on the same labelled messages, at the 0.9 catch target bge-m3 analyses 42% of conversations early
+   and bge-small 45%; per message bge-small is weaker (catches 47% of corrections when 10% of messages are
+   flagged, bge-m3 63%), English and Czech alike.
+2. **Flag.** The head stores a score cutoff per catch target, measured on labelled conversations.
+   `corporate_memory_v2.fast_path_catch_target` (default 0.9) picks the cutoff: the share of conversations
+   with a correction or a taught fact that should be caught. Each conversation's messages are scored on their
+   own, so one conversation can be flagged several times and most are never flagged.
+3. **Analyse now.** A flagged conversation is analysed at once (`analyse_chat_now` for chat, the analyst
+   `FacetsProcessor` for telemetry), with the same extraction and capture as the sweep. Session analysis still
+   decides whether there is a fact.
+4. **Propose and check now.** A `corporate-memory-improve` job with payload `only: conversation` (priority 10,
+   its own budget) runs `improve_conversation` on that conversation's signals only, and the new proposals are
+   sent to checks at once. When the capture is not complete yet, it waits 30 seconds, up to ten times.
+   Approval follows the instance's policy unchanged. With session sensitivity on, the early analysis waits
+   for the rating (one minute, up to fifteen times) and then leaves the conversation to the sweep.
+
+Two things keep the steps after analysis fast. The improvement agent keeps candidate vectors in the worker
+process (`_cached_builtin_embed` in `retrieval.py`), so only the first run after a restart embeds every item;
+and a requested check run that finds another run in progress tries again every 30 seconds instead of waiting
+for the 10-minute tick (`kinds_memory_checks.py`). A check that waits for the daily check budget still waits
+for the budget's reset.
+
+The sweep keeps running. A chat conversation that ends right after the early analysis is not analysed
+again (its facets are cached on `conversation_end`); a conversation that goes on is analysed again at its
+end, and so is a telemetry session.
+
+Every score lands in `fast_path_decisions` (source, thread, message index, score, cutoff, language, latency,
+job, and for the flagged message the early analysis time, its signals and its proposals). The `fast_path`
+section of loop health (`GET /api/memory/pipeline`, `agnes admin memory pipeline`) reads it with the
+`user_corrected` and `user_taught` signals that session analysis stored in the window:
+
+- **Catch rate**: of the scored conversations where analysis found a correction or a taught fact, the share
+  the fast path flagged; per corpus and per detected language.
+- **Precision**: the share of early analyses that found one.
+- **Comparison**: for each early analysis followed by a later full analysis of the same conversation, the
+  corrections and taught facts both found, only the early one found, and only the later one found (matched by
+  kind and subject words). This is the measure for running analysis only on flagged conversations one day.
+- **Speed and cost**: median minutes from the score to the early analysis and to the proposal, proposal
+  statuses, the model cost of the fast path's jobs, and the classifier's latency.
+- **What if**: for each catch target the head knows, the share of conversations it would have analysed early
+  and the share of corrections it would have caught.
+
+Retrain a head with `scripts/train_fast_path_head.py <examples.jsonl> --model <model>`: one JSON line per message with
+`conversation`, `user`, `prev` and `label` (1 for a correction or a taught fact). It embeds with the
+built-in model (or reads `--embeddings`), measures the cutoffs with five folds grouped by conversation, fits
+the head on everything and writes `src/corporate_memory/fast_path_heads/<model>.json`. The head holds weights and
+cutoffs only, no text. Train it on Keboola's own conversations; customer text never leaves an instance.
+
 ## Loop health and Impact (M6)
 
 `GET /api/memory/pipeline?days=7` (`agnes admin memory pipeline [--days N]

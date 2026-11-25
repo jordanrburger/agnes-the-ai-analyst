@@ -418,6 +418,7 @@ def _argument(name, world, conn):
         "no_checks_reason": "no_checks",
         "max_evaluations": 3,
         "prompt_version": 5,
+        "kinds": ["user_corrected", "user_taught", "source_gap", "knowledge_missing", "user_stated_self"],
         "people": ["analyst1"],
         "user_ids": ["analyst1", "admin1"],
         "stale_after_days": 0,

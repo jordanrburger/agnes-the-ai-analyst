@@ -932,6 +932,55 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    @contextmanager
+    def conversation_claim(self, *, source: str, thread_id: str) -> Iterator[bool]:
+        key = f"memory_improve:{source}:{thread_id}"
+        with self._engine.connect() as conn:
+            held = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": key}).scalar())
+            conn.commit()
+            try:
+                yield held
+            finally:
+                if held:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": key})
+                conn.commit()
+
+    def unconsumed_conversation(
+        self, *, source: str, thread_id: str, prompt_version: int, reader: MemoryReader
+    ) -> dict[str, Any] | None:
+        reader.require_organisation()
+        captures = self._captures
+        stmt = sa.select(
+            captures.c.source, captures.c.thread_id, captures.c.conversation_end, captures.c.updated_at
+        ).where(
+            captures.c.source == source,
+            captures.c.thread_id == thread_id,
+            captures.c.prompt_version == prompt_version,
+            captures.c.status == CAPTURE_COMPLETE,
+            sa.or_(captures.c.consumed_end.is_(None), captures.c.consumed_end < captures.c.conversation_end),
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).first()
+        return dict(row._mapping) if row is not None else None
+
+    def analysis_signals_since(
+        self, *, since: datetime, kinds: Sequence[str], reader: MemoryReader
+    ) -> list[dict[str, Any]]:
+        reader.require_organisation()
+        table = self._table
+        stmt = (
+            sa.select(table.c.source, table.c.thread_id, table.c.signal_kind, table.c.subject, table.c.created_at)
+            .where(
+                table.c.origin == ORIGIN_SESSION_ANALYSIS,
+                table.c.signal_kind.in_(list(kinds)),
+                table.c.created_at >= since,
+                reader.signal_clause(table),
+            )
+            .order_by(table.c.created_at)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
     def signals_for_conversation(self, *, source: str, thread_id: str, prompt_version: int, reader: MemoryReader) -> list[dict[str, Any]]:
         table = self._table
         stmt = (
