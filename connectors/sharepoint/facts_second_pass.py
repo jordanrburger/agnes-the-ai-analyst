@@ -101,6 +101,10 @@ class SpendCap:
             self.spent_usd += actual
 
 
+def _spaced(text: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text).replace("_", " ")
+
+
 def attribute_holders(models: Sequence[Mapping[str, Any]]) -> dict[str, tuple[str, ...]]:
     holders: dict[str, list[str]] = {}
     for entry in models:
@@ -109,9 +113,7 @@ def attribute_holders(models: Sequence[Mapping[str, Any]]) -> dict[str, tuple[st
                 continue
             fields = [f for f in dataset.get("fields") or [] if isinstance(f, dict) and f.get("name")]
             holders.setdefault(str(dataset.get("name")), []).extend(
-                f"{f['name']} {f.get('description') or ''} {field_type_label(f, agnes_extension(f)) or ''}".replace(
-                    "_", " "
-                )
+                _spaced(f"{f['name']} {f.get('description') or ''} {field_type_label(f, agnes_extension(f)) or ''}")
                 for f in fields
             )
         for relationship in (entry.get("model") or {}).get("relationships") or []:
@@ -125,7 +127,7 @@ def attribute_holders(models: Sequence[Mapping[str, Any]]) -> dict[str, tuple[st
                 f"{name} {spec.get('description') or ''} {spec.get('type') or ''}"
                 for name, spec in ((n, s if isinstance(s, dict) else {}) for n, s in edge_attrs.items())
             )
-            text = f"{relationship.get('name') or ''} {relationship.get('ai_context') or ''} {typed}".replace("_", " ")
+            text = _spaced(f"{relationship.get('name') or ''} {relationship.get('ai_context') or ''} {typed}")
             for end in {str(relationship.get("from") or ""), str(relationship.get("to") or "")} - {""}:
                 holders.setdefault(end, []).append(text)
     return {name: tuple(texts) for name, texts in holders.items()}

@@ -22,7 +22,7 @@ SWITCH = "extraction_facts_coverage_manifest"
 FLAG_KINDS = ("table_row", "amount", "id", "person")
 IDENTITY_ATTRS = frozenset({"id", "name", "title", "label"})
 _SEPARATOR_CELL = re.compile(r":?-{2,}:?")
-_NON_ALNUM = re.compile(r"[\W_]+")
+_NON_ALNUM = re.compile(r"[^a-z0-9]+")
 _EMPTY_CELL = re.compile(r"(?i)(?:nan|none|null|n/?a|nat|-+|\\?\*)?")
 EXPORT_MIN_ROWS = 20
 EXPORT_DATA_SHARE = 0.5
@@ -46,6 +46,7 @@ class _Claim:
     quotes: tuple[str, ...]
     is_fact: bool
     names: frozenset[str] = frozenset()
+    name_tokens: frozenset[str] = frozenset()
     spans: list[tuple[int, int]] = field(default_factory=list)
 
 
@@ -136,8 +137,15 @@ def _claim(kind: str, raw: Mapping[str, Any]) -> _Claim:
     quotes = tuple(str(e.get("quote") or "") for e in raw.get("evidence") or [] if isinstance(e, Mapping))
     is_fact = kind == "edge" or any(a not in IDENTITY_ATTRS for a in attrs if attrs[a] not in (None, "", [], {}))
     names: set[str] = set()
+    name_tokens: set[str] = set()
     if kind == "node":
         names = {_slug(raw.get("id"))} | {slugify(str(attrs[a])) for a in IDENTITY_ATTRS if attrs.get(a)}
+        name_tokens = {
+            word
+            for a in IDENTITY_ATTRS
+            if attrs.get(a)
+            for word in re.findall(r"[^\W\d_]{3,}", normalise_text(attrs[a]))
+        }
     return _Claim(
         frozenset(s for s in slugs if s and s != "x"),
         words,
@@ -145,6 +153,7 @@ def _claim(kind: str, raw: Mapping[str, Any]) -> _Claim:
         quotes,
         is_fact,
         frozenset(n for n in names if n and n != "x"),
+        frozenset(name_tokens),
     )
 
 
@@ -290,7 +299,9 @@ def coverage_manifest(
     slugs = frozenset(s for c in claims for s in c.slugs)
     numbers = tuple(n for c in claims for n in c.numbers)
     names = frozenset(n for c in claims for n in c.names)
-    name_words = frozenset(w for n in names for w in n.split("-") if len(w) >= 3)
+    name_words = frozenset(w for n in names for w in n.split("-") if len(w) >= 3) | frozenset(
+        w for c in claims for w in c.name_tokens
+    )
     exports = export_tables(units)
     rows_skipped = 0
     flags: list[dict[str, Any]] = []

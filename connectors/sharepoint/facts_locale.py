@@ -57,15 +57,19 @@ _CODES = "|".join(CURRENCY_CODES)
 _WORDS = "|".join(re.escape(w) for w in _CURRENCY_WORDS)
 _SIGNS = f"[{re.escape(CURRENCY_SIGNS)}]"
 
-_NUMBER_PATTERN = re.compile(rf"({NUMBER})(?:\s?({_SCALE})\.?(?![\w]))?(?!\d)", re.IGNORECASE)
-_GROUP_SPACE = r"[ \u00a0\u202f]"
-_START = (
-    r"(?<!\d)(?<!\d[.,'\u2019])"
-    rf"(?<!(?<!\d)\d{_GROUP_SPACE})(?<!(?<!\d)\d\d{_GROUP_SPACE})(?<!(?<!\d)\d\d\d{_GROUP_SPACE})"
+_NUMBER_PATTERN = re.compile(
+    rf"({NUMBER})(?:\s?({_SCALE})\.?(?![\w]))?(?:(?!\w)|(?=(?:{_CODES}|{_WORDS})(?![\w])))", re.IGNORECASE
 )
+_GROUP_SPACE = r"[ \u00a0\u202f]"
+_GROUPED_START = (
+    r"(?<!\d)(?<!\d[.,'\u2019])"
+    rf"(?<!(?<!\w)\d{_GROUP_SPACE})(?<!(?<!\w)\d\d{_GROUP_SPACE})(?<!(?<!\w)\d\d\d{_GROUP_SPACE})"
+)
+_START = rf"{_GROUPED_START}(?<!{_LETTER})"
+_PREFIXED_NUMBER = rf"{_GROUPED_START}(?>{NUMBER})"
 _AMOUNT_NUMBER = rf"{_START}(?>{NUMBER})"
 AMOUNT = re.compile(
-    rf"(?:(?:{_CODES})\s?|(?<![A-Za-z{re.escape(CURRENCY_SIGNS)}!]){_SIGNS}){_AMOUNT_NUMBER}(?:\s?(?i:{_SCALE})\.?)?(?![\w])"
+    rf"(?:(?:{_CODES})\s?|(?<![A-Za-z{re.escape(CURRENCY_SIGNS)}!]){_SIGNS}){_PREFIXED_NUMBER}(?:\s?(?i:{_SCALE})\.?)?(?![\w])"
     rf"|{_AMOUNT_NUMBER}\s?(?:(?i:{_SCALE})\.?\s?)?(?:{_CODES}|{_WORDS}|{_SIGNS})(?![\w])"
     rf"|{_AMOUNT_NUMBER}\s?%"
     rf"|{_AMOUNT_NUMBER}\s?out of\s?\d+"
@@ -146,7 +150,9 @@ def person_spans(body: str, name_words: frozenset[str], fold: Callable[[str], st
     spans += [
         m.span(1)
         for m in _INVERTED.finditer(body)
-        if _capitalised(m.group(2)) and _capitalised(m.group(3)) and {fold(m.group(2)), fold(m.group(3))} & name_words
+        if _capitalised(m.group(2))
+        and _capitalised(m.group(3))
+        and ({fold(m.group(2)), fold(m.group(3))} | {m.group(2).casefold(), m.group(3).casefold()}) & name_words
     ]
     kept: list[tuple[int, int]] = []
     for start, end in sorted(spans):
