@@ -249,7 +249,7 @@ export function useReadAloud(
         if (blocked(err) && element.src) {
           paused.current = true
           setState('paused')
-          toast.info('Press play to start reading.')
+          toast.info('Choose Resume reading to start.')
           return
         }
         stop()
