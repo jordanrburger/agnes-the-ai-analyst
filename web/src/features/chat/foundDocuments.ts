@@ -1,4 +1,5 @@
 import type { JsonValue } from '../../api/chatFrames'
+import { askInChat } from '../../patterns/askHandoff'
 import { withoutFence } from './factsScope'
 import type { ToolPart } from './model'
 import { plainToolName } from './stepLabels'
@@ -12,6 +13,8 @@ export interface FoundDocument {
   snippet: string
   nameOnly: boolean
   folder: string
+  collectionSlug: string
+  collection: string
 }
 
 const DOCUMENT_TOOLS: ReadonlySet<string> = new Set(['collections_search'])
@@ -69,6 +72,8 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
       url: httpUrl(hit.source_url),
       snippet: snippetOf(hit.text),
       folder: folderOf(hit.path, name),
+      collectionSlug: text(hit.collection_slug),
+      collection: text(hit.collection_name),
       nameOnly:
         hit.matched_on === undefined ? hit.confidence === 'low' : hit.matched_on === 'filename',
     })
@@ -95,3 +100,25 @@ export const chosenFilesContext = (documents: readonly FoundDocument[]) => ({
       : `${documents.length} chosen files`,
   state: documents.map((document) => document.name).join(' · '),
 })
+
+export const askAboutFilesLead = (documents: readonly FoundDocument[]) => {
+  const names = documents.map((document) => document.name)
+  const shown = names.slice(0, 2).join(' and ')
+  return names.length > 2
+    ? `About ${names.slice(0, 2).join(', ')} and ${names.length - 2} more:`
+    : `About ${shown}:`
+}
+
+export const askAboutFilesInChat = (documents: readonly FoundDocument[]) =>
+  askInChat(
+    `${askAboutFilesLead(documents)} `,
+    [],
+    {
+      kind: 'documents',
+      title: chosenFilesContext(documents).title,
+      files: documents.map((document) => document.name),
+    },
+    false,
+    null,
+    true,
+  )

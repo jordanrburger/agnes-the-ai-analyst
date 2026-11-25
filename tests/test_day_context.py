@@ -125,3 +125,21 @@ def test_a_working_copy_too_long_for_one_message_is_refused_before_the_message_l
     with pytest.raises(working_copy.WorkingCopyRefused) as refused:
         working_copy.for_session(_designer(), "me@example.com", {**WORKING_COPY, "yaml": "y" * 300}, "Rename it")
     assert refused.value.reason == "working_copy_too_large"
+
+
+DOCUMENTS = {"kind": "documents", "title": "2 chosen files", "files": ["Acme SOW.docx", "Globex SOW.pdf"]}
+
+
+def test_chosen_documents_ride_as_fenced_data_even_without_home(monkeypatch):
+    from app import instance_config
+    from app.api.chat import _text_about_day
+
+    monkeypatch.setattr(instance_config, "get_home_dashboard_enabled", lambda: False)
+    text = _text_about_day(_Repo("me@example.com"), "c1", "me@example.com", DOCUMENTS, "Compare the fees")
+    assert text.startswith(day_context.BLOCK_LEAD)
+    assert "chose these documents" in text
+    assert "Globex SOW.pdf" in text
+    assert text.endswith("Compare the fees")
+    record, question = day_context.split(text)
+    assert record["files"] == ["Acme SOW.docx", "Globex SOW.pdf"]
+    assert question == "Compare the fees"

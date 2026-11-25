@@ -21,10 +21,12 @@ function Harness({
   data = rows,
   below = false,
   footer,
+  keepFooter = false,
 }: {
   data?: Row[]
   below?: boolean
   footer?: ReactNode
+  keepFooter?: boolean
 }) {
   const [term, setTerm] = useState('')
   const [sel, setSel] = useState<FacetSelection>({})
@@ -56,6 +58,7 @@ function Harness({
         </div>
       }
       body={{
+        keepFooter,
         columns: [
           {
             id: 'name',
@@ -221,6 +224,15 @@ describe('IndexSection', () => {
     expect(container.querySelector('.pkg-foot')).toBeNull()
     expect(screen.getByText(NOTHING_FOUND)).toBeTruthy()
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
+    expect(container.querySelector('.pkg-foot')).toBeTruthy()
+  })
+
+  it('keeps a footer the page asks to keep under nothingFound', () => {
+    const { container } = render(
+      <Harness data={[rows[0]!]} below keepFooter footer={<p className="pkg-foot">Footer</p>} />,
+    )
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
+    expect(screen.getByText(NOTHING_FOUND)).toBeTruthy()
     expect(container.querySelector('.pkg-foot')).toBeTruthy()
   })
 

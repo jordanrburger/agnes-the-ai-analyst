@@ -13,7 +13,6 @@ import {
   type FoundDocument,
 } from './foundDocuments'
 import { retriesSearch, searchOutcomeCopy } from './searchOutcome'
-import { ASK_AGAIN_WAITS } from './timedOutApproval'
 
 export const DOCUMENTS_SHOWN = 5
 
@@ -65,10 +64,14 @@ const FoundList = ({
   documents,
   where,
   onAskAbout,
+  detailsHref,
+  showCollection = false,
 }: {
   documents: readonly FoundDocument[]
   where: string
   onAskAbout?: (chosen: readonly FoundDocument[]) => void
+  detailsHref?: (document: FoundDocument) => string | null
+  showCollection?: boolean
 }) => {
   const [open, setOpen] = useState(false)
   const [selecting, setSelecting] = useState(false)
@@ -90,7 +93,7 @@ const FoundList = ({
     })
   const meta = [
     linked.length === 0
-      ? 'No links'
+      ? ''
       : linked.length < documents.length
         ? pluralize(linked.length, 'with a link', 'with links')
         : '',
@@ -128,24 +131,34 @@ const FoundList = ({
             stopSelecting()
           }}
         >
-          {chosen.length === 1 ? 'Ask about it' : 'Ask about these'}
+          Ask about these
         </Button>
       )}
     </>
   ) : (
-    linked.length > 0 && (
-      <>
-        {(onAskAbout ? documents.length > 1 : linked.length > 1) && (
+    <>
+      {onAskAbout && documents.length === 1 && documents[0] ? (
+        <Button
+          variant="invisible"
+          size="small"
+          onClick={() => documents[0] && onAskAbout([documents[0]])}
+        >
+          Ask about it
+        </Button>
+      ) : (
+        (onAskAbout ? documents.length > 1 : linked.length > 1) && (
           <Button variant="invisible" size="small" onClick={() => setSelecting(true)}>
             Choose files
           </Button>
-        )}
+        )
+      )}
+      {linked.length > 0 && (
         <Button variant="invisible" size="small" onClick={() => void copyLinks(linked)}>
           <Copy aria-hidden size={13} />
           {pluralWord(linked.length, 'Copy link', `Copy ${linked.length} links`)}
         </Button>
-      </>
-    )
+      )}
+    </>
   )
   return (
     <ChatThingList
@@ -157,7 +170,7 @@ const FoundList = ({
           title={
             selecting
               ? chosen.length === 0
-                ? 'Choose files to copy'
+                ? 'Choose files'
                 : `${chosen.length} selected`
               : `Found ${pluralize(documents.length, 'file', 'files')}`
           }
@@ -177,14 +190,17 @@ const FoundList = ({
                 label: `Select ${document.name}`,
               }
             : undefined,
-        name:
-          document.url && !selecting ? (
-            <AppLink href={document.url} external>
+        name: (() => {
+          const href = selecting ? null : (document.url ?? detailsHref?.(document) ?? null)
+          if (!href) return <span>{breakable(document.name)}</span>
+          return document.url ? (
+            <AppLink href={href} external>
               {breakable(document.name)}
             </AppLink>
           ) : (
-            <span>{breakable(document.name)}</span>
-          ),
+            <AppLink href={href}>{breakable(document.name)}</AppLink>
+          )
+        })(),
         hint:
           [
             linked.length > 0 && !document.url ? 'No link' : '',
@@ -192,7 +208,10 @@ const FoundList = ({
           ]
             .filter(Boolean)
             .join(' · ') || undefined,
-        meta: document.folder || undefined,
+        meta:
+          [showCollection ? document.collection : '', document.folder]
+            .filter(Boolean)
+            .join(' › ') || undefined,
         snippet: document.snippet || undefined,
         hoverActions:
           document.url && !selecting ? (
@@ -227,18 +246,18 @@ const FoundList = ({
 
 export const DocumentResults = memo(function DocumentResults({
   search,
-  question,
-  onSend,
+  onRetry,
   onAskAbout,
-  disabled = false,
-  disabledReason,
+  detailsHref,
+  retryDisabledReason,
+  showCollection,
 }: {
   search: DocumentSearch
-  question: string
-  onSend?: (text: string) => void
+  onRetry?: () => void
   onAskAbout?: (chosen: readonly FoundDocument[]) => void
-  disabled?: boolean
-  disabledReason?: string
+  detailsHref?: (document: FoundDocument) => string | null
+  retryDisabledReason?: string
+  showCollection?: boolean
 }) {
   const where = search.searchedIn
     ? searchedInText(search.searchedIn)
@@ -246,9 +265,17 @@ export const DocumentResults = memo(function DocumentResults({
       ? `Tried ${folderLabel(search.tried)}`
       : ''
   if (!search.outcome)
-    return <FoundList documents={search.documents} where={where} onAskAbout={onAskAbout} />
+    return (
+      <FoundList
+        documents={search.documents}
+        where={where}
+        onAskAbout={onAskAbout}
+        detailsHref={detailsHref}
+        showCollection={showCollection}
+      />
+    )
   const copy = searchOutcomeCopy(search.outcome)
-  const retry = onSend && retriesSearch(search.outcome)
+  const retry = onRetry && retriesSearch(search.outcome)
   return (
     <ChatThingList
       variant="documents"
@@ -269,9 +296,9 @@ export const DocumentResults = memo(function DocumentResults({
             <Button
               variant="secondary"
               size="small"
-              disabled={disabled}
-              disabledReason={disabled ? (disabledReason ?? ASK_AGAIN_WAITS) : undefined}
-              onClick={() => onSend(searchAgainMessage(question))}
+              disabled={retryDisabledReason !== undefined}
+              disabledReason={retryDisabledReason}
+              onClick={onRetry}
             >
               Search again
             </Button>

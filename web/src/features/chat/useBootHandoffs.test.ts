@@ -20,6 +20,7 @@ describe('boot hand-offs', () => {
     expect(handoffQuestion(ask, 'c2', '')).toBeNull()
     expect(handoffQuestion({ ...ask, text: '' }, null, '')).toBeNull()
     expect(handoffQuestion(null, null, '')).toBeNull()
+    expect(handoffQuestion({ ...ask, draft: true }, null, '')).toBeNull()
   })
 
   it('puts a seeded question above a draft once and never twice', () => {

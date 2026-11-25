@@ -86,8 +86,10 @@ const splitDay = (text: string) => {
   const parsed = fenced(text, DAY_LEAD)
   const { payload } = parsed ?? {}
   if (!parsed || !payload || typeof payload.title !== 'string') return null
-  const kind: 'meeting' | 'issue' | null =
-    payload.kind === 'meeting' ? 'meeting' : payload.kind === 'issue' ? 'issue' : null
+  const kind: 'meeting' | 'issue' | 'documents' | null =
+    payload.kind === 'meeting' || payload.kind === 'issue' || payload.kind === 'documents'
+      ? payload.kind
+      : null
   if (!kind) return null
   const about = dayChip({
     kind,

@@ -42,6 +42,11 @@ export type ChatAbout =
       url?: string
       brief?: string[]
     }
+  | {
+      kind: 'documents'
+      title: string
+      files: string[]
+    }
 
 function stashFiles(files: File[]): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -82,6 +87,7 @@ export function askInChat(
   about?: ChatAbout,
   send = false,
   session: string | null = null,
+  draft = false,
 ): Promise<boolean> {
   const text = question.trim()
   if (!text && files.length === 0) return Promise.resolve(false)
@@ -95,6 +101,7 @@ export function askInChat(
           at: Date.now(),
           ...(about && text ? { about } : {}),
           ...(send ? { send: true } : {}),
+          ...(draft && !send ? { draft: true } : {}),
           ...(session ? { session } : {}),
         }),
       )
@@ -140,6 +147,7 @@ export interface HomeAsk {
   about: ChatAbout | null
   send: boolean
   session: string | null
+  draft?: boolean
 }
 
 export interface HomeTool {
@@ -154,7 +162,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const isChatAbout = (value: unknown): value is ChatAbout =>
   isRecord(value) &&
-  (value.kind === 'meeting' || value.kind === 'issue') &&
+  (value.kind === 'meeting' || value.kind === 'issue' || value.kind === 'documents') &&
   typeof value.title === 'string'
 
 const isChatTool = (value: unknown): value is ChatTool =>
@@ -187,6 +195,7 @@ const homeAsk = (data: Record<string, unknown> | null, now: number): HomeAsk | n
     about: text && isChatAbout(data.about) ? data.about : null,
     send: data.send === true,
     session: typeof data.session === 'string' && data.session ? data.session : null,
+    ...(data.draft === true ? { draft: true } : {}),
   }
 }
 

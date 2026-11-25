@@ -199,7 +199,7 @@ describe('document search block', () => {
 
 describe('ask about chosen files', () => {
   it('names the chosen files without internal ids', async () => {
-    const { chosenFilesContext } = await import('./foundDocuments')
+    const { askAboutFilesLead, chosenFilesContext } = await import('./foundDocuments')
     const doc = (name: string) => ({
       key: name,
       fileId: `cf_${name}`,
@@ -208,11 +208,17 @@ describe('ask about chosen files', () => {
       snippet: '',
       nameOnly: false,
       folder: '',
+      collectionSlug: '',
+      collection: '',
     })
     expect(chosenFilesContext([doc('a.docx'), doc('b.pdf')])).toEqual({
       title: '2 chosen files',
       state: 'a.docx · b.pdf',
     })
     expect(chosenFilesContext([doc('a.docx')]).title).toBe('a.docx')
+    expect(askAboutFilesLead([doc('a.docx'), doc('b.pdf')])).toBe('About a.docx and b.pdf:')
+    expect(askAboutFilesLead([doc('a'), doc('b'), doc('c'), doc('d')])).toBe(
+      'About a, b and 2 more:',
+    )
   })
 })

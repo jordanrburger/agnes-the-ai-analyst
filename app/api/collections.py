@@ -703,16 +703,26 @@ _SEARCHED_NAMES_SHOWN = 5
 
 
 def _attach_paths(results: list[dict]) -> None:
-    repo = corpus_files_repo()
+    files = corpus_files_repo()
+    corpora = file_corpora_repo()
     paths: dict[str, str | None] = {}
+    slugs: dict[str, str | None] = {}
+    names: dict[str, str | None] = {}
     for hit in results:
         file_id = hit.get("file_id")
-        if not file_id:
-            continue
-        if file_id not in paths:
-            row = repo.get(file_id)
-            paths[file_id] = row.get("path") if row else None
-        hit["path"] = paths[file_id]
+        if file_id:
+            if file_id not in paths:
+                row = files.get(file_id)
+                paths[file_id] = row.get("path") if row else None
+            hit["path"] = paths[file_id]
+        corpus_id = hit.get("corpus_id")
+        if corpus_id:
+            if corpus_id not in slugs:
+                corpus = corpora.get(corpus_id)
+                slugs[corpus_id] = corpus.get("slug") if corpus else None
+                names[corpus_id] = corpus.get("name") if corpus else None
+            hit["collection_slug"] = slugs[corpus_id]
+            hit["collection_name"] = names[corpus_id]
 
 
 def _searched_in(corpus_ids: list[str], path_prefix: str | None) -> dict:

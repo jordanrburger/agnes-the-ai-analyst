@@ -53,7 +53,7 @@ import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
 import { AnswerDataTable } from './AnswerDataTable'
-import { DocumentResults, documentSearchText } from './DocumentResults'
+import { DocumentResults, documentSearchText, searchAgainMessage } from './DocumentResults'
 import { withDocumentSearch } from './documentSearch'
 import { chosenFilesContext, type FoundDocument } from './foundDocuments'
 import { referToRow } from './genui/viewState'
@@ -387,11 +387,15 @@ export const AssistantMessage = ({
                 <DocumentResults
                   key={extra.key}
                   search={extra.search}
-                  question={question}
                   onAskAbout={askAboutFiles}
-                  onSend={suggest?.onSend}
-                  disabled={suggest?.disabled}
-                  disabledReason={suggest?.disabledReason}
+                  onRetry={
+                    suggest?.onSend
+                      ? () => suggest.onSend?.(searchAgainMessage(question))
+                      : undefined
+                  }
+                  retryDisabledReason={
+                    suggest?.disabled ? (suggest.disabledReason ?? ASK_AGAIN_WAITS) : undefined
+                  }
                 />
               )
             if (extra.kind === 'table')
