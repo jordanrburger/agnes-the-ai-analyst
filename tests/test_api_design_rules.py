@@ -319,6 +319,7 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # existed. GET on the same path lists the caller's own uploads.
         "/api/chat/uploads",
         "/api/chat/{chat_id}/question-offer",
+        "/api/data-apps/{slug}/ui-commands",
         "/api/admin/semantic-coverage/drafter-access",
         # Config upserts — update existing config, not create a new resource
         "/api/admin/server-config",
