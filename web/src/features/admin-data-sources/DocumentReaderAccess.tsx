@@ -231,6 +231,8 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
         action={<ButtonInline onClick={() => void reader.refetch()}>Try again</ButtonInline>}
       />
     )
+  const inactiveReason =
+    person.active === false ? 'This reader is deactivated in Agnes.' : undefined
   return (
     <>
       <FactList
@@ -264,7 +266,8 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
       <Button
         type="button"
         variant={row.has_credential ? 'secondary' : 'primary'}
-        disabled={busy || person.active === false}
+        disabled={busy}
+        disabledReason={inactiveReason}
         onClick={() => {
           setError('')
           setDialog('write')
@@ -277,7 +280,11 @@ function ReaderEditor({ kind, connectionId, client, person }: EditorProps) {
           <Button
             type="button"
             variant="secondary"
-            disabled={busy || person.active === false || refreshing || row.status === 'refreshing'}
+            disabled={busy}
+            disabledReason={
+              inactiveReason ??
+              (refreshing || row.status === 'refreshing' ? STATES.refreshing.detail : undefined)
+            }
             onClick={() => void act('refresh')}
           >
             Refresh access
