@@ -21830,8 +21830,9 @@ def register_foundation_tools(
         "user_id", "disposition", "data", "reason", "requested_level",
         "effective_level"}], "blockers": [{"kind", "id", "name"}]}``.
         ``data`` is ``will_see_data``, ``needs_data_approval`` (the person is
-        left out by ``artifact_share(skip_uncovered=True)``; an admin has to
-        add them to a group the live-data account may serve), ``blocked``
+        left out by ``artifact_share(skip_uncovered=True)``; an admin allows
+        them the data in Share on the open artifact, where that is turned on,
+        or adds them to a group the live-data account may serve), ``blocked``
         (``blockers`` say what stops the data for everyone), ``not_possible``
         or ``no_shared_data``. ``refused`` says why the whole call would be
         refused, else null. Advisory: the save checks again. At most 200
