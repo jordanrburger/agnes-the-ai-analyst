@@ -94,27 +94,44 @@ def test_a_failing_client_does_not_leave_the_table_locked(tmp_path):
 
 def test_a_reader_holding_the_extract_does_not_block_the_write(tmp_path):
     run(tmp_path, FakeClient(), date(2026, 11, 10))
+    extract = tmp_path / "extract.duckdb"
     reader = subprocess.Popen(
         [
             sys.executable,
             "-c",
-            "import duckdb, sys, time\n"
+            "import duckdb, sys\n"
             "conn = duckdb.connect(sys.argv[1], read_only=True)\n"
             "conn.execute('SELECT 1').fetchall()\n"
             "print('ready', flush=True)\n"
-            "time.sleep(60)",
-            str(tmp_path / "extract.duckdb"),
+            "sys.stdin.read()",
+            str(extract),
         ],
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
     )
     try:
         assert reader.stdout.readline().strip() == "ready"
-        run(tmp_path, FakeClient(), date(2026, 11, 11))
+        ex.materialize_query(
+            "claude_enterprise_usage_daily_copy",
+            output_dir=str(tmp_path),
+            source_table="usage_daily",
+            settings=SETTINGS,
+            client_factory=lambda s: FakeClient(),
+            today=date(2026, 11, 11),
+        )
+        assert reader.poll() is None
     finally:
         reader.kill()
         reader.wait()
-    assert stored_days(tmp_path)[-1] == date(2026, 11, 11)
+    conn = duckdb.connect(str(extract), read_only=True)
+    try:
+        registered = conn.execute("SELECT table_name FROM _meta ORDER BY table_name").fetchall()
+        copied = conn.execute("SELECT max(date) FROM claude_enterprise_usage_daily_copy").fetchone()[0]
+    finally:
+        conn.close()
+    assert registered == [(TABLE,), ("claude_enterprise_usage_daily_copy",)]
+    assert copied == date(2026, 11, 11)
 
 
 def test_the_first_week_re_reads_the_whole_previous_month():
