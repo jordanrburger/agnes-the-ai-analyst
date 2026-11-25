@@ -987,11 +987,26 @@ def test_elevate_asks_with_the_sign_in_and_falls_back_when_it_expires(monkeypatc
         revoke.assert_not_called()
 
         replies.append(minted("ninety-days", timedelta(days=90)))
-        older_server = runner.invoke(app, ["auth", "elevate"])
+        older_server = runner.invoke(app, ["auth", "elevate", "--json"])
         assert older_server.exit_code == 1
-        assert "does not support a time-limited elevation" in older_server.output
+        assert json.loads(older_server.output)["error"] == "elevation_unsupported"
         revoke.assert_called_once_with("ninety-days")
         assert elevation_token() == "old-elevated"
+
+        revoke.reset_mock()
+
+        def sign_in_changes_while_waiting(path, **kwargs):
+            asked_with.append((path, get_token(), kwargs.get("json")))
+            save_token("someone-else", email="b@example.com")
+            return minted("crossed", timedelta(hours=1))
+
+        with patch("cli.commands.auth.api_post", side_effect=sign_in_changes_while_waiting):
+            crossed = runner.invoke(app, ["auth", "elevate", "--json"])
+        assert json.loads(crossed.output)["error"] == "sign_in_changed"
+        revoke.assert_any_call("crossed")
+        assert (get_token(), elevation_token()) == ("someone-else", None)
+        save_token("signed-in", email="a@example.com")
+        save_elevation("old-elevated", (datetime.now(UTC) + timedelta(minutes=10)).isoformat(), "old")
 
         revoke.reset_mock()
         replies.append(minted("elevated", timedelta(hours=1)))
@@ -999,7 +1014,7 @@ def test_elevate_asks_with_the_sign_in_and_falls_back_when_it_expires(monkeypatc
         assert result.exit_code == 0, result.output
         revoke.assert_called_once_with("old-elevated")
 
-    assert [call[1:] for call in asked_with] == [("signed-in", {"ttl_minutes": 60})] * 3
+    assert [call[1:] for call in asked_with] == [("signed-in", {"ttl_minutes": 60})] * 4
     assert get_token() == "elevated"
 
     save_elevation("elevated", (datetime.now(UTC) - timedelta(minutes=1)).isoformat(), "t1")
@@ -1026,7 +1041,18 @@ def test_a_revoked_elevation_falls_back_to_the_sign_in_and_a_new_login_revokes_i
         )
         return httpx.Response(401 if get_token() == "elevated" else 200, json={}, request=request)
 
-    with patch("cli.client.maintenance.send_with_maintenance_wait", side_effect=fake_send):
+    with (
+        patch("cli.client.maintenance.send_with_maintenance_wait", side_effect=fake_send),
+        patch("cli.client._elevation_rejected", return_value=False),
+    ):
+        assert client.api_get("/api/me").status_code == 401
+    assert elevation_token() == "elevated"
+
+    sent_with.clear()
+    with (
+        patch("cli.client.maintenance.send_with_maintenance_wait", side_effect=fake_send),
+        patch("cli.client._elevation_rejected", return_value=True),
+    ):
         resp = client.api_get("/api/me")
 
     assert resp.status_code == 200

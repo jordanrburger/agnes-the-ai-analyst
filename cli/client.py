@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 
 from cli import maintenance
-from cli.config import _config_dir, drop_revoked_elevation, get_server_url, get_token
+from cli.config import _config_dir, drop_revoked_elevation, get_server_url, get_token, is_active_elevation
 from cli.server_moved import is_redirect, moved_server_message
 from cli.update_check import _installed_version, _version_lt
 
@@ -486,7 +486,7 @@ def get_client(timeout: float = 30.0) -> httpx.Client:
         base_url=get_server_url(),
         headers={**headers, "User-Agent": _USER_AGENT},
         timeout=timeout,
-        event_hooks={"response": [_check_moved_server, _check_version_headers]},
+        event_hooks={"response": [_check_moved_server, _check_version_headers, forget_revoked_elevation]},
     )
 
 
@@ -545,6 +545,7 @@ def _get_shared_client() -> httpx.Client:
                 timeout=300.0,
                 http2=True,
                 limits=limits,
+                event_hooks={"response": [forget_revoked_elevation]},
             )
         except (ImportError, RuntimeError):
             # `h2` not installed → httpx raises; fall back to HTTP/1.1.
@@ -554,6 +555,7 @@ def _get_shared_client() -> httpx.Client:
                 headers=headers,
                 timeout=300.0,
                 limits=limits,
+                event_hooks={"response": [forget_revoked_elevation]},
             )
         _SHARED_CLIENT = client
         return client
@@ -584,11 +586,35 @@ def _sent_bearer(resp: httpx.Response) -> str | None:
     return header.removeprefix("Bearer ").strip() or None
 
 
-def retry_without_revoked_elevation(resp: httpx.Response, resend: Callable[[], httpx.Response]) -> httpx.Response:
-    if resp.status_code != 401 or not drop_revoked_elevation(_sent_bearer(resp)):
+def _elevation_rejected(bearer: str) -> bool:
+    try:
+        probe = httpx.get(
+            f"{get_server_url().rstrip('/')}/api/me",
+            headers={"Authorization": f"Bearer {bearer}", "User-Agent": _USER_AGENT},
+            timeout=5.0,
+        )
+    except Exception:
+        return False
+    return probe.status_code == 401
+
+
+def forget_revoked_elevation(resp: httpx.Response) -> None:
+    if resp.status_code != 401:
+        return
+    bearer = _sent_bearer(resp)
+    if not bearer or not is_active_elevation(bearer) or not _elevation_rejected(bearer):
+        return
+    if drop_revoked_elevation(bearer):
+        print("agnes: the elevation was revoked on the server; using your sign-in.", file=sys.stderr)
+
+
+def send_dropping_revoked_elevation(send: Callable[[], httpx.Response]) -> httpx.Response:
+    before = get_token()
+    resp = send()
+    if resp.status_code != 401:
         return resp
-    print("agnes: the elevation was revoked on the server; using your sign-in.", file=sys.stderr)
-    return resend()
+    forget_revoked_elevation(resp)
+    return send() if get_token() != before else resp
 
 
 def _request(
@@ -606,9 +632,8 @@ def _request(
             return getattr(client, method.lower())(path, **kwargs)
 
     try:
-        resp = retry_without_revoked_elevation(
-            maintenance.send_with_maintenance_wait(method, send, wait=on_client is None),
-            lambda: maintenance.send_with_maintenance_wait(method, send, wait=on_client is None),
+        resp = send_dropping_revoked_elevation(
+            lambda: maintenance.send_with_maintenance_wait(method, send, wait=on_client is None)
         )
     except httpx.HTTPError as exc:
         raise _translate_transport_error(exc, context=f"{method} {path}", timeout_s=timeout) from exc

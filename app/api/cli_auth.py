@@ -66,6 +66,8 @@ def _elevation_code_key(challenge: str, code: str, minutes: int) -> str:
 
 def elevation_mode() -> str:
     raw = get_value("auth", "cli_elevation", default=DEFAULT_ELEVATION_MODE)
+    if raw is False:
+        return "off"
     return raw if raw in ELEVATION_MODES else DEFAULT_ELEVATION_MODE
 
 

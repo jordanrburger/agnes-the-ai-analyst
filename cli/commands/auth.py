@@ -472,14 +472,16 @@ def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     could leave an analyst who interrupted a slow/offline revoke still
     signed in locally.
     """
-    from cli.config import base_token, elevation_token
+    from cli.client import revoke_token
+    from cli.config import _read_token_file, _token_server, base_token, elevation_token
 
     token = base_token(get_token())
     elevated = elevation_token()
+    elevated_server = _token_server(_read_token_file() or {})
     clear_token()
     telemetry_token_state = _drop_telemetry_token(token)
     if elevated:
-        _revoke_server_token(elevated)
+        revoke_token(elevated, server=elevated_server)
     revoked = _revoke_server_token(token)
     if as_json:
         import json as _json
@@ -1012,7 +1014,7 @@ def elevate(
         raise typer.Exit(1)
     body = resp.json()
     expires_at = str(body.get("expires_at") or "")
-    if _elevation_too_long(expires_at, minutes):
+    if not body.get("token_id") or _elevation_too_long(expires_at, minutes):
         revoked = revoke_token(body["token"])
         _emit_typed_error(
             "elevation_unsupported",
@@ -1024,7 +1026,15 @@ def elevate(
         )
         raise typer.Exit(1)
     previous = elevation_token()
-    save_elevation(body["token"], expires_at, body.get("token_id"))
+    if not save_elevation(body["token"], expires_at, body.get("token_id"), for_sign_in=base):
+        revoke_token(body["token"])
+        _emit_typed_error(
+            "sign_in_changed",
+            "Elevation not saved: the CLI sign-in changed while you were approving it, so the new elevation was "
+            "revoked. Run agnes auth elevate again.",
+            as_json=as_json,
+        )
+        raise typer.Exit(1)
     if previous and previous != body["token"]:
         revoke_token(previous)
     if as_json:

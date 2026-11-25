@@ -180,12 +180,15 @@ def signed_in_token() -> Optional[str]:
     return data.get("access_token") or None
 
 
-def save_elevation(token: str, expires_at: str, token_id: Optional[str]) -> None:
+def save_elevation(token: str, expires_at: str, token_id: Optional[str], for_sign_in: Optional[str] = None) -> bool:
     data = _read_token_file()
     if not data or not data.get("access_token"):
-        raise RuntimeError("no saved sign-in to elevate")
+        return False
+    if for_sign_in is not None and data.get("access_token") != for_sign_in:
+        return False
     data[ELEVATION_KEY] = {"token": token, "expires_at": expires_at, "token_id": token_id}
     _write_token_file(data)
+    return True
 
 
 def clear_elevation() -> Optional[dict]:
@@ -195,6 +198,11 @@ def clear_elevation() -> Optional[dict]:
     record = data.pop(ELEVATION_KEY)
     _write_token_file(data)
     return record if isinstance(record, dict) else None
+
+
+def is_active_elevation(token: Optional[str]) -> bool:
+    data = _read_token_file()
+    return bool(token and data and token == active_elevation_token(data))
 
 
 def drop_revoked_elevation(token: Optional[str]) -> bool:
