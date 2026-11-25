@@ -67,6 +67,9 @@ struct OfflineCapture {
   let replay: OfflineReplay
   var total = OfflineLimits.total
   var read: OfflineRead?
+  var nested = false
+  var asksForSpaces = false
+  var savedBySpace: Set<String>?
   var fence = OfflineFence()
   var clock = OfflineServerClock()
   let policy: Int
@@ -113,16 +116,20 @@ struct OfflineCapture {
   private func attempt() async throws -> OfflineManifest? {
     let policy = try await Self.policy(artifactID, backend: backend, clock: clock)
     guard policy.offered else { throw OfflineRefusal.notOffered }
-    if let refusal = policy.facts.refusal(now: device.now()) { throw refusal }
-    guard let head = policy.facts.headVersion,
+    if let refusal = policy.facts.refusal(now: device.now()), refusal != .noVersion { throw refusal }
+    let space = try await backend.offlineSpace(id: artifactID)
+    let index = space?.homeIsIndex == true ? space?.index : nil
+    if index != nil, nested || kind == .automatic { throw OfflineRefusal.space }
+    if index != nil, asksForSpaces { throw OfflineIsSpace() }
+    let head = index == nil ? policy.facts.headVersion : nil
+    guard index != nil || head != nil,
       let readerOrigin = ReaderOrigin.home(policy.facts.readerURL, shareID: policy.facts.shareID)
     else { throw OfflineRefusal.noVersion }
-    if try await backend.spaceHomeIsIndex(id: artifactID) { throw OfflineRefusal.space }
     guard policy.pages.count <= OfflineLimits.pages else { throw OfflineRefusal.tooLarge }
     var gaps: [OfflineGap: Int] = [:]
     let unsavable = policy.pages.filter { !$0.savable }.count
     if unsavable > 0, kind == .manual { gaps[.page] = unsavable }
-    var wanted = [(page: String?.none, title: policy.facts.title, version: head)]
+    var wanted = head.map { [(page: String?.none, title: policy.facts.title, version: $0)] } ?? []
     wanted += policy.pages.filter(\.savable).map { (page: Optional($0.id), title: $0.title, version: $0.version) }
     if kind == .automatic {
       let held = Set(base?.documents.map(\.pageID) ?? []).union(read.map { [$0.pageID] } ?? [])
@@ -159,7 +166,8 @@ struct OfflineCapture {
     func manifest(_ documents: [OfflineDocument], checkedAt: Date, facts: OfflineFacts) -> OfflineManifest {
       OfflineManifest(
         copyID: copyID, kind: kind, facts: facts, readerOrigin: readerOrigin.absoluteString, savedAt: checkedAt,
-        checkedAt: checkedAt, documents: documents, gaps: gaps, homeID: policy.homeID, aliases: aliases)
+        checkedAt: checkedAt, documents: documents, gaps: gaps, homeID: policy.homeID, aliases: aliases,
+        index: index, savedBySpace: savedBySpace)
     }
     let draft = manifest(documents, checkedAt: device.now(), facts: policy.facts)
     var diagnosed: [OfflineDocument] = []
@@ -176,7 +184,7 @@ struct OfflineCapture {
     }
     let confirmed = try await Self.policy(artifactID, backend: backend, clock: clock)
     guard confirmed.offered else { throw OfflineRefusal.notOffered }
-    if let refusal = confirmed.facts.refusal(now: device.now()) { throw refusal }
+    if let refusal = draft.refusal(confirmed.facts, now: device.now()) { throw refusal }
     guard confirmed == policy else { return nil }
     try Task.checkCancellation()
     let final = manifest(diagnosed, checkedAt: device.now(), facts: confirmed.facts)

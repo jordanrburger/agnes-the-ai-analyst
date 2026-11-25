@@ -142,6 +142,7 @@ App/
       OfflineFetcher.swift          the reader-host session without credentials, cookies, cache or redirects
       OfflineCapture.swift          one capture: documents, resources, replay, the policy re-read before the commit
       OfflineComments.swift         the comments of a copy: what is kept of them, and a backend that never sends
+      OfflineSpaces.swift           the saved list of a Space and the progress of saving its artifacts
       OfflineStore.swift            files per server and person, manifest written last, purge, sweep, lock rule
       OfflineLibrary.swift          saved copies of the signed-in accounts: save, save what is read, check, remove
       OfflineOpening.swift          the state machine of one open: online, saved, locked, closed
@@ -658,6 +659,9 @@ replacement, promotion, the manual save first, the byte limit while downloading,
 `OfflineCommentsTests` covers comments of saved copies and comments written for later: denials, answers after a removal, sign-out
 or revocation, limits, accounts apart, marks of the shown version only, nothing posted without a tap, and the reader's own world.
 
+`OfflineSpaceTests` covers Spaces: a refused member, a nested Space, stopping, sign-out and the switch during a member, continuing
+after a lost connection, the questions before metered data and 500 MB, removal, and the checks of the list.
+
 `ArtifactCommentsTests` covers comments: rights and scope never widened by an unknown answer, form answers
 left out, inert rendering, the captured version, a lost answer never posted twice, the check after the app was
 killed, refusals keeping the draft, and drafts bound to one account and removed on sign-out.
@@ -747,6 +751,14 @@ sharing is the same. `ArtifactCommentsModel(readSaved:)` shows them; its backend
 call, so nothing can be sent. While a saved document is on screen and the path is up, a live model is tried every 30 seconds and replaces the saved one when it answers. Marks use `WebPassageScript`
 in its own world of the locked-down reader; only offsets enter it. A draft written without a connection is an ordinary
 `CommentDraft` with `place` and `later`; `CommentDraftScope.waiting` lists those.
+
+**Spaces**: a Space whose `home_mode` is `index` is a manual copy with `index` and only its Pages as documents; a check reads `space-index` again and
+replaces the list. An ordinary save that finds such a Space stops before any Page and starts `saveSpace`, which asks on metered data. `OfflineLibrary.saveSpace` saves it, then its unlocked members one after another through the ordinary manual save
+(`nested`, so a member that opens on its list is refused as *space*). Its progress (`OfflineSpaceSave`) is in memory per account, so it ends with sign-out, the
+switch or a relaunch; a member with a readable manual copy counts as saved, which is how the rest continues.
+A member saved by a run carries `savedBySpace`; saving it separately clears the marker, and removing a list with its members takes only those whose other Spaces are no longer saved. A locked row is stored as its title.
+A refusal of one member is kept with its reason; one that would repeat for every member stops the run.
+`OfflineFallback.index` shows the stored list. Whether a written home became a list is noticed at the next capture only.
 
 `429` backs off captures too. `401` ends the account as everywhere, which also removes its copies, as does a stored sign-in
 that has expired at launch.

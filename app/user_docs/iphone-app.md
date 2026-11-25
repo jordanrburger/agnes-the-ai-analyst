@@ -364,8 +364,17 @@ passage is no longer in the text, you choose whether to comment on the whole doc
 discard it. To discard a waiting comment, swipe its row or hold it. A waiting comment stays when you remove the saved
 copy. It is removed when you sign out of that server, and 30 days after you last changed it.
 
-Artifacts protected with a password, artifacts with live data, sheets and Spaces
-that open on their list cannot be saved. Saving also needs a passcode on the phone
+A Space that opens on its list is saved with **Save Space for offline** in its **More** menu, or with a swipe: the list, and every artifact in
+it that you can read and that can be saved, one after another, at most 100. The Space shows **Saving 8 of 14**; you can stop, and **Save the rest**
+continues later with what is missing. **What is not saved** names the others and why. A Space inside the Space is
+not saved with it. A Space whose home is a written page is saved like any artifact; **Save its artifacts** in its menu saves the
+artifacts in it. On mobile data or in Low Data Mode the app asks first, and again when the artifacts need more than 500 MB.
+Saved artifacts of a Space are ordinary saved copies: removing the list keeps them unless you choose to remove them too; that takes only
+the ones this Space saved, never one you saved yourself or one another saved Space has too. A title you cannot open is kept in the list as a title only.
+Without a connection the Space opens its saved list; the artifacts that are not saved say so. The list is refreshed with the checks.
+Spaces are never saved by themselves. Unlocked rows of a Space have the same swipe and menu as the list of artifacts.
+
+Artifacts protected with a password, artifacts with live data and sheets cannot be saved. Saving also needs a passcode on the phone
 and 500 MB of free space. An artifact with a page over 16 MB, or with something in it
 that looks like a sign-in token, is not saved, nor one over 200 MB in total; of its images
 up to 50 MB together are. A saved page that does not finish within 15 seconds shows what it has.

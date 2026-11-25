@@ -93,6 +93,58 @@ enum OfflineText {
     count == 1 ? "1 more comment is only online." : "\(count) more comments are only online."
   }
 
+  static let saveSpace = "Save Space for offline"
+  static let saveMembers = "Save its artifacts"
+  static let saveRest = "Save the rest"
+  static let continueSaving = "Continue"
+  static let stopSpace = "Stop"
+  static let notNow = "Not now"
+  static let whatIsNotSaved = "What is not saved"
+  static let removeList = "Remove the list from this phone"
+  static let removeListTitle = "Remove this Space from this phone?"
+  static let notSavedRow = "Not saved on this phone"
+  static let cannotOpen = "You cannot open it."
+  static let notSavedYet = "Not saved yet."
+  static let onlyFirst = "Only the first \(OfflineSpaceSave.members) artifacts of a Space can be saved. The others are only online."
+  static let spaceMetered = "You are on mobile data or in Low Data Mode. Save the artifacts of this Space now?"
+  static let spaceStarting = "Saving the Space…"
+
+  static func spaceSize(_ bytes: Int) -> String {
+    "The artifacts of this Space need about \(size(bytes)) on this phone. Continue?"
+  }
+
+  static func spaceRunning(_ saved: Int, of total: Int) -> String { "Saving \(saved) of \(total)" }
+
+  static func spaceSaved(_ saved: Int, of total: Int) -> String { "\(saved) of \(total) saved on this phone" }
+
+  static func removeListAndMembers(_ count: Int) -> String {
+    count == 1 ? "Remove the list and its saved artifact" : "Remove the list and its \(count) saved artifacts"
+  }
+
+  static func listBanner(_ date: Date) -> String { "Saved list, \(checked(date))" }
+
+  static func space(_ save: OfflineSpaceSave) -> String {
+    switch save.phase {
+    case .running: save.index == nil ? spaceStarting : spaceRunning(save.saved, of: save.total)
+    case .asking(.metered): spaceMetered
+    case .asking(.size(let bytes)): spaceSize(bytes)
+    case .stopped(let refusal):
+      [save.index == nil ? nil : spaceSaved(save.saved, of: save.total), refusal.map(refused)]
+        .compactMap { $0 }.joined(separator: ". ")
+    case .finished: spaceSaved(save.saved, of: save.total)
+    }
+  }
+
+  static func spaceRow(_ save: OfflineSpaceSave) -> String {
+    if case .asking = save.phase { return "Waiting for your answer. Open the Space." }
+    return space(save)
+  }
+
+  static func reason(_ item: SpaceIndexItem, _ refusal: OfflineRefusal?) -> String {
+    if item.locked { return cannotOpen }
+    return refusal.map(refused) ?? notSavedYet
+  }
+
   static let mediaNotSaved = "Not saved on this phone"
   static let notSaved = "Not saved on this phone. Open it when you have a connection."
   static let pageNotSaved = "This Page is not saved on this phone. Open it when you have a connection."
@@ -164,7 +216,7 @@ enum OfflineText {
     case .password: "Artifacts protected with a password cannot be saved on this phone."
     case .liveData: "Artifacts with live data cannot be saved on this phone."
     case .sheet: "Sheets cannot be saved on this phone."
-    case .space: "Spaces that open on their list cannot be saved on this phone yet. Open an artifact in it to save that one."
+    case .space: "A Space inside a Space is not saved with it. Open it to save it."
     case .trashed: "This artifact is in the trash, so it cannot be saved."
     case .expired: "This artifact has expired, so it cannot be saved."
     case .noVersion: PhoneText.artifactNoVersion

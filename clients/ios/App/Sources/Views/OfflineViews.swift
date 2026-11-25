@@ -68,6 +68,7 @@ struct OfflineBanner: View {
   let pageID: String?
   let offersUpdate: Bool
   let onUpdate: () -> Void
+  var isList = false
 
   var body: some View {
     ViewThatFits(in: .horizontal) {
@@ -83,8 +84,10 @@ struct OfflineBanner: View {
   private var content: some View {
       VStack(alignment: .leading, spacing: 2) {
         Text(
-          OfflineText.banner(
-            version: manifest.document(pageID: pageID)?.version ?? 0, checkedAt: manifest.checkedAt))
+          isList
+            ? OfflineText.listBanner(manifest.checkedAt)
+            : OfflineText.banner(
+              version: manifest.document(pageID: pageID)?.version ?? 0, checkedAt: manifest.checkedAt))
         if let gaps = manifest.document(pageID: pageID)?.gaps, !gaps.isEmpty {
           Text(OfflineText.gaps(gaps))
         }
@@ -200,6 +203,7 @@ struct OfflineRow: View {
   var activity: OfflineActivity?
   var kept: OfflineKept?
   var waiting = 0
+  var space: OfflineSpaceSave?
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
@@ -210,8 +214,8 @@ struct OfflineRow: View {
           .foregroundStyle(Paper.text)
         Text(
           metaLine([
-            copy.outdated ? OfflineText.updateAvailable : copy.manifest.isPartial ? OfflineText.partlySaved : nil, OfflineText.size(copy.size),
-            OfflineText.checked(copy.manifest.checkedAt), kept.map(OfflineText.kept),
+            copy.manifest.index == nil ? nil : PhoneText.space, copy.outdated ? OfflineText.updateAvailable : copy.manifest.isPartial ? OfflineText.partlySaved : nil,
+            copy.manifest.index == nil ? OfflineText.size(copy.size) : nil, OfflineText.checked(copy.manifest.checkedAt), kept.map(OfflineText.kept),
           ])
         )
         .font(.footnote)
@@ -227,11 +231,147 @@ struct OfflineRow: View {
             .foregroundStyle(Paper.textSecondary)
         }
         OfflineRowNote(activity: activity)
+        OfflineSpaceNote(space: space)
       }
       Spacer(minLength: 0)
     }
     .padding(.vertical, 4)
     .accessibilityElement(children: .combine)
+  }
+}
+
+struct OfflineSpaceNote: View {
+  let space: OfflineSpaceSave?
+
+  var body: some View {
+    if let space {
+      Text(OfflineText.spaceRow(space))
+        .font(.footnote)
+        .foregroundStyle(Paper.textMuted)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+}
+
+struct OfflineSpaceBanner: View {
+  @Environment(AppModel.self) private var app
+  let spaceID: String
+  let origin: String
+  @State private var listing = false
+
+  var body: some View {
+    if let save = app.offline.spaceSave(spaceID, origin: origin) {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 8) {
+          if save.isRunning { ProgressView().controlSize(.small).accessibilityHidden(true) }
+          Text(OfflineText.space(save))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 8) { buttons(save) }
+          VStack(alignment: .leading, spacing: 8) { buttons(save) }
+        }
+        .tint(Paper.action)
+      }
+      .font(.footnote)
+      .foregroundStyle(Paper.infoInk)
+      .padding(.horizontal, 16)
+      .padding(.vertical, 8)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Paper.infoBackground)
+      .sheet(isPresented: $listing) { OfflineExcludedList(save: save) }
+    }
+  }
+
+  @ViewBuilder
+  private func buttons(_ save: OfflineSpaceSave) -> some View {
+    Group {
+      switch save.phase {
+      case .running:
+        Button(OfflineText.stopSpace) { app.offline.stopSpace(spaceID, origin: origin) }
+      case .asking(let question):
+        Button(OfflineText.continueSaving) { app.offline.saveSpace(spaceID, origin: origin, accepting: question) }
+        Button(OfflineText.notNow) { app.offline.dismissSpace(spaceID, origin: origin) }
+      case .stopped:
+        Button(OfflineText.saveRest) { app.offline.saveSpace(spaceID, origin: origin) }
+        excluded(save)
+        Button(CommentText.done) { app.offline.dismissSpace(spaceID, origin: origin) }
+      case .finished:
+        excluded(save)
+        Button(CommentText.done) { app.offline.dismissSpace(spaceID, origin: origin) }
+      }
+    }
+    .buttonStyle(.bordered)
+    .frame(minHeight: 44)
+  }
+
+  @ViewBuilder
+  private func excluded(_ save: OfflineSpaceSave) -> some View {
+    if !save.excluded.isEmpty || save.index?.more == true {
+      Button(OfflineText.whatIsNotSaved) { listing = true }
+    }
+  }
+}
+
+private struct OfflineExcludedList: View {
+  @Environment(\.dismiss) private var dismiss
+  let save: OfflineSpaceSave
+
+  var body: some View {
+    NavigationStack {
+      List {
+        ForEach(save.excluded, id: \.item.id) { entry in
+          VStack(alignment: .leading, spacing: 3) {
+            Text(entry.item.title).font(.subheadline.weight(.semibold)).foregroundStyle(Paper.text)
+            Text(OfflineText.reason(entry.item, entry.reason)).font(.footnote).foregroundStyle(Paper.textSecondary)
+          }
+          .padding(.vertical, 4)
+          .accessibilityElement(children: .combine)
+          .listRowBackground(Paper.surface)
+        }
+        if save.index?.more == true {
+          Text(OfflineText.onlyFirst).font(.footnote).foregroundStyle(Paper.textSecondary)
+            .listRowBackground(Paper.surface)
+        }
+      }
+      .scrollContentBackground(.hidden)
+      .background(Paper.canvas)
+      .navigationTitle(OfflineText.whatIsNotSaved)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { Button(CommentText.done) { dismiss() } }
+    }
+    .presentationDetents([.medium, .large])
+  }
+}
+
+struct OfflineSpaceControl: View {
+  @Environment(AppModel.self) private var app
+  let spaceID: String
+  let origin: String
+
+  var body: some View {
+    let copy = app.offline.copy(spaceID, origin: origin)
+    let members = app.offline.savedMembers(spaceID, origin: origin).count
+    Section(copy.map(OfflineText.state) ?? "") {
+      if app.offline.spaceSave(spaceID, origin: origin)?.isRunning == true {
+        Button(OfflineText.stop) { app.offline.stopSpace(spaceID, origin: origin) }
+      } else if app.offline.offered(origin) == true {
+        Button(copy == nil ? OfflineText.saveSpace : OfflineText.saveAgain) {
+          app.offline.saveSpace(spaceID, origin: origin)
+        }
+      }
+      if copy != nil {
+        Button(OfflineText.removeList, role: .destructive) {
+          app.offline.removeSpace(spaceID, origin: origin, members: false)
+        }
+        if members > 0 {
+          Button(OfflineText.removeListAndMembers(members), role: .destructive) {
+            app.offline.removeSpace(spaceID, origin: origin, members: true)
+          }
+        }
+      }
+    }
   }
 }
 

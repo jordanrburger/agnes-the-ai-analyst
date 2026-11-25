@@ -51,7 +51,7 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
     }
     await hook?(count)
     var row = try lock.withLock { () throws -> [String: JSONValue] in
-      if let failure { throw failure }
+      if let failure = refused[id] ?? failure { throw failure }
       return storedFacts
     }
     row["id"] = .string(id)
@@ -76,7 +76,14 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
     }
   }
 
-  func spaceHomeIsIndex(id: String) async throws -> Bool { false }
+  private var storedSpaces: [String: OfflineSpace] = [:]
+  private var refused: [String: Error] = [:]
+
+  func setSpace(_ id: String, _ space: OfflineSpace?) { lock.withLock { storedSpaces[id] = space } }
+
+  func refuse(_ id: String, _ error: Error?) { lock.withLock { refused[id] = error } }
+
+  func offlineSpace(id: String) async throws -> OfflineSpace? { lock.withLock { storedSpaces[id] } }
 
   private var storedComments = Make.listing()
   private var commentsFailure: Error?

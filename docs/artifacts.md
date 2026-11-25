@@ -4179,6 +4179,8 @@ copies on a phone.
 A saved copy also carries the comment threads of its Pages, read with `GET /api/artifacts/{id}/comments?all_pages=true`
 under the same permissions as everywhere; a `403` or `404` removes them from the phone. A comment written without a
 connection is a draft in the app and is posted only when the person presses Post online.
+A Space that opens on its list is saved as that list (`GET /api/artifacts/{id}/space-index`) and, as separate copies, the
+members the person may read, at most 100 and never the members of a Space inside it.
 
 ## Recently opened
 

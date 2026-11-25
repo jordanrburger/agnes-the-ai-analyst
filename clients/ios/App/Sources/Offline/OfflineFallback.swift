@@ -17,6 +17,7 @@ final class OfflineFallback {
 
   let opening = OfflineOpening()
   private(set) var content: OfflineContent?
+  private(set) var index: OfflineSpaceIndex?
   private(set) var reader: OfflineReader?
   private(set) var online: Online?
   @ObservationIgnored private var openTask: Task<Void, Never>?
@@ -42,7 +43,7 @@ final class OfflineFallback {
     self.makeReader = makeReader ?? { OfflineReader() }
   }
 
-  var showsSaved: Bool { content != nil }
+  var showsSaved: Bool { content != nil || index != nil }
 
   func begin(
     _ library: OfflineLibrary?, artifactID: String, origin: String?, pageID: String?, pinned: Int?, patient: Bool
@@ -117,7 +118,8 @@ final class OfflineFallback {
 
   private var copy: OfflineCopy? {
     guard let library, let copy = library.copy(artifactID, origin: origin),
-      let document = copy.manifest.document(pageID: pageID), pinned == nil || pinned == document.version
+      copy.manifest.shows(pageID: pageID),
+      pinned == nil || pinned == copy.manifest.document(pageID: pageID)?.version
     else { return nil }
     return copy
   }
@@ -240,7 +242,12 @@ final class OfflineFallback {
   }
 
   private func present() {
-    guard opening.savedCopyID != nil, content == nil, let library else { return }
+    guard opening.savedCopyID != nil, !showsSaved, let library else { return }
+    if pageID == nil, let index = library.index(artifactID, origin: origin) {
+      self.index = index
+      onSaved()
+      return
+    }
     guard let next = library.content(artifactID, pageID: pageID, origin: origin) else {
       opening.denied(opening.attempt)
       return
@@ -264,6 +271,7 @@ final class OfflineFallback {
     closeReader()
     reader = nil
     content = nil
+    index = nil
   }
 
   private func closeReader() {

@@ -50,6 +50,8 @@ struct OfflineManifest: Codable, Equatable, Sendable {
   var suspended = false
   var homeID: String?
   var aliases: [String: String] = [:]
+  var index: OfflineSpaceIndex?
+  var savedBySpace: Set<String>?
 
   var artifactID: String { facts.artifactID }
 
@@ -66,7 +68,7 @@ struct OfflineManifest: Codable, Equatable, Sendable {
       .values.reduce(0, +)
   }
 
-  var landing: String? { document(pageID: nil) == nil ? documents.first?.pageID : nil }
+  var landing: String? { !shows(pageID: nil) ? documents.first?.pageID : nil }
 
   func document(pageID: String?) -> OfflineDocument? { documents.first { $0.pageID == pageID } }
 
