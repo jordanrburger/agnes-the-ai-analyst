@@ -665,6 +665,29 @@ final class CommentOutboxTests: XCTestCase {
     XCTAssertNil(live.path(markID: mark))
   }
 
+  func testTheReturnOfTheServerReadsOnlyAFailedLiveListAndReplacesTheKeptMark() async {
+    let live = model(shown(), offline: false)
+    await live.reload()
+    _ = sendOffline(model(shown()))
+    live.outboxChanged()
+    await run()
+    live.outboxChanged()
+    fake.readError = APIError.normalize(status: 503, body: Data(#"{"error":"server_upgrading"}"#.utf8), retryAfter: nil)
+    await live.reload()
+    XCTAssertEqual(live.passageMarks.map(\.isWaiting), [true])
+    fake.readError = nil
+    await live.serverReturned()
+    XCTAssertEqual(ids(live), ["new1"])
+    XCTAssertEqual(live.phase, .loaded)
+    let reads = fake.reads
+    await live.serverReturned()
+    let saved = model(shown())
+    await saved.reload()
+    await saved.serverReturned()
+    XCTAssertEqual(fake.reads, reads)
+    XCTAssertEqual(fake.posted.count, 1)
+  }
+
   func testTheCommentsButtonSaysWhatWaits() {
     XCTAssertEqual(CommentText.buttonLabel(2, waiting: 1), "Comments, 2 open, 1 waiting to be posted")
     XCTAssertEqual(CommentText.buttonLabel(nil), "Comments")

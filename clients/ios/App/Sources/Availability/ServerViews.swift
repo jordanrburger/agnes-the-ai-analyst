@@ -10,6 +10,8 @@ enum ServerText {
     outage.slow ? slow : outage.certain ? updating : maybe
   }
 
+  static func savedNotice(_ outage: ServerOutage) -> String { "\(text(outage)) \(saved)" }
+
   static let readerAway = "\(PhoneText.brand) may be restarting. Try again in about a minute."
 
   static func isCalm(_ message: String?) -> Bool { message == readerAway || isAway(message) }

@@ -185,6 +185,13 @@ final class ServerWatchTests: XCTestCase {
     XCTAssertFalse(ServerText.showsCalm(noConnection, outage: nil))
   }
 
+  func testTheSavedHomeSaysTheServerIsAwayAndThatItTakesLong() {
+    XCTAssertEqual(ServerText.savedNotice(ServerOutage(certain: true)), "\(ServerText.updating) \(ServerText.saved)")
+    XCTAssertEqual(
+      ServerText.savedNotice(ServerOutage(certain: true, waited: ServerOutage.patience)),
+      "\(ServerText.slow) \(ServerText.saved)")
+  }
+
   func testTheArtifactsHomeKeepsWhatItShowsAndOtherwiseUsesTheSavedCopies() {
     let network = OfflineNetwork()
     XCTAssertFalse(ArtifactHomeModel.isOffline(network, unreachable: true, away: true, loaded: true, saved: true))

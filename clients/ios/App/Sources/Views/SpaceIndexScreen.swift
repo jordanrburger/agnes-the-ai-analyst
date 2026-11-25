@@ -133,7 +133,7 @@ struct SpaceIndexScreen: View {
     }
     .scrollContentBackground(.hidden)
     .background(Paper.canvas)
-    .serverBanner(shown: stored == nil && model.phase == .loaded && opensBeside == nil)
+    .serverBanner(shown: stored == nil ? model.phase == .loaded : app.offline.network.reachable)
     .refreshable { if stored == nil { await reload() } }
     .onServerReturn { if stored == nil { Task { await reload() } } }
     .task(id: stored == nil) {

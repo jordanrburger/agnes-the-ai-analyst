@@ -325,13 +325,12 @@ struct ArtifactListView: View {
   }
 
   private var offlineNotice: some View {
-    Text(
-      away ? "\(app.servers.outage(session.origin).map(ServerText.text) ?? ServerText.updating) \(ServerText.saved)"
-        : app.offline.copies(origin: session.origin).isEmpty ? OfflineText.noConnection : OfflineText.offlineList
-    )
-      .font(.footnote)
-      .foregroundStyle(Paper.infoInk)
-      .listRowBackground(Paper.infoBackground)
+    let outage = app.offline.network.reachable ? app.servers.outage(session.origin) : nil
+    return ListNote(
+      text: outage.map(ServerText.savedNotice)
+        ?? (app.offline.copies(origin: session.origin).isEmpty ? OfflineText.noConnection : OfflineText.offlineList),
+      actionTitle: outage?.slow == true ? PhoneText.tryAgain : nil
+    ) { app.servers.tryAgain(session.origin) }
   }
 
   @ViewBuilder

@@ -190,7 +190,7 @@ struct SpacesScreen: View {
       .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
-      .serverBanner(shown: !offline)
+      .serverBanner(shown: !offline || app.offline.network.reachable)
       .refreshable { await onRefresh() }
       .onServerReturn { Task { await onRefresh() } }
     }
@@ -240,7 +240,7 @@ struct RecentScreen: View {
       .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
-      .serverBanner(shown: !offline)
+      .serverBanner(shown: !offline || app.offline.network.reachable)
       .refreshable { await onRefresh() }
       .onServerReturn { Task { await onRefresh() } }
     }

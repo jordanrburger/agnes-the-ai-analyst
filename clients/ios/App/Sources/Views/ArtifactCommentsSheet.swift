@@ -240,7 +240,6 @@ private struct CommentListView: View {
       .listRowBackground(Paper.surface)
       if case .failed(let text) = model.phase {
         LoadFailure(message: text, prefix: nil) { Task { await model.reload() } }
-        .onServerReturn { Task { await model.reload() } }
         .listRowBackground(Paper.surface)
       } else if model.phase == .unavailable {
         ListMessage(title: nil, message: CommentText.unavailable)

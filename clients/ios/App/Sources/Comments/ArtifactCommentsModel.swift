@@ -28,6 +28,7 @@ final class ArtifactCommentsModel: Identifiable {
   private(set) var waiting: [WaitingComment] = []
   private(set) var leaving: [WaitingComment] = []
   private(set) var denied = false
+  private(set) var isStale = false
   private(set) var discardFailed = false
   var disconnected = false
   @ObservationIgnored private let marksShownVersion: Bool
@@ -240,6 +241,7 @@ final class ArtifactCommentsModel: Identifiable {
       listing = fresh
       listed(posted)
       denied = false
+      isStale = false
       phase = .loaded
     } catch {
       guard current == generation, !Task.isCancelled else { return }
@@ -254,9 +256,15 @@ final class ArtifactCommentsModel: Identifiable {
         listing = nil
         phase = .unavailable
       default:
+        isStale = true
         phase = .failed(failure.isServerAway ? failure.userMessage : "\(CommentText.loadFailed) \(failure.userMessage)")
       }
     }
+  }
+
+  func serverReturned() async {
+    guard !isSaved, isStale else { return }
+    await reload()
   }
 
   func refresh(threadID: String) async {

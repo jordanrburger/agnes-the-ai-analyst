@@ -139,7 +139,10 @@ struct ArtifactScreen: View {
       }
     }
     .serverBanner(shown: showsLive && webLoaded)
-    .onServerReturn { if ServerText.isCalm(failure) { attempt += 1 } }
+    .onServerReturn {
+      if ServerText.isCalm(failure) { attempt += 1 }
+      if let comments { Task { await comments.serverReturned() } }
+    }
     .onDisappear { stopPendingTaps() }
     .navigationTitle(info?.title ?? route.title)
     .navigationBarTitleDisplayMode(.inline)
