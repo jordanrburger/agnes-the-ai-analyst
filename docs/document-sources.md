@@ -219,6 +219,18 @@ same application build. Here `AGNES_IMAGE_DIGEST` names the private application
 image by digest, `DOC_SOURCE_SHARE` is the instance's `docling-offline`
 directory and `DOCLING_BUNDLE` contains `docling-rs` and `models/`.
 
+Prepare the native CPU bundle on a build machine with internet access. Choose
+the Linux architecture of the worker. Both commands validate the binary,
+model files and license files against the repository's pinned hashes.
+
+```bash
+python3 scripts/ops/prepare_docling_bundle.py prepare --arch amd64 --output "${DOCLING_BUNDLE}"
+python3 scripts/ops/prepare_docling_bundle.py verify --arch amd64 --bundle "${DOCLING_BUNDLE}"
+```
+
+Mount the verified bundle on the worker host. The CPU companion reads the
+mounted files locally.
+
 ```bash
 docker run -d --name agnes-docling-cpu --restart unless-stopped --pull never \
   --network none --read-only --cap-drop ALL \
