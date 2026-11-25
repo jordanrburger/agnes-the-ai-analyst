@@ -10376,7 +10376,11 @@ scope, `telemetry` included, is `400`. `name` is at most 200 characters after
 surrounding spaces are stripped and plain text: a line break, tab, other control
 character or invisible formatting character (bidi overrides and isolates such as
 U+202E and U+2066 among them), anywhere in the name, is `422` with a string
-`detail` and mints nothing. Names stored before
+`detail` and mints nothing. A submitted value more than four times the limit
+long, surrounding spaces included, is refused with the same `422` before it is
+read further; the same holds for every other name that follows this rule (agent
+tokens, service accounts, source connections) and for display names (four
+times 120). Names stored before
 this rule are still listed as they are. CLI: `agnes auth token create`. A
 personal access token whose stored scope is anything else (minted before this
 route was restricted), or a person's `telemetry` token that has an expiry, is
