@@ -758,7 +758,12 @@ replaces the list. An ordinary save that finds such a Space stops before any Pag
 switch or a relaunch; a member with a readable manual copy counts as saved, which is how the rest continues.
 Members are ordinary manual copies and keep no memory of the Space. A run's requests refuse metered paths until the person agreed (`OfflineBudget`); the list itself is the same small request as the live list, and a member is bounded by what is left of 500 MB. A locked row is stored as its title.
 A refusal of one member is kept with its reason; one that would repeat for every member stops the run.
+A list whose members are not all readable manual copies offers **Save for offline** again (`OfflineLibrary.isIncomplete`); a member refused in this run does not count. After a relaunch refusals are not known, so a list with a member that cannot be saved offers it until the next run. A Space with a written home is saved without its members.
 `OfflineFallback.index` shows the stored list. Whether a written home became a list is noticed at the next capture only.
+
+**Row actions**: `OfflineRowAction.available` is the one list of actions for rows, the context menu, VoiceOver and **More**: one save action, **Stop** and **Remove**. `isPartial` is only a rule of replacement and is never shown.
+The swipe to the right (`OfflineSwipe`) is a `UIPanGestureRecognizer` on a view of its own over the row's label, because `swipeActions` has no threshold and leaves a button open. It begins only for a movement to the right that is wider than it is tall and
+starts 24 points or more from the screen's edge, and saves once at the end past 88 points, after it checked the row, the account and the action again. On a row that has nothing to save it only keeps a drag from opening the row, and in a pushed list it leaves the drag to the swipe back. Removing and stopping stay in the system's swipe to the left.
 
 `429` backs off captures too. `401` ends the account as everywhere, which also removes its copies, as does a stored sign-in
 that has expired at launch.

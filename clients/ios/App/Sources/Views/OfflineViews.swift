@@ -82,16 +82,12 @@ struct OfflineBanner: View {
 
   @ViewBuilder
   private var content: some View {
-      VStack(alignment: .leading, spacing: 2) {
-        Text(
-          isList
-            ? OfflineText.listBanner(manifest.checkedAt)
-            : OfflineText.banner(
-              version: manifest.document(pageID: pageID)?.version ?? 0, checkedAt: manifest.checkedAt))
-        if let gaps = manifest.document(pageID: pageID)?.gaps, !gaps.isEmpty {
-          Text(OfflineText.gaps(gaps))
-        }
-      }
+      Text(
+        isList
+          ? OfflineText.listBanner(manifest.checkedAt)
+          : OfflineText.banner(
+            version: manifest.document(pageID: pageID)?.version ?? 0, checkedAt: manifest.checkedAt)
+      )
       .font(.footnote)
       .foregroundStyle(Paper.infoInk)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -137,24 +133,15 @@ struct OfflineControl: View {
 
   var body: some View {
     let copy = app.offline.copy(artifactID, origin: origin)
-    let saving = app.offline.activity(artifactID, origin: origin) == .saving
-    Group {
-      if let copy {
-        Section(status(copy)) {
-          if saving {
-            Button(OfflineText.stop) { app.offline.stopSaving(artifactID, origin: origin) }
-          } else if app.offline.offered(origin) == true, !historical {
-            Button(copy.manifest.kind == .automatic ? OfflineText.keep : OfflineText.saveAgain) { app.offline.save(artifactID, origin: origin) }
+    let actions = OfflineRowAction.available(artifactID, origin: origin, library: app.offline, asking: false)
+    if copy == nil, historical, actions == [.save] {
+      Text(OfflineText.onlyCurrent)
+    } else {
+      Section(copy.map(status) ?? refusal ?? "") {
+        ForEach(actions.filter { $0 != .save || !historical }, id: \.self) { action in
+          Button(action.title, role: action == .remove ? .destructive : nil) {
+            action.perform(artifactID, origin: origin, library: app.offline)
           }
-          Button(OfflineText.remove, role: .destructive) { app.offline.remove(artifactID, origin: origin) }
-        }
-      } else if saving {
-        Button(OfflineText.stop) { app.offline.stopSaving(artifactID, origin: origin) }
-      } else if app.offline.offered(origin) == true, historical {
-        Text(OfflineText.onlyCurrent)
-      } else if app.offline.offered(origin) == true {
-        Section(refusal ?? "") {
-          Button(OfflineText.save) { app.offline.save(artifactID, origin: origin) }
         }
       }
     }
@@ -168,7 +155,6 @@ struct OfflineControl: View {
   private func status(_ copy: OfflineCopy) -> String {
     metaLine([
       copy.manifest.kind == .automatic ? OfflineText.recentlyRead : nil, OfflineText.state(copy), OfflineText.size(copy.size),
-      copy.manifest.isPartial ? OfflineText.gaps(copy.manifest.allGaps) : nil,
       historical ? OfflineText.onlyCurrent : nil, refusal,
     ])
   }
@@ -193,8 +179,7 @@ struct OfflineMenuLabel: View {
   }
 
   private func symbol(_ copy: OfflineCopy) -> String {
-    if copy.access != .open { return "lock.circle" }
-    return copy.manifest.isPartial || copy.outdated ? "arrow.down.circle.dotted" : "arrow.down.circle.fill"
+    copy.access == .open ? "arrow.down.circle.fill" : "lock.circle"
   }
 }
 
@@ -214,7 +199,7 @@ struct OfflineRow: View {
           .foregroundStyle(Paper.text)
         Text(
           metaLine([
-            copy.manifest.index == nil ? nil : PhoneText.space, copy.outdated ? OfflineText.updateAvailable : copy.manifest.isPartial ? OfflineText.partlySaved : nil,
+            copy.manifest.index == nil ? nil : PhoneText.space, copy.outdated ? OfflineText.updateAvailable : nil,
             copy.manifest.index == nil ? OfflineText.size(copy.size) : nil, OfflineText.checked(copy.manifest.checkedAt), kept.map(OfflineText.kept),
           ])
         )
@@ -294,7 +279,7 @@ struct OfflineSpaceBanner: View {
         Button(OfflineText.continueSaving) { app.offline.saveSpace(spaceID, origin: origin, accepting: question) }
         Button(OfflineText.notNow) { app.offline.dismissSpace(spaceID, origin: origin) }
       case .stopped:
-        Button(OfflineText.saveRest) { app.offline.saveSpace(spaceID, origin: origin) }
+        Button(OfflineText.save) { app.offline.saveSpace(spaceID, origin: origin) }
         excluded(save)
         Button(CommentText.done) { app.offline.dismissSpace(spaceID, origin: origin) }
       case .finished:
@@ -345,30 +330,6 @@ private struct OfflineExcludedList: View {
   }
 }
 
-struct OfflineSpaceControl: View {
-  @Environment(AppModel.self) private var app
-  let spaceID: String
-  let origin: String
-
-  var body: some View {
-    let copy = app.offline.copy(spaceID, origin: origin)
-    Section(copy.map(OfflineText.state) ?? "") {
-      if app.offline.spaceSave(spaceID, origin: origin)?.isRunning == true {
-        Button(OfflineText.stop) { app.offline.stopSpace(spaceID, origin: origin) }
-      } else if app.offline.offered(origin) == true {
-        Button(copy == nil ? OfflineText.saveSpace : OfflineText.saveAgain) {
-          app.offline.saveSpace(spaceID, origin: origin)
-        }
-      }
-      if copy != nil {
-        Button(OfflineText.removeList, role: .destructive) {
-          app.offline.remove(spaceID, origin: origin)
-        }
-      }
-    }
-  }
-}
-
 struct OfflineRowNote: View {
   let activity: OfflineActivity?
 
@@ -404,35 +365,49 @@ struct OfflineMark: View {
 
   private var symbol: String {
     if copy.access != .open { return "lock.circle" }
-    if copy.manifest.isPartial || copy.outdated { return "arrow.down.circle.dotted" }
     return copy.manifest.kind == .manual ? "arrow.down.circle.fill" : "arrow.down.circle"
   }
 
   private var label: String {
-    copy.manifest.kind == .automatic && copy.access == .open && !copy.outdated && !copy.manifest.isPartial
+    copy.manifest.kind == .automatic && copy.access == .open && !copy.outdated
       ? OfflineText.recentSaved : OfflineText.state(copy)
   }
 }
 
 enum OfflineRowAction: Hashable {
   case save
-  case keep
   case stop
   case remove
 
-  static func available(_ copy: OfflineCopy?, saving: Bool, offered: Bool?) -> [OfflineRowAction] {
-    if saving { return [.stop] }
-    switch copy?.manifest.kind {
-    case .manual: return [.remove]
-    case .automatic: return offered == false ? [.remove] : [.keep, .remove]
-    case nil: return offered == false ? [] : [.save]
+  static func available(
+    _ copy: OfflineCopy?, saving: Bool, offered: Bool?, mayRefresh: Bool = true, incomplete: Bool = false
+  ) -> [OfflineRowAction] {
+    let remove: [OfflineRowAction] = copy == nil ? [] : [.remove]
+    if saving { return [.stop] + remove }
+    guard offered != false else { return remove }
+    if let copy, copy.manifest.kind == .manual {
+      let saves = copy.access == .suspended || (copy.outdated && !mayRefresh) || incomplete
+      return (saves ? [.save] : []) + remove
     }
+    return [.save] + remove
+  }
+
+  @MainActor
+  static func available(
+    _ artifactID: String, origin: String, library: OfflineLibrary, asking: Bool = true
+  ) -> [OfflineRowAction] {
+    let offered = library.offered(origin)
+    return available(
+      library.copy(artifactID, origin: origin),
+      saving: library.activity(artifactID, origin: origin) == .saving
+        || library.spaceSave(artifactID, origin: origin)?.isRunning == true,
+      offered: asking ? offered : offered == true, mayRefresh: library.mayRefresh,
+      incomplete: library.isIncomplete(artifactID, origin: origin))
   }
 
   var title: String {
     switch self {
     case .save: OfflineText.save
-    case .keep: OfflineText.keep
     case .stop: OfflineText.stop
     case .remove: OfflineText.remove
     }
@@ -440,9 +415,33 @@ enum OfflineRowAction: Hashable {
 
   var symbol: String {
     switch self {
-    case .save, .keep: "arrow.down.circle"
+    case .save: "arrow.down.circle"
     case .stop: "stop.circle"
     case .remove: "trash"
+    }
+  }
+
+  @MainActor
+  func perform(_ artifactID: String, origin: String, library: OfflineLibrary) {
+    switch self {
+    case .save: library.save(artifactID, origin: origin, asking: true)
+    case .stop:
+      library.stopSpace(artifactID, origin: origin)
+      library.stopSaving(artifactID, origin: origin)
+    case .remove: library.remove(artifactID, origin: origin)
+    }
+  }
+}
+
+extension OfflineLibrary {
+  func isIncomplete(_ spaceID: String, origin: String) -> Bool {
+    guard let index = copy(spaceID, origin: origin)?.manifest.index else { return false }
+    let states = spaceSave(spaceID, origin: origin)?.states ?? [:]
+    return index.members.contains { member in
+      if member.id == spaceID { return false }
+      if case .refused(let refusal) = states[member.id], !OfflineSpaceSave.ends(refusal) { return false }
+      guard let copy = copy(member.id, origin: origin) else { return true }
+      return copy.manifest.kind != .manual || copy.access != .open
     }
   }
 }
@@ -451,17 +450,15 @@ struct OfflineRowActions: ViewModifier {
   @Environment(AppModel.self) private var app
   let artifactID: String
   let origin: String
-  let edge: HorizontalEdge
   @Binding var removing: String?
 
   func body(content: Content) -> some View {
     let copy = app.offline.copy(artifactID, origin: origin)
-    let saving = app.offline.activity(artifactID, origin: origin) == .saving
-    let actions = OfflineRowAction.available(copy, saving: saving, offered: app.offline.offered(origin))
+    let actions = OfflineRowAction.available(artifactID, origin: origin, library: app.offline)
     let asks = copy?.manifest.kind == .manual
     content
-      .swipeActions(edge: edge, allowsFullSwipe: true) {
-        ForEach(edge == .leading ? Array(actions.prefix(1)) : actions.reversed(), id: \.self) { action in
+      .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+        ForEach(actions.reversed().filter { $0 != .save }, id: \.self) { action in
           button(action, asks: asks)
         }
       }
@@ -473,36 +470,33 @@ struct OfflineRowActions: ViewModifier {
         Button(OfflineText.remove, role: .destructive) { app.offline.remove(artifactID, origin: origin) }
         Button(PhoneText.cancel, role: .cancel) {}
       } message: {
-        Text(OfflineText.removeMessage)
+        Text(copy?.manifest.index == nil ? OfflineText.removeMessage : OfflineText.removeListMessage)
       }
       .contextMenu {
         ForEach(actions, id: \.self) { action in button(action, asks: asks).tint(nil) }
+      }
+      .accessibilityActions {
+        if actions.contains(.save) { button(.save, asks: asks) }
       }
   }
 
   private func button(_ action: OfflineRowAction, asks: Bool) -> some View {
     Button(role: action == .remove && !asks ? .destructive : nil) {
-      perform(action, asks: asks)
+      if action == .remove, asks {
+        removing = artifactID
+      } else {
+        action.perform(artifactID, origin: origin, library: app.offline)
+      }
     } label: {
       Label(action.title, systemImage: action.symbol)
     }
     .tint(action == .remove ? Paper.dangerInk : Paper.actionFill)
   }
-
-  private func perform(_ action: OfflineRowAction, asks: Bool) {
-    switch action {
-    case .save, .keep: app.offline.save(artifactID, origin: origin, asking: true)
-    case .stop: app.offline.stopSaving(artifactID, origin: origin)
-    case .remove: if asks { removing = artifactID } else { app.offline.remove(artifactID, origin: origin) }
-    }
-  }
 }
 
 extension View {
-  func offlineRowActions(
-    _ artifactID: String, origin: String, edge: HorizontalEdge, removing: Binding<String?>
-  ) -> some View {
-    modifier(OfflineRowActions(artifactID: artifactID, origin: origin, edge: edge, removing: removing))
+  func offlineRowActions(_ artifactID: String, origin: String, removing: Binding<String?>) -> some View {
+    modifier(OfflineRowActions(artifactID: artifactID, origin: origin, removing: removing))
   }
 }
 

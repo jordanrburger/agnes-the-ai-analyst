@@ -1361,7 +1361,7 @@ final class OfflineLibrary {
     return current(shelf) ? written : .closed
   }
 
-  private var mayRefresh: Bool { network.allowsRefresh && !lowPower() }
+  var mayRefresh: Bool { network.allowsRefresh && !lowPower() }
 
   private func forget(_ artifactID: String, shelf: Shelf) {
     shelf.scope.advancePolicy(artifactID)

@@ -21,7 +21,6 @@ struct ArtifactScreen: View {
   @State private var opener = ArtifactLinkOpener()
   @State private var pinnedVersion: Int?
   @State private var homeIsIndex = false
-  @State private var isSpace = false
   @State private var shown: LoadKey?
   @State private var pageCheck: Task<Void, Never>?
   @State private var checking = false
@@ -369,14 +368,8 @@ struct ArtifactScreen: View {
   private var moreMenu: some View {
     Menu {
       if let offlineOrigin, offersSaving {
-        if homeIsIndex || offline.index != nil {
-          OfflineSpaceControl(spaceID: route.id, origin: offlineOrigin)
-        } else {
-          OfflineControl(artifactID: route.id, origin: offlineOrigin, historical: showsHistory)
-          if isSpace, app.offline.offered(offlineOrigin) == true {
-            Button(OfflineText.saveMembers) { app.offline.saveSpace(route.id, origin: offlineOrigin) }
-          }
-        }
+        OfflineControl(
+          artifactID: route.id, origin: offlineOrigin, historical: showsHistory && !homeIsIndex && offline.index == nil)
       }
       if let link = currentReaderLink {
         Section {
@@ -844,7 +837,6 @@ struct ArtifactScreen: View {
         pages = await listed
         switch await mode {
         case .success(let home):
-          isSpace = home != nil
           homeIsIndex = home?.homeMode == "index"
         case .failure: break
         }

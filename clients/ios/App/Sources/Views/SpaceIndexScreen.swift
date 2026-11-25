@@ -176,7 +176,7 @@ struct SpaceIndexScreen: View {
       .disabled(access == nil)
     } else if let origin {
       open(item, copy: app.offline.copy(item.id, origin: origin), origin: origin)
-        .offlineRowActions(item.id, origin: origin, edge: .leading, removing: $removing)
+        .offlineRowActions(item.id, origin: origin, removing: $removing)
     } else {
       open(item, copy: nil, origin: nil)
     }
@@ -186,7 +186,9 @@ struct SpaceIndexScreen: View {
   private func open(_ item: SpaceIndexItem, copy: OfflineCopy?, origin: String?) -> some View {
     let label = SpaceIndexRowView(
       item: item, loader: loader, canRequest: false, copy: copy,
-      activity: origin.flatMap { app.offline.activity(item.id, origin: $0) }, stored: stored != nil)
+      activity: origin.flatMap { app.offline.activity(item.id, origin: $0) }, stored: stored != nil
+    )
+    .offlineSwipe(item.id, origin: origin)
     if stored != nil, copy == nil {
       label
     } else {

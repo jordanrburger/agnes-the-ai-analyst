@@ -851,14 +851,12 @@ final class OfflineAutomaticTests: XCTestCase {
     XCTAssertEqual(full.obstacle(origin), .space)
   }
 
-  func testASwipeSavesKeepsStopsOrRemovesAndReportsTheReason() async throws {
+  func testARowOffersSaveStopOrRemoveAndReportsTheReason() async throws {
     let library = makeLibrary()
     library.begin(account())
     await library.ready(origin)
     func actions(_ id: String) -> [OfflineRowAction] {
-      OfflineRowAction.available(
-        library.copy(id, origin: origin), saving: library.activity(id, origin: origin) == .saving,
-        offered: library.offered(origin))
+      OfflineRowAction.available(id, origin: origin, library: library)
     }
     func swipe(_ id: String = "art_1") async {
       library.save(id, origin: origin, asking: true)
@@ -892,8 +890,14 @@ final class OfflineAutomaticTests: XCTestCase {
     await library.waitForCaptures()
     XCTAssertEqual(library.offered(origin), true)
     XCTAssertEqual(actions("art_1"), [.remove])
+    let saved = try XCTUnwrap(library.copy("art_1", origin: origin))
+    let outdated = OfflineCopy(manifest: saved.manifest, access: .open, outdated: true)
+    XCTAssertEqual(OfflineRowAction.available(outdated, saving: false, offered: true), [.remove])
+    XCTAssertEqual(OfflineRowAction.available(outdated, saving: false, offered: true, mayRefresh: false), [.save, .remove])
+    await library.suspend("art_1", origin: origin)
+    XCTAssertEqual(actions("art_1"), [.save, .remove])
     await read(library, "art_2")
-    XCTAssertEqual(actions("art_2"), [.keep, .remove])
+    XCTAssertEqual(actions("art_2"), [.save, .remove])
     backend.set("offline_copies", .bool(false))
     await swipe("art_3")
     XCTAssertEqual(library.activity("art_3", origin: origin), .refused(.turnedOff))

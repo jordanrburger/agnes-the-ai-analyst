@@ -286,13 +286,14 @@ Saved copies are off until an admin of this server turns them on. While they are
 when the server is too old to say, the app does not offer to save and shows **On this
 phone** only if you already have saved copies. Each of your servers decides for itself.
 
-Swipe an artifact's row to the right, in any list or in search results, or hold the row and choose **Save for
+Swipe an artifact's row to the right, in any list, in search results or in a Space: an arrow appears, and when it is
+filled, lift your finger and the artifact is saved. Lift it earlier and nothing happens. You can also hold the row and choose **Save for
 offline**, or open the artifact and choose it in its **More** menu. The row says when it is saving and, if it could not save, why;
-its mark then says whether the copy is complete. Swipe the row of an artifact you saved the same way to remove it; the app asks first. The app saves the version you can read now, with all its Pages, its images, fonts and
-chart libraries. The menu's icon is then an arrow; the menu says whether the saved copy
-is complete, how large it is, what is missing, and offers **Save again** and **Remove from
-this phone**. **On this phone** above the list shows everything you saved; swipe a
-row to the left to keep or remove it. When the list cannot reach the server, the app switches to **On
+a mark then shows that it is saved. To remove it, swipe its row to the left and tap **Remove from this phone**; the app asks first. The app saves the version you can read now, with all its Pages, its images, fonts and
+chart libraries. The menu's icon is then an arrow; the menu says how large the saved copy is and offers **Remove from
+this phone**. **Save for offline** is offered for a saved artifact only when its copy is locked because the artifact or its sharing changed,
+when a newer version cannot replace it by itself now (mobile data, Low Data Mode, Low Power Mode), or when artifacts of a saved Space list are
+not saved. **On this phone** above the list shows everything you saved. When the list cannot reach the server, the app switches to **On
 this phone** by itself, with your search, and back once there is a connection; if you
 choose another list meanwhile, it stays on it. While you read an older version, saving is not offered: only the
 current version can be saved.
@@ -305,7 +306,7 @@ The version saved is the current one, so it can be newer than the one you read i
 What cannot be saved by you is not saved by itself either.
 
 - On Wi-Fi the size limits are the ones named below. On mobile data only while the saved copy is
-  at most 5 MB, and then the interactive parts are not checked, so it is called partly saved. In Low
+  at most 5 MB, and then the interactive parts are not checked, so some can be missing. In Low
   Data Mode, in Low Power Mode and while the app is in the background nothing is saved by itself, and a save that is running stops.
 - A recently read artifact is kept for 14 days after you last opened it, with or without a connection;
   every opening starts the 14 days again, and its row says until when, for example **kept until 9 Dec**. It is removed at the next connection after 14 days without opening:
@@ -317,7 +318,7 @@ What cannot be saved by you is not saved by itself either.
 - A passcode on the phone is needed here too. **Offline** under **More** says when nothing can be saved now and why.
 - When a save stops because the connection dropped, you left the app or Low Power Mode started, the app tries again
   by itself while it runs.
-- **Keep on this phone**, in the menu of the artifact or when you swipe its row, saves all its Pages and moves it to
+- **Save for offline**, in the menu of the artifact or when you swipe its row to the right, saves all its Pages and moves it to
   **Saved by you**. Automatic saving never changes an artifact you saved.
 
 **More** → **Offline** shows once saving is offered in this session or something is saved. **Save what I read** turns automatic saving off for this server
@@ -334,10 +335,7 @@ you may no longer read the artifact, the saved copy closes at once and is remove
 
 What a saved copy cannot do:
 
-- **Complete** means that everything the app can find in the page itself is saved.
-  Something a script asks for only later, after a tap for example, can be missing.
-  The app runs the page once while saving to look for such parts, and calls the
-  copy partly saved when it finds one.
+- A saved artifact can lack something a script asks for only later, after a tap for example.
 - Video and audio, attached files, frames, live data and forms do not work in it.
   Pages that are sheets are left out and listed.
 - A saved copy cannot send data to a network, even when the phone is online; a script
@@ -365,11 +363,10 @@ passage is no longer in the text, you choose whether to comment on the whole doc
 discard it. To discard a waiting comment, swipe its row or hold it. A waiting comment stays when you remove the saved
 copy. It is removed when you sign out of that server, and 30 days after you last changed it.
 
-A Space that opens on its list is saved with **Save Space for offline** in its **More** menu, or with a swipe: the list, and every artifact in
-it that you can read and that can be saved, one after another, at most 100. The Space shows **Saving 8 of 14**; you can stop, and **Save the rest**
+A Space that opens on its list is saved with **Save for offline** in its **More** menu, or with a swipe: the list, and every artifact in
+it that you can read and that can be saved, one after another, at most 100. The Space shows **Saving 8 of 14**; you can stop, and **Save for offline**
 continues later with what is missing. **What is not saved** names the others and why. A Space inside the Space is
-not saved with it. A Space whose home is a written page is saved like any artifact; **Save its artifacts** in its menu saves the
-artifacts in it. On mobile data or in Low Data Mode the app asks first, and again when the artifacts need more than 500 MB.
+not saved with it. A Space whose home is a written page is saved like any artifact, without the artifacts in it. On mobile data or in Low Data Mode the app asks first, and again when the artifacts need more than 500 MB.
 Saved artifacts of a Space are ordinary saved copies: removing the list removes only the list.
 Its artifacts stay until you remove them one by one, with a swipe, or with **Remove all** under **More** → **Offline**. A title you cannot open is kept in the list as a title only.
 Without a connection the Space opens its saved list; the artifacts that are not saved say so. The list is refreshed with the checks.
@@ -383,10 +380,9 @@ up to 50 MB together are. A saved page that does not finish within 15 seconds sh
 When you open the app or the connection returns, it checks the saved copies with the
 server, at most 25 at a time, the one checked longest ago first, each at most once an hour. A copy of an artifact you can no longer read, that went to
 the trash, got a password or live data, is removed; when its sharing changed or it went
-back to an older version, the copy is locked until it is saved again; a newer version replaces
-the old one once it is complete. When the current version cannot be saved completely, the complete copy you
-have stays and says **Update available**. On mobile data, in Low Data Mode and in Low Power Mode the copy
-only says **Update available**, and you choose **Save again** yourself. An answer that is not from the
+back to an older version, the copy is locked until it is saved again, which the app does by itself on Wi-Fi; a newer version replaces
+the old one once it is complete. When less of the current version can be saved than of the copy you have, the copy stays and says **Update available**. On mobile data, in Low Data Mode and in Low Power Mode the copy
+only says **Update available**, and you choose **Save for offline** yourself, or it updates on Wi-Fi. An answer that is not from the
 server, such as the sign-in page of a Wi-Fi network, neither counts as a check nor removes anything. A
 Page that was removed is removed from the copy. A copy that could not be checked for
 14 days, or whose artifact has expired, is locked, and so are all copies of a server as soon as your
