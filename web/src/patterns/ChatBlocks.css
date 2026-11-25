@@ -1274,7 +1274,7 @@ thead .chat-compare__cell {
   --view-inset-end: 16px;
 }
 
-.chat-view :is(ul, ol, li) {
+:where(.chat-view) :where(ul, ol, li) {
   margin: 0;
   padding-left: 0;
 }

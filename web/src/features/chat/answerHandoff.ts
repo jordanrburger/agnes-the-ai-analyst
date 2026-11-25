@@ -19,15 +19,16 @@ export const questionBefore = (items: readonly TranscriptItem[], index: number) 
   return ''
 }
 
-export const replyAfter = (items: readonly TranscriptItem[], index: number) => {
-  for (let i = index + 1; i < items.length; i += 1) {
-    const item = items[i]
-    if (item?.kind !== 'message') continue
-    if (item.message.role !== 'user') return ''
-    return userBlocks(messageText(item.message.parts)).question.replace(/\s+/g, ' ').trim()
-  }
-  return ''
-}
+export const replyAfter = (items: readonly TranscriptItem[], index: number) =>
+  items
+    .slice(index + 1)
+    .flatMap((item) =>
+      item.kind === 'message' && item.message.role === 'user'
+        ? [userBlocks(messageText(item.message.parts)).question.replace(/\s+/g, ' ').trim()]
+        : [],
+    )
+    .filter(Boolean)
+    .join('\u0000')
 
 export const agentBrief = (question: string) =>
   question

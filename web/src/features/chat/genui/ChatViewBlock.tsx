@@ -111,11 +111,12 @@ import {
   valueOf,
 } from './viewModel'
 import {
+  currentValues,
   markViewContextSent,
   referToRow,
-  useViewValues,
   type ViewValue,
   type ViewValues,
+  useViewValues,
 } from './viewState'
 
 interface Ctx {
@@ -124,7 +125,7 @@ interface Ctx {
   set: (key: string, value: ViewValue) => void
   host: ViewHost | null
   now: Date
-  ask: ((text: string) => void) | undefined
+  ask: ((text: string, omit?: string) => void) | undefined
   refer: ((row: { title: string; state: string }) => void) | undefined
   expanded: boolean
 }
@@ -255,7 +256,8 @@ function ActionButton({ action, ctx }: { action: ViewAction; ctx: Ctx }) {
       : hasUnfilled(prompt)
         ? 'Pick an option first'
         : undefined
-  const sent = sentPrompts(ctx.values).includes(prompt) || sameText(ctx.host?.replied, prompt)
+  const sent =
+    sentPrompts(ctx.values).includes(prompt) || repliesOf(ctx.host).includes(plain(prompt))
   return (
     <Tooltip
       tooltip={reason ?? (sent ? 'Sent' : `Sends: ${prompt}`)}
@@ -517,8 +519,12 @@ const exportName = (title: string | undefined) =>
 
 const SENT_KEY = '__sent'
 
-const sameText = (a: string | undefined, b: string) =>
-  !!a && a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()
+const REPLY_SEP = '\u0000'
+
+const plain = (text: string) => text.replace(/\s+/g, ' ').trim()
+
+const repliesOf = (host: ViewHost | null): string[] =>
+  host?.replied ? host.replied.split(REPLY_SEP).map(plain) : []
 
 const sentPrompts = (values: ViewValues): readonly string[] => {
   const sent = values[SENT_KEY]
@@ -1005,13 +1011,19 @@ function ProgressView({ block }: { block: ProgressBlock }) {
 
 function Compare({ block, ctx }: { block: CompareBlock; ctx: Ctx }) {
   const choose = block.choose
+  const replies = repliesOf(ctx.host)
   const replied = choose
-    ? block.options.find((option) =>
-        sameText(
-          ctx.host?.replied,
-          fillPrompt(choose.prompt, ctx.view, ctx.values, { choice: option.name }, ctx.now),
-        ),
-      )
+    ? replies
+        .map((reply) =>
+          block.options.find(
+            (option) =>
+              plain(
+                fillPrompt(choose.prompt, ctx.view, ctx.values, { choice: option.name }, ctx.now),
+              ) === reply,
+          ),
+        )
+        .filter((option) => option !== undefined)
+        .at(-1)
     : undefined
   const picked = replied?.id ?? comparePicked(block, valueOf(block, ctx.values, ctx.now))
   const ask = ctx.ask
@@ -1054,7 +1066,7 @@ function Compare({ block, ctx }: { block: CompareBlock; ctx: Ctx }) {
               )
               ctx.set(block.id, id)
               ctx.set(SENT_KEY, [...sentPrompts(ctx.values), text])
-              ask(text)
+              ask(text, block.id)
             }
           : undefined
       }
@@ -1421,8 +1433,13 @@ function ParsedView({ view, dropped, viewKey }: { view: View; dropped: number; v
   })
   const onAsk = host?.onAsk
   const ask = onAsk
-    ? (text: string) => {
-        const state = describe(values)
+    ? (text: string, omit?: string) => {
+        const latest = currentValues(viewKey)
+        const state = describe(
+          omit
+            ? Object.fromEntries(Object.entries(latest).filter(([key]) => key !== omit))
+            : latest,
+        )
         if (!state.trim()) markViewContextSent(host?.chatId ?? null)
         onAsk(withViewContext(text, { title: view.title ?? 'the answer', state }))
       }
