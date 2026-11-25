@@ -18,6 +18,8 @@ from sqlalchemy.engine import Engine
 
 logger = logging.getLogger(__name__)
 
+_SEARCH_DOCUMENT = "coalesce(term,'') || ' ' || coalesce(definition,'') || ' ' || coalesce(array_to_string(see_also, ' '),'')"
+
 
 class GlossaryPgRepository:
     def __init__(self, engine: Engine):
@@ -125,17 +127,17 @@ class GlossaryPgRepository:
         return True
 
     def search(self, query: str, limit: int = 20, offset: int = 0) -> List[Dict[str, Any]]:
-        """Relevance-ranked search across term + definition via Postgres
+        """Relevance-ranked search across term, definition and see-also names via Postgres
         ``to_tsvector`` / ``plainto_tsquery`` / ``ts_rank`` with an ILIKE
         fallback. Mirrors ``KnowledgePgRepository.search``."""
         params: Dict[str, Any] = {"q": query, "limit": limit, "offset": offset}
 
         fts_sql = (
             "SELECT *, ts_rank("
-            "  to_tsvector('english', coalesce(term,'') || ' ' || coalesce(definition,'')), "
+            f"  to_tsvector('english', {_SEARCH_DOCUMENT}), "
             "  plainto_tsquery('english', :q)"
             ") AS bm25_score FROM glossary_terms "
-            "WHERE to_tsvector('english', coalesce(term,'') || ' ' || coalesce(definition,'')) "
+            f"WHERE to_tsvector('english', {_SEARCH_DOCUMENT}) "
             "  @@ plainto_tsquery('english', :q) "
             "ORDER BY bm25_score DESC, term, id LIMIT :limit OFFSET :offset"
         )
@@ -151,7 +153,7 @@ class GlossaryPgRepository:
                     conn.execute(
                         sa.text(
                             "SELECT *, NULL AS bm25_score FROM glossary_terms "
-                            "WHERE (term ILIKE :p OR definition ILIKE :p) "
+                            "WHERE (term ILIKE :p OR definition ILIKE :p OR array_to_string(see_also, ' ') ILIKE :p) "
                             "ORDER BY term, id LIMIT :limit OFFSET :offset"
                         ),
                         {"p": pattern, "limit": limit, "offset": offset},

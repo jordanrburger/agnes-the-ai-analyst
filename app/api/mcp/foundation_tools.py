@@ -4201,7 +4201,7 @@ def register_foundation_tools(
     async def glossary_search(query: str, k: int = 10) -> dict:
         """Search business-term definitions (glossary), from any semantic model source.
 
-        Relevance-ranked (BM25) search across term + definition, RBAC tier
+        Relevance-ranked (BM25) search across term, definition and see-also names (an ontology's synonyms), RBAC tier
         matches knowledge_search (an agent or session sees only terms of semantic models it can read). Use this to
         resolve business terminology (e.g. "what does MRR mean here?")
         before assuming a term's meaning.

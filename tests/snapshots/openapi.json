@@ -267059,7 +267059,7 @@
     },
     "/api/glossary/search": {
       "get": {
-        "description": "Relevance-ranked search across term + definition (BM25, ILIKE fallback).",
+        "description": "Relevance-ranked search across term, definition and see-also names (BM25, ILIKE fallback).",
         "operationId": "search_glossary_terms_api_glossary_search_get",
         "parameters": [
           {

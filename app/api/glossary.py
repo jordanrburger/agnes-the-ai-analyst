@@ -100,7 +100,7 @@ async def search_glossary_terms(
     limit: int = Query(20, ge=1, le=100),
     user: dict = Depends(get_current_user),
 ):
-    """Relevance-ranked search across term + definition (BM25, ILIKE fallback)."""
+    """Relevance-ranked search across term, definition and see-also names (BM25, ILIKE fallback)."""
     repo = glossary_repo()
     visible = glossary_term_filter(user)
     if visible is None:
