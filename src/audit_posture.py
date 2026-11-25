@@ -3122,6 +3122,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/static/spa/{asset:path}": "exempt:static",
     "GET /_pub/_static/fonts/{path:path}": "exempt:static",
     "GET /_pub/favicon.ico": "exempt:static",
+    "GET /_pub/.well-known/apple-app-site-association": "exempt:static",
     # The one reader-host GET that is NOT a read: redeeming the handoff code
     # mints a 12-hour viewer session, so it declares the auth action and the
     # handler writes that row itself (with the host, never the code or the

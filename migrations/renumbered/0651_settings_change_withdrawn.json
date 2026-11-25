@@ -8,7 +8,8 @@
     "0656_fast_path_decisions",
     "0657_claims_file_corpus_index",
     "0658_user_agent_listings",
-    "0659_mcp_oauth_rejected_at"
+    "0659_mcp_oauth_rejected_at",
+    "0660_query_input_fingerprints"
   ],
-  "stamp": "0660_settings_change_withdrawn"
+  "stamp": "0661_settings_change_withdrawn"
 }

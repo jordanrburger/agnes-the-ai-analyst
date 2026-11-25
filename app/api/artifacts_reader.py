@@ -64,7 +64,7 @@ from fastapi.routing import APIRoute
 from starlette.datastructures import QueryParams
 from starlette.requests import HTTPConnection
 
-from app.artifacts import embed_support, pages, version_watch, viewer_links
+from app.artifacts import app_links, embed_support, pages, version_watch, viewer_links
 from app.artifacts.access import artifacts_enabled, person_label
 from app.artifacts.headers import (
     DESCRIBED_BY_LINK,
@@ -1687,7 +1687,7 @@ def _route_catalogue() -> list[dict]:
         if not isinstance(route, APIRoute):
             continue
         path = route.path[len(INTERNAL_PREFIX) :] or "/"
-        if path.startswith("/_"):
+        if path.startswith("/_") or path == app_links.ASSOCIATION_PATH:
             continue  # internal plumbing: /_handoff, /_static
         out.append(
             {
@@ -1790,6 +1790,17 @@ def favicon() -> Response:
     response = FileResponse(path, media_type=media_type)
     apply_static_headers(response)
     response.headers["cache-control"] = "public, max-age=300"
+    return response
+
+
+@router.get(app_links.ASSOCIATION_PATH, dependencies=[Depends(_require_host_scope)])
+def apple_app_site_association() -> Response:
+    payload = app_links.association()
+    if payload is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    response = JSONResponse(payload)
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = app_links.CACHE_CONTROL
     return response
 
 
