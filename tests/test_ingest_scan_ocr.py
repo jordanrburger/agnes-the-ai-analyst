@@ -719,6 +719,7 @@ def test_two_documents_never_render_through_pdfium_at_once(monkeypatch):
     inside = 0
     peak = 0
     guard = threading.Lock()
+    meet = threading.Barrier(2, timeout=0.2)
 
     class _Bitmap:
         def to_pil(self):
@@ -730,7 +731,10 @@ def test_two_documents_never_render_through_pdfium_at_once(monkeypatch):
             with guard:
                 inside += 1
                 peak = max(peak, inside)
-            time.sleep(0.02)
+            try:
+                meet.wait()
+            except threading.BrokenBarrierError:
+                pass
             with guard:
                 inside -= 1
             return _Bitmap()
@@ -745,13 +749,27 @@ def test_two_documents_never_render_through_pdfium_at_once(monkeypatch):
     monkeypatch.setattr(scan_ocr, "render_scale_for", lambda page, requested: 1.0)
     monkeypatch.setattr(scan_ocr, "encode_page_image", lambda image: (b"png", "image/png"))
     transcriber = ScanTranscriber(ScanOcrSettings(enabled=True, model="claude-haiku-4-5"), client=_FakeClient("x"))
-    workers = [threading.Thread(target=lambda: transcriber._render_page(_Pdf(), 0)) for _ in range(6)]
+    workers = [threading.Thread(target=lambda: transcriber._render_page(_Pdf(), 0)) for _ in range(4)]
     for worker in workers:
         worker.start()
     for worker in workers:
         worker.join()
 
     assert peak == 1
+
+
+def test_a_forked_child_gets_a_free_pdfium_lock():
+    import os
+
+    from src.pdfium_lock import PDFIUM_LOCK
+
+    with PDFIUM_LOCK:
+        pid = os.fork()
+        if pid == 0:
+            acquired = PDFIUM_LOCK._lock.acquire(blocking=False)
+            os._exit(0 if acquired else 1)
+        _, status = os.waitpid(pid, 0)
+    assert os.WEXITSTATUS(status) == 0
 
 
 # ------------------------------------------------------- model resolution
