@@ -590,6 +590,17 @@ def _maybe_continue_embedding_backfill(job: dict, result: dict | None) -> None:
         logger.exception("worker: corpus-chunks-embed continuation failed for job %s (non-fatal)", job.get("id"))
 
 
+def _maybe_continue_note_fill(job: dict, result: dict | None) -> None:
+    if job.get("kind") != "knowledge-repository-index":
+        return
+    try:
+        from src.knowledge_repository.indexer import continue_fill
+
+        continue_fill(job, result)
+    except Exception:
+        logger.exception("worker: note vector fill continuation failed for job %s (non-fatal)", job.get("id"))
+
+
 def _sweep_stale_scratch() -> None:
     try:
         from connectors.keboola.storage_api import sweep_orphaned_scratch
@@ -967,6 +978,7 @@ async def _run_one(
                 _maybe_continue_embedding_backfill(job, handler_result)
                 _notify_folder_reindex_job(job["id"], job["kind"], result=handler_result, error=None)
                 await to_thread_drain_on_cancel(report_internal_job, job, result=handler_result)
+                await to_thread_drain_on_cancel(_maybe_continue_note_fill, job, handler_result)
         finally:
             if not handed_off:
                 obs_metrics.end_job_running(job["kind"], kind.lane)

@@ -181,7 +181,7 @@ final class StayingGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
-struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend, OfflineBackend {
+struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend, OfflineBackend, ArtifactsBackend {
   static let clientHeader = "X-Agnes-Client"
   static let clientName = "iphone"
   static let pushCapabilities = ["structured_v1"]
@@ -286,21 +286,25 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
       expiresAt: value["expires_at"]?.stringValue, tokenID: tokenID)
   }
 
-  func artifacts(scope: ListScope, query: String, offset: Int, limit: Int = 50) async throws -> ArtifactListPage {
-    var items = [
-      URLQueryItem(name: "view", value: scope.rawValue),
-      URLQueryItem(name: "include_trashed", value: "false"),
-      URLQueryItem(name: "limit", value: String(limit)),
-      URLQueryItem(name: "offset", value: String(offset)),
-    ]
-    let term = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
-    if term.isEmpty {
-      items.append(URLQueryItem(name: "sort", value: "updated"))
-    } else {
-      items.append(URLQueryItem(name: "q", value: term))
-      items.append(URLQueryItem(name: "sort", value: "relevance"))
+  func artifacts(_ query: ArtifactQuery, offset: Int, limit: Int) async throws -> ArtifactListPage {
+    ArtifactListPage.decode(
+      try await send("GET", "/api/artifacts", query: query.listItems(offset: offset, limit: limit)))
+  }
+
+  func artifactFacets(_ query: ArtifactQuery) async throws -> ArtifactFacets {
+    ArtifactFacets.decode(try await send("GET", "/api/artifacts/facets", query: query.facetItems))
+  }
+
+  func recentArtifacts(cursor: String?) async throws -> RecentPage {
+    do {
+      return try RecentPage.decode(try await recentAnswer(cursor: cursor, expensive: true, constrained: true).value)
+    } catch {
+      throw RecentPage.error(error)
     }
-    return ArtifactListPage.decode(try await send("GET", "/api/artifacts", query: items))
+  }
+
+  func spacesOffered() async throws -> Bool? {
+    try await send("GET", "/api/page-data/artifacts")["space_reader_enabled"]?.boolValue
   }
 
   func artifact(id: String) async throws -> ArtifactInfo {
@@ -408,12 +412,20 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   }
 
   func offlineRecent() async throws -> OfflineRecentList {
-    let answer = try await offlineRead(
-      "/api/me/recent-artifacts", query: [URLQueryItem(name: "limit", value: String(OfflineRecentList.limit))],
-      limit: OfflineRecentList.bytes, expensive: false)
+    let answer = try await recentAnswer(cursor: nil, expensive: false, constrained: false)
     var list = try OfflineRecentList.decode(answer.value)
     list.serverTime = answer.time
     return list
+  }
+
+  private func recentAnswer(
+    cursor: String?, expensive: Bool, constrained: Bool
+  ) async throws -> (value: JSONValue, time: Date?) {
+    var query = [URLQueryItem(name: "limit", value: String(OfflineRecentList.limit))]
+    if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+    return try await offlineRead(
+      "/api/me/recent-artifacts", query: query, limit: OfflineRecentList.bytes, expensive: expensive,
+      constrained: constrained, endsList: true)
   }
 
   func offlinePages(id: String) async throws -> OfflinePageList {
@@ -455,13 +467,15 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   }
 
   private func offlineRead(
-    _ path: String, query: [URLQueryItem]? = nil, limit: Int? = nil, expensive: Bool = true, empty: (String, String?) -> Bool = { _, _ in false }
+    _ path: String, query: [URLQueryItem]? = nil, limit: Int? = nil, expensive: Bool = true,
+    constrained: Bool = false, endsList: Bool = false, empty: (String, String?) -> Bool = { _, _ in false }
   ) async throws -> (value: JSONValue, time: Date?) {
     guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
       throw OfflineFailure.unreadable
     }
     components.percentEncodedPath = path
     components.queryItems = query
+    components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     guard let url = components.url else { throw OfflineFailure.unreadable }
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
     request.setValue(AgnesAPI.clientName, forHTTPHeaderField: AgnesAPI.clientHeader)
@@ -471,7 +485,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     let response: URLResponse
     if let limit {
       request.allowsExpensiveNetworkAccess = expensive
-      request.allowsConstrainedNetworkAccess = false
+      request.allowsConstrainedNetworkAccess = constrained
       (data, response) = try await bounded(request, limit: limit)
     } else {
       (data, response) = try await session.data(for: request, delegate: StayingGuard.shared)
@@ -481,6 +495,9 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     if http.statusCode == 404, let detail = value?["detail"], let code = detail["error"]?.stringValue,
       empty(code, detail["message"]?.stringValue)
     { return (.null, nil) }
+    if endsList, [403, 404].contains(http.statusCode), value?["detail"] != nil,
+      http.url.map({ RedirectGuard.sameOrigin($0, origin) }) == true
+    { throw OfflineFailure.denied }
     guard http.statusCode == 200 else {
       throw OfflineFailure.of(
         status: http.statusCode, body: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"),

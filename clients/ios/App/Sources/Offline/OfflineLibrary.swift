@@ -431,6 +431,11 @@ final class OfflineLibrary {
     return copies(origin: origin).filter { $0.manifest.kind == .automatic }.sorted { opened($0) > opened($1) }
   }
 
+  func openedAt(_ artifactID: String, origin: String) -> Date? {
+    _ = revision
+    return shelves[origin]?.scope.dates?.opened[artifactID]
+  }
+
   func offered(_ origin: String) -> Bool? { shelves[origin]?.offered }
 
   func offersSaving(_ artifactID: String, origin: String) -> Bool {
