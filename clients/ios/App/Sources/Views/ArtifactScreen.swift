@@ -152,7 +152,7 @@ struct ArtifactScreen: View {
     .task(id: comments?.id) {
       await comments?.reload()
       guard let comments, !Task.isCancelled else { return }
-      openWaitingComment(comments)
+      await openWaitingComment(comments)
       await openLinkedComment(comments)
     }
     .task(id: savedReading) {
@@ -506,8 +506,10 @@ struct ArtifactScreen: View {
     }
   }
 
-  private func openWaitingComment(_ model: ArtifactCommentsModel) {
-    guard let comment = waitingComment, comments === model, model.isHere(comment) else { return }
+  private func openWaitingComment(_ model: ArtifactCommentsModel) async {
+    guard waitingComment != nil else { return }
+    await panel.waitForSheet()
+    guard let comment = waitingComment, comments === model, model.isHere(comment), !Task.isCancelled else { return }
     waitingComment = nil
     let path = [model.open(comment)]
     if panel.isOpen { panel.setPath(path, from: panel.container) } else { openComments(path) }

@@ -749,6 +749,22 @@ final class OfflineCommentsTests: XCTestCase {
     XCTAssertEqual(panel.notice, OfflineText.pageNotSaved)
   }
 
+  func testAWaitingCommentWaitsForTheClosingSheetBeforeItOpensAgain() async throws {
+    let panel = CommentsPanel()
+    panel.open()
+    panel.sheetAppeared()
+    panel.documentReplaced()
+    XCTAssertFalse(panel.sheetIsGone)
+    let waiting = Task { await panel.waitForSheet(pause: .milliseconds(5), tries: 6000) }
+    try await Task.sleep(for: .milliseconds(20))
+    XCTAssertFalse(panel.sheetIsGone)
+    panel.sheetDismissed()
+    await waiting.value
+    XCTAssertTrue(panel.sheetIsGone)
+    panel.open([.compose])
+    XCTAssertEqual(panel.path, [.compose])
+  }
+
   func testAnArtifactWithoutCommentsTakesNoSpaceAndEvictsNothing() async throws {
     limits = OfflineShelfLimits(bytes: 60)
     let library = await begun()
