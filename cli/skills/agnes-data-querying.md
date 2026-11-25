@@ -69,6 +69,9 @@ For **remote tables**, you MUST either:
 For a complete list, a total or a relationship from connected documents, use
 an Approved Calculation when one matches the question. In web chat, check the
 `document_calculations` on the Collections returned by `collections_list`.
+Match the entry's `operation` before comparing titles. For how much several
+values add up to, choose `sum` even when the question names each subject. A
+`list` of the individual values does not answer a question asking for their total.
 If none matches and `document_calculations_next_after` has a value, pass it as
 `document_calculations_after`. If you already know the Collection, you can
 read its published calculations with `collection_get`. When there is a match,

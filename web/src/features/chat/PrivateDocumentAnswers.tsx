@@ -326,8 +326,17 @@ function PrivateAnswer({
                 <FactList
                   layout="grid"
                   facts={[
-                    { label: 'Record identifier', value: item.record_key_parts.join(' · ') },
-                    { label: 'Result', value: item.values.slice(1).join(' · ') },
+                    {
+                      label: 'Record identifier',
+                      value: (
+                        <ul className="tw:list-disc tw:ps-4">
+                          {item.record_key_parts.map((value, index) => (
+                            <li key={index}>{value}</li>
+                          ))}
+                        </ul>
+                      ),
+                    },
+                    { label: 'Value', value: item.values.slice(1).join(' · ') },
                   ]}
                 />
               ) : (

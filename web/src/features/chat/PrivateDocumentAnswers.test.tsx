@@ -153,8 +153,8 @@ it('requires a reader action and sends only the confirmed names and approved rev
     ...result,
     items: result.items.map((item) => ({
       ...item,
-      values: ['["Campaign Horizon","European Union"]', 'Protected supplier'],
-      record_key_parts: ['Campaign Horizon', 'European Union'],
+      values: ['["Campaign Horizon · East","European Union"]', 'Protected supplier'],
+      record_key_parts: ['Campaign Horizon · East', 'European Union'],
     })),
   })
   render(
@@ -183,14 +183,20 @@ it('requires a reader action and sends only the confirmed names and approved rev
     'collection',
     { ...selection, where_values: ['Campaign Horizon'] },
   ])
-  expect(await screen.findByText('Campaign Horizon · European Union')).toBeInTheDocument()
+  const keyValue = await screen.findByText('Campaign Horizon · East')
+  const marketValue = screen.getByText('European Union')
+  expect(keyValue).toHaveRole('listitem')
+  expect(marketValue).toHaveRole('listitem')
+  expect(keyValue.closest('ul')).toContainElement(marketValue)
   expect(screen.getByText('Protected supplier')).toBeInTheDocument()
-  expect(screen.queryByText('["Campaign Horizon","European Union"]', { exact: false })).toBeNull()
+  expect(
+    screen.queryByText('["Campaign Horizon · East","European Union"]', { exact: false }),
+  ).toBeNull()
   expect(screen.getByRole('list', { name: 'Calculated for' })).toHaveTextContent('Campaign Horizon')
   names.focus()
   fireEvent.change(names, { target: { value: 'Horizon' } })
   expect(names).toHaveFocus()
-  expect(screen.queryByText('Campaign Horizon · European Union')).toBeNull()
+  expect(screen.queryByText('Campaign Horizon · East')).toBeNull()
   expect(screen.getByRole('status')).toHaveTextContent('Result cleared')
   expect(read).toHaveBeenCalledTimes(1)
 })
