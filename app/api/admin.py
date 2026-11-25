@@ -2335,7 +2335,7 @@ def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
     builtin = reranker.get("builtin_model") if isinstance(reranker, dict) else None
     if builtin is not None and str(builtin).strip().lower() not in ("", "none", *BUILTIN_RERANKERS):
         raise HTTPException(
-            status_code=422, detail="search.reranker.builtin_model must be none, minilm-multilingual or minilm-en"
+            status_code=422, detail="search.reranker.builtin_model must be none or minilm-multilingual"
         )
 
 
@@ -7531,14 +7531,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "fields": {
                 "builtin_model": {
                     "kind": "select",
-                    "options": ["none", "minilm-multilingual", "minilm-en"],
+                    "options": ["none", "minilm-multilingual"],
                     "default": "none",
                     "hint": (
                         "A small re-ranking model that runs on the instance CPU, used when url and model are empty. "
                         "none skips re-ranking. minilm-multilingual reads many languages (about 0.75 s for 10 "
-                        "passages of 400 characters on 4 cores); minilm-en is English only and about three times "
-                        "faster. A search time limit above 3000 ms (search.deadline_ms) leaves room for either. "
-                        "Read on every call."
+                        "passages of 400 characters on 4 cores). A search time limit above 3000 ms "
+                        "(search.deadline_ms) leaves room for it. Read on every call."
                     ),
                 },
                 "url": {

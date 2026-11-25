@@ -30,7 +30,6 @@ BUILTIN_MODELS = {
 }
 BUILTIN_RERANKERS = {
     "minilm-multilingual": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
-    "minilm-en": "cross-encoder/ms-marco-MiniLM-L-6-v2",
 }
 DEFAULT_BUILTIN = "bge-m3"
 MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
