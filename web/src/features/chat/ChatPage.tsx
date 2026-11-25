@@ -267,6 +267,7 @@ export const usePaneMainConversation = ({
   onOpen: (id: string) => void
 }) => {
   const [looked, setLooked] = useState<string | null>(null)
+  const queryClient = useQueryClient()
   const looking =
     agentRef !== null && (conversations || profiles) && chatId === null && looked !== agentRef
   const open = useRef(onOpen)
@@ -276,8 +277,14 @@ export const usePaneMainConversation = ({
   useEffect(() => {
     if (!looking || agentRef === null) return
     let cancelled = false
+    const railFromCache = () =>
+      queryClient.query({
+        queryKey: ['chat', 'rail'],
+        queryFn: () => client.rail(),
+        staleTime: 60_000,
+      })
     const found = conversations
-      ? findMainConversation(client, agentRef).then((sessionId) => {
+      ? findMainConversation({ ...client, rail: railFromCache }, agentRef).then((sessionId) => {
           if (sessionId) return { session_id: sessionId }
           if (
             cancelled ||
@@ -303,7 +310,7 @@ export const usePaneMainConversation = ({
     return () => {
       cancelled = true
     }
-  }, [looking, conversations, agentRef, client, profilePending, profile])
+  }, [looking, conversations, agentRef, client, profilePending, profile, queryClient])
   return looking
 }
 
@@ -429,7 +436,7 @@ export const ChatPage = ({
   const rail = useQuery({
     queryKey: ['chat', 'rail'],
     queryFn: () => client.rail(),
-    enabled: chatId !== null && lookupThread,
+    enabled: chatId !== null && agentConversations && (row === undefined || lookupThread),
     staleTime: 60_000,
     retry: false,
     meta: { errorShownInline: true },
@@ -446,6 +453,7 @@ export const ChatPage = ({
   const isTopic = threadKind === 'topic'
   const threadKnown =
     row !== undefined ||
+    railRow !== undefined ||
     (!sessions.isPending &&
       (!lookupThread || (!rail.isPending && (railRow !== undefined || !topic.isPending))))
   const newestFirst = threadKind === 'main' || threadKind === 'topic'
