@@ -10,6 +10,8 @@ def _jobs_body_category(body: Any) -> str:
     kind = body.get("kind") if isinstance(body, dict) else None
     if not isinstance(kind, str):
         return "deletes_and_purges"
+    if kind in SUPER_ADMIN_JOB_KINDS:
+        return "fixed:break_glass"
     return JOB_KIND_CATEGORIES.get(kind, "deletes_and_purges")
 
 
@@ -323,8 +325,8 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "PUT /api/admin/service-accounts/{service_account_id}/artifact-audience": "authority_graph",
     "DELETE /api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}": "deletes_and_purges",
     "PUT /api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}": "authority_graph",
-    "POST /api/admin/session-analysis/sensitivity/backfill": "jobs_routine",
-    "POST /api/admin/session-analysis/sensitivity/backfill/estimate": "jobs_routine",
+    "POST /api/admin/session-analysis/sensitivity/backfill": "other_admin",
+    "POST /api/admin/session-analysis/sensitivity/backfill/estimate": "other_admin",
     "DELETE /api/admin/session-analysis/sensitivity/provider-key": "deletes_and_purges",
     "PUT /api/admin/session-analysis/sensitivity/provider-key": "secrets_and_sign_in",
     "PUT /api/admin/session-analysis/sensitivity/{source}/{thread_id}/override": "other_admin",
@@ -510,6 +512,7 @@ _OTHER_ADMIN = frozenset(
         "push-inbox-drain",
         "report-action-start",
         "service-problem-posts",
+        "session-sensitivity-rate",
         "support-pull",
         "support-sync",
         "voice-call-post",
@@ -526,6 +529,8 @@ _OTHER_ADMIN = frozenset(
 _AUDIT = frozenset({"ops-export"})
 
 _ACCOUNTS = frozenset({"directory-sweep"})
+
+SUPER_ADMIN_JOB_KINDS = frozenset({"session-sensitivity-rate"})
 
 _ROUTINE = frozenset(
     {
@@ -581,7 +586,6 @@ _ROUTINE = frozenset(
         "session-facets",
         "session-failure-issues",
         "session-failure-signatures-backfill",
-        "session-sensitivity-rate",
         "session-taxonomy-name",
         "session-topic-findings",
         "session-topics-assign",
@@ -622,10 +626,27 @@ ADMIN_WRITE_TOOL_CATEGORIES: dict[str, frozenset[str]] = {
     "admin_artifacts_audience": frozenset({"authority_graph"}),
     "admin_artifacts_code_review": frozenset({"other_admin"}),
     "admin_artifacts_gc": frozenset({"deletes_and_purges"}),
+    "admin_artifacts_previews_retry": frozenset({"jobs_routine"}),
+    "admin_artifacts_public_link_off": frozenset({"other_peoples_content"}),
     "admin_artifacts_reassign": frozenset({"ownership_transfers"}),
     "admin_artifacts_transfer": frozenset({"ownership_transfers"}),
     "admin_data_app_transfer": frozenset({"ownership_transfers"}),
     "admin_data_apps_gc": frozenset({"deletes_and_purges"}),
+    "admin_directory_absences_import": frozenset({"accounts"}),
+    "admin_directory_alias_add": frozenset({"accounts"}),
+    "admin_directory_alias_remove": frozenset({"deletes_and_purges"}),
+    "admin_directory_correction_decide": frozenset({"accounts"}),
+    "admin_directory_import_apply": frozenset({"accounts"}),
+    "admin_directory_import_plan": frozenset({"accounts"}),
+    "admin_directory_import_revert": frozenset({"accounts"}),
+    "admin_directory_link": frozenset({"accounts"}),
+    "admin_directory_person_release": frozenset({"deletes_and_purges"}),
+    "admin_directory_person_set": frozenset({"accounts"}),
+    "admin_directory_source_rank": frozenset({"accounts"}),
+    "admin_directory_source_remove": frozenset({"deletes_and_purges"}),
+    "admin_directory_source_update": frozenset({"accounts"}),
+    "admin_directory_sync_run": frozenset({"accounts"}),
+    "admin_directory_unlink": frozenset({"deletes_and_purges"}),
     "admin_job_enqueue": frozenset(set(JOB_KIND_CATEGORIES.values()) | {"deletes_and_purges"}),
     "admin_knowledge_digest_create": frozenset({"knowledge"}),
     "admin_knowledge_digest_delete": frozenset({"deletes_and_purges"}),

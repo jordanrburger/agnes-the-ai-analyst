@@ -145,6 +145,7 @@ def test_body_classifiers(shared_app, monkeypatch):
     assert classify_body(jobs, {"kind": "jobs-prune"}).category == "deletes_and_purges"
     assert classify_body(jobs, {"kind": "no-such-kind"}).category == "deletes_and_purges"
     assert classify_body(jobs, {"kind": "marketplaces-sync"}).category == "jobs_routine"
+    assert classify_body(jobs, {"kind": "session-sensitivity-rate"}).reason == "break_glass"
     cfg = classify(shared_app, "POST", "/api/admin/server-config")
     assert classify_body(cfg, {"sections": {"chat_admin_policy": {"tables": "allow"}}}) == RouteClass(
         "fixed_deny", "/api/admin/server-config", None, "self_escalation", False
