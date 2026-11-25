@@ -65,7 +65,8 @@ struct WaitingCommentsView: View {
   private func open(_ comment: WaitingComment) {
     guard let account = app.selectedAccount else { return }
     app.showArtifact(
-      ArtifactRoute(id: comment.place.artifactID, title: comment.title ?? "", pageID: comment.place.pageID),
+      ArtifactRoute(id: comment.place.artifactID, title: comment.title ?? "", pageID: comment.place.pageID,
+        waiting: comment),
       in: account)
   }
 

@@ -46,6 +46,7 @@ struct ArtifactScreen: View {
     _fragment = State(initialValue: route.fragment)
     _pinnedVersion = State(initialValue: route.version)
     _linkedComment = State(initialValue: route.comment)
+    _waitingComment = State(initialValue: route.waiting)
     _homeIsIndex = State(initialValue: route.spaceIndex && route.pageID == nil && route.version == nil)
   }
 
@@ -159,8 +160,8 @@ struct ArtifactScreen: View {
       }
       if !Task.isCancelled, comments == nil { closeComments() }
     }
-    .onChange(of: readHere, initial: true) { _, read in
-      guard openings.counts(read?.artifactID) else { return }
+    .onChange(of: readsOnline ? route.id : nil, initial: true) { _, read in
+      guard openings.counts(read) else { return }
       let api = api
       let id = route.id
       app.offline.reportOpening(id, origin: offlineOrigin) { try await api.artifactOpened(id: id) }
@@ -280,8 +281,12 @@ struct ArtifactScreen: View {
     return head != pinnedVersion
   }
 
+  private var readsOnline: Bool {
+    app.sceneActive && webLoaded && showsLive && opening.phase == .online && shown == loadKey
+  }
+
   private var readHere: OfflineRead? {
-    guard app.sceneActive, webLoaded, showsLive, opening.phase == .online, !showsHistory, shown == loadKey,
+    guard readsOnline, !showsHistory,
       let version = pageID.map({ id in pages.first { $0.id == id }?.headVersion }) ?? info?.headVersion
     else { return nil }
     return OfflineRead(artifactID: route.id, pageID: pageID, version: version)
@@ -542,7 +547,7 @@ struct ArtifactScreen: View {
     await panel.waitForSheet()
     guard let comment = waitingComment, comments === model, model.isHere(comment), !Task.isCancelled else { return }
     waitingComment = nil
-    let path = [model.open(comment)]
+    let path = model.waiting.contains { $0.id == comment.id } ? [model.open(comment)] : []
     if panel.isOpen { panel.setPath(path, from: panel.container) } else { openComments(path) }
   }
 
@@ -856,7 +861,7 @@ struct ArtifactScreen: View {
       guard opening.isWaiting(running) else { return offline.showsSaved }
       guard let info else { return false }
       if homeIsIndex, pageID == nil, pinnedVersion == nil {
-        if linkedComment != nil, let version = info.headVersion { offerComments(info, page: nil, version: version) }
+        if linkedComment != nil || waitingComment != nil, let version = info.headVersion { offerComments(info, page: nil, version: version) }
         return true
       }
       if let pageID, !pages.contains(where: { $0.id == pageID }) {

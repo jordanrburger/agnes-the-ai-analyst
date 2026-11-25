@@ -336,17 +336,15 @@ final class OfflineSpaceTests: XCTestCase {
   }
 
   func testAnArtifactThatIsTooLargeItselfIsNamedAndTheRestIsSaved() async throws {
-    backend.setPages([("pg_1", 1)])
     let library = await begun()
-    fetcher.fail("/p/share1/pages/pg_1/v/1/embed", OfflineFetchError.tooLarge)
-    backend.setSpace("sp", space(["a1", "a2"], isIndex: false))
+    fetcher.fail("/p/share1/v/3/embed", OfflineFetchError.tooLarge)
+    backend.setSpace("sp", space(["a1", "a2"]))
     await saveSpace(library)
     XCTAssertEqual(state(library)?.phase, .finished)
     XCTAssertEqual(state(library)?.excluded.map(\.reason), [.tooLarge, .tooLarge])
-    fetcher.fail("/p/share1/pages/pg_1/v/1/embed", nil)
-    backend.setPages([])
+    fetcher.fail("/p/share1/v/3/embed", nil)
     await saveSpace(library)
-    XCTAssertEqual(kept(library), ["a1", "a2"])
+    XCTAssertEqual(kept(library), ["sp", "a1", "a2"])
   }
 
   func testASpentBudgetIsItsOwnRefusalAndAnOversizedRequestIsNot() async throws {
@@ -542,7 +540,7 @@ final class OfflineSpaceTests: XCTestCase {
     gate.open()
     await settle(library)
     XCTAssertEqual(kept(library), ["sp"])
-    fetcher.answer("/p/share1/v/3/embed", Data("<video src=\"/m.mp4\"></video>".utf8), type: "text/html")
+    fetcher.answer("/p/share1/v/3/embed", Data("<script src=\"/_static/gone.js\"></script>".utf8), type: "text/html")
     backend.setSpace("sp", space(["a1", "a2"], isIndex: false))
     library.continueSpace("sp", origin: origin)
     await settle(library)

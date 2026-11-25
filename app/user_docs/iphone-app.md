@@ -323,7 +323,8 @@ What cannot be saved by you is not saved by itself either.
 - For each server and person at most 1 GB is kept: a newly opened one takes the place of the ones you have not opened for the longest
   time. What you opened later is never removed to make room for something you opened earlier; that one is then not saved. One you are reading from the phone and one you saved are never removed this way.
 - What you remove from the phone, one by one or with **Remove recently read** or **Remove all**, does not come back by itself
-  until you open the artifact again. Without a connection since the app started, the app takes the moment it next connects as the moment
+  until you open the artifact again. The Recently opened list counts openings on the web less than about a minute apart once, so
+  opening it again on the web that soon after the previous opening does not bring it back; a later opening does. Without a connection since the app started, the app takes the moment it next connects as the moment
   you removed it. Signing out forgets this.
 - It is checked with the server like any saved copy, so after 14 days without a check it is locked, says so in its row, and opens again after the next check.
 - A passcode on the phone is needed here too. **Offline** under **More** says when nothing can be saved now and why.
