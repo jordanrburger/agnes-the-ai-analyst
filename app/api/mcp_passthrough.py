@@ -274,6 +274,16 @@ def _visible_passthrough_tools(
     if authority.action_mode:
         by_id = sources if sources is not None else _all_sources_by_id()
         rows = [t for t in rows if uses_personal_login(by_id.get(t.get("source_id")) or {})]
+    if authority.channel_answer:
+        from src.source_access.channel_reach import everyone_tool_ids
+
+        everyone_tools = everyone_tool_ids()
+        by_id = sources if sources is not None else _all_sources_by_id()
+        rows = [
+            t
+            for t in rows
+            if t.get("tool_id") in everyone_tools and not uses_personal_login(by_id.get(t.get("source_id")) or {})
+        ]
     if ignore_agent_policy:
         return rows
     return filter_by_agent_tool_policy(rows, authority)

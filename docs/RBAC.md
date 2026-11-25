@@ -655,14 +655,13 @@ visibility (`src/rbac.py::can_access_table`, `get_accessible_tables`, which
 then returns the stack-resolved list instead of the admin sentinel, and
 `get_accessible_ids`), the marketplace plugins knowledge search searches,
 decision rights (`src/company_decisions/rights.py::user_holds_rights`) and
-the owner-or-admin checks on collections. A paused admin is then filtered by
-every [table access policy](table-access-policies.md#the-admin-bypass) like
+the owner-or-admin checks on collections all ask it, so a paused admin is
+filtered by every [table access policy](table-access-policies.md#the-admin-bypass) like
 an analyst, the same way a `surface='stack'` PAT already is, sees only the
 tables, plugins and collections their groups reach, reads the usage tables
 and hidden data packages only as their groups allow, and
 `GET /api/me/effective-access` shows them that stack-resolved, filtered
-view. With the switch off those paths follow Admin membership and the
-credential surface alone, as before. `tests/test_admin_elevation.py`
+view. `tests/test_admin_elevation.py`
 ratchets the direct `is_user_admin` and `is_admin_bypass` calls under
 `app/` and `src/` to the modules that hold them today (`require_admin`,
 curation, the pause toggle, admin pages and actions), so a new read path
@@ -828,6 +827,9 @@ typed into it. Two things change, and nothing more:
    rights that only a super admin hands out. A content admin keeps seeing
    Agnes usage: sessions, turns, tokens, cost, tools, adoption, the
    leaderboard and issue reports.
+3. **Full data access** (reading past a table's row policy and a document's
+   SharePoint permission) is a third right a super admin hands out, and
+   nobody holds it without a grant. See [Full data access](#full-data-access).
 
 **Naming.** The stored group is still `Admin` (`SYSTEM_ADMIN_GROUP`), so
 existing grants, `is_user_admin`, token scopes and directory mappings
@@ -916,6 +918,57 @@ open to every signed-in person with their own session or personal access
 token; an agent, a service account or a chat or MCP credential is refused. The
 `super_admin_required` refusals on the artifact routes carry a `hint` that
 points there.
+
+### Full data access
+
+`full_data_access` is a third `ResourceType` of the same kind as the two rights
+below (family *capability*, `offered_on_access=False`, a singleton), granted
+only by a super admin through `guard_right_grant`, and it makes its holders
+protected accounts like the other two. It differs in one way: **a super admin
+does not hold it implicitly**. A super admin can grant it, also to themselves;
+the grant row is the record, and granting is audited like the other rights.
+
+With super admin mode on, the row-policy and document bypass holds only for a
+person with the right (`app/auth/super_admin.py::holds_full_data_access`, read
+by `src/access_policy.py::is_admin_bypass`, which also decides the SharePoint
+document read scope). Every other admin is filtered by [table access
+policies](table-access-policies.md#the-admin-bypass) and by their own
+SharePoint permissions, like any user. The grant bypass is a separate decision
+and stays: through `admin_reach`, an admin still sees and manages every table
+and collection without a package grant, and still edits a policy. The paths
+that read rows past a policy need the right too: the five policy preview
+routes (`app/api/admin.py`), `POST /api/query/hybrid`, and the direct `bq.`,
+`sf.`, `kbc.` and `dbx.` paths of `/api/query`, where an admin without the
+right is refused a policied target with the `*_path_policied` reason, exactly
+like an analyst. The routes refuse with `403 full_data_access_required`
+(`app/auth/access.py::require_full_data_access`). With super admin mode off
+nothing changes: `Admin` keeps the bypass. Every audit row written while a
+request reads past a policy or a document permission carries
+`params.admin_bypass` naming the tables or collections
+(`src/audit_context.py::note_admin_bypass`), in either mode: the policied
+tables of a query, a direct `bq.`, `sf.`, `kbc.` or `dbx.` path, `POST
+/api/query/hybrid` and the five preview routes, and the collections a
+SharePoint document read, a tiered collection's audience classes or a file
+preview passed. A read with no request has no audit row to carry the mark: a
+workflow run owned by an admin reads past a policy unmarked, because
+`src/workflows/data_sources.py` runs the query outside a request. The catalog
+profile route (`GET /api/catalog/profile/{table}`) does not use the bypass: it
+withholds the statistics of a policied table from an admin as from anyone. The
+hard boundary needs super admin mode.
+
+`full_data_access` is held only through a group whose members an admin chose.
+`holds_full_data_access` counts a membership only when its `source` is `admin`,
+`super_admin` or `cli_break_glass`; a member a directory sync, a Keboola or
+Okta sync, an owned group's owner or provisioning wrote does not hold it, and a
+grant to a group that has an owner or such a member is refused with `409
+unit_group_protected_right` (`refuse_full_data_access_on_unchosen_group`). An
+everyone-scoped grant does not count. The two older rights are unchanged. A
+holder who is not an admin gets nothing from the right: the bypass needs
+`admin_reach` as well.
+
+An admin writes row policies, so an admin can widen their own slice; that is an
+explicit change with a revision and an audit row. For SharePoint in document
+mode the boundary is hard, since Agnes cannot change SharePoint permissions.
 
 ### The two rights
 

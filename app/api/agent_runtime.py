@@ -2073,7 +2073,9 @@ async def list_agent_runs(
     rows = await _enrich_runs(rows[:page_size])
     links = await _conversation_links(principal.user, rows)
     sees_all = _caller_sees_all_runs(principal, conn)
-    touched = session_audience.repository_touched_ids([str(r["session_id"]) for r in rows if r.get("session_id")])
+    touched = await asyncio.to_thread(
+        session_audience.withheld_from_admins_ids, [str(r["session_id"]) for r in rows if r.get("session_id")]
+    )
     by_agent_pat = agent_id_from_request(request) is not None
     cache: dict[str, str | None] = {}
     viewer = run_viewer(principal.user, admin_reach(principal.user["id"], conn), request)
@@ -2140,7 +2142,7 @@ async def get_agent_run(
         principal,
         {},
         sees_all=_caller_sees_all_runs(principal, conn),
-        touched=session_audience.repository_touched(row.get("session_id")),
+        touched=await asyncio.to_thread(session_audience.withheld_from_admins, row.get("session_id")),
         by_agent_pat=agent_id_from_request(request) is not None,
     ):
         return {**_withhold_content(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
@@ -2303,9 +2305,9 @@ async def get_agent_run_transcript(
     provenance = run_provenance(run, principal.agent)
     basis = transcript_basis(provenance, user["id"], conn)
     audit_params = {"agent_id": principal.agent["id"], "run_id": run_id, "session_id": run.get("session_id")}
-    touched_by_pat = (
-        agent_id_from_request(request) is not None
-        and getattr(provenance.session, "knowledge_repository_touched_at", None) is not None
+    touched_by_pat = agent_id_from_request(request) is not None and (
+        getattr(provenance.session, "knowledge_repository_touched_at", None) is not None
+        or getattr(provenance.session, "private_since", None) is not None
     )
     if basis is None or touched_by_pat or session_audience.hidden_under_view_as(provenance.session, user):
         log_safe(

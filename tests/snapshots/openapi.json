@@ -161965,6 +161965,11 @@
             ],
             "title": "Note"
           },
+          "outside_text": {
+            "default": false,
+            "title": "Outside Text",
+            "type": "boolean"
+          },
           "result_message_id": {
             "anyOf": [
               {

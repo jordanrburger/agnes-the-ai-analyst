@@ -785,7 +785,11 @@ def _admin_shares_for_others(user: dict, resource_type: str, resource_id: str, o
     from app.auth.elevation import admin_reach
     from app.auth.super_admin import owned_by_another_person
 
+    from app.auth.super_admin import admin_blocked_from_resource
+
     if not is_user_admin(user["id"]) or not user_reaches_private_content(user["id"]):
+        return False
+    if admin_blocked_from_resource(user, resource_type, resource_id):
         return False
     if admin_reach(user):
         return True

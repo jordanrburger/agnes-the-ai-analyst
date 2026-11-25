@@ -5062,7 +5062,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Super admin mode: only a super admin (an email listed under `access.super_admins` in instance.yaml, "
             "or a member of the `Super Admin` group) changes who is an admin or a super admin, grants the "
-            "Transcript access and Audit log access rights, and changes server configuration and system secrets; "
+            "Transcript access, Audit log access and Full data access rights, and changes server configuration "
+            "and system secrets; "
             "an admin without those rights no longer reads other people's transcripts or the audit trail of "
             "everyone. Applies only while at least one email is listed and the instance runs on Postgres; "
             "otherwise it behaves as off and `/api/health` reports why. Off: every check is today's admin check."
