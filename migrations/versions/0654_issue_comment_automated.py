@@ -1,7 +1,7 @@
 """issue_comment_automated
 
-Revision ID: 0653_issue_comment_automated
-Revises: 0652_package_access_requests
+Revision ID: 0654_issue_comment_automated
+Revises: 0653_embedding_serving
 Create Date: 2026-11-25
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0653_issue_comment_automated"
-down_revision: str | Sequence[str] | None = "0652_package_access_requests"
+revision: str = "0654_issue_comment_automated"
+down_revision: str | Sequence[str] | None = "0653_embedding_serving"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
