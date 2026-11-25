@@ -104,6 +104,7 @@ class _CalculationDefinition(BaseModel):
     selection: Annotated[str, StringConstraints(min_length=1, max_length=80)] | None = None
     additional_collection_ids: Annotated[tuple[_ScopeId, ...], Field(max_length=MAX_COLLECTIONS - 1)] = ()
     query: ApprovedCalculationQuery
+    total_unit: Literal["percentage points"] | None = None
 
     @model_validator(mode="after")
     def _validate_calculation(self) -> Self:
@@ -114,6 +115,10 @@ class _CalculationDefinition(BaseModel):
         labels = (self.title, self.selection, self.query.unit, *self.additional_collection_ids)
         if any(value is not None and (not value.isprintable() or value != value.strip()) for value in labels):
             raise ValueError("Calculation labels, units and Collection IDs must be printable single-line text")
+        if self.total_unit is not None and (
+            self.query.operation != "sum" or self.query.unit not in {"percent", "pct", "%"}
+        ):
+            raise ValueError("Percentage point totals require a sum of source rates in percent")
         validate_exhaustive_query(replace(self.query.exact_query(), where_field=None))
         return self
 
@@ -279,7 +284,9 @@ def _load_calculations(body: _ManifestBody) -> Mapping[str, _ReviewedCalculation
             "connection_id": body.connection_id,
             "collection_id": body.collection_id,
             "calculation_id": name,
-            "definition": definition.model_dump(mode="json"),
+            "definition": definition.model_dump(
+                mode="json", exclude={"total_unit"} if definition.total_unit is None else None
+            ),
             "evidence_table_contract": contract,
         }
         encoded = json.dumps(review, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -333,7 +340,7 @@ def reviewed_calculations(manifest: ReviewManifest) -> dict[str, dict]:
 
 def resolve_reviewed_calculation(
     manifest: ReviewManifest, selection: ApprovedCalculationSelection
-) -> tuple[tuple[str, ...], ExhaustiveQuery] | None:
+) -> tuple[tuple[str, ...], ExhaustiveQuery, str | None] | None:
     calculation = manifest._calculations.get(selection.calculation_id)
     if calculation is None or calculation.revision != selection.calculation_revision:
         return None
@@ -343,7 +350,7 @@ def resolve_reviewed_calculation(
         validate_exhaustive_query(query)
     except ValueError:
         return None
-    return calculation.definition.additional_collection_ids, query
+    return calculation.definition.additional_collection_ids, query, calculation.definition.total_unit
 
 
 def reviewed_calculation_evidence_matches(

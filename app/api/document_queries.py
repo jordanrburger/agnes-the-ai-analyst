@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -91,14 +93,16 @@ def exhaustive_query(
     if private_chat_id is not None:
         _claim_private_web_chat(request, user, private_chat_id)
     manifest = None
+    calculation = None
     if isinstance(body, ApprovedCalculationSelection):
         manifest = current_review_manifest(collection_id)
         calculation = resolve_reviewed_calculation(manifest, body) if manifest is not None else None
         if calculation is None:
             return ExhaustiveResult("incomplete", "scope_unavailable")
-        additional_ids, query = calculation
+        additional_ids, query, total_unit = calculation
     else:
         additional_ids, query = tuple(body.additional_collection_ids), body.query
+        total_unit = None
     ids = [collection_id, *additional_ids]
     for selected in dict.fromkeys(ids):
         gate_data_tool(
@@ -134,7 +138,9 @@ def exhaustive_query(
         if (
             current is None
             or current.manifest_sha256 != manifest.manifest_sha256
-            or resolve_reviewed_calculation(current, selection) != (additional_ids, query)
+            or resolve_reviewed_calculation(current, selection) != calculation
         ):
             return ExhaustiveResult("incomplete", "scope_unavailable")
+    if result.status == "complete" and total_unit is not None:
+        return replace(result, unit=total_unit)
     return result

@@ -253,6 +253,7 @@ tables, keys and exact source units here so chat can prepare a result from the n
       "title": "Total for the selected metrics",
       "selection": "Metric names",
       "additional_collection_ids": ["col_other"],
+      "total_unit": "percentage points",
       "query": {
         "operation": "sum", "table": "totals", "key": "metric", "field": "value",
         "unit": "pct", "unit_field": "unit", "where_field": "metric"
@@ -269,6 +270,9 @@ whole scope. Declare every additional Collection explicitly. The reader must be 
 full scope. A missing required selection, permission or source record leaves the result incomplete.
 Reviewed tables from the approved Collections must agree on the fields and key semantics the
 calculation uses. An incompatible definition leaves the result incomplete.
+For an approved sum of rates, set `total_unit` to `"percentage points"` when the question calls for
+that unit. The source rows still have to match the declared `query.unit` exactly. This option
+accepts `percent`, `pct` and `%` as source units and keeps the numeric sum and citations intact.
 
 The Collection detail publishes the names and an operation revision. Opening the private result
 resolves that exact revision against the current approval. If the definition is changed or withdrawn,

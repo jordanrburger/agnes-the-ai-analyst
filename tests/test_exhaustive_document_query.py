@@ -391,7 +391,8 @@ def test_reviewed_calculations_resolve_list_sum_and_join_from_public_receipts(tm
         )
         resolved = resolve_reviewed_calculation(manifest, selection)
         assert resolved is not None
-        members, exact = resolved
+        members, exact, total_unit = resolved
+        assert total_unit is None
         assert members == (("other",) if name == "total_discounts" else ())
         result = execute_exhaustive_query(exact, snap, lambda _: True)
         assert result.status == "complete"
@@ -407,6 +408,26 @@ def test_reviewed_calculations_resolve_list_sum_and_join_from_public_receipts(tm
             )
             is None
         )
+
+    configured = configurations["total_discounts"]
+    points = _load_manifest(
+        tmp_path,
+        tables=tables,
+        documents=documents,
+        calculations={"total_discounts": {**configured, "total_unit": "percentage points"}},
+    )
+    point_revision = reviewed_calculations(points)["total_discounts"]["revision"]
+    stored = ApprovedCalculationSelection(
+        calculation_id="total_discounts",
+        calculation_revision=published["total_discounts"]["revision"],
+        where_values=["A", "B"],
+    )
+    assert resolve_reviewed_calculation(points, stored) is None
+    resolved = resolve_reviewed_calculation(points, stored.model_copy(update={"calculation_revision": point_revision}))
+    assert resolved is not None
+    members, exact, total_unit = resolved
+    assert members == ("other",) and exact.unit == "percent" and total_unit == "percentage points"
+    assert execute_exhaustive_query(exact, snap, lambda _: True).total == "46"
 
 
 def test_reviewed_calculation_receipt_binds_definition_anchor_and_full_scope(tmp_path):
@@ -429,6 +450,7 @@ def test_reviewed_calculation_receipt_binds_definition_anchor_and_full_scope(tmp
         return reviewed_calculations(manifest)["total"]["revision"]
 
     receipt = resolve(calculation)
+    assert receipt == resolve({**calculation, "total_unit": None})
     assert receipt == resolve(calculation, documents={"b" * 64: {"amounts": []}})
     assert receipt == resolve(calculation, other_calculations={"other": {**calculation, "title": "Another total"}})
     assert receipt != resolve(calculation, collection_id="other_anchor")
@@ -441,6 +463,8 @@ def test_reviewed_calculation_receipt_binds_definition_anchor_and_full_scope(tmp
     "updates,query_updates",
     [
         ({"selection": "Discount names"}, {}),
+        ({"total_unit": "kilograms"}, {}),
+        ({"total_unit": "percentage points"}, {"unit": "EUR"}),
         ({"additional_collection_ids": ["col"]}, {}),
         ({"additional_collection_ids": ["other", "other"]}, {}),
         ({"additional_collection_ids": [f"col_{n}" for n in range(8)]}, {}),
