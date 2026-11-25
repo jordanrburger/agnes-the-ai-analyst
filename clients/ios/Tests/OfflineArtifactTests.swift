@@ -43,6 +43,25 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
 
   func onRead(_ hook: (@Sendable (Int) async -> Void)?) { lock.withLock { self.hook = hook } }
 
+  private var storedRecent: Result<[OfflineListed], Error> = .failure(OfflineFailure.denied)
+  private var storedRecentReads = 0
+  private var recentHook: (@Sendable () async -> Void)?
+
+  var recentReads: Int { lock.withLock { storedRecentReads } }
+
+  func setRecent(_ recent: Result<[OfflineListed], Error>) { lock.withLock { storedRecent = recent } }
+
+  func onRecent(_ hook: (@Sendable () async -> Void)?) { lock.withLock { recentHook = hook } }
+
+  func offlineRecent() async throws -> OfflineRecentList {
+    let (answer, time, hook) = lock.withLock {
+      storedRecentReads += 1
+      return (storedRecent, storedTime, recentHook)
+    }
+    await hook?()
+    return OfflineRecentList(items: try answer.get(), serverTime: time)
+  }
+
   func offlineFacts(id: String) async throws -> OfflineTerms {
     let (count, hook) = lock.withLock { () -> (Int, (@Sendable (Int) async -> Void)?) in
       storedReads += 1

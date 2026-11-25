@@ -69,6 +69,11 @@ enum OfflineFailure: Error, Equatable {
     }
   }
 
+  var isRateLimit: Bool {
+    if case .rateLimited = self { return true }
+    return false
+  }
+
   var refusal: OfflineRefusal? {
     switch self {
     case .refused(let refusal): refusal
@@ -142,6 +147,34 @@ struct OfflineFacts: Codable, Equatable, Sendable {
   func sameSharing(as other: OfflineFacts) -> Bool {
     shareID == other.shareID && shareGeneration == other.shareGeneration && passwordEpoch == other.passwordEpoch
       && readerURL == other.readerURL
+  }
+}
+
+struct OfflineListed: Equatable, Sendable {
+  let artifactID: String
+  let openedAt: Date
+}
+
+struct OfflineRecentList: Equatable, Sendable {
+  static let limit = 100
+  static let bytes = 2 * 1024 * 1024
+
+  let items: [OfflineListed]
+  var serverTime: Date?
+
+  static func decode(_ value: JSONValue) throws -> OfflineRecentList {
+    guard let rows = value["items"]?.arrayValue else { throw OfflineFailure.unreadable }
+    var seen: Set<String> = []
+    let items = rows.prefix(limit).compactMap { row -> OfflineListed? in
+      guard let id = row["artifact_id"]?.stringValue, ArtifactLink.isToken(id), row["accessible"]?.boolValue == true,
+        let opened = row["last_opened_at"]?.stringValue.flatMap(RelativeStamp.parse), seen.insert(id).inserted
+      else { return nil }
+      if let mode = row["data_mode"]?.stringValue, mode != "none" { return nil }
+      if let kind = row["content_kind"]?.stringValue, kind != "document" { return nil }
+      if row["status"]?.stringValue == "trashed" { return nil }
+      return OfflineListed(artifactID: id, openedAt: opened)
+    }
+    return OfflineRecentList(items: items)
   }
 }
 
@@ -220,6 +253,7 @@ extension ReaderOrigin {
 }
 
 protocol OfflineBackend: Sendable {
+  func offlineRecent() async throws -> OfflineRecentList
   func offlineFacts(id: String) async throws -> OfflineTerms
   func offlinePages(id: String) async throws -> OfflinePageList
   func linkedPage(artifactID: String, ref: String) async throws -> LinkedPage

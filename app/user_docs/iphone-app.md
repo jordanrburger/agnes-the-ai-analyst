@@ -286,43 +286,56 @@ Saved copies are off until an admin of this server turns them on. While they are
 when the server is too old to say, the app does not offer to save and shows **On this
 phone** only if you already have saved copies. Each of your servers decides for itself.
 
-Swipe an artifact's row to the right, in any list or in search results, or hold the row and choose **Save for
+Swipe an artifact's row to the right, in any list, in search results or in a Space: an arrow appears, and when it is
+filled, lift your finger and the artifact is saved. Lift it earlier and nothing happens. You can also hold the row and choose **Save for
 offline**, or open the artifact and choose it in its **More** menu. The row says when it is saving and, if it could not save, why;
-its mark then says whether the copy is complete. Swipe the row of an artifact you saved the same way to remove it; the app asks first. The app saves the version you can read now, with all its Pages, its images, fonts and
-chart libraries. The menu's icon is then an arrow; the menu says whether the saved copy
-is complete, how large it is, what is missing, and offers **Save again** and **Remove from
-this phone**. **On this phone** above the list shows everything you saved; swipe a
-row to the left to keep or remove it. When the list cannot reach the server, the app switches to **On
+a mark then shows that it is saved. To remove it, swipe its row to the left and tap **Remove from this phone**; the app asks first. The app saves the version you can read now, with all its Pages, its images, fonts and
+chart libraries. The menu's icon is then an arrow; the menu says how large the saved copy is and offers **Remove from
+this phone**. **Save for offline** is offered for a saved artifact only when its copy is locked because the artifact or its sharing changed,
+when a newer version cannot replace it by itself now (mobile data, Low Data Mode, Low Power Mode), or when artifacts of a saved Space list are
+not saved. **On this phone** above the list shows everything you saved. When the list cannot reach the server, the app switches to **On
 this phone** by itself, with your search, and back once there is a connection; if you
 choose another list meanwhile, it stays on it. While you read an older version, saving is not offered: only the
 current version can be saved.
 
-The app also saves what you read by itself. When a Page loaded from the server and stayed open
-for 5 seconds, it is kept on the phone under **Recently read**, below **Saved by you**. Only the Page you read is kept, not
-the whole artifact: other Pages are added when you read them, and until then they open only with a connection. An artifact you opened a moment ago,
-or read for less than 5 seconds, may not be saved yet, and the app does not say when it could not save one.
+The app also keeps what you opened in the last 14 days by itself, under **Recently read**, below **Saved by you**:
+every artifact you opened on the web or on this phone, with all its Pages. What you opened on the web comes from your own
+[Recently opened](/documentation/artifact-recently-opened) list, so it needs a server that keeps that list; without it only
+what you read in the app is kept. An artifact you open in the app with a connection goes to that list too, so it also reaches your other phone; a copy you
+open without a connection does not. Being saved, checked or updated by the app is never an opening.
+In the app an artifact counts as read when a Page loaded from the server and stayed open for 5 seconds. The app reads the list
+when you open it or come back to it, when you get back on Wi-Fi, and every 15 minutes while it is open,
+and saves the artifacts one after another, the newest opening first. Only the 100 newest entries of the list are read.
+An artifact may not be saved yet, and the app does not say when it could not save one.
 The version saved is the current one, so it can be newer than the one you read if a new version came out in between.
 What cannot be saved by you is not saved by itself either.
 
-- On Wi-Fi the size limits are the ones named below. On mobile data only while the saved copy is
-  at most 5 MB, and then the interactive parts are not checked, so it is called partly saved. In Low
-  Data Mode, in Low Power Mode and while the app is in the background nothing is saved by itself, and a save that is running stops.
-- A recently read artifact is kept for 14 days after you last opened it, with or without a connection;
+- It happens only while the app is open, on Wi-Fi, outside Low Data Mode and Low Power Mode, and stops
+  when that ends. iOS encrypts the files while the phone is locked, so nothing is saved in the background.
+  On mobile data only the Page you read in the app is kept, and only while the saved copy is
+  at most 5 MB; the interactive parts are then not checked, so some can be missing. The rest of that artifact comes by itself
+  on Wi-Fi when this server keeps the Recently opened list, otherwise the next time you read it there.
+- A recently read artifact is kept for 14 days after you last opened it, on the web or on this phone;
   every opening starts the 14 days again, and its row says until when, for example **kept until 9 Dec**. It is removed at the next connection after 14 days without opening:
   the days are counted by the server's clock, so a wrong clock on the phone removes nothing early, and without a connection nothing is removed
-  for its age. The days after an opening count from the app's next check or save with the server, so an artifact you opened without a connection stays up to 14 days after the phone connects again. The date in the row is the phone's estimate.
-  For each server and person at most 1 GB is kept: above that, the one you have not opened for the longest
-  time goes first. One you are reading from the phone and one you saved are never removed this way.
+  for its age. The days after an opening on the phone count from the app's next check or save with the server, so an artifact you opened without a connection stays up to 14 days after the phone connects again. The date in the row is the phone's estimate.
+  An entry that is no longer in your Recently opened list removes nothing from the phone.
+- For each server and person at most 1 GB is kept: a newly opened one takes the place of the ones you have not opened for the longest
+  time. What you opened later is never removed to make room for something you opened earlier; that one is then not saved. One you are reading from the phone and one you saved are never removed this way.
+- What you remove from the phone, one by one or with **Remove recently read** or **Remove all**, does not come back by itself
+  until you open the artifact again. The Recently opened list counts openings on the web less than about a minute apart once, so
+  opening it again on the web that soon after the previous opening does not bring it back; a later opening does. Without a connection since the app started, the app takes the moment it next connects as the moment
+  you removed it. Signing out forgets this.
 - It is checked with the server like any saved copy, so after 14 days without a check it is locked, says so in its row, and opens again after the next check.
 - A passcode on the phone is needed here too. **Offline** under **More** says when nothing can be saved now and why.
 - When a save stops because the connection dropped, you left the app or Low Power Mode started, the app tries again
   by itself while it runs.
-- **Keep on this phone**, in the menu of the artifact or when you swipe its row, saves all its Pages and moves it to
+- **Save for offline**, in the menu of the artifact or when you swipe its row to the right, saves all its Pages and moves it to
   **Saved by you**. Automatic saving never changes an artifact you saved.
 
 **More** → **Offline** shows once saving is offered in this session or something is saved. **Save what I read** turns automatic saving off for this server
 and this account; the app asks whether to remove what is under **Recently read** too, and removes nothing
-else. The choice is remembered on this phone, also after you sign out. While it is off, recently read artifacts that stay are still checked, but newer versions are not downloaded. The same place shows how much space both
+else. The choice is remembered on this phone, also after you sign out. It covers what you opened on the web too. While it is off, recently read artifacts that stay are still checked, but newer versions are not downloaded. The same place shows how much space both
 groups use, and has **Remove recently read** and **Remove all**.
 
 With a connection the app always opens the current version. When the server
@@ -334,10 +347,7 @@ you may no longer read the artifact, the saved copy closes at once and is remove
 
 What a saved copy cannot do:
 
-- **Complete** means that everything the app can find in the page itself is saved.
-  Something a script asks for only later, after a tap for example, can be missing.
-  The app runs the page once while saving to look for such parts, and calls the
-  copy partly saved when it finds one.
+- A saved artifact can lack something a script asks for only later, after a tap for example.
 - Video and audio, attached files, frames, live data and forms do not work in it.
   Pages that are sheets are left out and listed.
 - A saved copy cannot send data to a network, even when the phone is online; a script
@@ -356,37 +366,47 @@ saved by itself also not on mobile data and not in Low Power Mode. Comments that
 until they are refreshed. When the comments of an artifact take more than 8 MB, none are kept and the app says so.
 With a connection the panel switches to the current comments, also while a saved copy is on screen.
 
-You can write without a connection: a comment on the document or on a passage you select, or a reply. The button then
-reads **Save for later**. One comment is kept for the whole document, one for each passage and one reply for each
-comment. Nothing is posted by itself. Once there is a connection, the artifact shows how many comments are waiting;
-the panel lists them, and the artifact's row in **On this phone** shows the number. Open one and press **Post**. It is about the version you wrote it on; when you are reading another one,
-the box says so before **Post** and offers to comment on that version instead. When its
-passage is no longer in the text, you choose whether to comment on the whole document with the quote, keep it or
-discard it. To discard a waiting comment, swipe its row or hold it. A waiting comment stays when you remove the saved
-copy. It is removed when you sign out of that server, and 30 days after you last changed it.
+You can write without a connection: a comment on the document or on a passage you select, or a reply. Press **Send** and
+it says **Sends when you are online**: the app posts it by itself, oldest first, while the app is open, has a connection
+and you are signed in as the same person on the same server, also when you have since removed the saved copy. What you only typed, and what an older version of
+the app saved for later, says **Not sent** and is posted only after you press **Send** or **Post**. One comment is kept for the whole document, one for each
+passage and one reply for each comment. It is posted on the version you wrote it on. A short notice says when it was posted, and the comment shows among the others.
 
-A Space that opens on its list is saved with **Save Space for offline** in its **More** menu, or with a swipe: the list, and every artifact in
-it that you can read and that can be saved, one after another, at most 100. The Space shows **Saving 8 of 14**; you can stop, and **Save the rest**
+Until then you can change or discard a waiting comment: open it, or swipe its row or hold it. A changed one waits for **Send** again
+and keeps its place in the order. While the app is posting it you cannot change or discard it. Waiting comments are listed in the
+artifact's comments, with their number in its row in **On this phone**, and all of them under **More**. A row says what happened:
+
+- **May not have been sent**: the connection was lost before the server answered. The app only looks whether it
+  arrived and never posts it a second time by itself; open it to check and to post it. When
+  it may no longer read the comments there, the row says why and the app stops looking.
+- A reason, for example that commenting is no longer open to you, the artifact is in the trash, the version or the passage is
+  gone, or the server no longer offers saved copies: the text is kept and the app stops trying. Open it to change it and press **Post**, or copy its text under **More**. When the passage is
+  no longer in the text, you choose whether to comment on the whole document with the quote, keep it or discard it.
+- **Too many comments for now**: the app tries again later by itself.
+
+Waiting comments are removed when you post or discard them and when you sign out of that server; the question before signing out says how many.
+One you pressed **Send** on never expires; one that says **Not sent** and was never sent is removed 30 days after you last changed it.
+
+A Space that opens on its list is saved with **Save for offline** in its **More** menu, or with a swipe: the list, and every artifact in
+it that you can read and that can be saved, one after another, at most 100. The Space shows **Saving 8 of 14**; you can stop, and **Save for offline**
 continues later with what is missing. **What is not saved** names the others and why. A Space inside the Space is
-not saved with it. A Space whose home is a written page is saved like any artifact; **Save its artifacts** in its menu saves the
-artifacts in it. On mobile data or in Low Data Mode the app asks first, and again when the artifacts need more than 500 MB.
+not saved with it. A Space whose home is a written page is saved like any artifact, without the artifacts in it. On mobile data or in Low Data Mode the app asks first, and again when the artifacts need more than 500 MB.
 Saved artifacts of a Space are ordinary saved copies: removing the list removes only the list.
 Its artifacts stay until you remove them one by one, with a swipe, or with **Remove all** under **More** → **Offline**. A title you cannot open is kept in the list as a title only.
 Without a connection the Space opens its saved list; the artifacts that are not saved say so. The list is refreshed with the checks.
-A Space is never saved with its artifacts by itself; a written page you read in it is kept like any Page you read.
+A Space is never saved with its artifacts by itself; a Space whose home is a written page is kept like any artifact you opened.
 
 Artifacts protected with a password, artifacts with live data and sheets cannot be saved. Saving also needs a passcode on the phone
 and 500 MB of free space. An artifact with a page over 16 MB, or with something in it
 that looks like a sign-in token, is not saved, nor one over 200 MB in total; of its images
 up to 50 MB together are. A saved page that does not finish within 15 seconds shows what it has.
 
-When you open the app or the connection returns, it checks the saved copies with the
-server, at most 25 at a time, the one checked longest ago first, each at most once an hour. A copy of an artifact you can no longer read, that went to
+When you open the app, when the connection or Wi-Fi returns, and every hour while the app stays open, it checks the saved copies with the
+server, at most 25 at a time (the next ones 5 minutes later), the one checked longest ago first, each at most once an hour. A copy of an artifact you can no longer read, that went to
 the trash, got a password or live data, is removed; when its sharing changed or it went
-back to an older version, the copy is locked until it is saved again; a newer version replaces
-the old one once it is complete. When the current version cannot be saved completely, the complete copy you
-have stays and says **Update available**. On mobile data, in Low Data Mode and in Low Power Mode the copy
-only says **Update available**, and you choose **Save again** yourself. An answer that is not from the
+back to an older version, the copy is locked, and the app saves it again by itself on Wi-Fi while it is open, when you may still read it; a newer version replaces
+the old one once it is complete. When less of the current version can be saved than of the copy you have, the copy stays and says **Update available**. On mobile data, in Low Data Mode and in Low Power Mode the copy
+only says **Update available**, and you choose **Save for offline** yourself, or it updates on Wi-Fi. An answer that is not from the
 server, such as the sign-in page of a Wi-Fi network, neither counts as a check nor removes anything. A
 Page that was removed is removed from the copy. A copy that could not be checked for
 14 days, or whose artifact has expired, is locked, and so are all copies of a server as soon as your
@@ -399,7 +419,7 @@ keeps, not a technical guarantee against someone who controls the phone.
 When an admin turns saved copies off, the app stops saving, and locks and deletes every
 copy from that server at its next check. A phone without a connection cannot learn about
 it, so until it connects its copies still open for up to 14 days after their last check.
-Turning saved copies on again brings none of them back: save them again. A server that cannot be
+Turning saved copies on again brings none of those you saved back: save them again. What you opened in the last 14 days may be kept again. A server that cannot be
 reached or answers with an error never counts as turned off.
 
 Saved copies are encrypted by the phone while it is locked, are not part of its
@@ -443,7 +463,7 @@ Choose a comment to read its replies and to reply. **Comment on the whole
 document** writes a new one; the line above the box says which artifact, Page
 and version it is about. Type `@` and the first letters of a name to mention
 someone who can read the comment; the people you mention show as labels you can
-remove. Nothing is sent until you press **Post**. Pictures in comments are not
+remove. Nothing is sent until you press **Post**, or **Send** without a connection. Pictures in comments are not
 shown in the app, and a link asks before it opens.
 
 An Editor can choose **Mark addressed** (in the current version, with an
@@ -451,7 +471,8 @@ optional note), **Dismiss** or **Reopen**; you can **Withdraw** your own open
 comment. Deleting a comment and adding pictures stay on the web.
 
 A comment you have not posted is kept on this iPhone until you post it or sign
-out of that server, or for 30 days after you last changed it. If the connection
+out of that server, or for 30 days after you last changed it; one you pressed **Send**
+on without a connection has no such limit. If the connection
 drops while a comment is being posted, the app checks whether it arrived
 instead of sending it again, and says what it found; **Try again** checks once
 more first. If you may not comment, the app shows the comments you can see

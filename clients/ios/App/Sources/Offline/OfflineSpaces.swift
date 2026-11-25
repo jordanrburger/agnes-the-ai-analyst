@@ -54,6 +54,7 @@ struct OfflineSpaceSave: Equatable, Sendable {
   var states: [String: OfflineMember] = [:]
   var phase: Phase = .running
   var savesList = false
+  var discovers = false
   var acceptsMetered = false
   var acceptsSize = false
 
@@ -86,6 +87,15 @@ struct OfflineSpaceSave: Equatable, Sendable {
     default: false
     }
   }
+
+  static func settles(_ refusal: OfflineRefusal) -> Bool {
+    switch refusal {
+    case .password, .liveData, .sheet, .space, .trashed, .expired, .noVersion, .unknownServer, .credential, .tooLarge,
+      .denied:
+      true
+    default: false
+    }
+  }
 }
 
 extension SpaceIndexItem {
@@ -98,6 +108,27 @@ extension SpaceIndexItem {
 
 extension OfflineManifest {
   func shows(pageID: String?) -> Bool { document(pageID: pageID) != nil || (pageID == nil && index != nil) }
+
+  func settledMembers(in next: OfflineSpaceIndex) -> [String: OfflineRefusal]? {
+    let known = Dictionary(index?.items.map { ($0.id, $0) } ?? [], uniquingKeysWith: { first, _ in first })
+    let kept = next.items.filter { known[$0.id] == $0 }.map(\.id)
+    return settledMembers?.filter { kept.contains($0.key) }
+  }
+
+  mutating func settle(_ states: [String: OfflineMember], asked: OfflineSpaceIndex) -> Bool {
+    guard let index else { return false }
+    let before = settledMembers ?? [:]
+    var settled = before
+    let rows = Dictionary(asked.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let listed = Dictionary(index.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    for (id, state) in states {
+      settled[id] = nil
+      guard let row = rows[id], row == listed[id] else { continue }
+      if case .refused(let refusal) = state, OfflineSpaceSave.settles(refusal) { settled[id] = refusal }
+    }
+    settledMembers = settled
+    return settled != before
+  }
 
   func opensList(_ ref: String?, version: Int?) -> Bool {
     index != nil && version == nil && (ref == nil || ref == Self.home || ref == homeID)

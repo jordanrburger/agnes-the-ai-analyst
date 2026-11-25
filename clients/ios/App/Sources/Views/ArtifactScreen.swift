@@ -14,6 +14,7 @@ struct ArtifactScreen: View {
   @State private var pages: [ArtifactPageInfo] = []
   @State private var pageID: String?
   @State private var webLoaded = false
+  @State private var openings = ArtifactOpenings()
   @State private var failure: String?
   @State private var protected = false
   @State private var fragment: String?
@@ -21,7 +22,6 @@ struct ArtifactScreen: View {
   @State private var opener = ArtifactLinkOpener()
   @State private var pinnedVersion: Int?
   @State private var homeIsIndex = false
-  @State private var isSpace = false
   @State private var shown: LoadKey?
   @State private var pageCheck: Task<Void, Never>?
   @State private var checking = false
@@ -46,6 +46,7 @@ struct ArtifactScreen: View {
     _fragment = State(initialValue: route.fragment)
     _pinnedVersion = State(initialValue: route.version)
     _linkedComment = State(initialValue: route.comment)
+    _waitingComment = State(initialValue: route.waiting)
     _homeIsIndex = State(initialValue: route.spaceIndex && route.pageID == nil && route.version == nil)
   }
 
@@ -159,6 +160,12 @@ struct ArtifactScreen: View {
       }
       if !Task.isCancelled, comments == nil { closeComments() }
     }
+    .onChange(of: readsOnline ? route.id : nil, initial: true) { _, read in
+      guard openings.counts(read) else { return }
+      let api = api
+      let id = route.id
+      app.offline.reportOpening(id, origin: offlineOrigin) { try await api.artifactOpened(id: id) }
+    }
     .task(id: readHere) {
       if let readHere, let offlineOrigin { await app.offline.stayed(readHere, origin: offlineOrigin) }
     }
@@ -178,6 +185,11 @@ struct ArtifactScreen: View {
     }
     .onChange(of: app.offline.commentsRevision) { _, _ in
       if let comments, comments.isSaved { Task { await comments.reload() } }
+    }
+    .onChange(of: app.commentDrafts.turn) { _, _ in comments?.outboxChanged() }
+    .onChange(of: app.outbox.posted) { _, posted in
+      guard let comments, posted?.artifactID == route.id, posted?.origin == offlineOrigin else { return }
+      Task { await comments.reload() }
     }
     .onChange(of: comments?.isSaved == false ? comments?.listing : nil, initial: true) { _, listing in
       guard let listing, let offlineOrigin else { return }
@@ -269,8 +281,12 @@ struct ArtifactScreen: View {
     return head != pinnedVersion
   }
 
+  private var readsOnline: Bool {
+    app.sceneActive && webLoaded && showsLive && opening.phase == .online && shown == loadKey
+  }
+
   private var readHere: OfflineRead? {
-    guard app.sceneActive, webLoaded, showsLive, opening.phase == .online, !showsHistory, shown == loadKey,
+    guard readsOnline, !showsHistory,
       let version = pageID.map({ id in pages.first { $0.id == id }?.headVersion }) ?? info?.headVersion
     else { return nil }
     return OfflineRead(artifactID: route.id, pageID: pageID, version: version)
@@ -369,14 +385,8 @@ struct ArtifactScreen: View {
   private var moreMenu: some View {
     Menu {
       if let offlineOrigin, offersSaving {
-        if homeIsIndex || offline.index != nil {
-          OfflineSpaceControl(spaceID: route.id, origin: offlineOrigin)
-        } else {
-          OfflineControl(artifactID: route.id, origin: offlineOrigin, historical: showsHistory)
-          if isSpace, app.offline.offered(offlineOrigin) == true {
-            Button(OfflineText.saveMembers) { app.offline.saveSpace(route.id, origin: offlineOrigin) }
-          }
-        }
+        OfflineControl(
+          artifactID: route.id, origin: offlineOrigin, historical: showsHistory && !homeIsIndex && offline.index == nil)
       }
       if let link = currentReaderLink {
         Section {
@@ -537,7 +547,7 @@ struct ArtifactScreen: View {
     await panel.waitForSheet()
     guard let comment = waitingComment, comments === model, model.isHere(comment), !Task.isCancelled else { return }
     waitingComment = nil
-    let path = [model.open(comment)]
+    let path = model.waiting.contains { $0.id == comment.id } ? [model.open(comment)] : []
     if panel.isOpen { panel.setPath(path, from: panel.container) } else { openComments(path) }
   }
 
@@ -844,7 +854,6 @@ struct ArtifactScreen: View {
         pages = await listed
         switch await mode {
         case .success(let home):
-          isSpace = home != nil
           homeIsIndex = home?.homeMode == "index"
         case .failure: break
         }
@@ -852,7 +861,7 @@ struct ArtifactScreen: View {
       guard opening.isWaiting(running) else { return offline.showsSaved }
       guard let info else { return false }
       if homeIsIndex, pageID == nil, pinnedVersion == nil {
-        if linkedComment != nil, let version = info.headVersion { offerComments(info, page: nil, version: version) }
+        if linkedComment != nil || waitingComment != nil, let version = info.headVersion { offerComments(info, page: nil, version: version) }
         return true
       }
       if let pageID, !pages.contains(where: { $0.id == pageID }) {

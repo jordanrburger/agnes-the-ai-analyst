@@ -3,19 +3,17 @@ import Foundation
 enum OfflineText {
   static let scope = "On this phone"
   static let save = "Save for offline"
-  static let saveAgain = "Save again"
   static let saving = "Saving…"
   static let stop = "Stop saving"
   static let saved = "Saved on this phone"
-  static let partlySaved = "Partly saved on this phone"
   static let remove = "Remove from this phone"
-  static let keep = "Keep on this phone"
   static let savedByYou = "Saved by you"
   static let recentlyRead = "Recently read"
   static let settings = "Offline"
   static let savesAutomatically = "Save what I read"
   static func removeTitle(_ title: String) -> String { "Remove \u{201C}\(title)\u{201D} from this phone?" }
   static let removeMessage = "Nothing changes on the server."
+  static let removeListMessage = "The saved artifacts of this Space stay. Nothing changes on the server."
   static let recentSaved = "Recently read, saved on this phone"
 
   static func kept(_ kept: OfflineKept) -> String {
@@ -44,7 +42,7 @@ enum OfflineText {
   }
 
   static let savesAutomaticallyHint =
-    "The Page you read for 5 seconds is kept on this phone for 14 days after you last opened the artifact, so you can read it without a connection."
+    "What you opened on the web or on this phone is kept on this phone for 14 days after you last opened it, so you can read it without a connection."
   static let storage = "On this phone"
   static let removeRecent = "Remove recently read"
   static let removeAll = "Remove all"
@@ -64,7 +62,7 @@ enum OfflineText {
   static func state(_ copy: OfflineCopy) -> String {
     if copy.access != .open { return locked(copy.access) }
     if copy.outdated { return updateAvailable }
-    return copy.manifest.isPartial ? partlySaved : saved
+    return saved
   }
 
   static let noConnection = "There is no connection."
@@ -93,14 +91,10 @@ enum OfflineText {
     count == 1 ? "1 more comment is only online." : "\(count) more comments are only online."
   }
 
-  static let saveSpace = "Save Space for offline"
-  static let saveMembers = "Save its artifacts"
-  static let saveRest = "Save the rest"
   static let continueSaving = "Continue"
   static let stopSpace = "Stop"
   static let notNow = "Not now"
   static let whatIsNotSaved = "What is not saved"
-  static let removeList = "Remove the list from this phone"
   static let notSavedRow = "Not saved on this phone"
   static let cannotOpen = "You cannot open it."
   static let notSavedYet = "Not saved yet."
@@ -171,31 +165,13 @@ enum OfflineText {
     ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
   }
 
-  static func gaps(_ gaps: [OfflineGap: Int]) -> String {
-    let parts = OfflineGap.allCases.compactMap { gap -> String? in gaps[gap].map { part(gap, $0) } }
-    return parts.isEmpty ? "" : "Not saved: \(parts.joined(separator: ", "))."
-  }
-
-  private static func part(_ gap: OfflineGap, _ count: Int) -> String {
-    func many(_ one: String, _ more: String) -> String { count == 1 ? "1 \(one)" : "\(count) \(more)" }
-    switch gap {
-    case .resource: return many("part of the page", "parts of the page")
-    case .media: return many("video or audio file", "video or audio files")
-    case .attachment: return many("attached file", "attached files")
-    case .size: return many("file that is too large", "files that are too large")
-    case .page: return many("Page of another kind", "Pages of another kind")
-    case .script: return many("part a script asks for", "parts a script asks for")
-    case .unchecked: return "interactive parts the app could not check"
-    }
-  }
-
   static func locked(_ access: OfflineAccess) -> String {
     switch access {
     case .open: saved
     case .unchecked, .overdue:
       "The app could not check this saved copy for 14 days, so it is locked. Connect to the server to open it."
     case .suspended:
-      "This artifact or who can read it has changed, so its saved copy is locked. Connect to the server to save it again."
+      "This artifact or who can read it has changed, so its saved copy is locked. Connect to the server to open it."
     case .signIn: "Your sign-in to this server has expired, so its saved copies are locked. Connect and sign in again."
     case .expired: "This artifact has expired, so its saved copy is locked."
     case .clock:
@@ -206,7 +182,7 @@ enum OfflineText {
   static func refused(_ refusal: OfflineRefusal) -> String {
     switch refusal {
     case .turnedOff: "Saving artifacts on the phone is turned off on this server."
-    case .lessComplete: "The current version could not be saved completely, so the copy you have was kept. \(updateAvailable)."
+    case .lessComplete: "The current version could not be saved, so the copy you have was kept. \(updateAvailable)."
     case .notOffered: "This server does not offer saving artifacts on the phone."
     case .password: "Artifacts protected with a password cannot be saved on this phone."
     case .liveData: "Artifacts with live data cannot be saved on this phone."

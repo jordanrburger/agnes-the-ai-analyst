@@ -4171,21 +4171,26 @@ save an artifact with its Pages and show it without a connection
 `GET /api/artifacts/{id}` carries `offline_copies`, read per request; no list or other
 artifact response does. The app offers saving only on an explicit `true`, reads it again
 before a save commits and on every check, and deletes all copies from that server on an
-explicit `false`. The app also keeps the Pages a person read by itself, under the same switch and checks, for 14 days after
-the last opening and at most 1 GB per server and person, unless they turn that off in the app. Off therefore takes effect on a phone the next time it connects: until
+explicit `false`. The app also keeps by itself, under the same switch and checks, what the person opened on the web or on that phone in the last
+14 days, at most 1 GB per server and person, unless they turn that off in the app. Web openings come from
+`GET /api/me/recent-artifacts`, read with the app's own sign-in while the app is open on an unmetered network (at most the 100
+newest entries); every artifact is then captured, and its access checked, like any save. Where that list is off or refused, only what is read in the app is kept; the app records an opening (`POST /api/artifacts/{id}/opened`) only for a document shown online in its reader, never for a save, a check or a saved copy. Off therefore takes effect on a phone the next time it connects: until
 then a copy opens for up to 14 days after its last check. The server cannot list or remove
-copies on a phone.
+copies on a phone. A copy the person removed comes back by itself only after a later opening.
 
 A saved copy also carries the comment threads of its Pages, read with `GET /api/artifacts/{id}/comments?all_pages=true`
 under the same permissions as everywhere; a `403` or `404` removes them from the phone. A comment written without a
-connection is a draft in the app and is posted only when the person presses Post online.
+connection is kept in the app. After the person pressed Send, the app posts it by itself through the same comment
+routes and permissions once it is open, online and signed in as that person, but only while `GET /api/artifacts/{id}` answers `offline_copies: true`;
+otherwise, and after a refusal, it stays on the phone for the person to post or discard. An unknown outcome is only looked up, never posted again by itself.
+A comment without that Send is posted only by hand.
 A Space that opens on its list is saved as that list (`GET /api/artifacts/{id}/space-index`) and, as separate copies, the
 members the person may read, at most 100 and never the members of a Space inside it.
 
 ## Recently opened
 
 Behind the rollout switch `artifact_recently_opened`, each signed-in person keeps
-their own history of the artifacts they opened in a browser or in an iPhone app version that counts them, in
+their own history of the artifacts they opened in a browser or in the iPhone app, in
 `artifact_recent_opens` (one row per person and artifact, Postgres only). Only that
 person sees it; there is no owner, manager or admin view, and it never feeds
 readership, visits, product events, usage telemetry, webhooks, exports or a
@@ -4199,7 +4204,7 @@ a PAT-backed or provenance-less cookie, a PAT bearer, an embed code, view-as, a
 deactivated person, an agent, a `Sec-Purpose`/`Purpose: prefetch` request, a raw
 or Markdown download and the Space index never record). The artifact page in the
 web app calls `POST /api/artifacts/{artifact_id}/opened` once per navigation after
-the page loaded, and an iPhone app version that counts opens once per opening of an artifact in its reader; it
+the page loaded, and the iPhone app once per opening of an artifact in its reader; it
 records only for an interactive browser session or the app's sign-in (an unscoped
 `cli-login` token of a person with the stack surface). `agnes auth login` mints the same
 kind of token, so the CLI must never call it. Recording is

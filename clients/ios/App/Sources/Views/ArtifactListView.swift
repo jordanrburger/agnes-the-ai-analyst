@@ -11,6 +11,7 @@ struct ArtifactRoute: Hashable, Sendable {
   var version: Int?
   var spaceIndex = false
   var comment: CommentLink?
+  var waiting: WaitingComment?
 }
 
 @MainActor
@@ -131,6 +132,7 @@ struct ArtifactListView: View {
       .onAppear(perform: readWaiting)
       .onChange(of: path) { _, _ in readWaiting() }
       .onChange(of: scope) { _, _ in readWaiting() }
+      .onChange(of: app.commentDrafts.turn) { _, _ in readWaiting() }
       .task(id: ReloadKey(scope: scope, query: query)) {
         guard case .list(let listed) = scope, !model.shows(scope: listed, query: query) else { return }
         if !query.isEmpty {
@@ -247,9 +249,10 @@ struct ArtifactListView: View {
         copy: row.copy, activity: activity, kept: app.offline.kept(row.id, origin: session.origin),
         waiting: waiting[row.id] ?? 0, space: app.offline.spaceSave(row.id, origin: session.origin)
       )
+      .offlineSwipe(row.id, origin: session.origin)
       .keepsListPlace(row.id)
     }
-    .offlineRowActions(row.id, origin: session.origin, edge: .trailing, removing: $removing)
+    .offlineRowActions(row.id, origin: session.origin, removing: $removing)
   }
 
   @ViewBuilder
@@ -293,9 +296,10 @@ struct ArtifactListView: View {
               activity: app.offline.activity(row.id, origin: session.origin),
               space: app.offline.spaceSave(row.id, origin: session.origin)
             )
+            .offlineSwipe(row.id, origin: session.origin)
             .keepsListPlace(row.id)
           }
-          .offlineRowActions(row.id, origin: session.origin, edge: .leading, removing: $removing)
+          .offlineRowActions(row.id, origin: session.origin, removing: $removing)
           .opacity(model.refreshing ? 0.5 : 1)
           .onAppear {
             if row.id == model.rows.last?.id { Task { await loadMore() } }

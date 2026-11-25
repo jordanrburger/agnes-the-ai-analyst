@@ -72,7 +72,9 @@ final class AppModel {
   private(set) var loginRevision = 0
   private(set) var needsYou = NeedsYouModel()
   private(set) var needsYouListShowing = false
-  var sceneActive = false
+  var sceneActive = false {
+    didSet { if sceneActive { outbox.wake() } }
+  }
   var path: [ScreenRoute] = []
   @ObservationIgnored private(set) var drafts = DraftStore()
   var tab: MainTab = .needsYou {
@@ -84,6 +86,7 @@ final class AppModel {
 
   let push: PushRegistrar
   let commentDrafts: CommentDraftStore
+  let outbox: CommentOutbox
   let offline: OfflineLibrary
   let reconciler: NotificationReconciler
 
@@ -135,7 +138,9 @@ final class AppModel {
   ) {
     let push = push ?? PushRegistrar.live()
     self.push = push
-    self.commentDrafts = commentDrafts ?? CommentDraftStore()
+    let commentDrafts = commentDrafts ?? CommentDraftStore()
+    self.commentDrafts = commentDrafts
+    outbox = CommentOutbox(drafts: commentDrafts, backend: Self.api(for:))
     self.offline = offline ?? OfflineLibrary()
     self.reconciler = reconciler ?? NotificationReconciler(tray: SystemPushCenter())
     self.store = accounts ?? AccountStore()
@@ -159,9 +164,34 @@ final class AppModel {
     self.offline.onReconnect = { [weak self] in
       guard let self else { return }
       Task { await self.offline.verifyDue() }
+      self.outbox.reconnected()
     }
+    self.offline.onEligible = { [weak self] in
+      guard let self else { return }
+      Task { await self.offline.verifyDue() }
+    }
+    setUpOutbox()
     start(store.load())
     push.onUnauthorized = { [weak self] origin, credential in self?.expire(origin: origin, credential: credential) }
+  }
+
+  private func setUpOutbox() {
+    outbox.accounts = { [weak self] in self?.accounts ?? [] }
+    outbox.mayRun = { [weak self] in
+      guard let self else { return false }
+      return self.sceneActive && self.phase != .locked && self.offline.network.reachable
+    }
+    outbox.onUnauthorized = { [weak self] account in self?.expire(account) }
+    outbox.onPosted = { [weak self] account, artifactID in
+      self?.offline.refreshComments(artifactID, origin: account.origin)
+    }
+    outbox.onFinished = { [weak self] posted, refused in
+      let text = [
+        posted > 0 ? CommentText.sentByItself(posted) : nil, refused > 0 ? CommentText.refusedByItself(refused) : nil,
+      ].compactMap { $0 }.joined(separator: " ")
+      self?.say(text)
+      UIAccessibility.post(notification: .announcement, argument: text)
+    }
   }
 
   private static func dismissPresented() {
@@ -206,6 +236,7 @@ final class AppModel {
       phase = .signedOut(notice: nil)
       push.endAll()
     }
+    outbox.wake()
   }
 
   private func beginOffline(_ account: Account) {
@@ -339,6 +370,7 @@ final class AppModel {
     countApplied[account.origin] = nil
     refreshShownCounts()
     show(account)
+    outbox.wake()
     if let replaced, replaced.session.tokenID != account.session.tokenID {
       let pending = PendingUnregister(session: replaced.session, binding: replacedBinding)
       let saved = pendingStore.save(pending)

@@ -138,6 +138,7 @@ final class OfflineAutomaticTests: XCTestCase {
   func testAPageThatStaysOpenForFiveSecondsIsSavedAndLeavingBeforeSavesNothing() async throws {
     backend.setPages([("pg_1", 1), ("pg_2", 1)])
     serve("pg_1", version: 1)
+    serve("pg_2", version: 1)
     for leaves in [true, false] {
       let timer = Latch()
       defer { timer.open() }
@@ -162,13 +163,10 @@ final class OfflineAutomaticTests: XCTestCase {
       } else {
         let copy = try XCTUnwrap(library.copy("art_1", origin: origin))
         XCTAssertEqual(copy.manifest.kind, .automatic)
-        XCTAssertEqual(copy.manifest.documents.map(\.pageID), ["pg_1"])
-        XCTAssertEqual(copy.manifest.landing, "pg_1")
+        XCTAssertEqual(copy.manifest.documents.map(\.pageID), [nil, "pg_1", "pg_2"])
+        XCTAssertTrue(copy.manifest.isWhole)
         XCTAssertFalse(copy.manifest.isPartial)
-        XCTAssertNil(library.content("art_1", pageID: nil, origin: origin))
         XCTAssertNotNil(library.content("art_1", pageID: "pg_1", origin: origin))
-        let home = ArtifactLink(ref: .id("art_1"))
-        XCTAssertNil(library.route(for: home, origin: origin))
       }
     }
   }
@@ -244,9 +242,10 @@ final class OfflineAutomaticTests: XCTestCase {
   }
 
   func testTheCopyGrowsByReadPagesAndANewerVersionReplacesOneOnlyWhenComplete() async throws {
-    backend.setPages([("pg_1", 1), ("pg_2", 1)])
+    backend.setPages([("pg_1", 1)])
     serve("pg_1", version: 1)
     let library = await begun()
+    library.apply(cellular)
     await read(library)
     XCTAssertEqual(manifest(library)?.documents.map(\.pageID), [nil])
     let open = try XCTUnwrap(library.content("art_1", pageID: nil, origin: origin))
@@ -255,6 +254,9 @@ final class OfflineAutomaticTests: XCTestCase {
     XCTAssertEqual(manifest(library)?.documents.map(\.pageID), [nil, "pg_1"])
     XCTAssertEqual(fetcher.requests.dropFirst(before).map(\.path), ["/p/share1/pages/pg_1/v/1/embed"])
     XCTAssertNotNil(open.data(open.document.html))
+    library.apply(wifi)
+    await read(library)
+    XCTAssertEqual(manifest(library)?.allGaps, [:])
 
     backend.set("head_version", .number(4))
     serve(nil, version: 4, body: "<script src='/_static/gone.js'></script>")
@@ -851,14 +853,12 @@ final class OfflineAutomaticTests: XCTestCase {
     XCTAssertEqual(full.obstacle(origin), .space)
   }
 
-  func testASwipeSavesKeepsStopsOrRemovesAndReportsTheReason() async throws {
+  func testARowOffersSaveStopOrRemoveAndReportsTheReason() async throws {
     let library = makeLibrary()
     library.begin(account())
     await library.ready(origin)
     func actions(_ id: String) -> [OfflineRowAction] {
-      OfflineRowAction.available(
-        library.copy(id, origin: origin), saving: library.activity(id, origin: origin) == .saving,
-        offered: library.offered(origin))
+      OfflineRowAction.available(id, origin: origin, library: library)
     }
     func swipe(_ id: String = "art_1") async {
       library.save(id, origin: origin, asking: true)
@@ -892,8 +892,14 @@ final class OfflineAutomaticTests: XCTestCase {
     await library.waitForCaptures()
     XCTAssertEqual(library.offered(origin), true)
     XCTAssertEqual(actions("art_1"), [.remove])
+    let saved = try XCTUnwrap(library.copy("art_1", origin: origin))
+    let outdated = OfflineCopy(manifest: saved.manifest, access: .open, outdated: true)
+    XCTAssertEqual(OfflineRowAction.available(outdated, saving: false, offered: true), [.remove])
+    XCTAssertEqual(OfflineRowAction.available(outdated, saving: false, offered: true, mayRefresh: false), [.save, .remove])
+    await library.suspend("art_1", origin: origin)
+    XCTAssertEqual(actions("art_1"), [.save, .remove])
     await read(library, "art_2")
-    XCTAssertEqual(actions("art_2"), [.keep, .remove])
+    XCTAssertEqual(actions("art_2"), [.save, .remove])
     backend.set("offline_copies", .bool(false))
     await swipe("art_3")
     XCTAssertEqual(library.activity("art_3", origin: origin), .refused(.turnedOff))
@@ -1027,7 +1033,13 @@ final class OfflineAutomaticTests: XCTestCase {
     backend.setPages([("pg_1", 1)])
     serve("pg_1", version: 1)
     let library = await begun()
+    library.apply(cellular)
     await read(library, page: "pg_1", version: 1)
+    XCTAssertEqual(manifest(library)?.documents.map(\.pageID), ["pg_1"])
+    XCTAssertEqual(manifest(library)?.landing, "pg_1")
+    XCTAssertNil(library.content("art_1", pageID: nil, origin: origin))
+    XCTAssertNil(library.route(for: ArtifactLink(ref: .id("art_1")), origin: origin))
+    library.apply(wifi)
     backend.set("head_version", .number(9))
     clock.advance(3601)
     let current = await library.verify("art_1", origin: origin)

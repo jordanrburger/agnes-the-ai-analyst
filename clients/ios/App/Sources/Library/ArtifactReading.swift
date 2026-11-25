@@ -245,6 +245,16 @@ enum SearchSnippet {
   }
 }
 
+struct ArtifactOpenings: Equatable {
+  private var counted: String?
+
+  mutating func counts(_ artifactID: String?) -> Bool {
+    guard let artifactID, artifactID != counted else { return false }
+    counted = artifactID
+    return true
+  }
+}
+
 enum RelativeStamp {
   static func text(_ iso: String?, now: Date = Date(), calendar: Calendar = .current) -> String? {
     guard let iso, let date = parse(iso) else { return nil }

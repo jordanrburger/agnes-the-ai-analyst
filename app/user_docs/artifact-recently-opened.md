@@ -8,7 +8,7 @@ requires: artifact_recently_opened
 
 Every artifact you open in the browser, as a reader page or on its details page
 in [Artifacts](/artifacts), goes into your own Recently opened list. So does one you
-open in an iPhone app version that counts them. Only you see
+open with a connection in the Agnes app for iPhone (older versions of the app did not count). Only you see
 it: the artifact's owner, its editors and the admins of this instance never do.
 Opening an artifact from the command line or through an agent does not add it.
 
@@ -41,6 +41,10 @@ your access again.
 Your own personal artifact agent can read the list when you ask it about
 something you looked at earlier. It sees only the artifacts it can reach itself,
 and it does not copy the list into its digests.
+
+The Agnes app for iPhone reads the list with your sign-in, to keep what you opened on the phone
+where saved copies are on ([Agnes for iPhone](/documentation/iphone-app)). A copy opened
+without a connection is not added to the list, and removing an entry does not remove a copy from the phone.
 
 ## Removing entries
 
