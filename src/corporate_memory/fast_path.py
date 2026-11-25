@@ -9,7 +9,7 @@ from pathlib import Path
 
 from src.session_analysis.record import ConversationRecord
 
-HEAD_PATH = Path(__file__).with_name("fast_path_head.json")
+HEADS_DIR = Path(__file__).with_name("fast_path_heads")
 USER_CHARS = 2500
 PREV_CHARS = 1200
 SKIPPED_NO_HEAD = "no_head"
@@ -57,10 +57,14 @@ class Scoring:
     skipped_reason: str | None
 
 
-@lru_cache(maxsize=1)
-def load_head(path: Path = HEAD_PATH) -> Head | None:
+def head_path(model: str) -> Path:
+    return HEADS_DIR / f"{model.split('/')[-1]}.json"
+
+
+@lru_cache(maxsize=4)
+def load_head(model: str) -> Head | None:
     try:
-        raw = json.loads(path.read_text())
+        raw = json.loads(head_path(model).read_text())
     except (OSError, ValueError):
         return None
     return Head(
@@ -92,7 +96,7 @@ def windows(record: ConversationRecord, *, after: int) -> list[Window]:
 def score(found: list[Window], head: Head | None = None) -> Scoring:
     from src.ingest.embeddings import builtin_model_name, embed_builtin_texts
 
-    head = head or load_head()
+    head = head or load_head(builtin_model_name())
     if head is None:
         return Scoring((), None, 0, SKIPPED_NO_HEAD)
     if builtin_model_name() != head.model:

@@ -1885,9 +1885,13 @@ switch on:
    job (`app/worker/kinds_brain_fast_path.py`, light lane, one queued job per conversation) scores every
    message of the person not scored before. The window is the message (first 2,500 characters) and Agnes's
    answer before it (last 1,200 characters). `src/corporate_memory/fast_path.py` embeds both with the
-   built-in model (`embed_builtin_texts`) and applies a logistic head from `fast_path_head.json`: the message
-   vector plus the cosine between message and answer. No model call. When the instance's built-in model is
-   not the head's model, or embeddings are unavailable, nothing is flagged and the reason is logged.
+   built-in model (`embed_builtin_texts`) and applies the logistic head trained for that model, from
+   `src/corporate_memory/fast_path_heads/<model>.json`: the message vector plus the cosine between message and
+   answer. No model call. A head ships for each built-in model, `bge-m3` and `bge-small`; with an embedding
+   endpoint or when embeddings are unavailable, nothing is flagged and the reason is logged.
+   Measured on the same labelled messages, at the 0.9 catch target bge-m3 analyses 42% of conversations early
+   and bge-small 45%; per message bge-small is weaker (catches 47% of corrections when 10% of messages are
+   flagged, bge-m3 63%), English and Czech alike.
 2. **Flag.** The head stores a score cutoff per catch target, measured on labelled conversations.
    `corporate_memory_v2.fast_path_catch_target` (default 0.9) picks the cutoff: the share of conversations
    with a correction or a taught fact that should be caught. Each conversation's messages are scored on their
@@ -1927,10 +1931,10 @@ section of loop health (`GET /api/memory/pipeline`, `agnes admin memory pipeline
 - **What if**: for each catch target the head knows, the share of conversations it would have analysed early
   and the share of corrections it would have caught.
 
-Retrain the head with `scripts/train_fast_path_head.py <examples.jsonl>`: one JSON line per message with
+Retrain a head with `scripts/train_fast_path_head.py <examples.jsonl> --model <model>`: one JSON line per message with
 `conversation`, `user`, `prev` and `label` (1 for a correction or a taught fact). It embeds with the
 built-in model (or reads `--embeddings`), measures the cutoffs with five folds grouped by conversation, fits
-the head on everything and writes `src/corporate_memory/fast_path_head.json`. The head holds weights and
+the head on everything and writes `src/corporate_memory/fast_path_heads/<model>.json`. The head holds weights and
 cutoffs only, no text. Train it on Keboola's own conversations; customer text never leaves an instance.
 
 ## Loop health and Impact (M6)

@@ -55,6 +55,14 @@ def test_score_skips_when_the_instance_embeds_with_another_model():
     assert scoring.skipped_reason == fast_path.SKIPPED_MODEL_MISMATCH and not scoring.scored
 
 
+def test_every_built_in_model_ships_a_head_of_its_size():
+    from src.ingest.embeddings import BUILTIN_MODELS
+
+    for name, dimension in BUILTIN_MODELS.values():
+        head = fast_path.load_head(name)
+        assert head is not None and head.model == name and len(head.weights) == dimension + 1
+
+
 def test_score_uses_the_message_and_its_similarity_to_the_answer():
     vectors = [[1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 0.0]]
     with (

@@ -47,9 +47,7 @@ def cutoffs(scores: np.ndarray, labels: np.ndarray, groups: np.ndarray) -> dict[
     positive = sorted({g for g, y in zip(groups, labels) if y}, key=lambda g: best[g])
     if not positive:
         raise SystemExit("no positive conversations to set cutoffs from")
-    return {
-        f"{target:.2f}": best[positive[int(np.floor((1 - target) * len(positive)))]] for target in CATCH_TARGETS
-    }
+    return {f"{target:.2f}": best[positive[int(np.floor((1 - target) * len(positive)))]] for target in CATCH_TARGETS}
 
 
 def main() -> None:
@@ -57,7 +55,7 @@ def main() -> None:
     parser.add_argument("examples", type=Path)
     parser.add_argument("--model", default="BAAI/bge-m3")
     parser.add_argument("--embeddings", type=Path)
-    parser.add_argument("--out", type=Path, default=Path("src/corporate_memory/fast_path_head.json"))
+    parser.add_argument("--out", type=Path)
     args = parser.parse_args()
 
     from sklearn.linear_model import LogisticRegression
@@ -81,7 +79,8 @@ def main() -> None:
         "cutoffs": cutoffs(scores, labels, groups),
         "trained_on": {"examples": len(rows), "positives": int(labels.sum()), "conversations": len(set(groups))},
     }
-    args.out.write_text(json.dumps(head, indent=1) + "\n")
+    out = args.out or Path("src/corporate_memory/fast_path_heads") / f"{args.model.split('/')[-1]}.json"
+    out.write_text(json.dumps(head, indent=1) + "\n")
     print(json.dumps({k: v for k, v in head.items() if k != "weights"}, indent=1))
 
 

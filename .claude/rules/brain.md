@@ -103,8 +103,9 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    `app/worker/kinds_brain_fast_path.py`) scores each new message with a
    classifier and analyses a flagged conversation at once, then proposes and
    checks its signals at once. A change to message text, embeddings or the
-   built-in model changes its scores: retrain the head with
-   `scripts/train_fast_path_head.py`.
+   built-in model changes its scores: retrain each model's head with
+   `scripts/train_fast_path_head.py`. A new built-in model needs its own head
+   (`tests/corporate_memory/test_fast_path.py` fails without one).
 3. **Capture.** `src/corporate_memory/capture.py`, `personal_signal_pass.py`.
    Explicit capture skips the sweep: `explicit_capture.py`, MCP `remember`.
    Personal notes are written by `personal_capture.py` with a duplicate check

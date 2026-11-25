@@ -199,7 +199,9 @@ def fast_path_report(*, days: int, now: datetime) -> dict[str, Any] | None:
     )
     job_ids = sorted({str(r["job_id"]) for r in decisions if r.get("job_id")})
     proposal_ids = sorted({str(p) for r in decisions for p in (r.get("proposal_ids") or [])})
-    head = load_head()
+    from src.ingest.embeddings import builtin_model_name
+
+    head = load_head(builtin_model_name())
     report = build(
         decisions,
         learning,
