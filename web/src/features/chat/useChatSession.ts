@@ -1191,8 +1191,7 @@ export const useChatSession = ({
     } else setLoading(true)
     opening.current = chatId
     const fresh = takePrefetchedHistory(queryClient, chatId)
-    const prefetching =
-      !cached && queryClient.getQueryState(historyKey(chatId))?.fetchStatus === 'fetching'
+    const prefetching = queryClient.getQueryState(historyKey(chatId))?.fetchStatus === 'fetching'
     const first = fresh
       ? Promise.resolve(fresh)
       : prefetching
