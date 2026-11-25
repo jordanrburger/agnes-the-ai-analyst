@@ -2169,7 +2169,8 @@ class TestCliAuthRescopeSmoke:
         )
         return jwt
 
-    def test_admin_pat_rescopes_to_full_surface(self, seeded_app_both):
+    def test_admin_pat_rescopes_to_full_surface(self, seeded_app_both, monkeypatch):
+        monkeypatch.setattr("app.api.cli_auth.elevation_mode", lambda: "self")
         pat = self._mint_pat("admin1", "admin@test.com", surface="stack")
         r = seeded_app_both["client"].post(
             "/cli/auth/rescope-surface",

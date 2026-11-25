@@ -5025,6 +5025,22 @@ FIELDS: dict[str, _Field] = {
         "control": "chips",
         "essential": 2,
     },
+    "auth.cli_elevation": {
+        "label": "Admin elevation from the CLI",
+        "area": "access",
+        "group": "Sign-in",
+        "tier": "advanced",
+        "help": "Who confirms when an admin asks the CLI for full admin access for a while "
+        "(`agnes auth elevate`). Browser: the admin approves it on a page in the browser. Self: the CLI "
+        "sign-in is enough, which also allows the 90-day `agnes init --as-admin` token. Off: refused.",
+    },
+    "auth.cli_elevation_max_minutes": {
+        "label": "Longest admin elevation",
+        "area": "access",
+        "group": "Sign-in",
+        "tier": "advanced",
+        "help": "The longest elevation, in minutes (5-1440), that `agnes auth elevate` can get. Default 1440.",
+    },
     "auth.max_rescope_ancestors": {
         "label": "Admin CLI token rescope limit",
         "area": "access",

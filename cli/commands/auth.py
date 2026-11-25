@@ -905,6 +905,30 @@ def _end_elevation() -> bool:
     return record is not None
 
 
+def _refusal_code(resp) -> str | None:
+    detail = error_detail_object(resp)
+    code = detail.get("code") if isinstance(detail, dict) else None
+    return code if isinstance(code, str) and code.startswith("elevation_") else None
+
+
+def _confirm_elevation_in_browser(minutes: int, *, no_browser: bool, as_json: bool) -> dict:
+    import contextlib
+    import sys
+
+    from cli.lib.loopback import capture_code_via_browser
+
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            print(f"Approve {minutes} minutes of full admin access in your browser.")
+            captured = capture_code_via_browser(
+                get_server_url(), open_browser=not no_browser, extra_params={"elevate": minutes}
+            )
+    except Exception as exc:
+        _emit_typed_error("elevation_not_confirmed", f"Elevation not approved: {exc}", as_json=as_json)
+        raise typer.Exit(1)
+    return {"code": captured.code, "code_verifier": captured.code_verifier}
+
+
 def _elevation_too_long(expires_at: str, minutes: int) -> bool:
     from datetime import UTC, datetime, timedelta
 
@@ -927,6 +951,9 @@ def elevate(
         help="How long the elevation lasts, 5 to 1440 minutes.",
     ),
     drop: bool = typer.Option(False, "--drop", help="End the elevation now and revoke its token."),
+    no_browser: bool = typer.Option(
+        False, "--no-browser", help="Print the approval link instead of opening a browser."
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Use your full admin access from the CLI for a limited time.
@@ -935,10 +962,11 @@ def elevate(
     analyst, so an admin-only action, such as exporting someone else's
     artifact, is refused with 403. This adds a short-lived token with your
     full access, one hour by default, and the CLI uses it until it expires,
-    then goes back to your normal sign-in on its own. The server checks that
-    you are an admin and records every elevation in the audit log. A chat or
-    agent sandbox and a Claude connector cannot elevate. --drop ends it
-    early.
+    then goes back to your normal sign-in on its own. Most servers ask you to
+    approve it in the browser first: the command opens the page, prints its
+    link, and waits. The server checks that you are an admin and records
+    every elevation in the audit log. A chat or agent sandbox and a Claude
+    connector cannot elevate. --drop ends it early.
     """
     import json as _json
     import os
@@ -966,8 +994,15 @@ def elevate(
         raise typer.Exit(1)
     with _with_token_override(base):
         resp = api_post("/cli/auth/rescope-surface", json={"ttl_minutes": minutes})
+        if resp.status_code == 403 and _refusal_code(resp) == "elevation_needs_browser":
+            confirmation = _confirm_elevation_in_browser(minutes, no_browser=no_browser, as_json=as_json)
+            resp = api_post("/cli/auth/rescope-surface", json={"ttl_minutes": minutes, **confirmation})
     if resp.status_code != 200:
-        if resp.status_code == 403:
+        refusal = _refusal_code(resp)
+        if refusal:
+            message = f"Elevation refused: {error_detail(resp)}"
+            code = refusal
+        elif resp.status_code == 403:
             message = f"Elevation refused: only an admin can elevate ({error_detail(resp)})."
             code = "elevation_refused"
         else:

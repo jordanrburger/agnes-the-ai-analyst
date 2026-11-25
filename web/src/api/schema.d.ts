@@ -32112,6 +32112,7 @@ export interface components {
         AuthorizeLoopbackRequest: {
             code_challenge?: string | null;
             code_challenge_method?: string | null;
+            elevate_minutes?: number | null;
             port?: number | null;
             redirect?: string | null;
             state: string;
@@ -47157,6 +47158,8 @@ export interface components {
             step_path: string;
         };
         RescopeSurfaceRequest: {
+            code?: string | null;
+            code_verifier?: string | null;
             ttl_minutes?: number | null;
         };
         RescopeSurfaceResponse: {
