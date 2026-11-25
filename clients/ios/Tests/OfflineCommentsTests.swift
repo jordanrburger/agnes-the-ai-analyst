@@ -87,7 +87,10 @@ final class OfflineCommentsTests: XCTestCase {
   private func until(_ condition: () -> Bool) async throws {
     let end = ContinuousClock.now.advanced(by: .seconds(30))
     while !condition() {
-      guard ContinuousClock.now < end else { return XCTFail("timed out") }
+      guard ContinuousClock.now < end else {
+        XCTFail("timed out")
+        throw CancellationError()
+      }
       try await Task.sleep(for: .milliseconds(5))
     }
   }
@@ -217,6 +220,7 @@ final class OfflineCommentsTests: XCTestCase {
       library.refreshComments("art_1", origin: origin)
       await library.waitForComments()
       let gate = Gate()
+      defer { gate.open() }
       backend.setComments(Make.listing([Make.thread("secret")]))
       backend.onComments { await gate.wait() }
       library.refreshComments("art_1", origin: origin)
@@ -250,6 +254,7 @@ final class OfflineCommentsTests: XCTestCase {
     await shown.reload()
     XCTAssertEqual(shown.listing?.threads.map(\.id), ["secret"])
     let gate = Gate()
+    defer { gate.open() }
     backend.onComments { await gate.wait() }
     library.refreshComments("art_1", origin: origin)
     try await until { gate.arrived }

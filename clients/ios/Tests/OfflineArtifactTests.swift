@@ -250,7 +250,10 @@ final class OfflineArtifactTests: XCTestCase {
   private func until(_ condition: () -> Bool) async throws {
     let end = ContinuousClock.now.advanced(by: .seconds(30))
     while !condition() {
-      guard ContinuousClock.now < end else { return XCTFail("timed out") }
+      guard ContinuousClock.now < end else {
+        XCTFail("timed out")
+        throw CancellationError()
+      }
       try await Task.sleep(for: .milliseconds(5))
     }
   }
@@ -777,6 +780,7 @@ final class OfflineArtifactTests: XCTestCase {
     XCTAssertEqual(library.offered(origin), true)
     backend.fail(nil)
     let latch = Latch()
+    defer { latch.open() }
     let reads = backend.reads
     backend.onRead { if $0 == reads + 1 { await latch.wait() } }
     library.save("art_4", origin: origin)
@@ -1207,6 +1211,7 @@ final class OfflineArtifactTests: XCTestCase {
       fallback.ask(url, attempt: attempt)
       var finished = false
       let hold = Latch()
+      defer { hold.open() }
       let work = fallback.run(attempt) {
         await hold.wait()
         finished = !Task.isCancelled
@@ -1319,6 +1324,7 @@ final class OfflineArtifactTests: XCTestCase {
   func testAnOlderCheckOrCaptureNeverClearsANewerSuspension() async throws {
     let library = await saved()
     let latch = Latch()
+    defer { latch.open() }
     let reads = backend.reads
     backend.onRead { if $0 == reads + 1 { await latch.wait() } }
     async let older = library.verify("art_1", origin: origin)
@@ -1340,6 +1346,7 @@ final class OfflineArtifactTests: XCTestCase {
     let cleared = await library.verify("art_1", origin: origin)
     XCTAssertEqual(cleared, .current)
     let hold = Latch()
+    defer { hold.open() }
     let before = backend.reads
     backend.onRead { if $0 == before + 2 { await hold.wait() } }
     library.save("art_1", origin: origin)
