@@ -29970,6 +29970,7 @@ export interface components {
             can_chat: boolean;
             chat_enabled: boolean;
             is_admin: boolean;
+            listing_available: boolean;
             run_cancel_enabled: boolean;
         };
         AiKeyBody: {

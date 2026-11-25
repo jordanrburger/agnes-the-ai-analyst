@@ -446,7 +446,11 @@ function AgentsRoute() {
         : [],
     [simpleList, defaultAgent, agents, activity, runActivity, brand],
   )
-  const sharedAgents = useMemo(() => (agents ?? []).filter(isRecipient), [agents])
+  const listable = simpleList && Boolean(index.data?.listing_available)
+  const sharedAgents = useMemo(
+    () => (listable ? (agents ?? []).filter(isRecipient) : []),
+    [listable, agents],
+  )
   const openable = useMemo(
     () => (agnesHere && defaultAgent && agents ? [defaultAgent, ...agents] : agents),
     [agnesHere, defaultAgent, agents],
@@ -652,7 +656,7 @@ function AgentsRoute() {
   })
   const toggleListed = (agent: AgentIndexRow, listed: boolean) => listing.mutate({ agent, listed })
   const listingItems = (agent: AgentIndexRow): OverflowMenuItem[] =>
-    simpleList && isRecipient(agent)
+    listable && isRecipient(agent)
       ? [
           agent.listed === false
             ? { label: 'Add to your list', onSelect: () => toggleListed(agent, true) }
@@ -1559,7 +1563,7 @@ function AgentsRoute() {
             : undefined
         }
         onListing={
-          simpleList && isRecipient(openAgent)
+          listable && isRecipient(openAgent)
             ? () => toggleListed(openAgent, openAgent.listed === false)
             : undefined
         }
@@ -1836,6 +1840,7 @@ function AgentsRoute() {
         onConfirm={() => deleting && remove.mutate(deleting)}
       />
       <SharedAgentsDialog
+        key={sharedOpen ? 'open' : 'closed'}
         open={sharedOpen}
         brand={brand}
         agents={sharedAgents}

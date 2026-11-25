@@ -7222,20 +7222,37 @@ class TestAgentSharePreviewSmoke:
 
 
 class TestAgentListingSmoke:
-    def test_shared_agent_is_opt_in_and_own_agent_refuses(self, seeded_app_both):
+    def test_shared_agent_is_opt_in_until_used_and_own_agent_refuses(self, seeded_app_both):
         import uuid as _uuid
 
-        from src.repositories import agents_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
+        from app.chat.types import Surface
+        from src.repositories import (
+            agents_repo,
+            chat_message_repo,
+            chat_session_repo,
+            resource_grants_repo,
+            user_group_members_repo,
+            user_groups_repo,
+        )
 
         env = seeded_app_both
-        shared_id = str(_uuid.uuid4())
-        own_id = str(_uuid.uuid4())
-        agents_repo().create(id=shared_id, owner_user_id="admin1", name="Listing Smoke", slug="listing-smoke")
-        agents_repo().update(shared_id, status="ready")
-        agents_repo().create(id=own_id, owner_user_id="analyst1", name="Own Smoke", slug="own-smoke")
+        shared_id, used_id, greeted_id, own_id = (str(_uuid.uuid4()) for _ in range(4))
         group = user_groups_repo().create(name="smoke-listing", description="listing", created_by="test")
         user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="test")
-        resource_grants_repo().create(group["id"], "agent", shared_id, assigned_by="test")
+        for agent_id, slug in (
+            (shared_id, "listing-shared"),
+            (used_id, "listing-used"),
+            (greeted_id, "listing-greeted"),
+        ):
+            agents_repo().create(id=agent_id, owner_user_id="admin1", name=slug, slug=slug)
+            agents_repo().update(agent_id, status="ready")
+            resource_grants_repo().create(group["id"], "agent", agent_id, assigned_by="test")
+        agents_repo().create(id=own_id, owner_user_id="analyst1", name="Own Smoke", slug="own-smoke")
+        for agent_id, role in ((used_id, "user"), (greeted_id, "assistant")):
+            session = chat_session_repo().create_session(
+                user_email="analyst@test.com", surface=Surface.WEB, agent_id=agent_id
+            )
+            chat_message_repo().append_message(session_id=session.id, role=role, content="hello")
         analyst = _analyst_headers(env)
 
         def listed() -> dict[str, bool]:
@@ -7243,22 +7260,25 @@ class TestAgentListingSmoke:
             assert r.status_code == 200, r.text
             return {a["id"]: a["listed"] for a in r.json()["agents"]}
 
+        pg = env["backend"] == "pg"
         before = listed()
         assert before[own_id] is True
-        assert before[shared_id] is (env["backend"] == "duckdb")
+        assert before[used_id] is True
+        assert before[shared_id] is not pg
+        assert before[greeted_id] is not pg
         added = env["client"].put(f"/api/v1/agents/{shared_id}/listing", json={"listed": True}, headers=analyst)
-        if env["backend"] == "duckdb":
+        if not pg:
             assert added.status_code == 501, added.text
             return
-        assert listed()[shared_id] is True
         assert added.status_code == 200 and added.json() == {"agent_id": shared_id, "listed": True}
-        removed = env["client"].put(f"/api/v1/agents/{shared_id}/listing", json={"listed": False}, headers=analyst)
+        assert listed()[shared_id] is True
+        removed = env["client"].put(f"/api/v1/agents/{used_id}/listing", json={"listed": False}, headers=analyst)
         assert removed.status_code == 200, removed.text
-        assert listed()[shared_id] is False
+        assert listed()[used_id] is False
         own = env["client"].put(f"/api/v1/agents/{own_id}/listing", json={"listed": False}, headers=analyst)
-        assert own.status_code == 400 and own.json()["detail"]["code"] == "own_agent"
+        assert own.status_code == 403, own.text
         unknown = env["client"].put("/api/v1/agents/nope/listing", json={"listed": True}, headers=analyst)
-        assert unknown.status_code == 404, unknown.text
+        assert unknown.status_code == 403, unknown.text
 
 
 class TestAgentInstructionRevisionsSmoke:

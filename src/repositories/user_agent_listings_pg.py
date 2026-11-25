@@ -10,12 +10,20 @@ class UserAgentListingsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def for_user(self, user_id: str) -> dict[str, bool]:
+    def for_user(self, user_id: str, user_email: str) -> dict[str, bool]:
         with self._engine.connect() as conn:
+            used = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT s.agent_id FROM chat_sessions s "
+                    "WHERE s.user_email = :e AND s.agent_id IS NOT NULL "
+                    "AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user')"
+                ),
+                {"e": user_email},
+            ).all()
             rows = conn.execute(
                 sa.text("SELECT agent_id, listed FROM user_agent_listings WHERE user_id = :u"), {"u": user_id}
             ).all()
-        return {str(agent_id): bool(listed) for agent_id, listed in rows}
+        return {str(agent_id): True for (agent_id,) in used} | {str(a): bool(listed) for a, listed in rows}
 
     def set_listed(self, user_id: str, agent_id: str, listed: bool) -> bool:
         with self._engine.begin() as conn:

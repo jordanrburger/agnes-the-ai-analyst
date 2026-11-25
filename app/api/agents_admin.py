@@ -54,6 +54,7 @@ from app.auth.access import (
     _allowed_ids_for_user,
     is_user_admin,
     require_agent_profiles_enabled,
+    require_resource_access,
     unrestricted_admin_reaches,
 )
 from app.auth.agent_management import (
@@ -1792,6 +1793,10 @@ class AgentsIndexResponse(BaseModel):
         default=False,
         description="Whether a running agent run can be stopped on this instance.",
     )
+    listing_available: bool = Field(
+        default=False,
+        description="Whether the caller can choose which shared agents their Agents list shows (Postgres only).",
+    )
 
 
 def _ingredient_label(ref: str) -> str:
@@ -1869,7 +1874,7 @@ def _listed(d: dict[str, Any], listings: dict[str, bool] | None) -> bool:
 def _listings_for(user: dict) -> dict[str, bool] | None:
     if not use_pg():
         return None
-    return user_agent_listings_repo().for_user(user["id"])
+    return user_agent_listings_repo().for_user(user["id"], user.get("email") or "")
 
 
 class AgentListingRequest(BaseModel):
@@ -1986,7 +1991,11 @@ def reset_agent_avatar(
     return look
 
 
-@router.put("/{agent_id}/listing", response_model=AgentListingResponse)
+@router.put(
+    "/{agent_id}/listing",
+    response_model=AgentListingResponse,
+    dependencies=[Depends(require_resource_access(ResourceType.AGENT, "{agent_id}"))],
+)
 def set_agent_listing(
     agent_id: str,
     payload: AgentListingRequest,
@@ -2054,6 +2063,7 @@ def agents_index(
             can_chat=can_chat,
             is_admin=is_admin,
             run_cancel_enabled=run_cancel_enabled(getattr(request.app.state, "chat_config", None)),
+            listing_available=use_pg(),
         )
         _lap("build")
     finally:

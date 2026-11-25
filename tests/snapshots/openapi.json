@@ -11676,6 +11676,12 @@
             "title": "Is Admin",
             "type": "boolean"
           },
+          "listing_available": {
+            "default": false,
+            "description": "Whether the caller can choose which shared agents their Agents list shows (Postgres only).",
+            "title": "Listing Available",
+            "type": "boolean"
+          },
           "run_cancel_enabled": {
             "default": false,
             "description": "Whether a running agent run can be stopped on this instance.",
