@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -45,16 +46,26 @@ def _recover_set_aside_wal(db_file: Path, wal: Path) -> None:
         current = _set_aside_path(wal, identity)
         if current.is_file() and not current.is_symlink() and not wal.exists():
             os.replace(current, wal)
+    _discard_superseded_wals(wal)
+
+
+def _discard_superseded_wals(wal: Path) -> None:
     prefix = f"{wal.name}."
-    for name in os.listdir(wal.parent):
+    try:
+        names = os.listdir(wal.parent)
+    except OSError:
+        return
+    for name in names:
         if not (name.startswith(prefix) and name.endswith(_SET_ASIDE_SUFFIX)):
             continue
+        if not _SET_ASIDE_IDENTITY.fullmatch(name[len(prefix) : -len(_SET_ASIDE_SUFFIX)]):
+            continue
         candidate = wal.parent / name
-        if (
-            _SET_ASIDE_IDENTITY.fullmatch(name[len(prefix) : -len(_SET_ASIDE_SUFFIX)])
-            and candidate.is_file()
-            and not candidate.is_symlink()
-        ):
+        try:
+            is_regular = stat.S_ISREG(candidate.lstat().st_mode)
+        except OSError:
+            continue
+        if is_regular:
             _discard_set_aside_wal(candidate)
 
 
@@ -92,9 +103,10 @@ def edit_extract(db_file: Path) -> Iterator[duckdb.DuckDBPyConnection]:
                 set_aside = _set_aside_path(wal, identity)
                 os.replace(wal, set_aside)
     except BaseException:
-        if set_aside is not None and set_aside.exists():
+        if set_aside is not None:
             try:
-                _restore_wal(set_aside, wal, db_file)
+                if set_aside.exists():
+                    _restore_wal(set_aside, wal, db_file)
             except OSError as exc:
                 logger.warning("Could not restore the WAL %s, the next edit retries: %s", set_aside, exc)
         raise
