@@ -670,12 +670,17 @@ final class OfflineLibrary {
   func spaceSave(_ spaceID: String, origin: String) -> OfflineSpaceSave? { shelves[origin]?.spaces[spaceID] }
 
   func dismissSpace(_ spaceID: String, origin: String) {
-    if spaceRuns[origin]?[spaceID] == nil { shelves[origin]?.spaces[spaceID] = nil }
+    stopSpace(spaceID, origin: origin)
+    shelves[origin]?.spaces[spaceID] = nil
   }
 
   func stopSpace(_ spaceID: String, origin: String) {
     spaceRuns[origin]?.removeValue(forKey: spaceID)?.cancel()
     guard let save = shelves[origin]?.spaces[spaceID], save.isRunning else { return }
+    if save.discovers {
+      shelves[origin]?.spaces[spaceID]?.discovers = false
+      stopSaving(spaceID, origin: origin)
+    }
     if save.savesList {
       shelves[origin]?.spaces[spaceID]?.savesList = false
       stopSaving(spaceID, origin: origin)
@@ -831,6 +836,19 @@ final class OfflineLibrary {
 
   func save(_ artifactID: String, origin: String, asking: Bool = false) {
     save(Job(artifactID: artifactID, kind: .manual, asked: true), origin: origin, asking: asking)
+    guard shelves[origin]?.spaces[artifactID] != nil, spaceRuns[origin]?[artifactID] == nil,
+      let job = captures[origin]?[artifactID]?.job, job.asked, !job.ofSpace
+    else { return }
+    shelves[origin]?.spaces[artifactID]?.discovers = true
+    shelves[origin]?.spaces[artifactID]?.phase = .running
+  }
+
+  private func endDiscovery(_ artifactID: String, origin: String) {
+    guard shelves[origin]?.spaces[artifactID]?.discovers == true else { return }
+    var refusal: OfflineRefusal?
+    if case .refused(let found) = shelves[origin]?.activity[artifactID] { refusal = found }
+    shelves[origin]?.spaces[artifactID]?.discovers = false
+    shelves[origin]?.spaces[artifactID]?.phase = .stopped(refusal)
   }
 
   private func save(_ job: Job, origin: String, asking: Bool = false) {
@@ -853,6 +871,7 @@ final class OfflineLibrary {
     captures[origin]?.removeValue(forKey: artifactID)?.stop()
     forgetWaiting(artifactID, origin: origin)
     if shelves[origin]?.activity[artifactID] == .saving { shelves[origin]?.activity[artifactID] = nil }
+    endDiscovery(artifactID, origin: origin)
   }
 
   func remove(_ artifactID: String, origin: String) {
@@ -933,6 +952,7 @@ final class OfflineLibrary {
       finished(job, id: id, origin: origin)
       if !job.isAutomatic {
         shelves[origin]?.activity[artifactID] = .refused(.busy)
+        endDiscovery(artifactID, origin: origin)
       } else if let wanted = waiting(job) {
         saveRead(wanted, origin: origin)
       }
@@ -980,15 +1000,19 @@ final class OfflineLibrary {
       {
         shelves[origin]?.spaces[artifactID] = nil
       }
+      if job.asked, !Task.isCancelled { endDiscovery(artifactID, origin: origin) }
       finished(job, id: id, origin: origin)
     case .failure(let error):
       if error is OfflineIsSpace {
         guard !Task.isCancelled else { return }
+        let continues = shelves[origin]?.spaces[artifactID]?.discovers == true
         finished(job, id: id, origin: origin)
         shelves[origin]?.activity[artifactID] = nil
         if shelves[origin]?.offered == nil { await heard(true, ask) }
         guard !Task.isCancelled, current(shelf) else { return }
+        guard !continues || shelves[origin]?.spaces[artifactID]?.discovers == true else { return resumeWaiting() }
         saveSpace(artifactID, origin: origin)
+        endDiscovery(artifactID, origin: origin)
         return resumeWaiting()
       }
       let failure = OfflineFailure.of(error)
@@ -1007,6 +1031,7 @@ final class OfflineLibrary {
         let quiet = failure == .refused(.lessComplete) && !job.asked
         shelves[origin]?.activity[artifactID] = quiet ? nil : failure.refusal.map(OfflineActivity.refused)
       }
+      if job.asked { endDiscovery(artifactID, origin: origin) }
       handle(failure, artifactID: artifactID, shelf: shelf)
       if failure == .refused(.notOffered) { await heard(nil, ask) }
       resumeWaiting()

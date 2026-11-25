@@ -54,6 +54,7 @@ struct OfflineSpaceSave: Equatable, Sendable {
   var states: [String: OfflineMember] = [:]
   var phase: Phase = .running
   var savesList = false
+  var discovers = false
   var acceptsMetered = false
   var acceptsSize = false
 

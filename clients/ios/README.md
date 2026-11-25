@@ -767,7 +767,7 @@ read for the known ids, the account, the scope and the file are compared again, 
 A failed write rests the account and posts nothing. Sign-out closes the scope, so a late answer writes nothing. Files with `queueing` never expire. There are no replies to unsent comments: a reply needs the id of a thread the server listed.
 
 **Spaces**: a Space whose `home_mode` is `index` is a manual copy with `index` and only its Pages as documents; a check reads `space-index` again and
-replaces the list. An ordinary save that finds such a Space stops before any Page and starts `saveSpace`, which asks on metered data. `OfflineLibrary.saveSpace` saves it, then its unlocked members one after another through the ordinary manual save
+replaces the list. An ordinary save that finds such a Space stops before any Page and starts `saveSpace`, which asks on metered data. While the banner of an earlier run is shown, that ordinary save is part of the run (`discovers`): the Space is *running* at once, and Stop or dismissing cancels it, so no member starts. `OfflineLibrary.saveSpace` saves it, then its unlocked members one after another through the ordinary manual save
 (`nested`, so a member that opens on its list is refused as *space*). Its progress (`OfflineSpaceSave`) is in memory per account, so it ends with sign-out, the
 switch or a relaunch; a member with a readable manual copy counts as saved, which is how the rest continues.
 Members are ordinary manual copies and keep no memory of the Space. A run's requests refuse metered paths until the person agreed (`OfflineBudget`); the list itself is the same small request as the live list, and a member is bounded by what is left of 500 MB. A locked row is stored as its title.

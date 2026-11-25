@@ -566,6 +566,56 @@ final class OfflineSpaceTests: XCTestCase {
     XCTAssertEqual(kept(library), ["sp", "a1", "a2", "a3"])
   }
 
+  func testLeavingWhileAContinuedSpaceIsLookedUpNeverStartsItsMembers() async throws {
+    let acts: [(OfflineLibrary) -> Void] = [
+      { [origin] in $0.dismissSpace("sp", origin: origin) }, { [origin] in $0.stopSpace("sp", origin: origin) },
+      { [origin] in OfflineRowAction.stop.perform("sp", origin: origin, library: $0) },
+    ]
+    for (number, act) in acts.enumerated() {
+      let library = await begun()
+      library.apply(OfflineNetwork(expensive: true))
+      library.saveSpace("sp", origin: origin)
+      await settle(library)
+      XCTAssertEqual(state(library)?.phase, .asking(.metered))
+      library.apply(OfflineNetwork())
+      let gate = Pass()
+      defer { gate.open() }
+      backend.onRead { _ in await gate.wait() }
+      library.continueSpace("sp", origin: origin, accepting: .metered)
+      XCTAssertEqual(state(library)?.phase, .running)
+      try await until { gate.arrived }
+      act(library)
+      XCTAssertEqual(state(library)?.phase, number == 0 ? nil : .stopped(nil))
+      XCTAssertNil(library.activity("sp", origin: origin))
+      backend.onRead(nil)
+      gate.open()
+      await settle(library)
+      XCTAssertEqual(kept(library), [])
+      XCTAssertFalse(backend.ids.contains("a1"))
+      XCTAssertEqual(state(library)?.phase, number == 0 ? nil : .stopped(nil))
+      library.end(origin: origin)
+      for store in stores { store.flush() }
+    }
+  }
+
+  func testAContinuedSpaceThatCannotBeLookedUpStopsWithTheReason() async throws {
+    let library = await begun()
+    library.apply(OfflineNetwork(expensive: true))
+    library.saveSpace("sp", origin: origin)
+    await settle(library)
+    backend.refuse("sp", OfflineFailure.unavailable)
+    library.apply(OfflineNetwork())
+    library.continueSpace("sp", origin: origin, accepting: .metered)
+    XCTAssertEqual(state(library)?.phase, .running)
+    await settle(library)
+    XCTAssertEqual(state(library)?.phase, .stopped(.offline))
+    backend.refuse("sp", nil)
+    library.continueSpace("sp", origin: origin)
+    await settle(library)
+    XCTAssertEqual(state(library)?.phase, .finished)
+    XCTAssertEqual(kept(library), ["sp", "a1", "a2", "a3"])
+  }
+
   func testASpaceIsNeverSavedByItself() async throws {
     let library = await begun()
     library.saveRead(OfflineRead(artifactID: "sp", pageID: nil, version: 3), origin: origin)

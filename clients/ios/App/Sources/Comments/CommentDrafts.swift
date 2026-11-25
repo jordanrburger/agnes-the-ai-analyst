@@ -296,9 +296,9 @@ struct CommentDraftScope {
   @discardableResult
   func remove(_ key: CommentDraftKey) -> Bool {
     let file = store.file(path, key)
-    guard isOpen, FileManager.default.fileExists(atPath: file.path) else { return true }
+    guard isOpen else { return true }
     do {
-      try FileManager.default.removeItem(at: file)
+      if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
       store.draftChanged(id(key))
       return true
     } catch {

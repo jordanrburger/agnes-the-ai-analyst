@@ -433,6 +433,17 @@ final class CommentOutboxTests: XCTestCase {
     XCTAssertEqual(scope.waiting, [])
   }
 
+  func testADiscardBeforeTheFirstSaveAlsoStopsAnOlderComposer() {
+    let first = composer()
+    let second = composer()
+    first.edit("Text")
+    second.edit("Other text")
+    first.discard()
+    second.flush()
+    XCTAssertNil(scope.load(key()))
+    XCTAssertEqual(scope.waiting, [])
+  }
+
   func testARefusedLookUpStopsKeepsTheAttemptAndSaysWhy() async {
     let refusals: [(Int, String, String)] = [
       (403, "forbidden", CommentText.closed), (404, "artifact_not_found", CommentText.targetGone),
