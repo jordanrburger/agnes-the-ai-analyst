@@ -114,7 +114,7 @@ These are decided here, and every task follows them. Items 1–9 carry over from
 7. **The card cannot compose `QuickApprovalFrame` or `ApprovalDecisionView`** (spec §5.7). `QuickApprovalFrame` always arms keyboard quick-approve through `useQuickCardFocus`, and `ApprovalDecisionView` is typed to `ApprovalCard`. Build the card from `ChatCardEyebrow`, AIKit `ToolCallApproval`, `FactList`, `DetailsToggle` and `CodeBlock`; the non-quick branch of `ApprovalDecisionView` is the model.
 8. **Execution runs in FastAPI `BackgroundTasks`**, not in a self-tracked task (spec §5.7 step 1). A bare asyncio task dies with `TestClient`'s per-request portal, and the shared test client refuses a lifespan. The 5-minute reaper covers a crash.
 9. **Migration base, sweep and helpers.**
-   - The revision was written as `0587_chat_admin_changes` on `0586_session_analysis_snapshots` and renumbered with `scripts/dev/renumber_migration.py` each time the branch took `main`; it is now `0659_chat_admin_changes` on `0656_fast_path_decisions`, with repairs for the earlier ids in `migrations/renumbered/`.
+   - The revision was written as `0587_chat_admin_changes` on `0586_session_analysis_snapshots` and renumbered with `scripts/dev/renumber_migration.py` each time the branch took `main`; it is now `0660_chat_admin_changes` on `0656_fast_path_decisions`, with repairs for the earlier ids in `migrations/renumbered/`.
    - The expiry, reap and purge sweep piggybacks on the hourly `jobs-prune` (`app/worker/kinds_jobs_prune.py`).
    - No public key-based masker exists (`src/secret_masking.py::_is_credential_name` is private), so add `mask_credential_fields`.
 10. **The protected configuration is keys, not sections** (spec §5.2, fixed core 4).
@@ -208,7 +208,7 @@ Per-task review (authority, auth, audit, migrations, who sees what): 1, 2, 3, 4,
 |---|---|---|
 | `src/chat_admin_policy.py` (new) | 2 | Category names and defaults, policy order, live `policy_for`, protected config keys |
 | `app/switches.py`, `app/instance_config.py`, `app/api/server_config_layout.py`, `app/api/admin.py`, `docs/CONFIGURATION.md`, `tests/remote/test_admin_config.py` | 2 | Switches, trust accessor, settings section, same-origin and protected-key refusals |
-| `migrations/versions/0659_chat_admin_changes.py`, `migrations/shipped/…`, `migrations/HEAD`, `src/db_pg.py`, `src/repositories/chat_admin_changes_pg.py`, `src/repositories/chat_outside_content_pg.py`, `src/repositories/__init__.py`, `src/audit_events.py` | 3 | Three tables, two repositories, nine audit actions |
+| `migrations/versions/0660_chat_admin_changes.py`, `migrations/shipped/…`, `migrations/HEAD`, `src/db_pg.py`, `src/repositories/chat_admin_changes_pg.py`, `src/repositories/chat_outside_content_pg.py`, `src/repositories/__init__.py`, `src/audit_events.py` | 3 | Three tables, two repositories, nine audit actions |
 | `app/auth/admin_gate.py`, `app/auth/access.py`, `app/auth/dependencies.py`, `app/auth/pat_resolver.py`, `app/auth/critical_actions.py` | 4 | Withheld box, eligibility, the `admin_change` mark and its consumers |
 | `app/chat/outside_values.py` (new) | 6 | Extraction, normalisation and hashing on both sides |
 | `src/chat_admin_categories.py` (new), `app/auth/admin_routes.py` (new), `app/api/broker.py` (imports) | 1 | Route table, body classifiers, fixed-core detection, job and tool categories |
@@ -435,7 +435,7 @@ git commit -m "feat(config): TEAG-2262 chat admin policy per category, trust lis
 Size M. Wave A. Per-task review: yes (migration, state machine).
 
 **Files:**
-- Create: `migrations/versions/0659_chat_admin_changes.py`, `migrations/shipped/0659_chat_admin_changes`, `src/repositories/chat_admin_changes_pg.py`, `src/repositories/chat_outside_content_pg.py`, `tests/db_pg/test_chat_admin_changes_pg.py`
+- Create: `migrations/versions/0660_chat_admin_changes.py`, `migrations/shipped/0660_chat_admin_changes`, `src/repositories/chat_admin_changes_pg.py`, `src/repositories/chat_outside_content_pg.py`, `tests/db_pg/test_chat_admin_changes_pg.py`
 - Modify: `src/db_pg.py`, `src/repositories/__init__.py` (PG-only `_REGISTRY` entries and the factories `chat_admin_changes_repo()` and `chat_outside_content_repo()`), `migrations/HEAD`, `src/audit_events.py`
 
 **Interfaces:**
@@ -496,24 +496,24 @@ def test_the_value_cap_fails_closed(outside, monkeypatch):
 eval "$T tests/db_pg/test_chat_admin_changes_pg.py"
 ```
 
-- [ ] **Step 3: Implement the models and the repositories, then write the revision last.** Use `revision = "0659_chat_admin_changes"` and `down_revision = "0656_fast_path_decisions"` (the head of `main` when the branch last took it), then run:
+- [ ] **Step 3: Implement the models and the repositories, then write the revision last.** Use `revision = "0660_chat_admin_changes"` and `down_revision = "0656_fast_path_decisions"` (the head of `main` when the branch last took it), then run:
 
 ```bash
 $PY scripts/dev/renumber_migration.py --base origin/zs/teag-2262-admin-rights-in-chat
-cat migrations/HEAD   # expect 0659_chat_admin_changes
+cat migrations/HEAD   # expect 0660_chat_admin_changes
 ```
 
 - [ ] **Step 4: Run the tests and lint; expect all to pass.**
 
 ```bash
 eval "$T tests/db_pg/test_chat_admin_changes_pg.py tests/db_pg/test_alembic_roundtrip.py tests/test_alembic_revision_ratchet.py tests/test_repository_registry.py tests/test_repository_registry_pg_first_ratchet.py tests/db_pg/test_repo_module_pg_first_ratchet.py tests/test_db_schema_version_frozen.py tests/test_audit_catalog.py"
-.venv/bin/ruff check src/repositories/chat_admin_changes_pg.py src/repositories/chat_outside_content_pg.py src/repositories/__init__.py src/db_pg.py src/audit_events.py migrations/versions/0659_chat_admin_changes.py tests/db_pg/test_chat_admin_changes_pg.py
+.venv/bin/ruff check src/repositories/chat_admin_changes_pg.py src/repositories/chat_outside_content_pg.py src/repositories/__init__.py src/db_pg.py src/audit_events.py migrations/versions/0660_chat_admin_changes.py tests/db_pg/test_chat_admin_changes_pg.py
 ```
 
 - [ ] **Step 5: Commit.**
 
 ```bash
-git add migrations/versions/0659_chat_admin_changes.py migrations/shipped/0659_chat_admin_changes migrations/HEAD src/db_pg.py src/repositories/chat_admin_changes_pg.py src/repositories/chat_outside_content_pg.py src/repositories/__init__.py src/audit_events.py tests/db_pg/test_chat_admin_changes_pg.py
+git add migrations/versions/0660_chat_admin_changes.py migrations/shipped/0660_chat_admin_changes migrations/HEAD src/db_pg.py src/repositories/chat_admin_changes_pg.py src/repositories/chat_outside_content_pg.py src/repositories/__init__.py src/audit_events.py tests/db_pg/test_chat_admin_changes_pg.py
 git commit -m "feat(chat): TEAG-2262 store admin changes, outside-content marks and value hashes in Postgres" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 

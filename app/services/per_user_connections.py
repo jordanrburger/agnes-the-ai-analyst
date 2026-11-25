@@ -271,7 +271,9 @@ def connection_state_by_source(user: Any) -> dict[str, str]:
 
 
 def connection_fix_href(source_id: str) -> str:
-    return library_connection_href(source_id)
+    from app.api.mcp_policy import reconnect_href
+
+    return reconnect_href(source_id)
 
 
 def library_connection_href(source_id: str) -> str:

@@ -266,11 +266,6 @@
       "count": 2,
       "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
     },
-    "features/agents-list/AgentDetail.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
-    },
     "features/agents-list/AgentLookDialog.tsx": {
       "kind": "debt",
       "count": 2,
