@@ -363,8 +363,8 @@ final class OfflineAutomaticTests: XCTestCase {
         XCTAssertNil(library.activity("art_1", origin: origin), name)
         backend.onRead(nil)
         lowPower.value = false
+        library.setSavesAutomatically(true, origin: origin)
         library.end(origin: origin)
-        defaults.removePersistentDomain(forName: suite)
         let again = await relaunched()
         XCTAssertTrue(again.copies(origin: origin).isEmpty, name)
         again.end(origin: origin)
