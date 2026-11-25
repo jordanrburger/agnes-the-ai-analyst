@@ -333,7 +333,7 @@ def list_watches(
 
     user, pub, level = ctx
     if all_users:
-        if not admin_reach(user, rolling_out=True):
+        if not admin_reach(user):
             raise HTTPException(status_code=403, detail={"error": "admin_only", "message": "?all=true is for admins"})
         rows = svc.list_all_watches(pub["id"])
         log_safe(

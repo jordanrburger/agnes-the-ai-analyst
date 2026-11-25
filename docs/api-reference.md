@@ -11342,7 +11342,7 @@ metered server-side.
 
 ### `/api/knowledge` — Unified knowledge search
 
-- /api/knowledge/memory-items — behind the `knowledge` switch (404 while off): the memory items the caller sees in Knowledge. A member gets the items that reach them (dismissed ones marked `dismissed`); a curator also gets every item, whatever its status, in the areas they curate; an admin gets every item. Each row carries `applies_to` (who it reaches, in words: `Company`, a group's name, `Just you` or `Only <person>`), `domain_names`, `evidence_count`, `disputed`, `verification` with `checked_at`, `conflicts_with` (other items the caller can see, plus a waiting statement for reviewers who can see its proposal), `settled_by` (the company decision retiring the item, only when the caller can see that decision), and for reviewers `review_proposal_id`, `needs_action` and `can_retire`. `check_blocked` is `group_unavailable` for an active item shared with a group that was deleted or has no active members, so its checks cannot run (always null while `memory_group_checks` is off). Newest first, at most 1000 (`truncated`).
+- /api/knowledge/memory-items — behind the `knowledge` switch (404 while off): the memory items the caller sees in Knowledge. A member gets the items that reach them (dismissed ones marked `dismissed`); a curator also gets every item, whatever its status, in the areas they curate; an admin gets every item. Each row carries `applies_to` (who it reaches, in words: `Company`, a group's name, `Just you` or `Only <person>`), `domain_names`, `evidence_count`, `disputed`, `verification` with `checked_at`, `conflicts_with` (other items the caller can see, plus a waiting statement for reviewers who can see its proposal), `settled_by` (the company decision retiring the item, only when the caller can see that decision), and for reviewers `review_proposal_id`, `needs_action` and `can_retire`. `check_blocked` is `group_unavailable` for an active item shared with a group that was deleted or has no active members, so its checks cannot run. Newest first, at most 1000 (`truncated`).
 - /api/knowledge/reports — `POST {target_type: metric|certified_query|glossary_term|semantic_model|decision|decision_request|memory_item, target_id, intent: wrong|undecided|define, note (optional, up to 2000 characters; a default text is stored when empty), area_id?}` (behind the `knowledge` switch, 404 while off; a person, never an agent; `404 target_not_found` when the caller cannot read the target): `201 {sent_to: [names], stored_as: {type, id}}`. `wrong` reaches the owner: a memory item's area curators (the item report path, five a day), a metric's owner (a semantic feedback row), a certified query's owner or the person who decided a decision (an issue report plus a `knowledge_report` notification); items nobody owns go to admins through the issue queue. `undecided` files a decision request routed to the area's deciders, using the item's own area or `area_id` (`422 needs_area`). `define` files a certification request when metric governance is on, otherwise an issue request. `422 intent_not_available` for an intent the target does not take; `429 report_rate_limited` after 20 reports an hour.
 - /api/knowledge/reports/open — `GET ?target_type=&target_id=` (same gates): the open reports about one item that were sent to the caller, `{reports: [{report_id, reporter_name, intent, note, created_at}]}`. Names only.
 - /api/knowledge/reports/{report_id}/resolution — `POST` (same gates): marks the report resolved for every recipient. Only someone it was sent to, or an admin, can (`404 report_not_found` otherwise or once resolved). The reporter gets a `knowledge_report_resolved` notice, and an issue report stored for it is closed the way the admin queue closes it (`issue.resolved`, responders' Inbox items close); one already closed or tracked elsewhere is left as it is.
@@ -13443,13 +13443,11 @@ is refused `413` with `detail.error: "sql_too_long"`, `sql_bytes` and
 to the `where` and `from_query` of `POST /api/v2/scan` and
 `/api/v2/scan/estimate`.
 
-With `features.access_policy_remote_surfaces` on, `POST /api/v2/scan/estimate`
-with `from_query` prices that statement after the same guards and access-policy
+`POST /api/v2/scan/estimate` with `from_query` prices that statement after the same guards and access-policy
 rewrite `POST /api/v2/scan` applies to it (a BigQuery dry run with the policy
 body bound as query parameters; on Databricks a `COUNT(*)` over the policied
 plan with `estimated_scan_bytes: null`), and `engine` names which branch priced
-it. With the switch off the estimate ignores `from_query` and prices the whole
-table named by `table_id`.
+it.
 
 Before a statement runs, Agnes parses it with DuckDB and checks every table and
 function it uses. Refusals:

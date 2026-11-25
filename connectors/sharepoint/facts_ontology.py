@@ -230,12 +230,6 @@ def drop_off_ontology(result: Any, vocabulary: Tuple[Set[str], Set[str]]) -> int
     return dropped
 
 
-def _canonical_id_prefix_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("extraction_facts_canonical_id_prefix"))
-
-
 def attribute_detail_on() -> bool:
     from connectors.sharepoint.facts_prompt import attribute_detail_enabled
 
@@ -256,8 +250,7 @@ class _GateReport:
     @staticmethod
     def fold(report: Any, result: Any, load_models: Callable[[], List[Dict[str, Any]]]) -> None:
         vocabulary = vocabulary_for(report, load_models)
-        if _canonical_id_prefix_on():
-            report.facts_ids_canonicalised += canonicalise_id_prefixes(result, vocabulary[0])
+        report.facts_ids_canonicalised += canonicalise_id_prefixes(result, vocabulary[0])
         report.facts_dropped_off_ontology += drop_off_ontology(result, vocabulary)
         if report.facts_off_vocabulary is None:
             return
@@ -270,8 +263,7 @@ class _GateReport:
     @staticmethod
     def render(report: Any) -> Dict[str, Any]:
         out: Dict[str, Any] = {"facts_dropped_off_ontology": report.facts_dropped_off_ontology}
-        if report.facts_ids_canonicalised or _canonical_id_prefix_on():
-            out["facts_ids_canonicalised"] = report.facts_ids_canonicalised
+        out["facts_ids_canonicalised"] = report.facts_ids_canonicalised
         if report.facts_off_vocabulary is not None:
             out["facts_off_vocabulary"] = dict(sorted(report.facts_off_vocabulary.items()))
         return out

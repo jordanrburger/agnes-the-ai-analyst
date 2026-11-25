@@ -347,9 +347,7 @@ def test_honest_numbers_agree_flag_worse_nodes_and_split_automatic_decisions(w):
         w.proposal(status=status)
         w._exec("UPDATE improvement_proposals SET policy_decision = :d WHERE id = :id", d=decision, id=f"p{w.n}")
 
-    plain = compute_impact(days=14, now=NOW)
-    assert "honest_numbers" not in plain and "comparable" not in plain["categories"][0]
-    body = compute_impact(days=14, now=NOW, honest=True, findings_on=True)
+    body = compute_impact(days=14, now=NOW, findings_on=True)
     assert (body["conversations_attributed"], body["items_delivered"], body["items_reached"]) == (11, 1, 2)
     assert (body["proposals_applied"], body["proposals_applied_auto"], body["proposals_rejected_auto"]) == (3, 2, 1)
     category = {n["node_id"]: n for n in body["categories"]}
@@ -436,16 +434,12 @@ def test_interactive_only_leaves_scheduled_runs_and_notification_feeds_out_of_bo
     w.conversation("f1", topic=1, succeeded=True, used_item=True)
     w._exec("UPDATE session_facets SET turn_count = 0 WHERE thread_id = 'f1'")
 
-    everything = compute_impact(days=14, now=NOW)
-    assert _by_node(everything["topics"])["bench questions"] == (2, 2, 3, 2)
-    assert everything["interactive_only"] is False
-
-    interactive = compute_impact(days=14, now=NOW, interactive_only=True)
+    interactive = compute_impact(days=14, now=NOW)
     assert _by_node(interactive["topics"]) == {"bench questions": (1, 1, 2, 1), "returns": (1, 0, 1, 0)}
     assert interactive["comparison"]["unattributed_conversations"] == 3
     assert interactive["interactive_only"] is True
     chat = {c["corpus"]: c for c in interactive["corpora"]}["chat"]
     assert chat["conversations_attributed"] == interactive["conversations_attributed"]
     assert chat["attributed_success_rate"] == interactive["attributed_success_rate"]
-    nodes = node_impact(since=NOW - timedelta(days=14), until=NOW, interactive_only=True)
+    nodes = node_impact(since=NOW - timedelta(days=14), until=NOW)
     assert (nodes["bench questions"]["attributed"], nodes["bench questions"]["unattributed"]) == (1, 2)
