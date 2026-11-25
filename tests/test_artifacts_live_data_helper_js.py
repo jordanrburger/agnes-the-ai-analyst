@@ -658,7 +658,9 @@ context.fetch = async (url, init) => {
   await new Promise(r => setImmediate(r));
   const refused = url.endsWith('/token') || url.endsWith('/a');
   return {ok: !refused, status: refused ? 403 : 200,
-          json: async () => refused ? {error: 'invalid_data_token'} : {mode: 'shared', queries: []}};
+          json: async () => refused ? {error: 'invalid_data_token'} : {mode: 'viewer', queries: [
+            {name: 'mrr', complete: true, completeness: {complete: true}, missing_columns: {sales: ['<b>amount']}},
+            {name: 'both', missing_columns: {sales: ['amount'], crm: ['amount']}}]}};
 };
 const attrs = {'data-share': 'sh1', 'data-token': 'tok0', 'data-token-ttl': '900'};
 document.currentScript = {getAttribute: n => (n in attrs ? attrs[n] : null)};
@@ -672,7 +674,11 @@ function flat(n) { return (n.textContent || '') + n.children.map(flat).join('');
   try { await window.Agnes.data('a'); } catch (e) { /* refused */ }
   try { await window.Agnes.data('a'); } catch (e) { /* still refused, no second bar */ }
   const bars = texts(body, []);
-  console.log(JSON.stringify({bars: bars.length, text: bars.map(flat), role: bars.map(b => b.attrs.role)}));
+  timers.slice().forEach(fn => fn());
+  const named = [];
+  (function walk(n) { if ((n.className || '').indexOf('pubstatus-bar--held') >= 0) { named.push(flat(n)); } n.children.forEach(walk); })(body);
+  console.log(JSON.stringify({bars: bars.length, text: bars.map(flat), role: bars.map(b => b.attrs.role),
+    named, missing: window.Agnes.freshness().missing_columns}));
 })().catch(e => { console.error(e); process.exit(1); });
 """
 
@@ -692,6 +698,11 @@ def test_the_status_bar_says_live_data_disconnected_without_a_reader_menu():
     assert result["bars"] == 1
     assert result["text"] == ["Live data disconnected. Reload this page to reconnect live data."]
     assert result["role"] == ["status"]
+    assert result["named"] == [
+        "mrr: input column sales.<b>amount is missing in every row, so this number is not verified. "
+        "both: input columns sales.amount, crm.amount are missing in every row, so this number is not verified."
+    ]
+    assert [m["column"] for m in result["missing"]] == ["sales.<b>amount", "sales.amount", "crm.amount"]
 
 
 def test_bind_marks_an_element_with_its_query_and_row_key():
