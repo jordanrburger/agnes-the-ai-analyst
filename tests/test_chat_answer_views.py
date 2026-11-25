@@ -71,6 +71,25 @@ def test_controls_and_actions_have_no_text_form():
     assert "Why?" not in markdown
 
 
+def test_terminal_text_leaves_charts_and_their_empty_tabs_out():
+    view = {
+        "blocks": [
+            {
+                "type": "tabs",
+                "tabs": [
+                    {"label": "Trend", "blocks": [KPI["blocks"][2]]},
+                    {"label": "Rows", "blocks": [KPI["blocks"][3]]},
+                ],
+            }
+        ]
+    }
+    assert "```flint" in view_markdown(json.dumps(view))
+    terminal = view_markdown(json.dumps(view), charts=False)
+    assert "flint" not in terminal
+    assert "Trend" not in terminal
+    assert "**Rows**" in terminal
+
+
 def test_compare_checklist_and_schedule_read_as_text():
     view = {
         "blocks": [

@@ -585,8 +585,11 @@ REPL_HISTORY_MAX = 20
 
 def _block_text(match: re.Match[str], body: str) -> str:
     """What a complete block prints as: an interactive view becomes its text
-    form, a trailer prints nothing."""
-    return view_markdown(body.rstrip("\r\n")) if match.group(1).lower() == "agnes-view" else ""
+    form without charts (a terminal cannot draw them; the view's table carries
+    the same rows), a trailer prints nothing."""
+    if match.group(1).lower() != "agnes-view":
+        return ""
+    return view_markdown(body.rstrip("\r\n"), charts=False)
 
 
 def _strip_next_actions(text: str) -> str:

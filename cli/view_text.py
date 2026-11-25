@@ -210,7 +210,7 @@ def _note(block: dict[str, Any]) -> list[str]:
     return [f"> {text}"] if text else []
 
 
-def _blocks(raws: Any, depth: int) -> list[str]:
+def _blocks(raws: Any, depth: int, charts: bool) -> list[str]:
     out: list[str] = []
     for block in _records(raws)[:24]:
         kind = _text(block.get("type"))
@@ -218,13 +218,17 @@ def _blocks(raws: Any, depth: int) -> list[str]:
         if kind in ("tabs",) and depth < MAX_DEPTH:
             lines = []
             for tab in _records(block.get("tabs")):
-                lines += [f"**{_text(tab.get('label'), 40)}**", "", *_blocks(tab.get("blocks"), depth + 1)]
+                inner = _blocks(tab.get("blocks"), depth + 1, charts)
+                if inner:
+                    lines += [f"**{_text(tab.get('label'), 40)}**", "", *inner]
         elif kind == "section" and depth < MAX_DEPTH:
-            lines = [f"**{_text(block.get('title'), 120)}**", "", *_blocks(block.get("blocks"), depth + 1)]
+            lines = [f"**{_text(block.get('title'), 120)}**", "", *_blocks(block.get("blocks"), depth + 1, charts)]
         elif kind == "text":
             lines = [str(block.get("text") or "")[:4000]]
         else:
-            render: Callable[[dict[str, Any]], list[str]] | None = _RENDERERS.get(kind)
+            render: Callable[[dict[str, Any]], list[str]] | None = (
+                _RENDERERS.get(kind) if charts or kind != "chart" else None
+            )
             lines = render(block) if render else []
         if any(line.strip() for line in lines):
             out += [*lines, ""]
@@ -246,7 +250,7 @@ _RENDERERS: dict[str, Callable[[dict[str, Any]], list[str]]] = {
 }
 
 
-def view_markdown(body: str) -> str:
+def view_markdown(body: str, *, charts: bool = True) -> str:
     if len(body) > MAX_SOURCE:
         return ""
     try:
@@ -257,7 +261,7 @@ def view_markdown(body: str) -> str:
         return ""
     title = _text(view.get("title"), 120)
     lines = [f"### {title}", ""] if title else []
-    lines += _blocks(view.get("blocks"), 0)
+    lines += _blocks(view.get("blocks"), 0, charts)
     rendered = "\n".join(lines).strip()
     if rendered:
         return rendered
