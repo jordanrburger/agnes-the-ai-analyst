@@ -99,7 +99,7 @@ def test_pages_of_one_source_become_one_document_ambiguous_ids_fail_loudly_and_s
     result = sync_documents(_source(*pages), CORPUS_ID)
     assert (result.added, result.failed) == (1, {})
     file_id = repos.corpus_file_sources_repo().resolve(CORPUS_ID, "docs:/data/a.pdf")
-    assert repos.corpus_files_repo().get(file_id)["path"] == "data/a.pdf"
+    assert repos.corpus_files_repo().get(file_id)["path"] == "docs/data/a.pdf"
     assert "page one\n\npage two" in " ".join(c["text"] for c in repos.corpus_chunks_repo().list_for_file(file_id))
 
     with pytest.raises(DuplicateDocumentId):
@@ -119,7 +119,7 @@ def test_pages_of_one_source_become_one_document_ambiguous_ids_fail_loudly_and_s
     stored = " ".join((document.stable_id, document.path, document.filename, document.source_url))
     assert "secret" not in stored and "abc123" not in stored and "#" not in stored
     assert document.stable_id == "docs:https://files.example.com/reports/q3.pdf"
-    assert document.path == "files.example.com/reports/q3.pdf"
+    assert document.path == "docs/files.example.com/reports/q3.pdf"
 
     for raw, expected in (
         ("s3://AKIA:topsecret@bucket/key.pdf?X-Amz-Signature=abc#frag", "docs:s3://bucket/key.pdf"),
@@ -149,9 +149,9 @@ def test_an_empty_listing_deletes_nothing_and_a_source_never_deletes_another_sou
 
 
 def test_a_listing_that_would_remove_most_documents_is_refused_unless_forced_and_small_sets_are_exempt(repos):
-    def run(*names: str, **options):
+    def run(*names: str, prefix: str = "docs", **options):
         loader = Loader(*(Page(f"text of {name}", {"source": name}) for name in names))
-        return sync_documents(LangChainSource(loader, CORPUS_ID, "docs", **options), CORPUS_ID)
+        return sync_documents(LangChainSource(loader, CORPUS_ID, prefix, **options), CORPUS_ID)
 
     sources = repos.corpus_file_sources_repo()
     run("a", "b", "c")
@@ -165,6 +165,14 @@ def test_a_listing_that_would_remove_most_documents_is_refused_unless_forced_and
     run("a", "b")
     assert run("a").deleted == 1
 
+    run("a", "b", "c", prefix="grow")
+    with pytest.raises(UnsafeDeletion):
+        run("a", "x", "y", "z", prefix="grow", guard_floor=2)
+
+    for bad in ("", "wiki:archive"):
+        with pytest.raises(ValueError):
+            LangChainSource(Loader(), CORPUS_ID, bad)
+
 
 def test_title_and_modified_keys_name_the_file_and_stamp_the_revision_without_touching_the_id_based_path(repos):
     pages = [
@@ -174,5 +182,5 @@ def test_title_and_modified_keys_name_the_file_and_stamp_the_revision_without_to
     source = LangChainSource(Loader(*pages), CORPUS_ID, "docs", title_key="title", modified_key="when")
     documents = [source.download(c.stable_id) for c in source.changes(None) if not c.deleted]
     assert [d.filename for d in documents] == ["Plan Q3", "Plan Q3"]
-    assert [d.path for d in documents] == ["docs.example.com/d/1", "docs.example.com/d/2"]
+    assert [d.path for d in documents] == ["docs/docs.example.com/d/1", "docs/docs.example.com/d/2"]
     assert [d.modified_at for d in documents] == [datetime(2026, 11, 20, 10, 0, tzinfo=UTC), None]

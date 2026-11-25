@@ -49,6 +49,8 @@ class LangChainSource:
         guard_floor: int = 10,
         allow_mass_delete: bool = False,
     ) -> None:
+        if not prefix or ":" in prefix:
+            raise ValueError("prefix must be non-empty and must not contain ':'")
         self._loader = loader
         self._prefix = f"{prefix}:"
         self._id_key = id_key
@@ -61,6 +63,9 @@ class LangChainSource:
         self._pending: dict[str, IncomingDocument] = {}
 
     def changes(self, cursor: str | None) -> Iterator[SourceChange]:
+        from src.repositories import corpus_file_sources_repo
+
+        stored = corpus_file_sources_repo().stable_ids(self._collection_id, self._prefix)
         seen: set[str] = set()
         for document in self._documents():
             if document.stable_id in seen:
@@ -69,9 +74,6 @@ class LangChainSource:
             self._pending[document.stable_id] = document
             yield SourceChange(document.stable_id)
         if seen:
-            from src.repositories import corpus_file_sources_repo
-
-            stored = corpus_file_sources_repo().stable_ids(self._collection_id, self._prefix)
             gone = sorted(stored - seen)
             if self._refuses(len(stored), len(gone)):
                 raise UnsafeDeletion(
@@ -100,7 +102,7 @@ class LangChainSource:
         return _canonical(str(value))
 
     def _build(self, source: str, parts: list[str], head: LoaderDocument) -> IncomingDocument:
-        path = source.split("://", 1)[-1].strip("/")
+        path = f"{self._prefix[:-1]}/{source.split('://', 1)[-1].strip('/')}"
         return IncomingDocument(
             stable_id=f"{self._prefix}{source}",
             path=path,

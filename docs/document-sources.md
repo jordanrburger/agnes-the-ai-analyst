@@ -96,8 +96,8 @@ source = LangChainSource(loader, collection_id, prefix="wiki")
 result = sync_documents(source, collection_id)
 ```
 
-- The loader's `metadata["source"]` (change it with `id_key`) is the document id: `stable_id` is `<prefix>:<source>`,
-  `path` is the source without its scheme, and an `http(s)` source becomes `source_url`. A source of the form
+- The loader's `metadata["source"]` (change it with `id_key`) is the document id: `stable_id` is `<prefix>:<source>` (the prefix is not empty and has no `:`),
+  `path` is `<prefix>/<source without its scheme>`, so two prefixes never share a path, and an `http(s)` source becomes `source_url`. A source of the form
   `scheme://...` (http, https, s3, ftp, file) is cut to scheme, host and path first: user info, query and fragment
   (signed-URL tokens) never reach the id, the path, the filename or the logs. Two sources that differ only by query
   then collide, so a loader whose ids live in the query needs an `id_key` that points at a stable field. A loaded
