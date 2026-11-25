@@ -70,6 +70,7 @@ import { useReadOnOpen } from '../../features/agents-list/useReadOnOpen'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { conversationApi } from '../../features/agent-conversation/api'
 import { prefetchMainHistory } from '../../features/chat/historyCache'
+import { useIdleAgentHistories } from '../../features/agents-list/useIdleAgentHistories'
 import type { TopicItem } from '../../features/agent-conversation/model'
 import { startTopic } from '../../features/agent-conversation/startTopic'
 import { AgentsWelcome } from '../../features/agents-list/AgentsWelcome'
@@ -436,6 +437,13 @@ function AgentsRoute() {
   useEffect(() => {
     if (prefetchSession) void prefetchMainHistory(queryClient, api, prefetchSession)
   }, [prefetchSession, queryClient, api])
+  const agentSessions = useMemo(() => [...mainSessions.values()], [mainSessions])
+  useIdleAgentHistories(
+    api,
+    agentSessions,
+    search.open ? mainSessions.get(search.open) : undefined,
+    paintGate && bootstrap.user.can_chat === true,
+  )
   const agnesHere = simpleList && conversations === true
   const agnesPending = simpleList && conversations === undefined
   const runActivity = useMemo(
