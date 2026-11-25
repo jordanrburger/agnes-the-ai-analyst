@@ -2278,7 +2278,7 @@ def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
     if not isinstance(section, dict):
         return
     from src.artifacts.search_models import TEMPLATE_MIN_ARTIFACTS_MAX
-    from src.ingest.embeddings import BUILTIN_RERANKERS
+    from src.ingest.builtin_models import BUILTIN_RERANKERS
     from src.orchestrator_security import is_llm_base_url_host_allowed
 
     for part in ("embeddings", "reranker"):
@@ -2334,9 +2334,7 @@ def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail="search.reranker.prompt_template must be none or qwen3")
     builtin = reranker.get("builtin_model") if isinstance(reranker, dict) else None
     if builtin is not None and str(builtin).strip().lower() not in ("", "none", *BUILTIN_RERANKERS):
-        raise HTTPException(
-            status_code=422, detail="search.reranker.builtin_model must be none or minilm-multilingual"
-        )
+        raise HTTPException(status_code=422, detail="search.reranker.builtin_model must be none or minilm-multilingual")
 
 
 def _validate_certified_queries_section(sections: dict[str, dict[str, Any]]) -> None:

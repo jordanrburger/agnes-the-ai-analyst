@@ -22,7 +22,7 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
-from src.ingest.builtin_models import BUILTIN_MODELS, BUILTIN_RERANKERS
+from src.ingest.builtin_models import BUILTIN_MODELS
 
 logger = logging.getLogger(__name__)
 
