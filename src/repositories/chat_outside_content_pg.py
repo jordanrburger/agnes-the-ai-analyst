@@ -35,24 +35,25 @@ class ChatOutsideContentPgRepository:
         self._engine = engine
 
     def mark(self, *, session_id: str, source_kind: str, source_label: str, turn_id: str | None, now: datetime) -> bool:
-        stmt = (
-            pg_insert(_MARKS)
-            .values(
-                id=uuid.uuid4().hex,
-                session_id=session_id,
-                source_kind=source_kind,
-                source_label=source_label,
-                turn_id=turn_id,
-                first_seen_at=now,
-            )
-            .on_conflict_do_nothing(
-                index_elements=["session_id", "source_kind", "source_label"],
-                index_where=sa.text("cleared_at IS NULL"),
-            )
-            .returning(_MARKS.c.id)
+        stmt = pg_insert(_MARKS).values(
+            id=uuid.uuid4().hex,
+            session_id=session_id,
+            source_kind=source_kind,
+            source_label=source_label,
+            turn_id=turn_id,
+            first_seen_at=now,
         )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["session_id", "source_kind", "source_label"],
+            index_where=sa.text("cleared_at IS NULL"),
+            set_={
+                "first_seen_at": sa.func.greatest(_MARKS.c.first_seen_at, stmt.excluded.first_seen_at),
+                "turn_id": stmt.excluded.turn_id,
+            },
+        ).returning(sa.literal_column("(xmax = 0)").label("inserted"))
         with self._engine.begin() as conn:
-            return conn.execute(stmt).first() is not None
+            row = conn.execute(stmt).first()
+        return bool(row and row.inserted)
 
     def uncleared(self, session_id: str) -> list[dict[str, Any]]:
         stmt = (

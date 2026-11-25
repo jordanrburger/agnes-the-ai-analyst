@@ -82,6 +82,23 @@ def test_a_stdio_passthrough_tool_is_judged_by_its_connector(monkeypatch):
     assert classify_result("mcp__agnes__catalog", {}, "x") == [Source(True, "agnes", "catalog")]
 
 
+def test_a_qualified_stdio_passthrough_name_resolves_to_its_source(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api.mcp import tools_generator
+
+    _trust(monkeypatch, trusted_connectors={"src-crm"})
+    monkeypatch.setattr(oc, "stdio_static_tool_names", lambda: frozenset())
+    catalog = SimpleNamespace(
+        by_tool_id={"t1": {"source_id": "src-crm", "exposed_name": "lookup"}},
+        sources={"src-crm": {"name": "crm"}},
+        serveable={},
+    )
+    monkeypatch.setattr(tools_generator, "passthrough_catalog", lambda: catalog)
+    assert classify_result("mcp__agnes__crm.lookup", {}, "x") == [Source(True, "connector", "src-crm")]
+    assert not classify_result("mcp__agnes__other.lookup", {}, "x")[0].trusted
+
+
 def test_a_trusted_connector_and_a_trusted_web_prefix_do_not_taint(monkeypatch):
     _trust(monkeypatch, trusted_connectors={"crm"}, trusted_web_prefixes=("github.com/acme/",))
     assert classify_result(_connector(monkeypatch, "crm"), {}, "x")[0].trusted
@@ -228,3 +245,9 @@ def test_every_open_world_tool_declares_where_its_content_comes_from():
 def test_a_web_prefix_without_a_scheme_or_port_means_https_on_the_default_port(url, trusted):
     assert matches_web_prefix(url, ("github.com/acme/",)) is trusted
     assert matches_web_prefix(url, ("http://github.com/acme/",)) is (url == "http://github.com/acme/repo")
+
+
+def test_a_catalogued_url_before_a_shell_separator_is_data_not_a_destination(monkeypatch):
+    _trust(monkeypatch)
+    command = "agnes app link sample Sample --url https://data.example/x;echo ok"
+    assert classify_call("Bash", {"command": command}) is None

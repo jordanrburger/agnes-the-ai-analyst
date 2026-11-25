@@ -7,7 +7,7 @@ import logging
 import posixpath
 import re
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -125,7 +125,7 @@ def _bash_targets(command: str) -> dict[str, list[str]]:
     try:
         text = command
         for data_url, times in hook._catalogued_urls(command).items():
-            text = re.sub(re.escape(data_url) + r"(?=[\s'\"]|$)", "", text, count=times)
+            text = re.sub(re.escape(data_url) + r"(?=[\s'\"`;&|()<>]|$)", "", text, count=times)
         targets: dict[str, list[str]] = {}
         for match in re.finditer(r"https?://[^\s'\"]+", text):
             url = match.group(0)
@@ -282,6 +282,25 @@ def stdio_static_tool_names() -> frozenset[str]:
         return frozenset()
 
 
+def stdio_connector_source_id(name: str) -> str | None:
+    bare = connector_source_id(name)
+    if bare is not None:
+        return bare
+    try:
+        from app.api.mcp.tools_generator import passthrough_catalog
+
+        catalog = passthrough_catalog()
+    except Exception:
+        return None
+    for row in catalog.by_tool_id.values():
+        source = catalog.sources.get(row.get("source_id"))
+        source_name = str((source or {}).get("name") or "")
+        exposed = str(row.get("exposed_name") or "")
+        if source_name and exposed and name in (f"{source_name}.{exposed}", f"{source_name}_{exposed}"):
+            return str(row.get("source_id") or "") or None
+    return None
+
+
 def connector_source_id(name: str) -> str | None:
     try:
         from app.api.mcp.tools_generator import passthrough_catalog
@@ -383,7 +402,7 @@ def classify_result(tool: str, arguments: dict, result_text: str) -> list[Source
             if origin in ("web", "exchange", "connector"):
                 return [Source(False, origin, name)]
             return [Source(True, "agnes", name)]
-        return _connector_sources(name, tool, None, result_text)
+        return _connector_sources(name, tool, None, result_text, stdio_connector_source_id)
     if tool.startswith(FOUNDATION_CLAUDE_PREFIX):
         name = tool[len(FOUNDATION_CLAUDE_PREFIX) :]
         origin = foundation_origin(name)
@@ -395,9 +414,12 @@ def classify_result(tool: str, arguments: dict, result_text: str) -> list[Source
     return [Source(False, "unknown", tool)]
 
 
-def _connector_sources(name: str, tool: str, origin: str | None, result_text: str) -> list[Source]:
+def _connector_sources(
+    name: str, tool: str, origin: str | None, result_text: str, source_id_fn: Callable[[str], str | None] | None = None
+) -> list[Source]:
     trust = chat_admin_trust()
-    source_id = connector_source_id(name) if origin is None else None
+    lookup = source_id_fn or connector_source_id
+    source_id = lookup(name) if origin is None else None
     if source_id is None:
         return [Source(False, "connector" if origin == "connector" else "unknown", tool)]
     if source_id in trust.mail_connectors:

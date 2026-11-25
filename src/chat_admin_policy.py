@@ -50,15 +50,22 @@ PROTECTED_CONFIG_KEYS: tuple[tuple[str, ...], ...] = (
 )
 
 
+def _configured_policy(category: str) -> Any:
+    from app.instance_config import get_value
+
+    return get_value("chat_admin_policy", category, default=None)
+
+
 def policy_for(category: str) -> str:
     from app.switches import switch_value
 
+    raw = _configured_policy(category)
+    if raw is not None and not (isinstance(raw, str) and raw.strip().lower() in POLICIES):
+        return stricter(CATEGORIES[category], "ask")
     value = switch_value(f"chat_admin_policy_{category}")
     if isinstance(value, str) and value in POLICIES:
         return value
-    if value is None:
-        return CATEGORIES[category]
-    return stricter(CATEGORIES[category], "ask")
+    return CATEGORIES[category]
 
 
 def stricter(a: str, b: str) -> str:

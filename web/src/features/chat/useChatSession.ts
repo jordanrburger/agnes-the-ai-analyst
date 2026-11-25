@@ -198,10 +198,15 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
 
 const newClientMsgId = () => crypto.randomUUID()
 
+const laterTimestamp = (a: string, b: string): boolean => {
+  const byMs = Date.parse(a) - Date.parse(b)
+  return byMs > 0 || (byMs === 0 && a > b)
+}
+
 const latestFirstSeen = (sources: readonly { firstSeenAt?: string }[]): string | undefined =>
   sources.reduce<string | undefined>(
     (latest, source) =>
-      source.firstSeenAt && (!latest || Date.parse(source.firstSeenAt) > Date.parse(latest))
+      source.firstSeenAt && (!latest || laterTimestamp(source.firstSeenAt, latest))
         ? source.firstSeenAt
         : latest,
     undefined,

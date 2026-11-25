@@ -188,9 +188,9 @@ def test_credential_returning_user_routes_are_fixed_deny_while_a_plain_create_is
 
 @pytest.mark.parametrize("raw", [False, "off", "denied", 0, ["deny"]])
 def test_an_invalid_policy_value_never_resolves_past_ask(monkeypatch, raw):
-    from app import switches
+    from src import chat_admin_policy
     from src.chat_admin_policy import policy_for
 
-    monkeypatch.setattr(switches, "switch_value", lambda name: raw)
+    monkeypatch.setattr(chat_admin_policy, "_configured_policy", lambda category: raw)
     assert policy_for("tables") == "ask"
     assert policy_for("deletes_and_purges") == "ask"

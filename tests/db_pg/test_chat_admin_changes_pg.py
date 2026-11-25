@@ -116,6 +116,14 @@ def test_clear_leaves_a_mark_first_seen_after_the_banner(outside):
     assert [m["source_label"] for m in outside.uncleared("s2")] == ["unseen.example"]
 
 
+def test_a_repeat_read_after_the_banner_survives_an_older_acknowledgement(outside):
+    later = NOW + timedelta(seconds=5)
+    assert outside.mark(session_id="s3", source_kind="web", source_label="a.example", turn_id="t1", now=NOW) is True
+    assert outside.mark(session_id="s3", source_kind="web", source_label="a.example", turn_id="t2", now=later) is False
+    assert outside.clear("s3", by_user_id="u1", now=later, seen_up_to=NOW) == 0
+    assert outside.is_tainted("s3") is True
+
+
 def test_the_value_cap_fails_closed(outside, monkeypatch):
     monkeypatch.setattr("src.repositories.chat_outside_content_pg.VALUE_CAP", 2)
     outside.add_values("s", [(_h(str(n)), "identifier", "web", "x") for n in range(3)], NOW)
