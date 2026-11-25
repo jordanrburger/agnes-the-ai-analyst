@@ -208,6 +208,74 @@ final class OfflineSyncTests: XCTestCase {
     XCTAssertEqual(library.copy("art_2", origin: origin)?.access, .open)
   }
 
+  func testCommentsOfAnOlderCopyNeverTakeThePlaceOfANewerOne() async throws {
+    backend.failComments(OfflineFailure.unavailable)
+    let library = await begun(makeLibrary(limits: OfflineShelfLimits(bytes: 2 * size + 1000)))
+    serve(nil, version: 3, body: "aaa1")
+    await read(library, "art_1")
+    clock.advance(1)
+    serve(nil, version: 3, body: "aaa2")
+    await read(library, "art_2")
+    await library.waitForComments()
+    let newer = try XCTUnwrap(library.content("art_2", pageID: nil, origin: origin))
+    backend.failComments(nil)
+    backend.setComments(Make.listing([Make.thread("c1", body: String(repeating: "x", count: 100_000))]))
+    let older = try XCTUnwrap(library.content("art_1", pageID: nil, origin: origin))
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    XCTAssertEqual(ids(library), ["art_2", "art_1"])
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.commentBytes, 0)
+    let asked = backend.commentReads.count
+    library.refreshComments("art_1", origin: origin, onlyDue: true)
+    await library.waitForComments()
+    XCTAssertEqual(backend.commentReads.count, asked)
+    withExtendedLifetime([newer, older]) {}
+  }
+
+  func testAWriteOfCommentsMakesRoomOnlyFromEarlierOpenings() async throws {
+    backend.setComments(Make.listing([Make.thread("c1", body: String(repeating: "x", count: 100_000))]))
+    backend.failComments(OfflineFailure.unavailable)
+    let library = await begun(makeLibrary(limits: OfflineShelfLimits(bytes: 101_000)))
+    await read(library, "art_1")
+    clock.advance(1)
+    serve(nil, version: 3, body: String(repeating: "y", count: 5_000))
+    await read(library, "art_2")
+    backend.failComments(nil)
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    XCTAssertEqual(ids(library), ["art_2", "art_1"])
+    backend.setComments(Make.listing([Make.thread("c1", body: String(repeating: "x", count: 95_000))]))
+    library.refreshComments("art_2", origin: origin)
+    await library.waitForComments()
+    XCTAssertEqual(ids(library).first, "art_2")
+    XCTAssertGreaterThan(library.copy("art_2", origin: origin)?.commentBytes ?? 0, 0)
+  }
+
+  func testASizeRefusalIsAskedAgainAfterANewerOpeningOrADay() async throws {
+    for newer in [true, false] {
+      let library = await begun(makeLibrary(limits: OfflineShelfLimits(bytes: 2 * size)))
+      serve(nil, version: 3, body: "aaa1")
+      await read(library, "art_1")
+      clock.advance(1)
+      serve(nil, version: 3, body: String(repeating: "x", count: 3 * size))
+      list(("art_2", 60))
+      let opened = clock.now.addingTimeInterval(-60)
+      await syncAgain(library)
+      XCTAssertNil(library.copy("art_2", origin: origin))
+      serve(nil, version: 3)
+      let reads = backend.ids.filter { $0 == "art_2" }.count
+      await syncAgain(library)
+      XCTAssertEqual(backend.ids.filter { $0 == "art_2" }.count, reads)
+      if newer { list(("art_2", 1)) } else { clock.advance(OfflineLibrary.neededInterval) }
+      if !newer { backend.setRecent(.success([OfflineListed(artifactID: "art_2", openedAt: opened)])) }
+      await syncAgain(library)
+      XCTAssertNotNil(library.copy("art_2", origin: origin), "\(newer)")
+      library.end(origin: origin)
+      for store in stores { store.flush() }
+      backend.setRecent(.success([]))
+    }
+  }
+
   func testACommitOverTheLimitIsRefusedAndKeepsWhatIsThere() async throws {
     let library = await begun()
     serve(nil, version: 3, body: "aaa1")

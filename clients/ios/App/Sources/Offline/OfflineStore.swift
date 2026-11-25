@@ -475,10 +475,18 @@ final class OfflineStore: @unchecked Sendable {
   private func claim(
     _ manifest: OfflineManifest, _ shelf: [OfflineManifest], _ terms: OfflineEntryTerms, _ path: String
   ) throws -> [OfflineManifest] {
-    let others = newest(shelf).filter { $0.artifactID != manifest.artifactID }
     let replaced = newest(shelf).first { $0.artifactID == manifest.artifactID }
+    let bytes = replaced.flatMap { commentBytes([$0], path)[$0.copyID] }
+    return try claim(manifest, comments: bytes, shelf, terms, path)
+  }
+
+  private func claim(
+    _ manifest: OfflineManifest, comments own: Int?, _ shelf: [OfflineManifest], _ terms: OfflineEntryTerms,
+    _ path: String
+  ) throws -> [OfflineManifest] {
+    let others = newest(shelf).filter { $0.artifactID != manifest.artifactID }
     var comments = commentBytes(others, path)
-    if let replaced { comments[manifest.copyID] = commentBytes([replaced], path)[replaced.copyID] }
+    comments[manifest.copyID] = own
     return try state.withLock {
       let dates = self.dates[path] ?? OfflineDates()
       let date = [dates.opened[manifest.artifactID], terms.arrival?.phone].compactMap { $0 }.max() ?? terms.now
@@ -550,8 +558,22 @@ final class OfflineStore: @unchecked Sendable {
     return found
   }
 
-  fileprivate func saveComments(_ data: Data, copyID: String, _ path: String) throws {
-    try save(data, to: commentsFile(copyID, path))
+  fileprivate func saveComments(
+    _ data: Data, counted: Int, of manifest: OfflineManifest, _ shelf: [OfflineManifest], terms: OfflineEntryTerms?,
+    _ path: String
+  ) throws {
+    var victims: [OfflineManifest] = []
+    if manifest.kind == .automatic, let terms {
+      guard readDates(path) else { throw OfflineStoreError.unavailable }
+      victims = try claim(manifest, comments: counted, shelf, terms, path)
+    }
+    do {
+      try save(data, to: commentsFile(manifest.copyID, path))
+    } catch {
+      state.withLock { evicted.subtract(victims.map(\.copyID)) }
+      throw error
+    }
+    if !victims.isEmpty { remove(Set(victims.map(\.artifactID)), kind: .automatic, path) }
   }
 
   fileprivate func pruneComments(_ manifest: OfflineManifest, _ path: String) {
@@ -653,16 +675,20 @@ final class OfflineStore: @unchecked Sendable {
     func opened(_ manifest: OfflineManifest) -> Date { dates.opened[manifest.artifactID] ?? now }
     automatic.sort { opened($0) < opened($1) }
     var victims: [OfflineManifest] = []
+    var keepsNewer = false
     for manifest in automatic {
       let expired = dates.isExpired(manifest.artifactID, serverTime: serverTime, keep: limits.keep)
-      guard expired || OfflineUsage(kept, comments: comments).automatic > limits.bytes else { continue }
+      guard expired || !keepsNewer && OfflineUsage(kept, comments: comments).automatic > limits.bytes else { continue }
       let free = state.withLock { () -> Bool in
         guard holds[path]?[manifest.artifactID] == nil else { return false }
         evicted.insert(manifest.copyID)
         policies["\(path)/\(manifest.artifactID)", default: 0] += 1
         return true
       }
-      guard free else { continue }
+      guard free else {
+        keepsNewer = true
+        continue
+      }
       kept.removeAll { $0.copyID == manifest.copyID }
       victims.append(manifest)
     }
@@ -903,7 +929,8 @@ struct OfflineScope: Sendable {
   }
 
   func saveComments(
-    _ comments: OfflineComments, of manifest: OfflineManifest, policy: Int, fence: OfflineFence
+    _ comments: OfflineComments, of manifest: OfflineManifest, policy: Int, fence: OfflineFence,
+    terms: OfflineEntryTerms? = nil
   ) throws -> Int {
     let data = try JSONEncoder().encode(comments)
     return try store.write(self) {
@@ -913,7 +940,8 @@ struct OfflineScope: Sendable {
       guard let current = shelf.manifests.first(where: { $0.copyID == manifest.copyID }) else {
         throw shelf.complete ? OfflineStoreError.changed : OfflineStoreError.unavailable
       }
-      try store.saveComments(data, copyID: current.copyID, path)
+      try store.saveComments(
+        data, counted: comments.isEmpty ? 0 : data.count, of: current, shelf.manifests, terms: terms, path)
       store.pruneComments(current, path)
       return comments.isEmpty ? 0 : data.count
     }

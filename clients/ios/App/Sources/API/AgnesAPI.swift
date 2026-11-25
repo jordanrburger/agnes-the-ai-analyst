@@ -403,6 +403,10 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     return terms
   }
 
+  func artifactOpened(id: String) async throws {
+    _ = try await send("POST", "/api/artifacts/\(Self.segment(id))/opened")
+  }
+
   func offlineRecent() async throws -> OfflineRecentList {
     let answer = try await offlineRead(
       "/api/me/recent-artifacts", query: [URLQueryItem(name: "limit", value: String(OfflineRecentList.limit))],

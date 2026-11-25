@@ -14,6 +14,7 @@ struct ArtifactScreen: View {
   @State private var pages: [ArtifactPageInfo] = []
   @State private var pageID: String?
   @State private var webLoaded = false
+  @State private var openings = ArtifactOpenings()
   @State private var failure: String?
   @State private var protected = false
   @State private var fragment: String?
@@ -157,6 +158,10 @@ struct ArtifactScreen: View {
         Task { @MainActor in offline.leave(running) }
       }
       if !Task.isCancelled, comments == nil { closeComments() }
+    }
+    .onChange(of: readHere, initial: true) { _, read in
+      guard openings.counts(read?.artifactID) else { return }
+      Task { try? await api.artifactOpened(id: route.id) }
     }
     .task(id: readHere) {
       if let readHere, let offlineOrigin { await app.offline.stayed(readHere, origin: offlineOrigin) }

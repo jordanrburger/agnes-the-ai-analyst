@@ -89,6 +89,7 @@ final class OfflineLibrary {
   static let restOfPassInterval: TimeInterval = 5 * 60
   static let bootstraps = 5
   static let tooLargeInterval: TimeInterval = 24 * 60 * 60
+  static let neededInterval: TimeInterval = 24 * 60 * 60
 
   private struct Shelf {
     let account: Account
@@ -113,7 +114,7 @@ final class OfflineLibrary {
     var listed: [Listed] = []
     var recentDue: Date?
     var wholeRest: [String: Date] = [:]
-    var needed: [String: Int] = [:]
+    var needed: [String: Needed] = [:]
     var removals: [String: Int] = [:]
     var strikes: [OfflineRead: Int] = [:]
     var commentsReadAt: [String: Date] = [:]
@@ -137,6 +138,12 @@ final class OfflineLibrary {
     let phone: Date
 
     var arrival: OfflineArrival { .listed(openedAt, phone: phone) }
+  }
+
+  private struct Needed {
+    let bytes: Int
+    let openedAt: Date?
+    let until: Date
   }
 
   private struct Job {
@@ -719,6 +726,7 @@ final class OfflineLibrary {
       .filter { serverTime.timeIntervalSince($0.openedAt) < limits.keep }
       .sorted { $0.openedAt > $1.openedAt }
       shelves[origin]?.listed = items
+      forgetNeeds(items, origin: origin)
       noteOpened(items, origin: origin)
       if shelves[origin]?.offered == nil { await learnOffered(items, shelf: shelf) }
     case .failure(let error):
@@ -796,7 +804,23 @@ final class OfflineLibrary {
       guard manifest.kind == .automatic, !manifest.isWhole, access(manifest, shelf: shelf) == .open else { return false }
     }
     let left = room(item.artifactID, openedOnPhone: item.phone, shelf: shelf)
-    return left > 0 && left >= shelf.needed[item.artifactID] ?? 0
+    guard left > 0 else { return false }
+    guard let needed = shelf.needed[item.artifactID], rests(needed.until) else { return true }
+    return left >= needed.bytes || (needed.openedAt.map { item.openedAt > $0 } ?? false)
+  }
+
+  private func note(needed bytes: Int, _ artifactID: String, openedAt: Date? = nil, origin: String) {
+    guard let shelf = shelves[origin] else { return }
+    shelves[origin]?.needed[artifactID] = Needed(
+      bytes: bytes, openedAt: openedAt ?? shelf.clock.estimate, until: device.now().addingTimeInterval(Self.neededInterval))
+  }
+
+  private func forgetNeeds(_ items: [Listed], origin: String) {
+    for item in items {
+      guard let at = shelves[origin]?.needed[item.artifactID]?.openedAt, item.openedAt > at else { continue }
+      shelves[origin]?.needed[item.artifactID] = nil
+      shelves[origin]?.restUntil[item.artifactID] = nil
+    }
   }
 
   private func room(_ artifactID: String, openedOnPhone date: Date?, shelf: Shelf) -> Int {
@@ -1299,7 +1323,7 @@ final class OfflineLibrary {
         if !metered { shelves[origin]?.restUntil[artifactID] = device.now().addingTimeInterval(Self.checkInterval) }
       }
       if job.isAutomatic {
-        if failure == .refused(.budget) { shelves[origin]?.needed[artifactID] = room + 1 }
+        if failure == .refused(.budget) { note(needed: room + 1, artifactID, openedAt: job.listed?.openedAt, origin: origin) }
         rest(job, after: failure, metered: metered, reach: reach, origin: origin)
       } else {
         let quiet = failure == .refused(.lessComplete) && !job.asked
@@ -1405,7 +1429,7 @@ final class OfflineLibrary {
   private func dropEvicted(_ shelf: Shelf) {
     let origin = shelf.account.origin
     for manifest in shelves[origin]?.manifests.values.map({ $0 }) ?? [] where shelf.scope.isEvicted(manifest.copyID) {
-      shelves[origin]?.needed[manifest.artifactID] = manifest.size
+      note(needed: manifest.size, manifest.artifactID, origin: origin)
       drop(manifest.artifactID, origin: origin)
     }
   }
@@ -1419,7 +1443,8 @@ final class OfflineLibrary {
     guard current(shelf) else { return }
     let origin = shelf.account.origin
     for manifest in evicted where shelves[origin]?.manifests[manifest.artifactID]?.copyID == manifest.copyID {
-      shelves[origin]?.needed[manifest.artifactID] = manifest.size + (shelves[origin]?.commentBytes[manifest.copyID] ?? 0)
+      note(
+        needed: manifest.size + (shelves[origin]?.commentBytes[manifest.copyID] ?? 0), manifest.artifactID, origin: origin)
       drop(manifest.artifactID, origin: origin)
     }
   }
@@ -1780,16 +1805,24 @@ final class OfflineLibrary {
     switch outcome {
     case .success(let listing):
       let hasSpace = (device.freeBytes() ?? 0) >= OfflineLimits.freeSpace
-      let (narrowed, written) = await Task.detached { () -> (Bool, Int?) in
+      let terms = OfflineEntryTerms(limits: limits, now: now)
+      let (narrowed, written, deferred) = await Task.detached { () -> (Bool, Int?, Bool) in
         let narrowed = listing.seesEveryone ? false : (try? scope.removeWiderComments(artifactID)) ?? false
-        guard hasSpace, let comments = try? OfflineComments.of(listing, manifest: manifest, at: now) else { return (narrowed, nil) }
-        return (narrowed, try? scope.saveComments(comments, of: manifest, policy: policy, fence: fence))
+        guard hasSpace, let comments = try? OfflineComments.of(listing, manifest: manifest, at: now) else { return (narrowed, nil, false) }
+        do {
+          let written = try scope.saveComments(comments, of: manifest, policy: policy, fence: fence, terms: terms)
+          return (narrowed, written, false)
+        } catch {
+          return (narrowed, nil, error as? OfflineStoreError == .overBudget)
+        }
       }.value
       guard current(opening) else { return }
       if narrowed {
         commentsRevision += 1
         forgetCommentBytes(artifactID, origin: origin)
       }
+      dropEvicted(shelf)
+      if deferred { shelves[origin]?.commentsReadAt[artifactID] = now }
       guard let written, commentsFences[key] === fence else { return }
       shelves[origin]?.commentsDenied.remove(artifactID)
       if listing.seesEveryone { shelves[origin]?.commentsOwnOnly.remove(artifactID) }
@@ -1804,10 +1837,11 @@ final class OfflineLibrary {
         await dropComments(artifactID, origin: origin, ask: shelf.ask)
       case .unauthorized, .rateLimited: handle(failure, artifactID: artifactID, shelf: shelf)
       case .refused(.tooLarge):
+        let terms = OfflineEntryTerms(limits: limits, now: now)
         let written = await Task.detached { () -> Int? in
           try? scope.removeComments(artifactID)
           let notice = OfflineComments(readAt: now, seesEveryone: false, mayComment: true, pages: [], tooLarge: true)
-          return try? scope.saveComments(notice, of: manifest, policy: policy, fence: fence)
+          return try? scope.saveComments(notice, of: manifest, policy: policy, fence: fence, terms: terms)
         }.value
         guard current(opening) else { return }
         forgetCommentBytes(artifactID, origin: origin)

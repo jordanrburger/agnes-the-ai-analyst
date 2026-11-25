@@ -42,8 +42,8 @@ something you looked at earlier. It sees only the artifacts it can reach itself,
 and it does not copy the list into its digests.
 
 The Agnes app for iPhone reads the list with your sign-in, to keep what you opened on the phone
-where saved copies are on ([Agnes for iPhone](/documentation/iphone-app)). Opening an artifact in
-the app does not add it to the list, and removing an entry does not remove a copy from the phone.
+where saved copies are on ([Agnes for iPhone](/documentation/iphone-app)). A copy opened
+without a connection is not added to the list, and removing an entry does not remove a copy from the phone.
 
 ## Removing entries
 

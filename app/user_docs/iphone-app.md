@@ -301,7 +301,8 @@ current version can be saved.
 The app also keeps what you opened in the last 14 days by itself, under **Recently read**, below **Saved by you**:
 every artifact you opened on the web or on this phone, with all its Pages. What you opened on the web comes from your own
 [Recently opened](/documentation/artifact-recently-opened) list, so it needs a server that keeps that list; without it only
-what you read in the app is kept. An opening on another phone is not known, and an opening in the app does not go to the list.
+what you read in the app is kept. An artifact you open in the app with a connection goes to that list too, so it also reaches your other phone; a copy you
+open without a connection does not. Being saved, checked or updated by the app is never an opening.
 In the app an artifact counts as read when a Page loaded from the server and stayed open for 5 seconds. The app reads the list
 when you open it or come back to it, when you get back on Wi-Fi, and every 15 minutes while it is open,
 and saves the artifacts one after another, the newest opening first. Only the 100 newest entries of the list are read.
