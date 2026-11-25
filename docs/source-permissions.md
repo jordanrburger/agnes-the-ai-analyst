@@ -143,7 +143,12 @@ Prerequisites:
 1. **Postgres app-state.** Personal source credentials and the chat-session
    origin live in Postgres only. On the DuckDB app-state backend the
    `/api/source-credentials` routes answer the typed `501
-   requires_postgres_backend`.
+   requires_postgres_backend`. The stored Google grants are encrypted with
+   `AGNES_VAULT_KEY`; without it the connect step stops before Google's
+   consent with `vault_key_not_configured` (the offer right after sign-in
+   returns the person to their page with it in the log only). The Terraform
+   module sets the key; a self-provisioned host sets it as in
+   [`DEPLOYMENT.md`](DEPLOYMENT.md).
 2. **A Google OAuth client is configured** (`GOOGLE_CLIENT_ID` /
    `GOOGLE_CLIENT_SECRET`), even when nobody signs in to Agnes with Google.
    Passthrough reuses that client for the connect step; there is no second
