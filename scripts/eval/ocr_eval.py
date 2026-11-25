@@ -1,0 +1,647 @@
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import re
+import subprocess
+import sys
+import time
+import unicodedata
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+DPI = 200
+PAGE = (1654, 2339)
+MARGIN = 150
+FONT_FILES = {
+    "serif": "/usr/share/fonts/liberation/LiberationSerif-Regular.ttf",
+    "sans": "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+    "noto": "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "nimbus": "/usr/share/fonts/gsfonts/NimbusRoman-Regular.otf",
+}
+DEGRADATIONS = ("clean", "dpi100", "skew", "noise", "jpeg", "fax", "lowres", "tiny", "heavy", "photo", "hatch")
+KINDS = ("cs_prose", "cs_contract", "cs_invoice", "cs_table", "other_prose")
+DIACRITICS = frozenset("ěščřžýáíéúůďťňĚŠČŘŽÝÁÍÉÚŮĎŤŇľĺŕôäąęłńóśźżćüöß")
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".tif", ".tiff")
+
+CS_PARAGRAPHS = [
+    "Smluvní strany se dohodly, že dodavatel poskytne objednateli služby uvedené v příloze č. 1 této smlouvy "
+    "nejpozději do třiceti dnů ode dne nabytí její účinnosti. Cena za poskytnuté služby je splatná do čtrnácti "
+    "dnů od doručení daňového dokladu.",
+    "V případě prodlení s úhradou ceny je dodavatel oprávněn požadovat úrok z prodlení ve výši 0,05 % z dlužné "
+    "částky za každý den prodlení. Odpovědnost za škodu se řídí příslušnými ustanoveními občanského zákoníku.",
+    "Správce zajistí, aby osobní údaje byly zpracovávány pouze k účelům, pro které byly shromážděny, a aby byly "
+    "chráněny před neoprávněným přístupem, ztrátou nebo zničením. Žádost o výmaz údajů vyřídí správce do třiceti dnů.",
+    "Dne 14. března 2026 došlo v odpoledních hodinách k výpadku platební brány, který trval celkem čtyřicet pět "
+    "minut. Příčinou byla chybná konfigurace databázového clusteru po plánované údržbě. Provozní tým obnovil "
+    "službu ze zálohy.",
+    "Na poradě vedení byl projednán rozpočet na příští čtvrtletí, schválena investice do nového skladu v Ostravě "
+    "a uložen úkol připravit podklady pro výběrové řízení. Termín dalšího jednání byl stanoven na úterý 2. června.",
+    "Zaměstnanec je povinen oznámit zaměstnavateli každou změnu, která má vliv na výkon práce, zejména změnu "
+    "bydliště, příjmení nebo čísla bankovního účtu. Dovolenou na zotavenou čerpá zaměstnanec podle plánu "
+    "schváleného vedoucím.",
+]
+CS_TITLES = ["Zápis z porady vedení", "Provozní zpráva k výpadku", "Příloha č. 2 – Zpracování osobních údajů"]
+CS_CLAUSES = [
+    (
+        "Čl. I. Předmět smlouvy",
+        "Dodavatel se zavazuje poskytovat objednateli konzultační a servisní služby v rozsahu "
+        "stanoveném v příloze č. 1.",
+    ),
+    (
+        "Čl. II. Cena a platební podmínky",
+        "Cena služeb činí {amount} měsíčně bez DPH. Faktura je splatná do čtrnácti dnů od data vystavení.",
+    ),
+    (
+        "Čl. III. Doba trvání smlouvy",
+        "Smlouva se uzavírá na dobu určitou do {end}. Každá ze stran může smlouvu "
+        "vypovědět s výpovědní dobou tří měsíců.",
+    ),
+    (
+        "Čl. IV. Závěrečná ustanovení",
+        "Tato smlouva nabývá platnosti dnem podpisu obou smluvních stran. Změny a "
+        "doplňky smlouvy lze provádět pouze písemnými dodatky.",
+    ),
+]
+OTHER = {
+    "sk": (
+        "Kúpna zmluva",
+        [
+            "Dodávateľ sa zaväzuje dodať tovar v dohodnutom množstve a kvalite do desiatich pracovných dní od "
+            "doručenia objednávky. Kupujúci je povinný tovar prevziať a zaplatiť kúpnu cenu na základe faktúry "
+            "splatnej do tridsiatich dní.",
+            "Pri omeškaní s platbou je dodávateľ oprávnený požadovať úrok z omeškania. Spory vyplývajúce z tejto "
+            "zmluvy budú riešené pred príslušným súdom Slovenskej republiky.",
+        ],
+    ),
+    "en": (
+        "Purchase agreement",
+        [
+            "The supplier shall deliver the goods in the agreed quantity and quality within ten business days of "
+            "receiving the purchase order. The buyer shall accept the goods and pay the price under an invoice due "
+            "within thirty days.",
+            "In case of late payment, the supplier may charge interest on the overdue amount. Any dispute arising "
+            "from this agreement shall be settled by the competent court.",
+        ],
+    ),
+    "de": (
+        "Liefervertrag",
+        [
+            "Der Lieferant verpflichtet sich, die Ware in der vereinbarten Menge und Qualität innerhalb von zehn "
+            "Werktagen nach Eingang der Bestellung zu liefern. Die Rechnung ist innerhalb von dreißig Tagen ohne "
+            "Abzug zu bezahlen.",
+            "Bei Zahlungsverzug ist der Lieferant berechtigt, Verzugszinsen zu verlangen. Streitigkeiten aus diesem "
+            "Vertrag werden vor dem zuständigen Gericht entschieden.",
+        ],
+    ),
+    "pl": (
+        "Umowa dostawy",
+        [
+            "Dostawca zobowiązuje się dostarczyć towar w uzgodnionej ilości i jakości w ciągu dziesięciu dni "
+            "roboczych od otrzymania zamówienia. Kupujący jest obowiązany odebrać towar i zapłacić cenę na "
+            "podstawie faktury płatnej w terminie trzydziestu dni.",
+            "W razie opóźnienia w płatności dostawca może żądać odsetek za opóźnienie. Spory wynikające z "
+            "niniejszej umowy rozstrzyga właściwy sąd.",
+        ],
+    ),
+}
+PARTIES = [
+    "Příklad Obchod s.r.o.",
+    "Vzorová Logistika a.s.",
+    "Testovací Servis s.r.o.",
+    "Ukázkové Řešení spol. s r.o.",
+    "Zkušební Továrna a.s.",
+    "Modelová Kancelář s.r.o.",
+]
+INVOICE_ITEMS = [
+    ("Konzultační služby", "hod"),
+    ("Licence software", "ks"),
+    ("Doprava zboží", "km"),
+    ("Servis serveru", "měs"),
+    ("Školení zaměstnanců", "den"),
+    ("Zpracování mezd", "měs"),
+]
+TABLE_HEADER = ["Položka", "Leden", "Únor", "Březen", "Celkem"]
+TABLE_ROWS = ["Mzdové náklady", "Nájemné", "Energie", "Marketing", "Doprava", "Služby IT", "Cestovné", "Ostatní"]
+
+
+def money(value: float) -> str:
+    return f"{value:,.2f}".replace(",", " ").replace(".", ",") + " Kč"
+
+
+def thousands(value: int) -> str:
+    return f"{value:,}".replace(",", " ")
+
+
+def date_cs(rng: random.Random) -> str:
+    return f"{rng.randint(1, 28)}. {rng.randint(1, 12)}. {rng.choice((2025, 2026, 2027))}"
+
+
+def load_font(name: str, size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(FONT_FILES[name], size)
+
+
+class Page:
+    def __init__(self, font_name: str, size: int = 31) -> None:
+        self.image = Image.new("RGB", PAGE, "white")
+        self.draw = ImageDraw.Draw(self.image)
+        self.font = load_font(font_name, size)
+        self.bold = load_font(font_name, size + 8)
+        self.y = MARGIN
+        self.lines: list[str] = []
+
+    def title(self, text: str) -> None:
+        self.draw.text((MARGIN, self.y), text, fill="black", font=self.bold)
+        self.lines.append(text)
+        self.y += 80
+
+    def paragraph(self, text: str, gap: int = 46) -> None:
+        words = text.split()
+        line = ""
+        limit = PAGE[0] - 2 * MARGIN
+        for word in words:
+            trial = f"{line} {word}".strip()
+            if self.draw.textlength(trial, font=self.font) > limit:
+                self.draw.text((MARGIN, self.y), line, fill="black", font=self.font)
+                self.y += 46
+                line = word
+            else:
+                line = trial
+        if line:
+            self.draw.text((MARGIN, self.y), line, fill="black", font=self.font)
+            self.y += 46
+        self.lines.append(text)
+        self.y += gap
+
+    def row(self, cells: list[str], widths: list[int], height: int = 62) -> None:
+        x = MARGIN
+        for cell, width in zip(cells, widths):
+            self.draw.rectangle([x, self.y, x + width, self.y + height], outline="black", width=2)
+            self.draw.text((x + 12, self.y + 14), cell, fill="black", font=self.font)
+            x += width
+        self.y += height
+        self.lines.append(" ".join(cells))
+
+
+def build_prose(rng: random.Random, font: str) -> tuple[str, str, dict]:
+    page = Page(font)
+    page.title(rng.choice(CS_TITLES))
+    for text in rng.sample(CS_PARAGRAPHS, 3):
+        page.paragraph(text)
+    return "cs", "\n".join(page.lines), {"page": page}
+
+
+def build_contract(rng: random.Random, font: str) -> tuple[str, str, dict]:
+    page = Page(font)
+    page.title("Smlouva o poskytování služeb")
+    values = {"amount": money(rng.randint(20, 90) * 1000 + 500), "end": date_cs(rng)}
+    for heading, text in CS_CLAUSES:
+        page.paragraph(heading, gap=10)
+        page.paragraph(text.format(**values))
+    return "cs", "\n".join(page.lines), {"page": page, "fields": {"amount": values["amount"], "end": values["end"]}}
+
+
+def build_other(rng: random.Random, font: str, index: int) -> tuple[str, str, dict]:
+    lang = sorted(OTHER)[index % len(OTHER)]
+    title, paragraphs = OTHER[lang]
+    page = Page(font)
+    page.title(title)
+    for text in paragraphs:
+        page.paragraph(text)
+    return lang, "\n".join(page.lines), {"page": page}
+
+
+def build_invoice(rng: random.Random, font: str) -> tuple[str, str, dict]:
+    page = Page(font)
+    number = f"{rng.randint(2025, 2026)}{rng.randint(1000, 9999)}"
+    supplier, customer = rng.sample(PARTIES, 2)
+    ico = f"{rng.randint(10_000_000, 99_999_999)}"
+    iban = "CZ" + f"{rng.randint(10, 99)}" + "".join(str(rng.randint(0, 9)) for _ in range(20))
+    iban_spaced = " ".join(iban[i : i + 4] for i in range(0, len(iban), 4))
+    variable = f"{rng.randint(10_000_000, 99_999_999)}"
+    issued, due = date_cs(rng), date_cs(rng)
+    page.title(f"Faktura – daňový doklad č. {number}")
+    for line in (
+        f"Dodavatel: {supplier}",
+        f"IČO: {ico}",
+        f"DIČ: CZ{ico}",
+        f"Odběratel: {customer}",
+        f"Bankovní účet (IBAN): {iban_spaced}",
+        f"Variabilní symbol: {variable}",
+        f"Datum vystavení: {issued}",
+        f"Datum splatnosti: {due}",
+    ):
+        page.paragraph(line, gap=4)
+    page.y += 30
+    widths = [540, 160, 330, 324]
+    page.row(["Popis", "Množství", "Cena za jednotku", "Celkem"], widths)
+    base = 0.0
+    cells: list[str] = []
+    for name, unit in rng.sample(INVOICE_ITEMS, 4):
+        quantity = rng.randint(1, 40)
+        price = rng.randint(2, 90) * 50 + rng.choice((0, 0.5))
+        total = quantity * price
+        base += total
+        row = [name, f"{quantity} {unit}", money(price), money(total)]
+        cells.extend(row)
+        page.row(row, widths)
+    vat = round(base * 0.21, 2)
+    page.y += 30
+    for label, value in (("Základ daně", base), ("DPH 21 %", vat), ("Celkem k úhradě", base + vat)):
+        page.paragraph(f"{label}: {money(value)}", gap=4)
+    fields = {
+        "invoice_no": number,
+        "ico": ico,
+        "iban": iban,
+        "variable_symbol": variable,
+        "issued": issued,
+        "due": due,
+        "total": money(base + vat),
+    }
+    return "cs", "\n".join(page.lines), {"page": page, "fields": fields, "cells": cells}
+
+
+def build_table(rng: random.Random, font: str) -> tuple[str, str, dict]:
+    page = Page(font)
+    page.title("Tabulka 1: Přehled provozních nákladů za první čtvrtletí")
+    widths = [440, 230, 230, 230, 224]
+    page.row(TABLE_HEADER, widths)
+    cells = list(TABLE_HEADER)
+    for label in TABLE_ROWS:
+        months = [rng.randint(8, 400) * 100 for _ in range(3)]
+        row = [label, *map(thousands, months), thousands(sum(months))]
+        cells.extend(row)
+        page.row(row, widths)
+    return "cs", "\n".join(page.lines), {"page": page, "cells": cells}
+
+
+def degrade(image: Image.Image, name: str, rng: random.Random) -> tuple[Image.Image, int]:
+    if name == "clean":
+        return image, DPI
+    if name == "dpi100":
+        return image.resize((image.width // 2, image.height // 2), Image.LANCZOS), DPI // 2
+    if name == "skew":
+        return image.rotate(rng.choice((-2.0, 2.0)), resample=Image.BICUBIC, expand=True, fillcolor="white"), DPI
+    if name == "noise":
+        blurred = image.filter(ImageFilter.GaussianBlur(0.9))
+        array = np.asarray(blurred, dtype=np.float32)
+        noisy = array + np.random.default_rng(rng.randint(0, 2**31)).normal(0, 18, array.shape)
+        return Image.fromarray(np.clip(noisy, 0, 255).astype(np.uint8)), DPI
+    if name == "jpeg":
+        path = Path(f"/tmp/ocr_eval_{rng.randint(0, 2**31)}.jpg")
+        image.save(path, "JPEG", quality=20)
+        out = Image.open(path).convert("RGB")
+        out.load()
+        path.unlink()
+        return out, DPI
+    if name == "lowres":
+        return image.resize((image.width // 3, image.height // 3), Image.BILINEAR), DPI // 3
+    if name == "tiny":
+        small = image.resize((int(image.width * 0.45), int(image.height * 0.45)), Image.LANCZOS)
+        path = Path(f"/tmp/ocr_eval_{rng.randint(0, 2**31)}.jpg")
+        small.save(path, "JPEG", quality=35)
+        out = Image.open(path).convert("RGB")
+        out.load()
+        path.unlink()
+        return out, int(DPI * 0.45)
+    if name == "heavy":
+        generator = np.random.default_rng(rng.randint(0, 2**31))
+        array = np.asarray(image.filter(ImageFilter.GaussianBlur(1.5)), dtype=np.float32)
+        array = 255 - (255 - array) * 0.65
+        shade = np.linspace(0.8, 1.0, array.shape[1], dtype=np.float32)[None, :, None]
+        array = array * shade + generator.normal(0, 38, array.shape)
+        return Image.fromarray(np.clip(array, 0, 255).astype(np.uint8)), DPI
+    if name == "photo":
+        width, height = image.size
+        shift = int(width * 0.04)
+        warped = image.transform(
+            image.size,
+            Image.QUAD,
+            (shift, 0, 0, height, width, height, width - shift, 0),
+            resample=Image.BICUBIC,
+            fillcolor="white",
+        ).filter(ImageFilter.GaussianBlur(1.0))
+        array = np.asarray(warped, dtype=np.float32)
+        yy, xx = np.mgrid[0:height, 0:width]
+        light = 0.78 + 0.22 * (1 - np.hypot(xx / width - 0.5, yy / height - 0.5))
+        array = array * light[:, :, None]
+        path = Path(f"/tmp/ocr_eval_{rng.randint(0, 2**31)}.jpg")
+        Image.fromarray(np.clip(array, 0, 255).astype(np.uint8)).save(path, "JPEG", quality=40)
+        out = Image.open(path).convert("RGB")
+        out.load()
+        path.unlink()
+        return out, DPI
+    if name == "hatch":
+        marked = image.copy()
+        draw = ImageDraw.Draw(marked)
+        for offset in range(-image.height, image.width, 46):
+            draw.line([(offset, 0), (offset + image.height, image.height)], fill=(150, 150, 150), width=3)
+        return Image.blend(image, marked, 0.55), DPI
+    if name == "fax":
+        gray = image.convert("L").filter(ImageFilter.GaussianBlur(1.1))
+        return gray.point(lambda v: 255 if v > 150 else 0).convert("RGB"), DPI
+    raise ValueError(name)
+
+
+def generate(out: Path, seed: int, degradations: list[str], kinds: list[str], real: Path | None) -> dict:
+    out.mkdir(parents=True, exist_ok=True)
+    items = []
+    fonts = sorted(FONT_FILES)
+    counter = 0
+    for kind in kinds:
+        for degradation in degradations:
+            counter += 1
+            rng = random.Random(f"{seed}-{kind}-{degradation}")
+            font = fonts[counter % len(fonts)]
+            if kind == "cs_prose":
+                lang, text, extra = build_prose(rng, font)
+            elif kind == "cs_contract":
+                lang, text, extra = build_contract(rng, font)
+            elif kind == "cs_invoice":
+                lang, text, extra = build_invoice(rng, font)
+            elif kind == "cs_table":
+                lang, text, extra = build_table(rng, font)
+            else:
+                lang, text, extra = build_other(rng, font, counter)
+            image, dpi = degrade(extra["page"].image, degradation, rng)
+            item_id = f"{kind}-{degradation}"
+            pdf, png = out / f"{item_id}.pdf", out / f"{item_id}.png"
+            image.save(png, dpi=(dpi, dpi))
+            image.save(pdf, "PDF", resolution=dpi, quality=92)
+            items.append(
+                {
+                    "id": item_id,
+                    "kind": kind,
+                    "lang": lang,
+                    "degradation": degradation,
+                    "font": font,
+                    "text": text,
+                    "fields": extra.get("fields", {}),
+                    "cells": extra.get("cells", []),
+                }
+            )
+    if real is not None:
+        for path in sorted(real.iterdir()):
+            truth = path.with_suffix(".txt")
+            if path.suffix.lower() in (".pdf", *IMAGE_SUFFIXES) and truth.is_file():
+                target = out / f"real-{path.name}"
+                target.write_bytes(path.read_bytes())
+                items.append(
+                    {
+                        "id": f"real-{path.stem}",
+                        "kind": "real",
+                        "lang": "?",
+                        "degradation": "real",
+                        "file": target.name,
+                        "text": truth.read_text(encoding="utf-8"),
+                        "fields": {},
+                        "cells": [],
+                    }
+                )
+    manifest = {"seed": seed, "items": items}
+    (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+    return manifest
+
+
+def unwrap(value: str) -> str:
+    fenced = re.search(
+        r"<<<UNTRUSTED_ARTIFACT_CONTENT \w+>>>\n(.*?)\n?<<<END_UNTRUSTED_ARTIFACT_CONTENT \w+>>>", value, re.S
+    )
+    return fenced.group(1) if fenced else value
+
+
+def clean_text(value: str) -> str:
+    value = unicodedata.normalize("NFC", re.sub(r"<!--.*?-->", " ", value, flags=re.S))
+    lines = []
+    for line in value.splitlines():
+        if re.fullmatch(r"[\s|:\-–]*", line):
+            continue
+        line = re.sub(r"^\s*#+\s*", "", line).replace("**", "").replace("|", " ")
+        lines.append(line)
+    return re.sub(r"\s+", " ", " ".join(lines)).strip()
+
+
+def align(ref: str, hyp: str) -> tuple[int, Counter]:
+    n, m = len(ref), len(hyp)
+    previous = list(range(m + 1))
+    steps = [bytearray(m + 1) for _ in range(n + 1)]
+    for j in range(1, m + 1):
+        steps[0][j] = 2
+    for i in range(1, n + 1):
+        current = [i] + [0] * m
+        steps[i][0] = 1
+        for j in range(1, m + 1):
+            cost = 0 if ref[i - 1] == hyp[j - 1] else 1
+            options = (previous[j - 1] + cost, previous[j] + 1, current[j - 1] + 1)
+            best = min(options)
+            current[j] = best
+            steps[i][j] = options.index(best)
+        previous = current
+    errors: Counter = Counter()
+    i, j = n, m
+    while i > 0 or j > 0:
+        step = steps[i][j]
+        if i > 0 and j > 0 and step == 0:
+            if ref[i - 1] != hyp[j - 1]:
+                errors["sub"] += 1
+                if ref[i - 1] in DIACRITICS:
+                    errors["diacritic"] += 1
+            i, j = i - 1, j - 1
+        elif i > 0 and (j == 0 or step == 1):
+            errors["del"] += 1
+            if ref[i - 1] in DIACRITICS:
+                errors["diacritic"] += 1
+            i -= 1
+        else:
+            errors["ins"] += 1
+            j -= 1
+    return previous[m], errors
+
+
+def word_distance(ref: list[str], hyp: list[str]) -> int:
+    previous = list(range(len(hyp) + 1))
+    for i, word in enumerate(ref, 1):
+        current = [i]
+        for j, other in enumerate(hyp, 1):
+            current.append(min(previous[j - 1] + (word != other), previous[j] + 1, current[-1] + 1))
+        previous = current
+    return previous[-1]
+
+
+def squash(value: str) -> str:
+    return re.sub(r"[\s ]", "", unicodedata.normalize("NFC", value))
+
+
+def score_item(item: dict, hypothesis: str) -> dict:
+    hypothesis = unwrap(hypothesis)
+    reference = clean_text(item["text"])
+    hyp = clean_text(hypothesis)
+    distance, errors = align(reference, hyp)
+    diacritics = sum(1 for c in reference if c in DIACRITICS)
+    words = reference.split()
+    result = {
+        "cer": distance / max(1, len(reference)),
+        "wer": word_distance(words, hyp.split()) / max(1, len(words)),
+        "diacritic_err": errors["diacritic"] / diacritics if diacritics else None,
+        "empty": not hyp,
+    }
+    flat = squash(hypothesis)
+    if item["fields"]:
+        result["field_acc"] = sum(squash(v) in flat for v in item["fields"].values()) / len(item["fields"])
+    if item["cells"]:
+        wanted = Counter(squash(c) for c in item["cells"])
+        result["cell_acc"] = sum(min(n, flat.count(c)) for c, n in wanted.items()) / len(item["cells"])
+    return result
+
+
+def mean(values: list[float]) -> float | None:
+    values = [v for v in values if v is not None]
+    return sum(values) / len(values) if values else None
+
+
+def summarise(scores: list[tuple[dict, dict]], by: str) -> dict:
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for item, score in scores:
+        groups[item[by]].append(score)
+    return {
+        key: {m: mean([s.get(m) for s in rows]) for m in ("cer", "wer", "diacritic_err", "field_acc", "cell_acc")}
+        | {"pages": len(rows), "empty": sum(s["empty"] for s in rows)}
+        for key, rows in sorted(groups.items())
+    }
+
+
+def show(title: str, table: dict) -> None:
+    print(f"\n{title}")
+    print(f"{'':16}{'pages':>6}{'CER':>8}{'WER':>8}{'diacr':>8}{'fields':>8}{'cells':>8}{'empty':>7}")
+    for key, row in table.items():
+        cells = [row[m] for m in ("cer", "wer", "diacritic_err", "field_acc", "cell_acc")]
+        text = "".join(f"{'-':>8}" if c is None else f"{c * 100:>7.1f}%" for c in cells)
+        print(f"{key:16}{row['pages']:>6}{text}{row['empty']:>7}")
+
+
+def score(corpus: Path, hyp_dir: Path, json_out: Path | None) -> int:
+    manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
+    scores = []
+    for item in manifest["items"]:
+        path = hyp_dir / f"{item['id']}.txt"
+        scores.append((item, score_item(item, path.read_text(encoding="utf-8") if path.is_file() else "")))
+    tables = {by: summarise(scores, by) for by in ("kind", "degradation", "lang")}
+    overall = summarise([(dict(i, all="all"), s) for i, s in scores], "all")
+    show("overall", overall)
+    for by, table in tables.items():
+        show(f"by {by}", table)
+    if json_out:
+        json_out.write_text(json.dumps({"overall": overall, **tables}, indent=1), encoding="utf-8")
+    return 0
+
+
+def engine_tesseract(corpus: Path, item: dict, lang: str) -> str:
+    source = corpus / item.get("file", f"{item['id']}.png")
+    if source.suffix == ".pdf":
+        raise SystemExit("tesseract needs images; give real files as png")
+    done = subprocess.run(["tesseract", str(source), "stdout", "-l", lang], capture_output=True, text=True)
+    if done.returncode:
+        raise SystemExit(done.stderr.strip())
+    return done.stdout
+
+
+def engine_instance(corpus: Path, items: list[dict], wait_s: int = 600) -> dict[str, str]:
+    created = json.loads(
+        subprocess.run(
+            ["agnes", "collections", "create", "--name", f"ocr-eval-{int(time.time())}", "--json"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    )
+    collection = created["id"]
+    names = {}
+    for item in items:
+        name = item.get("file") or f"{item['id']}.pdf"
+        names[name] = item["id"]
+    subprocess.run(
+        ["agnes", "collections", "upload", collection, *[str(corpus / n) for n in names]],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    deadline = time.time() + wait_s
+    files: list[dict] = []
+    while time.time() < deadline:
+        shown = json.loads(
+            subprocess.run(
+                ["agnes", "collections", "show", collection, "--limit", "500", "--json"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        )
+        files = shown["files"]
+        if len(files) >= len(names) and all(
+            f["processing_status"] in ("indexed", "rejected", "needs_review") for f in files
+        ):
+            break
+        time.sleep(10)
+    out = {}
+    for entry in files:
+        name = entry.get("filename") or entry.get("name") or entry.get("original_name")
+        item_id = names.get(name)
+        if item_id and entry["processing_status"] == "indexed":
+            out[item_id] = subprocess.run(
+                ["agnes", "collections", "cat", collection, entry.get("file_id") or entry["id"]],
+                capture_output=True,
+                text=True,
+            ).stdout
+    print(f"collection {collection}: {len(out)} of {len(names)} transcribed", file=sys.stderr)
+    return out
+
+
+def run(corpus: Path, engine: str, out: Path, lang: str) -> int:
+    manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
+    out.mkdir(parents=True, exist_ok=True)
+    if engine == "instance":
+        for item_id, text in engine_instance(corpus, manifest["items"]).items():
+            (out / f"{item_id}.txt").write_text(text, encoding="utf-8")
+        return 0
+    started = time.time()
+    for item in manifest["items"]:
+        text = engine_tesseract(corpus, item, lang)
+        (out / f"{item['id']}.txt").write_text(text, encoding="utf-8")
+    print(f"{engine}: {len(manifest['items'])} pages in {time.time() - started:.0f} s", file=sys.stderr)
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Synthetic Czech scan corpus, OCR runner and scorer")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    make = sub.add_parser("corpus")
+    make.add_argument("--out", type=Path, required=True)
+    make.add_argument("--seed", type=int, default=1)
+    make.add_argument("--degradations", default=",".join(DEGRADATIONS))
+    make.add_argument("--kinds", default=",".join(KINDS))
+    make.add_argument("--real", type=Path)
+    runner = sub.add_parser("run")
+    runner.add_argument("--corpus", type=Path, required=True)
+    runner.add_argument("--engine", choices=("tesseract", "instance"), required=True)
+    runner.add_argument("--out", type=Path, required=True)
+    runner.add_argument("--lang", default="ces+eng")
+    scorer = sub.add_parser("score")
+    scorer.add_argument("--corpus", type=Path, required=True)
+    scorer.add_argument("--hyp", type=Path, required=True)
+    scorer.add_argument("--json", type=Path)
+    args = parser.parse_args()
+    if args.cmd == "corpus":
+        manifest = generate(args.out, args.seed, args.degradations.split(","), args.kinds.split(","), args.real)
+        print(f"{len(manifest['items'])} pages in {args.out}")
+        return 0
+    if args.cmd == "run":
+        return run(args.corpus, args.engine, args.out, args.lang)
+    return score(args.corpus, args.hyp, args.json)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
