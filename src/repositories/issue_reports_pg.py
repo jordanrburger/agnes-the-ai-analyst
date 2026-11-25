@@ -414,7 +414,7 @@ def _insert_comment(conn: Connection, values: dict[str, Any]) -> None:
                     :author_display_name, :body, :attachments_expected, :automated, clock_timestamp())
             """
         ),
-        values,
+        {"automated": False, **values},
     )
 
 
@@ -490,18 +490,27 @@ def _insert_automated_comment(
 def _followup_replay(
     conn: Connection, *, connector_id: str, message_id: str, issue_id: str, body: str, answer_comment_id: str | None
 ) -> str | None:
-    known = conn.execute(
-        sa.text(
-            "SELECT m.issue_id, m.comment_id, c.body, c.automated FROM issue_connector_messages m "
-            "LEFT JOIN issue_comments c ON c.id = m.comment_id "
-            "WHERE m.connector_id = :c AND m.external_message_id = :m"
-        ),
-        {"c": connector_id, "m": message_id},
-    ).first()
+    known = (
+        conn.execute(
+            sa.text(
+                "SELECT m.issue_id, m.comment_id, c.body, c.automated FROM issue_connector_messages m "
+                "LEFT JOIN issue_comments c ON c.id = m.comment_id "
+                "WHERE m.connector_id = :c AND m.external_message_id = :m"
+            ),
+            {"c": connector_id, "m": message_id},
+        )
+        .mappings()
+        .first()
+    )
     if known is None:
         return None
-    if known[0] == issue_id and known[1] not in (None, answer_comment_id) and known[3] and known[2] == body:
-        return str(known[1])
+    if (
+        known["issue_id"] == issue_id
+        and known["comment_id"] not in (None, answer_comment_id)
+        and known["automated"]
+        and known["body"] == body
+    ):
+        return str(known["comment_id"])
     raise FollowupIdTaken(message_id)
 
 
@@ -1785,7 +1794,6 @@ class IssueReportsPgRepository:
                     "author_display_name": author_display_name,
                     "body": body,
                     "attachments_expected": int(attachments_expected),
-                    "automated": False,
                 },
             )
             if in_transaction is not None:
@@ -1921,7 +1929,8 @@ class IssueReportsPgRepository:
         author_id: str,
         body: str,
         message_id: str,
-        in_transaction: Callable[[Connection], None] | None = None,
+        answers_first: bool,
+        in_transaction: Callable[[Connection], None],
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             report = (
@@ -1960,7 +1969,7 @@ class IssueReportsPgRepository:
             )
             if replayed is not None:
                 return {"comment_id": replayed, "replayed": True}
-            if hold is None or hold["connector_id"] != connector_id or answer_comment_id is None:
+            if not answers_first or hold is None or hold["connector_id"] != connector_id or answer_comment_id is None:
                 raise AnswerRefused("not_answered")
             if report["duplicate_of"] is not None:
                 raise IssueMarkedDuplicate(int(report["duplicate_of"]))
@@ -1968,8 +1977,7 @@ class IssueReportsPgRepository:
                 closed=report["external_replies_closed"], external_key=report["external_key"], follow_up=True
             ):
                 raise IssueRepliesClosed(issue_id)
-            if in_transaction is not None:
-                in_transaction(conn)
+            in_transaction(conn)
             comment_id = _insert_automated_comment(
                 conn,
                 issue_id,

@@ -593,10 +593,6 @@ def _followup(fake: FakeConnector, **body) -> object:
     return fake._call("post", "/followups", json=body)
 
 
-def _staff_replies(issue_id: str) -> int:
-    return len(_rows("SELECT 1 FROM notifications WHERE user_id = 'analyst1' AND target_id = :i", i=issue_id))
-
-
 def test_a_followup_is_stored_like_the_answer_restarts_the_wait_and_is_not_echoed(env):
     client, fake = env["client"], env["fake"]
     path = f"/api/admin/issue-connectors/{env['connector']['id']}"
@@ -608,7 +604,7 @@ def test_a_followup_is_stored_like_the_answer_restarts_the_wait_and_is_not_echoe
     assert _answer(fake, **answer).status_code == 200
     backdate_hold(issue_id, "resolve_after")
     fake.poll()
-    notified = _staff_replies(issue_id)
+    notified = _notified("analyst1", "issue_support_reply", issue_id)
 
     body = {"thread_ref": thread.thread_ref, "message_id": "F1", "body": "Then reopen the chart."}
     r = _followup(fake, **body)
@@ -622,7 +618,7 @@ def test_a_followup_is_stored_like_the_answer_restarts_the_wait_and_is_not_echoe
         (added["comment_id"], True, "admin", "Answer bot")
     ]
     assert fake.poll() == [] and fake.links()["data"][0]["pending_comments"] == []
-    assert _staff_replies(issue_id) == notified + 1
+    assert _notified("analyst1", "issue_support_reply", issue_id) == notified + 1
 
     replay = _followup(fake, **body)
     assert replay.status_code == 200 and replay.json() == {**added, "replayed": True}, replay.text

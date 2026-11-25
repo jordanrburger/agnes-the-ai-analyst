@@ -46245,7 +46245,7 @@
           },
           "automated": {
             "default": false,
-            "description": "True for the answer-first connector's automated answer.",
+            "description": "True for the answer-first connector's automated or follow-up answer.",
             "title": "Automated",
             "type": "boolean"
           },
@@ -85223,7 +85223,7 @@
           },
           "automated": {
             "default": false,
-            "description": "True for the answer-first connector's automated answer to the report.",
+            "description": "True for the answer-first connector's automated answer to the report or a follow-up answer.",
             "title": "Automated",
             "type": "boolean"
           },

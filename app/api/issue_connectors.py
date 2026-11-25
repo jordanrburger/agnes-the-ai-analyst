@@ -79,7 +79,13 @@ from src.issue_connectors import (
 )
 from src.repositories import access_token_repo, issue_connectors_repo, user_groups_repo, users_repo
 from src.repositories.issue_connectors_pg import AckRefused, AnswersFirstTaken, ConnectorNameTaken
-from src.repositories.issue_reports_pg import AnswerRefused, FollowupIdTaken, VerdictNotExpected
+from src.repositories.issue_reports_pg import (
+    AnswerRefused,
+    FollowupIdTaken,
+    IssueMarkedDuplicate,
+    IssueRepliesClosed,
+    VerdictNotExpected,
+)
 from src.service_accounts import SERVICE_ACCOUNT_EMAIL_DOMAIN, default_token_ttl_days
 
 SERVICE_ACCOUNT_PURPOSE = "Issue Connector"
@@ -1171,7 +1177,6 @@ async def add_connector_followup(
     `404 unknown_thread`, `409 not_answered`, `409 marked_duplicate`, `409 replies_closed`, `409 message_id_taken`,
     `429 rate_limited`."""
     from app.api.issues import _clean, _marked_duplicate, _replies_closed
-    from src.repositories.issue_reports_pg import IssueMarkedDuplicate, IssueRepliesClosed
 
     if (payload.thread_ref is None) == (payload.report_id is None):
         raise _invalid("Name the report with exactly one of thread_ref or report_id.")
@@ -1188,12 +1193,11 @@ async def add_connector_followup(
             author_id=connector["service_account_id"],
             body=body,
             message_id=payload.message_id,
+            answers_first=bool(connector["answers_first"]),
             in_transaction=lambda conn: _hold_cap(conn, connector, "comment"),
         )
 
     try:
-        if not connector["answers_first"]:
-            raise AnswerRefused("not_answered")
         added = await run_in_threadpool(record)
     except AnswerRefused:
         raise connector_error(
@@ -1201,9 +1205,9 @@ async def add_connector_followup(
         ) from None
     except KeyError:
         raise _unknown_answer_thread() from None
-    except IssueMarkedDuplicate as duplicate:
-        raise _marked_duplicate(duplicate.original_number) from None
-    except IssueRepliesClosed:
+    except IssueRepliesClosed as closed:
+        if isinstance(closed, IssueMarkedDuplicate):
+            raise _marked_duplicate(closed.original_number) from None
         raise _replies_closed() from None
     except CapReached:
         raise await run_in_threadpool(_refuse_comment, connector) from None
@@ -1222,10 +1226,17 @@ async def add_connector_followup(
         resource=issue_id,
         params={"connector_id": connector["id"], "comment_id": added["comment_id"]},
     )
-    report = await run_in_threadpool(repo.get, issue_id)
-    if report is not None:
-        _notify_automated_reply(background, report, added["comment_id"])
+    background.add_task(_notify_followup, repo, issue_id, added["comment_id"])
     return ConnectorFollowupAdded(**added)
+
+
+def _notify_followup(repo: Any, issue_id: str, comment_id: str) -> None:
+    from app.api.issues import _tracker_bound_after
+    from app.services.issue_reply_notify import notify_staff_reply
+
+    report = repo.get(issue_id)
+    if report is not None and not repo.tracker_holds(issue_id, bound_after=_tracker_bound_after()):
+        notify_staff_reply(report, {"id": comment_id, "author_id": None})
 
 
 class ConnectorEventReport(BaseModel):
@@ -1289,7 +1300,9 @@ class ConnectorCommentView(BaseModel):
     author: dict[str, Any]
     files: int
     created_at: datetime
-    automated: bool = Field(default=False, description="True for the answer-first connector's automated answer.")
+    automated: bool = Field(
+        default=False, description="True for the answer-first connector's automated or follow-up answer."
+    )
 
 
 _HELD_ANSWER = Field(
