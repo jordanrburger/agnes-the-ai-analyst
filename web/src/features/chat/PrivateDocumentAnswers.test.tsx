@@ -55,16 +55,29 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
     args: {
       ...part.args,
       additional_collection_ids: null,
-      where_field: 'supplier',
-      where_values: ['Selected supplier'],
+      where_field: 'campaign_name',
+      where_values: ['Horizon'],
     },
   }
-  render(<PrivateDocumentAnswers chatId="chat" parts={[filtered]} read={read} />)
+  render(
+    <PrivateDocumentAnswers
+      chatId="chat"
+      parts={[filtered]}
+      read={read}
+      question="Which suppliers worked on Campaign Horizon?"
+    />,
+  )
   expect(read).not.toHaveBeenCalled()
-  expect(screen.getByText(/Selected by supplier/)).toBeInTheDocument()
-  expect(screen.queryByText(/Selected supplier/)).toBeNull()
+  expect(screen.getByText(/Selected by campaign_name/)).toBeInTheDocument()
+  const names = screen.getByRole('textbox', { name: 'Selected names' })
+  expect(names).toHaveValue('')
+  const confirm = () => screen.getByRole('button', { name: 'Confirm names and show result' })
+  expect(confirm()).toHaveAttribute('aria-disabled', 'true')
+  fireEvent.click(confirm())
+  expect(read).not.toHaveBeenCalled()
+  fireEvent.change(names, { target: { value: 'Campaign Horizon' } })
   const status = screen.getByRole('status')
-  const show = screen.getByRole('button', { name: 'Show private result' })
+  const show = confirm()
   show.focus()
   fireEvent.click(show)
   expect(show).toHaveFocus()
@@ -73,8 +86,8 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
   fireEvent.click(show)
   expect(read).toHaveBeenCalledTimes(1)
   expect(await screen.findByText('Protected supplier')).toBeInTheDocument()
-  expect(screen.getByRole('list', { name: 'Selected values for supplier' })).toHaveTextContent(
-    'Selected supplier',
+  expect(screen.getByRole('list', { name: 'Selected values for campaign_name' })).toHaveTextContent(
+    'Campaign Horizon',
   )
   expect(status).toHaveTextContent('Private result shown.')
   fireEvent.click(screen.getByRole('button', { name: 'Source rows (2)' }))
@@ -94,13 +107,13 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
   expect(screen.getByText('0123456789abcdef'.repeat(4))).toBeInTheDocument()
   expect(read.mock.calls[0]?.slice(0, 2)).toEqual(['chat', 'collection'])
   expect(read.mock.calls[0]?.[2]).toMatchObject({
-    query: { where_field: 'supplier', where_values: ['Selected supplier'] },
+    query: { where_field: 'campaign_name', where_values: ['Campaign Horizon'] },
     additional_collection_ids: undefined,
   })
   read.mockResolvedValueOnce({ status: 'incomplete', items: [], reason: 'scope_unavailable' })
   fireEvent.click(screen.getByRole('button', { name: 'Refresh result' }))
   expect(screen.queryByText('Protected supplier')).toBeNull()
-  expect(screen.queryByText(/Selected supplier/)).toBeNull()
+  expect(screen.queryByRole('list', { name: 'Selected values for campaign_name' })).toBeNull()
   expect(await screen.findByText(/This result is unavailable/)).toHaveAttribute('role', 'status')
   let resolve: ((answer: typeof result) => void) | undefined
   read.mockImplementationOnce(
@@ -109,7 +122,7 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
         resolve = reply
       }),
   )
-  fireEvent.click(screen.getByRole('button', { name: 'Show private result' }))
+  fireEvent.click(confirm())
   fireEvent.blur(window)
   await act(async () => {
     resolve?.(result)

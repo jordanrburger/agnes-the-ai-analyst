@@ -116,7 +116,7 @@ function PrivateAnswer({
   const hideButton = useRef<HTMLButtonElement>(null)
   const answer = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<Answer | keyof typeof statusText>('closed')
-  const proposedNames = 'calculation_id' in recipe ? recipe.where_values : null
+  const proposedNames = recipe.where_values
   const [selectionText, setSelectionText] = useState(() =>
     question &&
     proposedNames?.every((name) =>
@@ -217,7 +217,7 @@ function PrivateAnswer({
   }
 
   const result = typeof state === 'object' ? state : null
-  const calculatedNames = proposedNames ? confirmedNames : recipe.where_values
+  const calculatedNames = proposedNames ? confirmedNames : null
   const selectionLabel =
     'where_field' in recipe ? `Selected values for ${recipe.where_field}` : 'Calculated for'
   const status =

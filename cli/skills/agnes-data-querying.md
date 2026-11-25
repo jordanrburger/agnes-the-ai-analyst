@@ -94,8 +94,9 @@ Use the published table, key and column names. For a total, use `operation="sum"
 and supply the unit. If more than one Collection is needed, set `collection_id`
 to one and put the remaining IDs in `additional_collection_ids`. Clarify any
 unknown mapping before computing. In web chat, set `private_card=true` only on
-the fallback `collections_exhaustive_query` tool and ask the person to open the
-result in the card. From an interactive CLI with the reader's own credentials, use
+the fallback `collections_exhaustive_query` tool. Ask the person to check any
+selected names before opening the result in the card. From an interactive CLI
+with the reader's own credentials, use
 `agnes collections exhaustive-query`. Present a complete answer only for a
 verified result. If verification fails, report that the complete answer is
 unavailable. Ranked search results cannot establish the completeness of a
