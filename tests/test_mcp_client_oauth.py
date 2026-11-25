@@ -641,15 +641,37 @@ def test_a_401_refreshes_a_stale_token_and_rejects_only_a_fresh_or_unrefreshable
         def get(self, source_id, user_id):
             return {"refresh_token": refresh_token, "updated_at": datetime.now(timezone.utc) - age}
 
-        def mark_expired(self, source_id, user_id):
+        def mark_expired(self, source_id, user_id, *, written_before=None):
             marked.append("expired")
             return True
 
-        def mark_rejected(self, source_id, user_id):
+        def mark_rejected(self, source_id, user_id, *, written_before=None):
             marked.append("rejected")
             return True
 
     monkeypatch.setattr(mcp_client, "credential_origin", lambda *a, **k: "user")
     monkeypatch.setattr("src.repositories.mcp_user_oauth_tokens_repo", lambda: Repo())
-    mcp_client._reject_stored_oauth_sign_in({"id": "s1", "auth_method": "oauth"}, "u1", None)
+    mcp_client._reject_stored_oauth_sign_in(
+        {"id": "s1", "auth_method": "oauth"}, "u1", None, datetime.now(timezone.utc)
+    )
     assert marked == [expected]
+
+
+def test_a_401_from_a_request_older_than_the_stored_sign_in_marks_nothing(monkeypatch):
+    marked: list[str] = []
+    started = datetime.now(timezone.utc) - timedelta(minutes=5)
+
+    class Repo:
+        def get(self, source_id, user_id):
+            return {"refresh_token": "r1", "updated_at": datetime.now(timezone.utc)}
+
+        def mark_expired(self, *a, **k):
+            marked.append("expired")
+
+        def mark_rejected(self, *a, **k):
+            marked.append("rejected")
+
+    monkeypatch.setattr(mcp_client, "credential_origin", lambda *a, **k: "user")
+    monkeypatch.setattr("src.repositories.mcp_user_oauth_tokens_repo", lambda: Repo())
+    mcp_client._reject_stored_oauth_sign_in({"id": "s1", "auth_method": "oauth"}, "u1", None, started)
+    assert marked == []

@@ -164,6 +164,7 @@ export function LeadResolve({
           onResolved={() => {
             if (clearsAgentRow(fix, scheduleIds)) resolve.leave(rowKey)
           }}
+          onUndone={() => resolve.restore(rowKey)}
         />
       ) : (
         <Button asChild variant="secondary" size="small">

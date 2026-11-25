@@ -2410,20 +2410,24 @@ async def acknowledge_agent_run(
     notice. One they started themselves is `403 agent_run_acknowledge_owner_only`;
     anyone else's run is a `404 run_not_found`.
     """
-    row = _owned_run_for_acknowledgement(principal, run_id)
-    repo = agent_runs_repo()
-    if row.get("status") in ACTIVE_STATUSES:
-        repo.dismiss_stuck(row["id"], principal.user["id"], principal.user["id"])
-    else:
-        repo.acknowledge(row["id"], principal.user["id"])
-    if row.get("trigger_kind") == "schedule" and row.get("status") not in ACTIVE_STATUSES:
-        resolve_if_settled(
-            row.get("trigger_ref"),
-            principal.user["id"],
-            f"Dismissed by {person_name(principal.user)}",
-            by_user_id=str(principal.user["id"]),
-        )
-    acknowledged = _load_own_run(principal.agent, run_id)
+
+    def dismiss() -> dict:
+        row = _owned_run_for_acknowledgement(principal, run_id)
+        repo = agent_runs_repo()
+        if row.get("status") in ACTIVE_STATUSES:
+            repo.dismiss_stuck(row["id"], principal.user["id"], principal.user["id"])
+        else:
+            repo.acknowledge(row["id"], principal.user["id"])
+        if row.get("trigger_kind") == "schedule" and row.get("status") not in ACTIVE_STATUSES:
+            resolve_if_settled(
+                row.get("trigger_ref"),
+                principal.user["id"],
+                f"Dismissed by {person_name(principal.user)}",
+                by_user_id=str(principal.user["id"]),
+            )
+        return _load_own_run(principal.agent, run_id)
+
+    acknowledged = await asyncio.to_thread(dismiss)
     acknowledged = (await _enrich_runs([acknowledged]))[0]
     return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
 
@@ -2444,6 +2448,7 @@ async def unacknowledge_agent_run(
 
     Owner only, with the same rules as the acknowledge it undoes.
     """
+
     def reopen() -> None:
         row = _owned_run_for_acknowledgement(principal, run_id)
         agent_runs_repo().unacknowledge(row["id"], principal.user["id"])

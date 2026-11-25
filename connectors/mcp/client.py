@@ -799,8 +799,8 @@ async def _refresh_oauth_token_with_lease(
                 )
         except OAuthTokenError as exc:
             if is_invalid_grant_error(exc):
-                if not tokens_repo.mark_rejected(source_id, user_id):
-                    tokens_repo.delete(source_id, user_id)
+                if not await asyncio.to_thread(tokens_repo.mark_rejected, source_id, user_id):
+                    await asyncio.to_thread(tokens_repo.delete, source_id, user_id)
                 logger.warning(
                     "mcp oauth refresh invalid_grant for source=%s user=%s; sign-in marked rejected, re-connect required",
                     source_id,
@@ -1110,7 +1110,10 @@ _REJECT_AFTER_FRESH_TOKEN = timedelta(minutes=2)
 
 
 def _reject_stored_oauth_sign_in(
-    source: Dict[str, Any], caller_user_id: Optional[str], caller_agent_id: Optional[str]
+    source: Dict[str, Any],
+    caller_user_id: Optional[str],
+    caller_agent_id: Optional[str],
+    request_started_at: datetime,
 ) -> None:
     source_id = source.get("id")
     if not source_id or not caller_user_id or (source.get("auth_method") or "").lower() != "oauth":
@@ -1127,11 +1130,13 @@ def _reject_stored_oauth_sign_in(
         written = row.get("updated_at")
         if written is not None and written.tzinfo is None:
             written = written.replace(tzinfo=timezone.utc)
-        settled = written is None or datetime.now(timezone.utc) - written > _REJECT_AFTER_FRESH_TOKEN
+        if written is not None and written > request_started_at:
+            return
+        settled = written is None or request_started_at - written > _REJECT_AFTER_FRESH_TOKEN
         if row.get("refresh_token") and settled:
-            repo.mark_expired(source_id, caller_user_id)
+            repo.mark_expired(source_id, caller_user_id, written_before=request_started_at)
         else:
-            repo.mark_rejected(source_id, caller_user_id)
+            repo.mark_rejected(source_id, caller_user_id, written_before=request_started_at)
     except Exception:  # noqa: BLE001
         logger.warning("could not record the rejected sign-in for source=%s", source_id, exc_info=True)
 
@@ -1150,8 +1155,10 @@ async def _observe_failure(
     personal = False
     if pinned is None and (probe.http_status in (401, 403) or mcp_source_health.is_auth_failure(exc)):
         personal = await asyncio.to_thread(_personal_credential, source, caller_user_id, caller_agent_id)
-        if personal and probe.http_status == 401:
-            await asyncio.to_thread(_reject_stored_oauth_sign_in, source, caller_user_id, caller_agent_id)
+        if personal and (probe.http_status or mcp_source_health.http_status_of(exc)) == 401:
+            await asyncio.to_thread(
+                _reject_stored_oauth_sign_in, source, caller_user_id, caller_agent_id, probe.started_at
+            )
     diag = mcp_source_health.diagnose(
         exc,
         probe.effective_phase(),

@@ -58,25 +58,40 @@ class MCPUserOAuthTokenPgRepository:
                 },
             )
 
-    def mark_rejected(self, source_id: str, user_id: str) -> bool:
+    def mark_rejected(self, source_id: str, user_id: str, *, written_before: Optional[datetime] = None) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
                     "UPDATE mcp_user_oauth_tokens SET rejected_at = :now "
-                    "WHERE source_id = :source_id AND user_id = :user_id"
+                    "WHERE source_id = :source_id AND user_id = :user_id "
+                    "AND (CAST(:before AS timestamptz) IS NULL OR updated_at <= :before)"
                 ),
-                {"source_id": source_id, "user_id": user_id, "now": datetime.now(timezone.utc)},
+                {
+                    "source_id": source_id,
+                    "user_id": user_id,
+                    "now": datetime.now(timezone.utc),
+                    "before": written_before,
+                },
             )
         return bool(result.rowcount)
 
-    def mark_expired(self, source_id: str, user_id: str) -> bool:
+    def mark_expired(self, source_id: str, user_id: str, *, written_before: Optional[datetime] = None) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    "UPDATE mcp_user_oauth_tokens SET expires_at = :now "
-                    "WHERE source_id = :source_id AND user_id = :user_id AND rejected_at IS NULL"
+                    "UPDATE mcp_user_oauth_tokens SET "
+                    "updated_at = CASE WHEN expires_at > updated_at "
+                    "THEN CAST(:now AS timestamptz) - (expires_at - updated_at) ELSE :now END, "
+                    "expires_at = :now "
+                    "WHERE source_id = :source_id AND user_id = :user_id AND rejected_at IS NULL "
+                    "AND (CAST(:before AS timestamptz) IS NULL OR updated_at <= :before)"
                 ),
-                {"source_id": source_id, "user_id": user_id, "now": datetime.now(timezone.utc)},
+                {
+                    "source_id": source_id,
+                    "user_id": user_id,
+                    "now": datetime.now(timezone.utc),
+                    "before": written_before,
+                },
             )
         return bool(result.rowcount)
 

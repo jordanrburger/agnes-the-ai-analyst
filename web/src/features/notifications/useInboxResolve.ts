@@ -309,6 +309,7 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
     answering,
     setAnswering,
     leave,
+    restore,
     decide,
     confirmDecision,
     retryTask,

@@ -830,9 +830,15 @@ class TestTheCardCountsAddUpToTheBadge:
 def test_auth_failed_run_with_an_expired_connection_carries_the_sign_in_code():
     from app.services.agent_activity import _with_sign_in_code
 
-    summary = {"last_error_code": None, "last_message": "gmail: your sign-in for this source was rejected (HTTP 401)."}
+    summary = {
+        "last_status": "failed",
+        "last_error_code": None,
+        "last_message": "gmail: your sign-in for this source was rejected (HTTP 401).",
+    }
     expired = [{"id": "gmail", "kind": "expired"}]
     assert _with_sign_in_code(summary, expired)["last_error_code"] == "mcp_auth_failed"
     assert _with_sign_in_code(summary, [])["last_error_code"] is None
-    other = {"last_error_code": None, "last_message": "The model was busy."}
+    asking = {**summary, "last_status": "needs_input"}
+    assert _with_sign_in_code(asking, expired)["last_error_code"] is None
+    other = {"last_status": "failed", "last_error_code": None, "last_message": "The model was busy."}
     assert _with_sign_in_code(other, expired)["last_error_code"] is None

@@ -612,6 +612,8 @@ def _attention_summary(count: int, asking: Any, span: tuple[Any, Any] | None) ->
 def _with_sign_in_code(summary: dict[str, Any] | None, connection_issues: Any) -> dict[str, Any] | None:
     if not summary or summary.get("last_error_code") or not summary.get("last_message"):
         return summary
+    if summary.get("last_status") != "failed":
+        return summary
     if not any(issue.get("kind") == "expired" for issue in connection_issues):
         return summary
     from app.chat.agent_run_cards import plain_error
