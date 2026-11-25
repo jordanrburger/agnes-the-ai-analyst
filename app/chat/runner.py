@@ -436,6 +436,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "data_app_view_read",
         "data_app_agent_info",
         "data_app_views_list",
+        "data_app_signals",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
