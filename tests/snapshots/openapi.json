@@ -35960,6 +35960,21 @@
             "title": "Health",
             "type": "string"
           },
+          "inputs_changed": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Names of the inputs whose rows in the last check differ from the rows the query was certified on, sorted; null for a query without inputs. It never changes the check status.",
+            "title": "Inputs Changed"
+          },
           "last_check_at": {
             "anyOf": [
               {
@@ -36273,6 +36288,14 @@
             "title": "Fetched At",
             "type": "string"
           },
+          "missing_columns": {
+            "description": "Declared columns whose path was in no row of the answer; the run loaded them as empty values, so a number computed from them is not the certified one.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Columns",
+            "type": "array"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -36353,6 +36376,22 @@
             "additionalProperties": true,
             "title": "Expected Result",
             "type": "object"
+          },
+          "input_fingerprints": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per input name, the data this certification was made on: {row_count, rows_sha256, fetched_at}. Null for a query without inputs and for a certification made before fingerprints were stored.",
+            "title": "Input Fingerprints"
           },
           "params": {
             "additionalProperties": true,

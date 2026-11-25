@@ -10,6 +10,8 @@ final class DraftStore {
   private var entries: [String: Entry] = [:]
   private var owners: [String: Int] = [:]
 
+  var hasUnsent: Bool { !entries.isEmpty }
+
   func open(_ sessionID: String) -> (restored: Entry?, owner: Int) {
     let owner = owners[sessionID, default: 0] + 1
     owners[sessionID] = owner

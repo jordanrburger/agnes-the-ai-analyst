@@ -655,7 +655,8 @@ FIELDS: dict[str, _Field] = {
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "An https address. It can contain {package}, {package_id}, {table}, {user_email} and {reason}.",
+        "help": "An https address. It can contain {package} (the package name), {package_slug}, {package_id}, {table}, "
+        "{user_email} and {reason}.",
         "control": "text",
     },
     "access_requests.webhook_url": {

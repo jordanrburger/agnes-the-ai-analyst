@@ -1212,6 +1212,9 @@ save needs no restart. The switch, the team ID, the key IDs and the signing keys
 are read on every send. The topic, the device cap and the registration rate are
 read when a phone registers: a phone keeps the topic it registered with, so a
 changed `push.apns.topic` reaches a phone only once it registers again.
+The team ID and the topic also form the app ID in
+`/.well-known/apple-app-site-association` on the artifacts host, independent of
+the switch; without a valid team ID that host answers 404 there.
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|

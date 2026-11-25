@@ -8813,8 +8813,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "",
             "hint": (
-                "An https address opened in a new tab for destination url. It may use {package}, {package_id}, "
-                "{table}, {user_email} and {reason}, each URL-encoded; the host cannot contain one. Read on "
+                "An https address opened in a new tab for destination url. It may use {package} (the package name), "
+                "{package_slug}, {package_id}, {table}, {user_email} and {reason}, each URL-encoded; the host cannot contain one. Read on "
                 "every request, no restart."
             ),
         },
