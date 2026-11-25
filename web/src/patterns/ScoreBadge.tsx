@@ -152,7 +152,8 @@ export function ScoreBadge({
           data-size={size}
           aria-label={accessible}
           aria-haspopup="dialog"
-          onClick={() => {
+          onClick={(event) => {
+            event.currentTarget.focus()
             setHovered(false)
             onOpen()
           }}
