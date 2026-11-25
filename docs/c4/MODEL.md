@@ -3076,7 +3076,7 @@ Keeps a drive whose permissions have been read current. A change notification or
 
 *Component · Python, HTTPS, PostgreSQL*
 
-Worker jobs reconcile an approved source scope in the identity of one bound reader. A publication points to indexed file revisions, expires after a bounded interval and is withdrawn on credential or connection changes. Delegated SharePoint reads also bind the current Entra identity and original scope policy. Supported workbooks retain separate typed cell evidence bound to the readable revision.
+Worker jobs reconcile an approved source scope in the identity of one bound reader. A publication points to indexed file revisions, expires after a bounded interval and is withdrawn on credential or connection changes. Delegated SharePoint reads also bind the current Entra identity and original scope policy. Supported workbooks retain typed cell evidence. Native text can retain literal spans from an operator-approved Reviewed Evidence Manifest on the data volume. Both forms of evidence are bound to the readable revision.
 
 - Uses:
   - → `sharepoint` Microsoft SharePoint — Reads the bound reader’s approved folder, file revisions and content [Microsoft Graph]

@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
+from src.ingest.reviewed_text_evidence import ReviewedTextEvidence
 from src.ingest.workbook_evidence import MAX_WORKBOOK_EVIDENCE_BYTES, WorkbookEvidence, normalize_table_identifier
 
 MAX_SOURCE_BYTES = 1024 * 1024
@@ -44,7 +45,7 @@ class FlatTableEvidence(BaseModel):
     rows: tuple[FlatTableRow, ...]
 
 
-TableEvidence = WorkbookEvidence | NativeTextEvidence | FlatTableEvidence
+TableEvidence = WorkbookEvidence | NativeTextEvidence | FlatTableEvidence | ReviewedTextEvidence
 TABLE_EVIDENCE_JSON: TypeAdapter[TableEvidence] = TypeAdapter(TableEvidence)
 _SourceTable = tuple[str, list[str], list[tuple[int, str, list[str]]]]
 

@@ -1176,6 +1176,149 @@ def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation
     assert run_exhaustive_for_collections(reader, [CORPUS_ID], amount, managed_only=True) == withheld
 
 
+def test_managed_drive_approved_prose_uses_only_current_reader_records(repos, indexed, monkeypatch, tmp_path):
+    import hashlib
+    import json
+
+    import httpx
+    from cryptography.fernet import Fernet
+
+    from app import instance_config
+    from src.ingest import managed_document_sync as sync
+    from src.ingest.exhaustive import ExhaustiveQuery
+    from src.ingest.exhaustive_snapshot import run_exhaustive_for_collections
+    from tests.test_google_drive_document_source import DriveFixture, item
+
+    offers = "\ufeff# Promotions\r\nOffer Snow covers North.\r\nThe uplift is 12.50 pct.\r\n".encode()
+    stores = "# Stores\nNorth belongs to Region A.\n".encode()
+    directory = tmp_path / "document-evidence"
+    directory.mkdir()
+    approvals = {}
+    get_value = instance_config.get_value
+
+    def live_value(*path, **kwargs):
+        if path == ("document_sources", "reviewed_manifests"):
+            return approvals
+        return get_value(*path, **kwargs)
+
+    def approve(offer_records, *, stores_cover_offers=True):
+        store_coverage = {"stores": [[[2, 0, 5], [2, 17, 25]]]}
+        if stores_cover_offers:
+            store_coverage["offers"] = []
+        payload = json.dumps(
+            {
+                "version": 1,
+                "connection_id": "prose",
+                "collection_id": CORPUS_ID,
+                "tables": {
+                    "offers": {"columns": ["offer", "store", "uplift", "unit"], "numeric": ["uplift"]},
+                    "stores": {"columns": ["store", "region"]},
+                },
+                "documents": {
+                    hashlib.sha256(offers).hexdigest(): {"offers": offer_records, "stores": []},
+                    hashlib.sha256(stores).hexdigest(): store_coverage,
+                },
+            }
+        ).encode()
+        digest = hashlib.sha256(payload).hexdigest()
+        (directory / f"{digest}.json").write_bytes(payload)
+        approvals["prose"] = digest
+
+    class Prose(DriveFixture):
+        def __init__(self):
+            super().__init__()
+            self.child = item("doc", "Offers.md", "text/markdown", parents=("source-root",))
+            self.refused = item("stores", "Stores.txt", "text/plain", parents=("source-root",))
+
+        def __call__(self, request):
+            path = request.url.path
+            if path.endswith("/changes") and request.url.params["pageToken"] == "last":
+                return httpx.Response(200, json={"changes": [], "newStartPageToken": "last"})
+            if path.endswith("/files") and self.reader == "bob" and "pageToken" in request.url.params:
+                return httpx.Response(200, json={"files": []})
+            if path.endswith("/files/doc") and request.url.params.get("alt") == "media":
+                return httpx.Response(200, content=offers)
+            if path.endswith("/files/stores"):
+                assert self.reader == "alice"
+                if request.url.params.get("alt") == "media":
+                    return httpx.Response(200, content=stores)
+                return httpx.Response(200, json=self.refused)
+            return super().__call__(request)
+
+    async def token(*args):
+        return "synthetic-access"
+
+    endpoint = Prose()
+    monkeypatch.setattr(instance_config, "get_value", live_value)
+    monkeypatch.setattr(
+        "src.net.ssrf_safe_client.build_client", lambda **_: httpx.Client(transport=httpx.MockTransport(endpoint))
+    )
+    monkeypatch.setattr(sync, "_google_token", token)
+    monkeypatch.setattr(sync, "available_document_source_types", lambda: ["google_drive"])
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    config = {"collection_id": CORPUS_ID, "client_id": "client", "root_id": "source-root"}
+    repos.source_connections_repo().create(id="prose", name="Prose", source_type="google_drive", config=config)
+    access = repos.document_reader_access_repo()
+    assert access.reserve_collection("prose", CORPUS_ID)
+    group = repos.user_groups_repo().create("Pilot Readers")
+    repos.resource_grants_repo().create(group["id"], "collection", CORPUS_ID, assigned_by="u")
+    for reader, subject in (("u", "alice"), ("other", "bob")):
+        repos.users_repo().create(reader, f"{reader}@example.com", "Reader")
+        repos.user_group_members_repo().add_member(reader, group["id"], source="admin")
+        assert access.set_reader("prose", reader, CORPUS_ID, subject)
+        repos.system_secrets_repo().upsert(
+            sync.reader_secret_name("prose", reader),
+            json.dumps(
+                {
+                    "subject": subject,
+                    "binding": sync.connection_binding("google_drive", config),
+                    "credential": {"client_secret": "synthetic", "refresh_token": "synthetic"},
+                }
+            ),
+        )
+
+    total = ExhaustiveQuery("sum", "offers", "offer", "uplift", "pct", unit_field="unit")
+    relation = ExhaustiveQuery(
+        "join", "offers", "offer", "store", join_table="stores", join_key="store", join_field="region"
+    )
+
+    def exact(query, reader="u"):
+        return run_exhaustive_for_collections(
+            {"id": reader, "email": f"{reader}@example.com"}, [CORPUS_ID], query, managed_only=True
+        )
+
+    records = [[[2, 6, 10], [2, 18, 23], [3, 14, 19], [3, 20, 23]]]
+    approve(records)
+    assert sync.run_document_reader_refresh("prose", "u") == {"status": "ready", "indexed": 2}
+    assert sync.run_document_reader_refresh("prose", "u") == {"status": "ready", "indexed": 2}
+    assert len(indexed) == 2
+    result = exact(total)
+    assert result.status == "complete" and result.total == "12.50"
+    assert {citation.line for citation in result.items[0].citations} == {2, 3}
+    assert {citation.source_sha256 for citation in result.items[0].citations} == {hashlib.sha256(offers).hexdigest()}
+    assert exact(relation).items[0].values == ("Snow", "Region A")
+
+    endpoint.reader = "bob"
+    assert sync.run_document_reader_refresh("prose", "other") == {"status": "ready", "indexed": 1}
+    assert exact(total, "other").total == "12.50"
+    withheld = exact(relation, "other")
+    assert withheld.status == "incomplete" and withheld.items == ()
+
+    endpoint.reader = "alice"
+    approve(records, stores_cover_offers=False)
+    assert exact(total).status == "incomplete"
+    assert len(access.visible_file_ids("prose", "u")) == 2
+    assert sync.run_document_reader_refresh("prose", "u") == {"status": "ready", "indexed": 2}
+    assert exact(total).reason == "missing_evidence_coverage"
+    assert exact(ExhaustiveQuery("list", "stores", "store", "region")).items[0].values == ("Region A",)
+    assert len(indexed) == 3
+    approvals.clear()
+    assert exact(total).status == "incomplete"
+    assert sync.run_document_reader_refresh("prose", "u") == {"status": "ready", "indexed": 2}
+    assert len(access.visible_file_ids("prose", "u")) == 2
+    assert exact(total).status == "incomplete"
+
+
 def test_managed_collection_retirement_waits_for_projection_writers_and_drains_legacy_index(
     repos, indexed, monkeypatch, pg_engine_at_head
 ):

@@ -333,6 +333,9 @@ _Avoid_: Data source (that means a table source), source
 The part of a Connection, a drive or a folder, whose Documents Document Intake brings into exactly one Collection. One Collection can be fed by several Scopes, from one Connection or several.
 _Avoid_: Source scope, mapping
 
+**Reviewed Evidence Manifest**:
+An approved inventory of source text positions for complete records in specific Document revisions. It binds the reviewed records to one Connection and Collection. Agnes uses those positions to recover values and cite their original lines when computing exact answers.
+
 **Token scope**:
 A limit on one Service account's token, such as `read:data`, so the token reaches only the routes its token scopes name, and never more than the account's own grants. An admin puts `read:data` on a token they mint; Agnes puts the App's own scope and the account's Job rights on the token of a Job run, and `write:sharepoint-sites:<connection-id>` on the token it mints for a Site registrar.
 _Avoid_: Permission, role, token role, grant

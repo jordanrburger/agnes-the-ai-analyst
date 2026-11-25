@@ -1743,6 +1743,7 @@ sharepoint:
 # boot the worker container.
 document_sources:
   available_types: []
+  reviewed_manifests: {}
 
 extraction:
   image_transcription:

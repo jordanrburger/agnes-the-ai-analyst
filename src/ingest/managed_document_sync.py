@@ -30,8 +30,11 @@ from src.ingest.document_source_config import (
     DriveConfig,
     SharePointDocumentConfig,
     available_document_source_types,
+    reviewed_manifest_digest,
 )
+from src.ingest.reviewed_text_evidence import load_review_manifest, reviewed_text_evidence
 from src.ingest.source_sync import CollectionSink, IncomingDocument, SourceChange
+from src.ingest.table_evidence import NativeTextEvidence
 from src.repositories import document_reader_access_repo, source_connections_repo, system_secrets_repo, users_repo
 
 if TYPE_CHECKING:
@@ -91,6 +94,13 @@ class _SnapshotProgress:
     cursor: str | None = None
     inventory: Mapping[str, str] = field(default_factory=dict)
     fingerprint: str | None = None
+    reviewed_manifest_sha256: str | None = None
+
+    def preparation_profile(self, profile: str) -> str:
+        recipe = f"{preparation_recipe(profile)}:table-evidence-v2"
+        if self.reviewed_manifest_sha256 is not None:
+            return f"{recipe}:{self.reviewed_manifest_sha256}"
+        return recipe
 
 
 class _ReaderSecret(BaseModel):
@@ -287,7 +297,7 @@ def _documents(
     from src.net.ssrf_safe_client import build_client
 
     prepare = _prepare(config.preparation_profile)
-    profile = f"{preparation_recipe(config.preparation_profile)}:table-evidence-v2"
+    profile = progress.preparation_profile(config.preparation_profile)
     known = {stable_id: revision.fingerprint for stable_id, revision in progress.previous.reusable().items()}
     if isinstance(config, DriveConfig):
         from connectors.google_drive.document_source import GoogleDriveSource
@@ -383,7 +393,7 @@ def _sharepoint_documents(
                 reader_object_id=binding.subject,
                 known_files={key: revision.fingerprint for key, revision in progress.previous.reusable().items()},
                 prepare=_prepare(config.preparation_profile),
-                profile=f"{preparation_recipe(config.preparation_profile)}:table-evidence-v2",
+                profile=progress.preparation_profile(config.preparation_profile),
                 maximum_file_bytes=scope.maximum_file_bytes,
                 unsupported_extensions=scope.unsupported_extensions,
             ),
@@ -496,9 +506,19 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
         prepared: dict[str, tuple[str, str]] = {}
         iterator = None
         try:
+            from app.utils import get_data_dir
+
             sink = CollectionSink(managed_connection_id=connection_id)
             files = corpus_files_repo()
-            progress = _SnapshotProgress(_previous_checkpoint(refresh.cursor, refresh.collection_id))
+            manifest_digest = reviewed_manifest_digest(connection_id)
+            manifest = (
+                load_review_manifest(get_data_dir(), manifest_digest, connection_id, refresh.collection_id)
+                if manifest_digest is not None
+                else None
+            )
+            progress = _SnapshotProgress(
+                _previous_checkpoint(refresh.cursor, refresh.collection_id), reviewed_manifest_sha256=manifest_digest
+            )
             if isinstance(model, SharePointDocumentConfig):
                 assert sharepoint is not None and sharepoint_token is not None
                 iterator = _sharepoint_documents(connection_id, model, sharepoint, sharepoint_token, progress)
@@ -507,6 +527,11 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
             for raw in iterator:
                 if len(prepared) == MAX_DOCUMENTS:
                     raise ManagedDocumentSyncError("Reader snapshot exceeded its pilot size limit")
+                evidence = raw.table_evidence
+                if evidence is not None and evidence.source_sha256 != raw.source_sha256:
+                    raise ManagedDocumentSyncError("The table evidence does not match the supplied revision")
+                if manifest is not None and isinstance(evidence, NativeTextEvidence):
+                    evidence = reviewed_text_evidence(manifest, evidence.source_sha256, raw.markdown) or evidence
                 document = _project(connection_id, user_id, raw)
                 result = sink.ingest(refresh.collection_id, document)
                 current = files.get(result.file_id)
@@ -517,9 +542,6 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
                     or current["processing_status"] != "indexed"
                 ):
                     raise ManagedDocumentSyncError("The prepared document revision was not indexed")
-                evidence = raw.table_evidence
-                if evidence is not None and evidence.source_sha256 != raw.source_sha256:
-                    raise ManagedDocumentSyncError("The table evidence does not match the supplied revision")
                 repo.set_workbook_evidence(
                     connection_id,
                     result.file_id,
@@ -552,7 +574,11 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
                     checkpoint.documents[stable_id] = cached
             revisions = dict(prepared.values())
             current_connection = source_connections_repo().get(connection_id)
-            if current_connection != row or vault.get(secret_name) != value:
+            if (
+                current_connection != row
+                or vault.get(secret_name) != value
+                or reviewed_manifest_digest(connection_id) != manifest_digest
+            ):
                 raise ManagedDocumentSyncError("Document reader configuration changed during synchronization")
             if isinstance(model, SharePointDocumentConfig) and (
                 sharepoint_reader_binding(model, user_id, secret.subject) != sharepoint

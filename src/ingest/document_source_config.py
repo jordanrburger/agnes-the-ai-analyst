@@ -147,6 +147,17 @@ DOCUMENT_SOURCE_CONFIGS: dict[str, type[DocumentSourceConfig]] = {
     "sharepoint_documents": SharePointDocumentConfig,
 }
 
+_REVIEWED_MANIFEST_LIMIT = 500
+_CONNECTION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,254}")
+_MANIFEST_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+REVIEWED_MANIFESTS_HELP = (
+    "Stage each reviewed manifest at ${DATA_DIR}/document-evidence/<digest>.json. "
+    "Use the connection ID after source= in the Data sources detail URL and the 64-character lowercase "
+    "SHA-256 digest of the file's exact bytes. Save the entire map, then use Refresh access under Reader access. "
+    "Clearing or resetting revokes all approvals. Replacing a digest pauses exact results from its previous manifest."
+)
+
 
 def validate_available_types(value: object) -> list[str]:
     if not isinstance(value, list) or any(
@@ -163,3 +174,42 @@ def available_document_source_types() -> list[str]:
         return validate_available_types(get_value("document_sources", "available_types", default=[]))
     except ValueError:
         return []
+
+
+def validate_reviewed_manifests(value: object, *, allow_removals: bool = False) -> dict[str, str]:
+    if allow_removals and value is None:
+        return {}
+    max_entries = _REVIEWED_MANIFEST_LIMIT * (2 if allow_removals else 1)
+    if not isinstance(value, dict):
+        raise ValueError("document_sources.reviewed_manifests must be an object")
+    if len(value) > max_entries:
+        raise ValueError(f"document_sources.reviewed_manifests must contain at most {max_entries} entries")
+    manifests: dict[str, str] = {}
+    for connection_id, digest in value.items():
+        if not isinstance(connection_id, str) or not _CONNECTION_ID.fullmatch(connection_id):
+            raise ValueError("document_sources.reviewed_manifests keys must be connection IDs")
+        if allow_removals and digest is None:
+            continue
+        if not isinstance(digest, str) or not _MANIFEST_DIGEST.fullmatch(digest):
+            raise ValueError("document_sources.reviewed_manifests values must be 64 lowercase hexadecimal characters")
+        manifests[connection_id] = digest
+    if len(manifests) > _REVIEWED_MANIFEST_LIMIT:
+        raise ValueError(f"document_sources.reviewed_manifests allows at most {_REVIEWED_MANIFEST_LIMIT} approvals")
+    if len(value) - len(manifests) > _REVIEWED_MANIFEST_LIMIT:
+        raise ValueError(
+            f"document_sources.reviewed_manifests allows at most {_REVIEWED_MANIFEST_LIMIT} removed entries"
+        )
+    return manifests
+
+
+def reviewed_manifest_digest(connection_id: str) -> str | None:
+    from app.instance_config import InstanceConfigUnreadable, get_value
+    from src.overlay_merge import REVIEWED_MANIFESTS_PATH
+    from src.request_memo import without_request_memo
+
+    try:
+        with without_request_memo():
+            value = get_value(*REVIEWED_MANIFESTS_PATH, default={})
+        return validate_reviewed_manifests(value).get(connection_id)
+    except (InstanceConfigUnreadable, OSError, ValueError):
+        return None

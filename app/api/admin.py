@@ -110,7 +110,13 @@ from src.repositories import (
     user_store_installs_repo,
     users_repo,
 )
-from src.ingest.document_source_config import available_document_source_types, validate_available_types
+from src.ingest.document_source_config import (
+    DOCUMENT_SOURCE_CONFIGS,
+    REVIEWED_MANIFESTS_HELP,
+    available_document_source_types,
+    validate_available_types,
+    validate_reviewed_manifests,
+)
 from src.scheduler import (
     effective_sync_schedule,
     is_valid_schedule,
@@ -6121,6 +6127,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Document connectors available for setup on this instance: "
                 "google_drive, confluence, domino, sharepoint_documents."
             ),
+        },
+        "reviewed_manifests": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": REVIEWED_MANIFESTS_HELP,
         },
     },
     "session_telemetry": {
@@ -16054,6 +16067,53 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
     return warnings
 
 
+def _validate_new_manifest_approvals(before: dict, approvals: dict[str, str]) -> None:
+    if not approvals:
+        return
+    from app.utils import get_data_dir
+    from src.ingest.reviewed_text_evidence import InvalidReviewedEvidence, load_review_manifest
+    from src.repositories import source_connections_repo
+
+    previous = before.get("document_sources")
+    try:
+        reviewed = (
+            validate_reviewed_manifests(previous.get("reviewed_manifests", {})) if isinstance(previous, dict) else {}
+        )
+    except ValueError:
+        reviewed = {}
+    changed = [
+        (connection_id, digest) for connection_id, digest in approvals.items() if reviewed.get(connection_id) != digest
+    ]
+    if not changed:
+        return
+
+    repo = source_connections_repo()
+    data_dir = get_data_dir()
+    for connection_id, digest in changed:
+        row = repo.get(connection_id)
+        if row is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Connection {connection_id} was not found. Copy the ID from the Data sources detail URL.",
+            )
+        model = DOCUMENT_SOURCE_CONFIGS.get(row.get("source_type") or "")
+        try:
+            collection_id = model.model_validate(row.get("config")).collection_id if model is not None else None
+        except ValueError:
+            collection_id = None
+        if collection_id is None:
+            raise HTTPException(
+                status_code=422, detail=f"Connection {connection_id} needs a valid document source configuration."
+            )
+        try:
+            load_review_manifest(data_dir, digest, connection_id, collection_id)
+        except InvalidReviewedEvidence as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Connection {connection_id}: {exc}. Check the staged file, its digest and Collection.",
+            ) from None
+
+
 @router.post("/server-config", response_model=ServerConfigUpdateResponse)
 def update_server_config(
     request: ServerConfigUpdateRequest,
@@ -16105,6 +16165,18 @@ def update_server_config(
             detail=f"section(s) {', '.join(danger_touched)} require confirm_danger=true",
         )
 
+    document_sources = request.sections.get("document_sources", {})
+    if not isinstance(document_sources, dict):
+        raise HTTPException(status_code=422, detail="document_sources must be an object")
+    reviewed_manifests = None
+    if "reviewed_manifests" in document_sources:
+        try:
+            reviewed_manifests = document_sources["reviewed_manifests"] = validate_reviewed_manifests(
+                document_sources["reviewed_manifests"], allow_removals=True
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     _validate_setting_value_sizes_in_patch(request.sections)
     _validate_retired_keys_in_patch(request.sections)
     _validate_closed_sections_in_patch(request.sections)
@@ -16152,9 +16224,9 @@ def update_server_config(
     _validate_backup_section(request.sections)
     _validate_mcp_edge_identity_section(request.sections)
     _validate_graph_section(request.sections)
-    if "available_types" in request.sections.get("document_sources", {}):
+    if "available_types" in document_sources:
         try:
-            validate_available_types(request.sections["document_sources"]["available_types"])
+            validate_available_types(document_sources["available_types"])
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     _validate_search_section(request.sections)
@@ -16244,6 +16316,8 @@ def update_server_config(
         before = _load_current_instance_yaml()
         overlay_before = _read_overlay_leniently(config_path)
 
+        if reviewed_manifests is not None:
+            _validate_new_manifest_approvals(before, reviewed_manifests)
         _validate_logo_mark_in_patch(before, request.sections)
         _validate_instance_slug_in_patch(before, request.sections)
 

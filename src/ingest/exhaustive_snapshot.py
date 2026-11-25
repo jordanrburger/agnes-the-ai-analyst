@@ -48,6 +48,7 @@ class _Entry:
     filename: str | None
     source_revision: tuple[str | None, ...]
     proof_required: bool
+    reviewed_manifest_sha256: str | None
 
 
 class _Unavailable(Exception):
@@ -60,6 +61,7 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
     from app.resource_types import ResourceType
     from src.audience_classes import text_withheld_collection_ids
     from src.db_pg import get_engine
+    from src.ingest.document_source_config import reviewed_manifest_digest
     from src.repositories import document_reader_access_repo
     from src.sharepoint_access.scope import merge_params, read_scope_for_request
 
@@ -81,10 +83,12 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
     statement = sa.text(
         "SELECT c.id, f.id, f.sha256, f.processing_status, f.file_type, f.size_bytes, f.storage_path, "
         "s.source_url, w.evidence_sha256, COALESCE(octet_length(w.payload), 0), "
-        "f.filename, f.path, s.source_stable_id, s.source_doc_id, s.source_sha256, s.source_modified_at::text "
+        "f.filename, f.path, s.source_stable_id, s.source_doc_id, s.source_sha256, s.source_modified_at::text, "
+        "dsc.connection_id "
         f"FROM file_corpora c LEFT JOIN {readable.text} ON f.corpus_id = c.id "
         f"LEFT JOIN {sources.text} ON s.corpus_file_id = f.id AND s.corpus_id = c.id "
         "LEFT JOIN document_reader_workbooks w ON w.file_id = f.id AND w.prepared_sha256 = f.sha256 "
+        "LEFT JOIN document_source_collections dsc ON dsc.collection_id = c.id "
         "WHERE c.id = ANY(:ex_ids) AND c.deleted_at IS NULL ORDER BY c.id, f.id LIMIT :ex_limit"
     )
     with get_engine().connect() as conn:
@@ -95,6 +99,9 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
         records = rows.all()
     if set(ids) != {r[0] for r in records}:
         raise _Unavailable
+    reviewed_digests = {
+        connection: reviewed_manifest_digest(connection) for connection in {r[16] for r in records if r[16]}
+    }
     entries = tuple(
         _Entry(
             r[0],
@@ -108,8 +115,9 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
             r[8],
             r[9],
             r[10],
-            tuple(r[11:]),
+            tuple(r[11:16]),
             r[0] in managed,
+            reviewed_digests.get(r[16]),
         )
         for r in records
         if r[1] is not None
@@ -155,6 +163,7 @@ def _read(entry: _Entry, scope: ReadScope | None) -> EvidenceDocument:
             filename=entry.filename,
             proof_required=entry.proof_required,
         )
+    from src.ingest.reviewed_text_evidence import ReviewedTextEvidence
     from src.ingest.table_evidence import TABLE_EVIDENCE_JSON
     from src.repositories import document_reader_access_repo
 
@@ -166,12 +175,19 @@ def _read(entry: _Entry, scope: ReadScope | None) -> EvidenceDocument:
     encoded = payload.encode("utf-8")
     if len(encoded) != entry.evidence_bytes or hashlib.sha256(encoded).hexdigest() != entry.evidence_sha256:
         raise _Unavailable
+    evidence = TABLE_EVIDENCE_JSON.validate_json(payload)
+    if isinstance(evidence, ReviewedTextEvidence):
+        if evidence.manifest_sha256 != entry.reviewed_manifest_sha256 or evidence.prepared_sha256 != entry.sha256:
+            raise _Unavailable
+        text = data.decode("utf-8")
+        if len(text) > MAX_DOCUMENT_CHARS:
+            raise _Unavailable
     return EvidenceDocument(
         entry.file_id,
         entry.sha256,
         text,
         source_url=entry.source_url,
-        table_evidence=TABLE_EVIDENCE_JSON.validate_json(payload),
+        table_evidence=evidence,
         filename=entry.filename,
         proof_required=entry.proof_required,
     )

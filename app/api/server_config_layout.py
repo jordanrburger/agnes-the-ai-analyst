@@ -4,6 +4,7 @@ import re
 from typing import TypedDict
 
 from app.switches import switch_value
+from src.ingest.document_source_config import REVIEWED_MANIFESTS_HELP
 
 
 class _Field(TypedDict, total=False):
@@ -4729,6 +4730,13 @@ FIELDS: dict[str, _Field] = {
             "confluence": ["Confluence Cloud", "Pages and attachments in selected spaces"],
             "domino": ["HCL Domino", "Documents from a Domino REST view"],
         },
+    },
+    "document_sources.reviewed_manifests": {
+        "label": "Reviewed evidence manifests",
+        "area": "data",
+        "group": "Data source",
+        "tier": "advanced",
+        "help": REVIEWED_MANIFESTS_HELP,
     },
     "data_source.type": {
         "label": "Main data source",

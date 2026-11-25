@@ -134,6 +134,50 @@ checks the complete source structure. HTML with hidden content, attributes
 or other content outside the table requires a different evidence format.
 CSV and HTML use normalized names and cite the original row and source digest.
 
+#### Reviewed Evidence Manifest
+
+An administrator can approve reviewed records for lists, totals and joins from directly downloaded
+UTF-8 Markdown and text Documents. The reviewer is responsible for including every row for each
+attested table. The manifest stores source text positions. Agnes verifies those positions and cites
+the original digest and every source line used in a result. Completeness depends on the reviewer's
+coverage of the source.
+
+For a Document containing `Total 12.50 pct` on line 2, the manifest might include
+the following record. Replace the example document digest with the SHA-256 of the original bytes.
+
+```json
+{
+  "version": 1,
+  "connection_id": "pilot-drive",
+  "collection_id": "pilot-documents",
+  "tables": {"totals": {"columns": ["metric", "value", "unit"], "numeric": ["value"]}},
+  "documents": {
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {"totals": [[[2, 0, 5], [2, 6, 11], [2, 12, 15]]]}
+  }
+}
+```
+
+- A span has a one-based line number and zero-based Unicode character offsets with an exclusive end.
+  CRLF and CR line endings are normalized to LF for positions. A UTF-8 BOM counts as the first character.
+- Each row lists one span per column. Declare decimal values in `numeric` and, if needed, list columns
+  in `key` to expose the combined key as `record_id`.
+- Include a table with `[]` to attest that the Document has no rows for that table. An omitted table or
+  an unreviewed Document leaves coverage incomplete unless the Document has supported native table evidence.
+
+1. Compute the digest of the reviewed file with `sha256sum <file>` or `shasum -a 256 <file>`.
+   Stage those exact bytes at `${DATA_DIR}/document-evidence/<manifest-sha256>.json` on the shared
+   data volume. Give write access to authorized operators only.
+2. In **Instance settings → Data sources**, open the advanced setting **Reviewed evidence manifests**.
+   Save the complete map of Connection IDs to approved digests. Approval only affects exact results.
+   Each reader still needs access to the Collection and the source Documents.
+3. In **Admin → Data Sources**, open the Connection and choose **Refresh access** for each reader in
+   **Reader access**. The refresh publishes the approved records for that reader's current inventory.
+
+Removing a Connection from the map or changing its digest withdraws the prior approval immediately.
+Queries based on an older manifest remain incomplete until the next successful refresh. A changed
+Document needs a review of its new revision. Answers a reader has already received remain in their
+conversation.
+
 Every visible document in the selected snapshot needs source coverage for
 an exact result. PDF and Office renderings and converted page bodies remain
 searchable. Their rendered tables alone cannot establish source coverage.
@@ -145,7 +189,7 @@ The MCP tool `collections_exhaustive_query` and
 scope. POST a JSON object with a `query` object (operation, table, key,
 field and the optional parameters above) and optional `additional_collection_ids`.
 A complete response includes source file IDs, content revisions, line numbers,
-quotes and links where the connector provides them. Missing coverage, non-tabular prose, inconsistent units, a
+quotes and links where the connector provides them. Missing coverage, unreviewed prose, inconsistent units, a
 conflicting record or a changed permission during calculation produce an
 incomplete response without an amount or items. A single request covers up
 to eight Collections and 256 visible documents. Use your own interactive

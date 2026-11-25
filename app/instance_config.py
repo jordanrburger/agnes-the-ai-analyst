@@ -15,6 +15,7 @@ from urllib.parse import unquote_to_bytes
 
 from config.loader import InstanceConfigNotFoundError
 from src.corporate_memory.allocation import RulesBudget
+from src.overlay_merge import REVIEWED_MANIFESTS_PATH
 from src.scheduler import parse_duration_minutes
 from src.session_analysis.agent_findings import (
     MIN_TOPICS,
@@ -237,7 +238,7 @@ def reset_database_cache() -> None:
     reset_backend_state_cache()
 
 
-def _deep_merge(base: dict, patch: dict) -> dict:
+def _deep_merge(base: dict, patch: dict, *, path: tuple[str, ...] = ()) -> dict:
     """Deep-merge `patch` into `base`, returning a new dict.
 
     Dict-into-dict recurses; everything else (scalars, lists, None) is
@@ -247,11 +248,20 @@ def _deep_merge(base: dict, patch: dict) -> dict:
     """
     out = dict(base)
     for key, value in patch.items():
-        if isinstance(value, dict) and isinstance(out.get(key), dict):
-            out[key] = _deep_merge(out[key], value)
+        leaf = (*path, key)
+        if leaf != REVIEWED_MANIFESTS_PATH and isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(out[key], value, path=leaf)
         else:
             out[key] = value
     return out
+
+
+def _without_reviewed_manifest_approvals(config: dict) -> dict:
+    section, setting = REVIEWED_MANIFESTS_PATH
+    sources = config.get(section)
+    if isinstance(sources, dict) and setting in sources:
+        return {**config, section: {**sources, setting: {}}}
+    return config
 
 
 def load_instance_config(*, strict: bool = False) -> dict:
@@ -480,7 +490,7 @@ def _build_instance_config(overlay_path: Any, *, strict: bool = False) -> tuple[
                     overlay_path,
                     exc,
                 )
-                return _last_good_config, False
+                return _without_reviewed_manifest_approvals(_last_good_config), False
             raise InstanceConfigUnreadable(
                 f"cannot read the instance.yaml overlay at {overlay_path}: {exc}. "
                 "The file exists but is not readable by this process — it is mode 0600, "
@@ -543,7 +553,7 @@ def _build_instance_config(overlay_path: Any, *, strict: bool = False) -> tuple[
             "until the file is repaired",
             overlay_path,
         )
-        return _last_good_config, False
+        return _without_reviewed_manifest_approvals(_last_good_config), False
 
     # LAST, over both layers: a deployment-pinned credential endpoint wins
     # over whatever instance.yaml (static or overlay) holds underneath it.
@@ -553,7 +563,7 @@ def _build_instance_config(overlay_path: Any, *, strict: bool = False) -> tuple[
     # already-pinned config.
     base = _apply_config_endpoint_locks(base)
 
-    return base, True
+    return (_without_reviewed_manifest_approvals(base) if overlay_degraded else base), True
 
 
 def _log_missing_static_config(error: Exception, overlay_path: Any, *, overlay_applied: bool) -> None:

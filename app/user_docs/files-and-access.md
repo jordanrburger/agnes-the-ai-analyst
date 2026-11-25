@@ -358,10 +358,12 @@ For specific subjects, select a column with `--where-field` and repeat
 `--where-value` for each exact name or ID. A complete result requires a
 matching record for every requested value.
 
-An exact answer needs evidence for the full set of documents you can read.
-Mixed units, unverified conversions, free-form prose or changes in access
-can make an answer incomplete. Agnes withholds partial totals. After an
-upgrade, an administrator can refresh the pilot source to rebuild the evidence.
+For original text or Markdown, an exact answer can rely on a Reviewed Evidence Manifest that an
+administrator approved. Agnes cites the original lines and relies on the reviewer to record every
+relevant row. An exact answer needs evidence for the full set of documents you can read.
+Mixed units, unverified conversions, unreviewed prose or changes in access
+can make an answer incomplete. Agnes withholds partial totals. After a new approval, ask an
+administrator to refresh access for your account.
 
 In a web conversation that you own and can keep private, ask Agnes to prepare
 a private document result. Select **Show private result**. Agnes makes the

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 from pydantic import Field
 
 if TYPE_CHECKING:
+    from src.ingest.reviewed_text_evidence import ReviewedTextEvidence
     from src.ingest.table_evidence import FlatTableEvidence, TableEvidence
     from src.ingest.workbook_evidence import CellKind, WorkbookEvidence
 
@@ -104,7 +105,7 @@ class _Incomplete(Exception):
 @dataclass(frozen=True)
 class _Row:
     values: dict[str, str]
-    citation: EvidenceCitation
+    citations: tuple[EvidenceCitation, ...]
     kinds: dict[str, CellKind] | None = None
 
     def kind(self, field: str) -> CellKind:
@@ -242,7 +243,7 @@ def _tables(doc: EvidenceDocument) -> Iterator[tuple[str, list[str], _Row | None
                 source_sha256=evidence.source_sha256 if evidence is not None else None,
                 filename=doc.filename,
             )
-            yield table, header, _Row(dict(zip(header, cells, strict=True)), citation)
+            yield table, header, _Row(dict(zip(header, cells, strict=True)), (citation,))
         else:
             if fence:
                 raise _Incomplete("invalid_evidence_table")
@@ -265,7 +266,43 @@ def _flat_table(doc: EvidenceDocument, table: FlatTableEvidence) -> Iterator[tup
             source_sha256=table.source_sha256,
             filename=doc.filename,
         )
-        yield table.table, header, _Row(dict(zip(header, row.cells, strict=True)), citation)
+        yield table.table, header, _Row(dict(zip(header, row.cells, strict=True)), (citation,))
+
+
+def _reviewed_table(
+    doc: EvidenceDocument, evidence: ReviewedTextEvidence, table: str
+) -> Iterator[tuple[str, list[str], _Row | None]]:
+    from src.ingest.reviewed_text_evidence import InvalidReviewedEvidence, MissingReviewedCoverage, reviewed_table_rows
+
+    if evidence.prepared_sha256 != doc.revision:
+        raise _Incomplete("invalid_evidence_table")
+    try:
+        headers, records = reviewed_table_rows(evidence, doc.text, table)
+    except MissingReviewedCoverage:
+        raise _Incomplete("missing_evidence_coverage") from None
+    except InvalidReviewedEvidence:
+        raise _Incomplete("invalid_evidence_table") from None
+    header = list(headers)
+    yield table, header, None
+    lines = doc.text.split("\n")
+    for row in records:
+        citations = tuple(
+            EvidenceCitation(
+                doc.file_id,
+                doc.revision,
+                line,
+                lines[line - 1],
+                source_url=doc.source_url,
+                source_sha256=evidence.source_sha256,
+                filename=doc.filename,
+            )
+            for line in row.lines
+        )
+        yield (
+            table,
+            header,
+            _Row(dict(zip(header, row.values, strict=True)), citations, dict(zip(header, row.kinds, strict=True))),
+        )
 
 
 def _workbook_tables(doc: EvidenceDocument, workbook: WorkbookEvidence) -> Iterator[tuple[str, list[str], _Row | None]]:
@@ -297,7 +334,7 @@ def _workbook_tables(doc: EvidenceDocument, workbook: WorkbookEvidence) -> Itera
                 header,
                 _Row(
                     {key: cell.value for key, cell in pairs},
-                    citation,
+                    (citation,),
                     {key: cell.kind for key, cell in pairs},
                 ),
             )
@@ -327,12 +364,16 @@ def _rank(row: _Row, version_field: str | None) -> int:
 def _collect(
     snapshot: EvidenceSnapshot, table: str, key: str, required: set[str], version_field: str | None
 ) -> dict[str, _Row]:
+    from src.ingest.reviewed_text_evidence import ReviewedTextEvidence
+
     winners: dict[str, _Row] = {}
     conflicts: set[str] = set()
     found_table = False
     row_count = 0
     for doc in sorted(snapshot.documents, key=lambda d: d.file_id):
-        for name, header, row in _tables(doc):
+        evidence = doc.table_evidence
+        tables = _reviewed_table(doc, evidence, table) if isinstance(evidence, ReviewedTextEvidence) else _tables(doc)
+        for name, header, row in tables:
             if row is not None:
                 row_count += 1
                 if row_count > MAX_ROWS:
@@ -406,7 +447,7 @@ def _execute(query: ExhaustiveQuery, snapshot: EvidenceSnapshot) -> ExhaustiveRe
             if not value.strip() or row.kind(query.field) not in ("text", "number"):
                 raise _Incomplete("missing_evidence_value")
             values: tuple[str, ...]
-            citations: tuple[EvidenceCitation, ...] = (row.citation,)
+            citations = row.citations
             if query.operation == "list":
                 if value in seen:
                     continue
@@ -433,7 +474,7 @@ def _execute(query: ExhaustiveQuery, snapshot: EvidenceSnapshot) -> ExhaustiveRe
                 ):
                     raise _Incomplete("unresolved_relationship")
                 values = (identity, target.values[query.join_field])
-                citations = (row.citation, target.citation)
+                citations += target.citations
             response_chars += sum(len(s) for s in values) + sum(
                 len(c.quote)
                 + len(c.file_id)
