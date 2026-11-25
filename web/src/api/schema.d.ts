@@ -34492,12 +34492,16 @@ export interface components {
             up_to_date_as_of?: string | null;
         };
         CollectionListOut: {
+            document_calculations_next_after?: string | null;
             items: components["schemas"]["CollectionOut"][];
         };
         CollectionOut: {
             created_at?: string | null;
             created_by?: string | null;
             description?: string | null;
+            document_calculations?: {
+                [key: string]: components["schemas"]["DocumentCalculationOut"];
+            } | null;
             id: string;
             name: string;
             slug: string;
@@ -37810,6 +37814,12 @@ export interface components {
         DocEntry: {
             name: string;
             url: string;
+        };
+        DocumentCalculationOut: {
+            operation: "list" | "sum" | "join";
+            revision: string;
+            selection: string | null;
+            title: string;
         };
         DocumentQueryRequest: {
             additional_collection_ids?: string[];
@@ -99123,7 +99133,9 @@ export interface operations {
     };
     list_collections_api_collections_get: {
         parameters: {
-            query?: never;
+            query?: {
+                document_calculations_after?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };

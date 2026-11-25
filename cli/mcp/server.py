@@ -269,15 +269,24 @@ def catalog() -> dict:
 
 
 @tool(read_only=True)
-def collections_list() -> dict:
-    """List the file Collections you can access (RBAC-filtered).
+def collections_list(document_calculations_after: str | None = "") -> dict:
+    """List the file Collections you can access (RBAC-filtered). Discover Approved Calculations for complete lists, totals and relationships.
 
-    A Collection is a user-uploaded set of files Agnes has indexed. Returns a
-    dict with an ``items`` list (``id``, ``name``, ``slug``, counts). Use
-    ``collection_get`` for the files inside one collection.
+    Look for a matching ``document_calculations`` entry when a question calls
+    for an exact list, total or relationship from connected documents. Follow
+    ``document_calculations_next_after`` using ``document_calculations_after``
+    until you find a match or the cursor is absent or null. Pass null to list Collections
+    without calculations. Use ``collections_prepare_calculation`` with the
+    Collection ID and the matching calculation key and revision.
+    Use ``collection_get`` for the files in one Collection.
     """
+    from cli.lib.document_query import compact_collection_listing
+
+    params = (
+        {"document_calculations_after": document_calculations_after} if document_calculations_after is not None else {}
+    )
     try:
-        return api_get_json("/api/collections")
+        return compact_collection_listing(api_get_json("/api/collections", **params), compact_base=False)
     except V2ClientError as exc:
         raise ValueError(_mcp_error("collections_list", exc)) from exc
 
@@ -353,7 +362,7 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
 def collections_prepare_calculation(
     collection_id: str, calculation_id: str, calculation_revision: str, where_values: list[str] | None = None
 ) -> dict:
-    """Prepare a private web result from an approved calculation listed by collection_get.
+    """Prepare a private web result from an Approved Calculation found in collections_list or collection_get.
 
     Pass the Collection ID, the key in document_calculations and its exact revision.
     If the entry describes a selection, copy the person's complete subject strings into where_values.

@@ -16,7 +16,7 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
     import src.repositories as repos
     from app import instance_config
     from app.api.mcp import foundation_tools
-    from cli.mcp.server import collection_get, collections_exhaustive_query
+    from cli.mcp.server import collection_get, collections_exhaustive_query, collections_list
     from mcp.server.mcpserver import MCPServer
     from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
     from tests.db_pg.test_exhaustive_snapshot_pg import _add
@@ -131,6 +131,13 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
             "collection_id": collection_id,
             "tables": {"records": {"columns": ["key", "name"]}, "unpublished": {"columns": ["key"]}},
             "documents": {blob.sha256: {"records": []}},
+            "calculations": {
+                "named_records": {
+                    "title": "Listed records from all the documents",
+                    "selection": "Record names",
+                    "query": {key: value for key, value in params.items() if key != "where_values"},
+                }
+            },
             "planning": {
                 "records": {
                     "title": "Listed records",
@@ -177,8 +184,43 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
         assert published["key"] == "key" and published["title"].splitlines()[1] == "Listed records"
         assert [column["name"] for column in published["columns"]] == ["key", "name"]
         assert published["columns"][1]["description"].splitlines()[1] == "Display name"
+    remote_list = server._tool_manager.get_tool("collections_list").fn
+    revision = planned.json()["document_calculations"]["named_records"]["revision"]
+    for listing in (collections_list(), asyncio.run(remote_list())):
+        assert listing["untrusted"] is True
+        assert listing["document_calculations_next_after"] is None
+        (row,) = [item for item in listing["items"] if item["id"] == collection_id]
+        calculation = row["document_calculations"]["named_records"]
+        assert calculation["revision"] == revision and calculation["operation"] == "list"
+        assert calculation["title"].splitlines()[1:-1] == ["Listed records from all the documents"]
+        assert calculation["selection"].splitlines()[1:-1] == ["Record names"]
+        assert "document_query_schema" not in row and "files" not in row
+        assert digest not in json.dumps(listing) and file_id not in json.dumps(listing)
+    for plain_listing in (collections_list(None), asyncio.run(remote_list(None))):
+        assert "document_calculations_next_after" not in plain_listing
+        assert all("document_calculations" not in item for item in plain_listing["items"])
+    from src.mcp_tooling import MCPOutputTooLarge, wire_size
+
+    repos.file_corpora_repo().create(
+        name="A plain Collection", slug="plain-collection", description="x" * 1_800, created_by=user
+    )
+    with monkeypatch.context() as patch:
+        patch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", "1500")
+        for listing in (collections_list(), asyncio.run(remote_list())):
+            assert wire_size(listing) <= 1_500
+            assert listing["truncated"] is True and listing["document_calculations_next_after"] is None
+            (row,) = listing["items"]
+            assert row["id"] == collection_id
+            assert row["document_calculations"]["named_records"]["revision"] == revision
+        patch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", "100")
+        with pytest.raises(MCPOutputTooLarge, match="Use collection_get"):
+            collections_list()
+        with pytest.raises(MCPOutputTooLarge, match="Use collection_get"):
+            asyncio.run(remote_list())
     approvals.clear()
     assert "document_query_schema" not in client.get(detail_path, headers=headers).json()
+    assert collections_list() == collections_list(None)
+    assert asyncio.run(remote_list()) == asyncio.run(remote_list(None))
     blocked = client.post(path, headers={"Authorization": f"Bearer {chat_token}"}, json={"query": params})
     assert blocked.status_code == 200, blocked.text
     assert blocked.json()["status"] == "incomplete" and blocked.json()["items"] == []
@@ -256,6 +298,8 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
     from app import instance_config
     from app.api import document_queries
     from app.auth.access import mint_session_jwt
+    from app.auth.dependencies import get_current_user
+    from app.auth.session_principal import ChannelPrincipal
     from app.chat.types import Surface
     from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
     from src.ingest.reviewed_text_evidence import load_review_manifest, reviewed_text_evidence
@@ -289,12 +333,14 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
 
     primary, _, primary_blob, _ = add_managed_collection("calculation-primary")
     member, member_file, member_blob, member_native_evidence = add_managed_collection("calculation-member")
-    decoy, _, _, _ = add_managed_collection("calculation-decoy")
+    decoy, _, decoy_blob, _ = add_managed_collection("calculation-decoy")
+    unapproved, _, _, _ = add_managed_collection("calculation-unapproved")
     group = repos.user_groups_repo().create("Calculation analysts")["id"]
     repos.user_group_members_repo().add_member(analyst, group, source="manual")
     grants = repos.resource_grants_repo()
     grants.create(group, "collection", primary)
     grants.create(group, "collection", decoy)
+    grants.create(group, "collection", unapproved)
 
     body = {
         "version": 1,
@@ -318,15 +364,37 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
             return approvals
         return get_value(*path, **kwargs)
 
-    def approve():
-        raw = json.dumps(body).encode()
+    def approve(manifest=body):
+        raw = json.dumps(manifest).encode()
         digest = hashlib.sha256(raw).hexdigest()
         (staging / f"{digest}.json").write_bytes(raw)
-        approvals["calculation-primary"] = digest
+        approvals[manifest["connection_id"]] = digest
         return digest
 
     monkeypatch.setattr(instance_config, "get_value", config)
     original_digest = approve()
+    hidden_digest = approve(
+        {
+            **body,
+            "connection_id": "calculation-member",
+            "collection_id": member,
+            "documents": {member_blob.sha256: {"records": []}},
+            "calculations": {
+                "hidden_name": {
+                    "title": "Hidden calculation",
+                    "query": {"operation": "list", "table": "records", "key": "key", "field": "name"},
+                }
+            },
+        }
+    )
+    approve(
+        {
+            **body,
+            "connection_id": "calculation-decoy",
+            "collection_id": decoy,
+            "documents": {decoy_blob.sha256: {"records": []}},
+        }
+    )
 
     sessions = repos.chat_session_repo()
     admin_chat = sessions.create_session(user_email="admin@test.com", surface=Surface.WEB)
@@ -346,6 +414,56 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
         "names": {"title": "Approved names", "selection": None, "revision": published_revision, "operation": "list"}
     }
     assert member not in json.dumps(advertised) and original_digest not in json.dumps(advertised)
+    list_path = "/api/collections"
+    plain_response = client.get(list_path, headers=direct_analyst)
+    assert plain_response.status_code == 200
+    plain = plain_response.json()
+    assert "document_calculations_next_after" not in plain
+    assert all("document_calculations" not in row for row in plain["items"])
+    assert {primary, decoy, unapproved} <= {row["id"] for row in plain["items"]}
+    assert member not in plain_response.text
+
+    first = client.get(list_path, params={"document_calculations_after": ""}, headers=direct_analyst)
+    assert first.status_code == 200 and first.headers["Cache-Control"] == "private, no-store"
+    first_page = first.json()
+    collection_order = sorted([primary, decoy, unapproved])
+    cursor = first_page["document_calculations_next_after"]
+    assert cursor == collection_order[1]
+    second = client.get(list_path, params={"document_calculations_after": cursor}, headers=direct_analyst)
+    assert second.status_code == 200
+    second_page = second.json()
+    assert second_page["document_calculations_next_after"] is None
+    for response, page, ids in ((first, first_page, collection_order[:2]), (second, second_page, collection_order[2:])):
+        assert [row["id"] for row in page["items"]] == [row["id"] for row in plain["items"]]
+        published = {row["id"]: row["document_calculations"] for row in page["items"] if "document_calculations" in row}
+        assert published == {
+            collection_id: client.get(f"{list_path}/{collection_id}", headers=direct_analyst).json()[
+                "document_calculations"
+            ]
+            for collection_id in ids
+            if collection_id != unapproved
+        }
+        assert not any(value in response.text for value in (member, hidden_digest, member_file, "hidden_name"))
+        assert "document_query_schema" not in response.text
+    beyond = client.get(list_path, params={"document_calculations_after": "unknown"}, headers=direct_analyst)
+    assert beyond.json() == {**plain, "document_calculations_next_after": None}
+
+    channel = ChannelPrincipal(
+        session_id="collection-list-channel-session",
+        channel_id="collection-list-channel",
+        thread_id="collection-list-thread",
+        agent_id="collection-list-agent",
+        member_user_ids=(analyst,),
+        turn_id="collection-list-turn",
+        attempt=1,
+        actor_user_id=analyst,
+        intersection={"collection": frozenset({primary})},
+    )
+    with monkeypatch.context() as patch:
+        patch.setitem(client.app.dependency_overrides, get_current_user, lambda: channel)
+        channel_list = client.get(list_path, params={"document_calculations_after": ""})
+    assert channel_list.json() == {"items": [row for row in plain["items"] if row["id"] == primary]}
+
     select = {"calculation_id": "names", "calculation_revision": published_revision}
 
     assert client.post(path, headers=direct_admin, json=select).status_code == 403
@@ -436,4 +554,6 @@ def test_approved_calculation_requires_its_full_approved_scope_and_private_reade
     assert client.post(path, headers=admin_private, json=select).json() == denied.json()
     approvals.clear()
     assert "document_calculations" not in client.get(detail_path, headers=direct_admin).json()
+    revoked_list = client.get(list_path, params={"document_calculations_after": ""}, headers=direct_analyst)
+    assert all("document_calculations" not in row for row in revoked_list.json()["items"])
     assert client.post(path, headers=admin_private, json=select).json() == denied.json()

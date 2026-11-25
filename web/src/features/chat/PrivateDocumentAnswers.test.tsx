@@ -112,34 +112,108 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
   expect(screen.getByRole('status')).toHaveTextContent('Result hidden')
 })
 
-it('opens only the approved calculation revision and lets the server choose its scope', async () => {
-  const selection = {
-    calculation_id: 'invoice_total',
-    calculation_revision: 'a'.repeat(64),
-    where_values: ['Selected supplier'],
-  }
-  const named = {
-    ...part,
-    tool: 'mcp__agnes__collections_prepare_calculation',
-    args: { collection_id: 'collection', ...selection },
-    result: { render: 'private_approved_document_calculation', status: 'awaiting_reader' },
-  }
+const selection = {
+  calculation_id: 'invoice_total',
+  calculation_revision: 'a'.repeat(64),
+  where_values: ['Horizon'],
+}
+const named = {
+  ...part,
+  tool: 'mcp__agnes__collections_prepare_calculation',
+  args: { collection_id: 'collection', ...selection },
+  result: { render: 'private_approved_document_calculation', status: 'awaiting_reader' },
+}
+
+it('requires a reader action and sends only the confirmed names and approved revision', async () => {
   const invalid = {
     ...named,
     tool_use_id: 'invalid',
     args: { ...named.args, additional_collection_ids: ['unapproved'] },
   }
   const read = vi.fn<ReadPrivateDocumentQuery>().mockResolvedValue(result)
-  render(<PrivateDocumentAnswers chatId="chat" parts={[named, invalid]} read={read} />)
+  render(
+    <PrivateDocumentAnswers
+      chatId="chat"
+      parts={[named, invalid]}
+      read={read}
+      question="What is the total for Campaign Horizon?"
+    />,
+  )
   expect(read).not.toHaveBeenCalled()
   expect(screen.getByText('Approved calculation')).toBeInTheDocument()
   expect(screen.queryByText('invoice_total')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Show private result' }))
-  expect(read.mock.calls[0]?.slice(0, 3)).toEqual(['chat', 'collection', selection])
+  const names = screen.getByRole('textbox', { name: 'Selected names' })
+  expect(names).toHaveValue('')
+  expect(screen.getByText(/What is the total for Campaign Horizon/)).toBeInTheDocument()
+  fireEvent.change(names, { target: { value: 'Campaign Horizon' } })
+  expect(read).not.toHaveBeenCalled()
+  const confirm = screen.getByRole('button', { name: 'Confirm names and show result' })
+  confirm.focus()
+  fireEvent.click(confirm)
+  expect(confirm).toHaveFocus()
+  expect(confirm).toHaveAttribute('aria-disabled', 'true')
+  expect(read.mock.calls[0]?.slice(0, 3)).toEqual([
+    'chat',
+    'collection',
+    { ...selection, where_values: ['Campaign Horizon'] },
+  ])
   expect(await screen.findByText('Protected supplier')).toBeInTheDocument()
-  expect(screen.getByRole('list', { name: 'Selected values' })).toHaveTextContent(
-    'Selected supplier',
+  expect(screen.getByRole('list', { name: 'Calculated for' })).toHaveTextContent('Campaign Horizon')
+  names.focus()
+  fireEvent.change(names, { target: { value: 'Horizon' } })
+  expect(names).toHaveFocus()
+  expect(screen.queryByText('Protected supplier')).toBeNull()
+  expect(screen.getByRole('status')).toHaveTextContent('Result cleared')
+  expect(read).toHaveBeenCalledTimes(1)
+})
+
+it('prefills a complete name explicitly quoted in the question', () => {
+  const read = vi.fn<ReadPrivateDocumentQuery>()
+  render(
+    <PrivateDocumentAnswers
+      chatId="chat"
+      parts={[named]}
+      read={read}
+      question="Jaký je součet pro „Horizon“?"
+    />,
   )
+  expect(screen.getByRole('textbox', { name: 'Selected names' })).toHaveValue('Horizon')
+  expect(read).not.toHaveBeenCalled()
+})
+
+it('leaves a name absent from the question blank and withholds an unverifiable selection', async () => {
+  const read = vi.fn<ReadPrivateDocumentQuery>().mockResolvedValue({
+    status: 'incomplete',
+    items: [],
+    reason: 'missing_evidence_filter_value',
+  })
+  render(
+    <PrivateDocumentAnswers
+      chatId="chat"
+      parts={[named]}
+      read={read}
+      question="What is the total for Granite?"
+    />,
+  )
+  const names = screen.getByRole('textbox', { name: 'Selected names' })
+  const confirm = () => screen.getByRole('button', { name: 'Confirm names and show result' })
+  expect(names).toHaveValue('')
+  expect(confirm()).toHaveAttribute('aria-disabled', 'true')
+  fireEvent.click(confirm())
+  expect(read).not.toHaveBeenCalled()
+  const tooManyNames = Array.from({ length: 33 }, (_, index) => `Campaign ${index}`).join('\n')
+  fireEvent.change(names, { target: { value: tooManyNames } })
+  expect(names).toHaveValue(tooManyNames)
+  expect(names).toHaveAttribute('aria-invalid', 'true')
+  fireEvent.click(confirm())
+  expect(read).not.toHaveBeenCalled()
+  fireEvent.change(names, { target: { value: 'Granite\nCampaign Horizon' } })
+  fireEvent.click(confirm())
+  expect(await screen.findByText(/could not verify every selected name/)).toHaveAttribute(
+    'role',
+    'status',
+  )
+  expect(screen.queryByRole('button', { name: /Source rows/ })).toBeNull()
 })
 
 it('returns focus when a private result is hidden or expires', async () => {

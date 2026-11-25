@@ -575,6 +575,7 @@ export const AssistantMessage = ({
                 chatId={chatId}
                 parts={steps}
                 read={readPrivateDocumentQuery}
+                question={question}
               />
             )}
             {workflowRunCards &&

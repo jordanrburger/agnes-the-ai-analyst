@@ -43140,6 +43140,17 @@
       },
       "CollectionListOut": {
         "properties": {
+          "document_calculations_next_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Calculations Next After"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/CollectionOut"
@@ -43188,6 +43199,20 @@
               }
             ],
             "title": "Description"
+          },
+          "document_calculations": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/DocumentCalculationOut"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Calculations"
           },
           "id": {
             "title": "Id",
@@ -66177,6 +66202,46 @@
           "url"
         ],
         "title": "DocEntry",
+        "type": "object"
+      },
+      "DocumentCalculationOut": {
+        "properties": {
+          "operation": {
+            "enum": [
+              "list",
+              "sum",
+              "join"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "selection",
+          "revision",
+          "operation"
+        ],
+        "title": "DocumentCalculationOut",
         "type": "object"
       },
       "DocumentQueryRequest": {
@@ -256797,9 +256862,28 @@
     },
     "/api/collections": {
       "get": {
-        "description": "List collections accessible to the caller (fail-closed).",
+        "description": "List accessible Collections and optionally discover their approved calculations.",
         "operationId": "list_collections_api_collections_get",
         "parameters": [
+          {
+            "description": "Discover approved calculations. Send an empty string for the first page, or the returned cursor.",
+            "in": "query",
+            "name": "document_calculations_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Discover approved calculations. Send an empty string for the first page, or the returned cursor.",
+              "title": "Document Calculations After"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",

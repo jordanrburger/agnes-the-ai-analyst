@@ -71,6 +71,19 @@ def private_approved_calculation_card(
     }
 
 
+def _protect_calculations(calculations: dict) -> dict:
+    from src.artifacts.agent_access import fence_untrusted
+
+    return {
+        name: {
+            **calculation,
+            "title": fence_untrusted(calculation["title"]),
+            "selection": fence_untrusted(calculation["selection"]) if calculation["selection"] else None,
+        }
+        for name, calculation in calculations.items()
+    }
+
+
 def protect_document_query_metadata(detail: dict) -> dict:
     schema = detail.get("document_query_schema")
     calculations = detail.get("document_calculations")
@@ -93,15 +106,73 @@ def protect_document_query_metadata(detail: dict) -> dict:
             for name, table in schema.items()
         }
     if calculations:
-        protected["document_calculations"] = {
-            name: {
-                **calculation,
-                "title": fence_untrusted(calculation["title"]),
-                "selection": fence_untrusted(calculation["selection"]) if calculation["selection"] else None,
-            }
-            for name, calculation in calculations.items()
-        }
+        protected["document_calculations"] = _protect_calculations(calculations)
     return mark_knowledge_json(protected)
+
+
+_COLLECTION_LIST_NEXT_STEP = (
+    "Every file of a mirror stays reachable: list a folder's files with "
+    "`collection_get(collection_id=..., q=<folder name>)`, or search inside them with "
+    "`collections_search(path_prefix=<folder>)`. A document outside any such folder is "
+    "found by `collections_search` with no `path_prefix` and no `collection_id`."
+)
+
+
+def compact_collection_listing(result: dict, *, compact_base: bool = True) -> dict:
+    from src.mcp_tooling import (
+        MCPOutputTooLarge,
+        compact_nested_lists,
+        mark_knowledge_json,
+        search_max_chars,
+        wire_size,
+    )
+
+    calculation_rows = [
+        {**item, "document_calculations": _protect_calculations(item["document_calculations"])}
+        for item in result.get("items", [])
+        if item.get("document_calculations")
+    ]
+    if calculation_rows:
+        by_id = {item["id"]: item for item in calculation_rows}
+        result = mark_knowledge_json({**result, "items": [by_id.get(item["id"], item) for item in result["items"]]})
+    elif "document_calculations_next_after" in result and result["document_calculations_next_after"] is None:
+        result = {key: value for key, value in result.items() if key != "document_calculations_next_after"}
+    discovering = "document_calculations_next_after" in result
+    if not discovering and not compact_base:
+        return result
+    budget = search_max_chars()
+    try:
+        compact = compact_nested_lists(
+            result,
+            "collections_list",
+            walk=("items",),
+            trim=("paths",),
+            budget=budget,
+            next_step=_COLLECTION_LIST_NEXT_STEP,
+        )
+    except MCPOutputTooLarge:
+        if not discovering:
+            raise
+    else:
+        if not discovering or budget <= 0 or wire_size(compact) <= budget:
+            return compact
+    page = {
+        "items": [{key: item[key] for key in ("id", "name", "document_calculations")} for item in calculation_rows],
+        "document_calculations_next_after": result["document_calculations_next_after"],
+        "truncated": True,
+        "truncated_note": (
+            "Only this page of Approved Calculations fits. "
+            "Call collections_list with document_calculations_after=null to list Collections without calculations."
+        ),
+    }
+    if calculation_rows:
+        page = mark_knowledge_json(page)
+    if budget > 0 and wire_size(page) > budget:
+        raise MCPOutputTooLarge(
+            "This page of Approved Calculations exceeds the tool output budget. "
+            "Use collection_get to read calculations for one Collection."
+        )
+    return page
 
 
 def protect_document_query_result(result: dict) -> dict:

@@ -38,10 +38,10 @@ import threading
 import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import sqlalchemy as sa
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -56,6 +56,7 @@ from app.auth.access import (
 )
 from app.auth.dependencies import get_current_user
 from app.auth.read_scope import get_read_scope, require_collection_read
+from app.auth.session_principal import ChannelPrincipal
 from app.cursor import MAX_OFFSET
 from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
@@ -98,6 +99,7 @@ REINGEST_STALE_PROCESSING_MINUTES = 15
 # GET .../files endpoint and the inline `files` preview on GET .../{id}.
 DEFAULT_FILE_LIST_LIMIT = 25
 MAX_FILE_LIST_LIMIT = 200
+_DOCUMENT_CALCULATION_COLLECTION_PAGE_SIZE = 2
 
 
 def _clamp_file_list_limit(limit: int) -> int:
@@ -141,6 +143,13 @@ class UpdateCollectionRequest(BaseModel):
     description: str | None = Field(None, max_length=2000)
 
 
+class DocumentCalculationOut(BaseModel):
+    title: str
+    selection: str | None
+    revision: str
+    operation: Literal["list", "sum", "join"]
+
+
 class CollectionOut(BaseModel):
     id: str
     slug: str
@@ -150,10 +159,12 @@ class CollectionOut(BaseModel):
     created_by: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
+    document_calculations: dict[str, DocumentCalculationOut] | None = None
 
 
 class CollectionListOut(BaseModel):
     items: list[CollectionOut]
+    document_calculations_next_after: str | None = None
 
 
 class CollectionFileOut(BaseModel):
@@ -412,16 +423,45 @@ def _accessible_corpus_ids(user) -> list[str]:
     return [r["id"] for r in rows if r["id"] in allowed]
 
 
-@router.get("", response_model=CollectionListOut)
+def _add_document_calculations(items: list[dict], after: str) -> str | None:
+    from app.api.document_queries import current_review_manifest
+    from src.ingest.document_source_access import reserved_collection_ids
+    from src.ingest.reviewed_text_evidence import reviewed_calculations
+
+    reserved = reserved_collection_ids()
+    candidates = sorted(
+        (item for item in items if item["id"] > after and item["id"] in reserved),
+        key=lambda item: item["id"],
+    )
+    page = candidates[:_DOCUMENT_CALCULATION_COLLECTION_PAGE_SIZE]
+    for item in page:
+        if (manifest := current_review_manifest(item["id"])) and (calculations := reviewed_calculations(manifest)):
+            item["document_calculations"] = calculations
+    return page[-1]["id"] if len(candidates) > len(page) else None
+
+
+@router.get("", response_model=CollectionListOut, response_model_exclude_unset=True)
 def list_collections(
+    response: Response,
+    document_calculations_after: Annotated[
+        str | None,
+        Query(
+            max_length=255,
+            description="Discover approved calculations. Send an empty string for the first page, or the returned cursor.",
+        ),
+    ] = None,
     user=Depends(get_current_user),
 ):
-    """List collections accessible to the caller (fail-closed)."""
+    """List accessible Collections and optionally discover their approved calculations."""
     reader = read_scope_for_request(user)
-    allowed = reader.accessible_collection_ids
-    rows = [r for r in file_corpora_repo().list_all() if allowed is None or r["id"] in allowed]
+    rows = [r for r in file_corpora_repo().list_all() if reader.can_read_corpus(r["id"])]
     sources = collection_sources(reader)
-    return {"items": [_collection_out(r, sources.get(r["id"])) for r in rows]}
+    items = [_collection_out(r, sources.get(r["id"])) for r in rows]
+    payload: dict[str, Any] = {"items": items}
+    if document_calculations_after is not None and not isinstance(user, ChannelPrincipal):
+        response.headers["Cache-Control"] = "private, no-store"
+        payload["document_calculations_next_after"] = _add_document_calculations(items, document_calculations_after)
+    return payload
 
 
 def _empty_search_hint(searched: int, corpus_id: str | None) -> str:

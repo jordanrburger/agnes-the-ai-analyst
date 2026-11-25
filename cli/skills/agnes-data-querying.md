@@ -67,15 +67,18 @@ For **remote tables**, you MUST either:
 ### Exact answers from connected document tables
 
 For a complete list, a total or a relationship from connected documents, use
-an Approved Calculation when one matches the question. In web chat, find the
-relevant Collection with `collections_list` and look for a matching
-`document_calculations` entry in `collection_get`. Use
+an Approved Calculation when one matches the question. In web chat, check the
+`document_calculations` on the Collections returned by `collections_list`.
+If none matches and `document_calculations_next_after` has a value, pass it as
+`document_calculations_after`. If you already know the Collection, you can
+read its published calculations with `collection_get`. Use
 `collections_prepare_calculation` with the Collection ID, entry key as
 `calculation_id`, and entry `revision` as `calculation_revision`. When it describes
 a selection, put the complete subject strings from the question in `where_values`
 without shortening, translating or dropping prefixes. Pass only these arguments.
 `collections_prepare_calculation` always makes a private card. Omit `private_card`.
-Ask the person to open the card. Access and completeness are checked when it opens.
+Ask the person to check the names when the card has a selection, then open it.
+Access and completeness are checked when it opens.
 If there is no matching Approved Calculation, use `collections_exhaustive_query`
 with the selected Collections and the named table and columns. Give the business
 key and, for a total, the unit. Original prose requires approved records from a

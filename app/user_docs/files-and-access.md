@@ -369,11 +369,13 @@ In a web conversation that you own and can keep private, ask Agnes to prepare
 a private document result. Agnes can find the table and column names when an
 administrator has published them for the Collection. An Approved Calculation
 lets Agnes use the approved scope and unit when you ask in ordinary language.
-Name the subjects you want included. If Agnes asks, tell it
-which tables and columns to use. Select **Show private result**. Agnes makes the
+Name the subjects you want included. When the card shows **Selected names**,
+enter or verify the full names, one per line, and select **Confirm names and show result**.
+Agnes can prefill complete names you put in quotation marks in your question.
+For other calculations, select **Show private result**. Agnes makes the
 conversation private before checking sources under your account and running
 the calculation. Sharing is blocked even if no result appears. Expand
 **Source rows** to see the cited text, line and revision. Only the calculation
-request is saved in the conversation. The values disappear after 30 seconds or
-when you leave the window. Select **Show private result** again for a fresh
-calculation.
+request is saved in the conversation. Edits to selected names stay in the open card.
+The result disappears after 30 seconds or when you leave the window. Open the
+result again for a fresh calculation.

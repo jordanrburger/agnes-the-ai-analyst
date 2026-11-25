@@ -4,7 +4,7 @@
 - Exact document calculations can select named subjects and require evidence for every requested value.
 - Pilot administrators can approve exact calculations on reviewed records from original text and Markdown documents with source line citations.
 - Pilot administrators can publish approved table and column names so chat can prepare an exact calculation from a plain-language question.
-- Approved Calculations let chat prepare a private list, total or join with a defined Collection scope and units.
+- Approved Calculations let chat find and prepare a private list, total or join with a defined Collection scope and units. Readers can check and correct selected names before running it.
 - Supported connected XLSX workbooks retain exact cell values and cite the original sheet and cells.
 - Supported UTF-8 CSV files and plain HTML tables can supply exact source rows. Complete calculations require verified source coverage for every visible document.
 - Searches scoped to pilot document Collections include readable ontology aliases when embedding the question.
