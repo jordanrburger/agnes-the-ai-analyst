@@ -735,6 +735,7 @@ def test_routes_no_other_test_reaches_answer_through_their_response_models(state
         "status": pub["status"],
         "head_version": 1,
         "url": pub["url"],
+        "share_url": pub["share_url"],
     }
 
     visibility = c.put(f"{base}/visibility", json={"visibility": "public"}, headers=tok)
@@ -1024,6 +1025,9 @@ def test_knowledge_bundle_keeps_hidden_comments_from_a_reader(state_backend, see
     headings = bundle["outline"]["headings"]
     assert [(h["level"], h["text"]) for h in headings] == [(1, "Q3"), (2, "Revenue")]
     assert all(text[h["offset"] :].startswith("#" * h["level"] + " " + h["text"]) for h in headings)
+    assert all("id" not in h and "parent_id" not in h for h in headings)
+    assert all(h["id"].startswith("sec_") for h in owner_view["outline"]["headings"])
+    assert bundle["outline"]["status"] == "ok" and bundle["outline"]["revision"] == 1
     assert bundle["artifact"]["latest_version"] == 1 and bundle["as_of"]["head_version"] == 1
 
 

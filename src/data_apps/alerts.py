@@ -27,7 +27,7 @@ EVENT_LABELS = {
     EVENT_APP_ERROR: "App error",
     EVENT_TEST: "Test alert",
 }
-ALERT_TRIGGERS_FOR_SUCCESS = ("manual", "rollback")
+ALERT_TRIGGERS_FOR_SUCCESS = ("manual", "rollback", "publish")
 WAKE_TRIGGER = "wake-redeploy"
 DEPLOY_FAILURE_SHADOW_MINUTES = 10
 SHADOWED_BY_DEPLOY_FAILURE = frozenset(
@@ -92,9 +92,9 @@ def reason_key_of(detail: str) -> str:
 
 
 def enabled() -> bool:
-    from app.instance_config import get_data_app_owner_alerts_enabled
+    from src.repositories import use_pg
 
-    return get_data_app_owner_alerts_enabled()
+    return use_pg()
 
 
 def _repo() -> Any:
@@ -335,7 +335,9 @@ def _emit(
         for channel, target_id, extra in destinations
     ]
     if wait:
-        with ThreadPoolExecutor(max_workers=min(max(len(jobs), 1), TEST_CONCURRENCY), thread_name_prefix="data-app-alerts-test") as pool:
+        with ThreadPoolExecutor(
+            max_workers=min(max(len(jobs), 1), TEST_CONCURRENCY), thread_name_prefix="data-app-alerts-test"
+        ) as pool:
             futures = [pool.submit(_run_delivery, repo, context, base, *job) for job in jobs]
             return [future.result() for future in futures]
     results: list[dict[str, Any]] = []

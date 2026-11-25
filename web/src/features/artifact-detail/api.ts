@@ -1,7 +1,10 @@
+import type { CheckBody } from '../share-dialog/outcome'
+import { postShareCheck } from '../share-dialog/useShareCheck'
 import type { ApiClient } from '../../api/client'
 import { irreversible, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { z } from 'zod'
+import { decideArtifactAccess } from '../artifact-access/api'
 
 const reminderAgentList = z.union([
   z.object({
@@ -279,13 +282,17 @@ export const artifactDetailApi = (api: ApiClient) => ({
       if (page.length < ACCESS_REQUEST_PAGE) return all
     }
   },
+  pendingAccessRequest: async (requestId: string): Promise<AccessRequestItem[]> =>
+    (
+      await unwrap(
+        api.GET('/api/artifacts/access-requests', {
+          params: { query: { request_id: requestId } },
+        }),
+      )
+    ).items,
+  checkSharing: (id: string, body: CheckBody) => postShareCheck(api, id, body),
   decideAccessRequest: (requestId: string, decision: 'approve' | 'decline', level?: string) =>
-    unwrap(
-      api.POST('/api/artifacts/access-requests/{request_id}/decision', {
-        params: { path: { request_id: requestId } },
-        body: level && decision === 'approve' ? { decision, level } : { decision },
-      }),
-    ),
+    decideArtifactAccess(api, requestId, decision, { level }),
   accessRequest: (requestId: string) =>
     unwrap(
       api.GET('/api/artifacts/access-requests/{request_id}', {
@@ -353,17 +360,6 @@ export const artifactDetailApi = (api: ApiClient) => ({
     unwrap(
       api.DELETE('/api/artifacts/{artifact_id}/watches/{watch_id}', {
         params: { path: { artifact_id: id, watch_id: watchId } },
-      }),
-    ),
-  updateWatch: (
-    id: string,
-    watchId: string,
-    events: components['schemas']['WatchUpdate']['events'],
-  ): Promise<ArtifactWatch> =>
-    unwrap(
-      api.PATCH('/api/artifacts/{artifact_id}/watches/{watch_id}', {
-        params: { path: { artifact_id: id, watch_id: watchId } },
-        body: { events },
       }),
     ),
   testChannel: (channelId: string): Promise<DeliveryTestResult> =>

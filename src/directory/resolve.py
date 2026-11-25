@@ -99,7 +99,9 @@ def person(email: str) -> dict[str, Any] | None:
     attrs = repo.get(normalized)
     account = _account(normalized)
     if attrs is None and account is None:
-        return None
+        held = repo.resolve_person(normalized)
+        primary = normalize_email(held["primary_email"]) if held else ""
+        return person(primary) if primary and primary != normalized else None
     reports = repo.reports_of(normalized)
     manager_email = (attrs or {}).get("manager_email")
     stale = not_reported_by_email([normalized, manager_email or "", *(r["email"] for r in reports)])
@@ -151,6 +153,12 @@ def _branches(leaf: str, skip: frozenset[str]) -> dict[tuple[str, ...], list[_Ro
             if part == leaf:
                 branches.setdefault(tuple(path[:index]), []).append((attributes[email], path, index))
     return branches
+
+
+def members(unit_path: list[str], skip: frozenset[str] = frozenset()) -> list[_Row]:
+    if not unit_path:
+        return []
+    return _branches(unit_path[-1], skip).get(tuple(unit_path[:-1]), [])
 
 
 def _unit_view(leaf: str, parents: list[str], rows: list[_Row]) -> dict[str, Any]:

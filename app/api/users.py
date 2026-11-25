@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 import duckdb
 from argon2 import PasswordHasher
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
@@ -531,7 +532,9 @@ async def create_user(
         if invite_door:
             sign_in_url = build_sign_in_url(request, "/login")
             invite_url = None if link_withheld else sign_in_url
-            invite_email_sent = send_sign_in_invite_email(email, sign_in_url, invite_door.label)
+            invite_email_sent = send_sign_in_invite_email(
+                email, sign_in_url, invite_door.label, inviter=user.get("name") or user.get("email")
+            )
         else:
             token = secrets.token_urlsafe(32)
             repo.update(
@@ -540,7 +543,7 @@ async def create_user(
                 setup_token_created=datetime.now(UTC),
             )
             invite_url = None if link_withheld else build_setup_url(request, email, token)
-            invite_email_sent = send_setup_email(request, email, token)
+            invite_email_sent = send_setup_email(request, email, token, inviter=user.get("name") or user.get("email"))
         _audit(conn, user["id"], "user.invite", user_id, {"email": email, "email_sent": invite_email_sent})
         product_events.record(
             "user.invited",
@@ -949,7 +952,9 @@ async def delete_user(
     if hard:
         # GDPR hard-delete: purge all chat sessions and per-user workdir
         # files in addition to removing the user row.
-        _purge_user_chat_data(conn, request, target_email, actor_id=user["id"], target_user_id=target["id"])
+        await run_in_threadpool(
+            _purge_user_chat_data, conn, request, target_email, actor_id=user["id"], target_user_id=target["id"]
+        )
 
 
 @router.post("/{user_id}/reset-password", response_model=ResetPasswordResponse)
@@ -979,7 +984,7 @@ async def reset_password(
     # user sets a new password, NOT to the magic-link verify endpoint (which would
     # log them in without prompting for a new password).
     reset_url = None if link_withheld else build_reset_url(request, target["email"], token)
-    email_sent = send_reset_email(request, target["email"], token)
+    email_sent = send_reset_email(request, target["email"], token, reset_by=user.get("name") or user.get("email"))
     return ResetPasswordResponse(email=target["email"], reset_url=reset_url, email_sent=email_sent)
 
 

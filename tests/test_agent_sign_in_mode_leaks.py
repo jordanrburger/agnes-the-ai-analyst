@@ -282,7 +282,8 @@ def test_an_agent_pat_cannot_reach_passthrough_tools(seeded_app):
 
 def test_the_audit_row_names_who_drove_the_call_and_whose_account_signed_in(seeded_app, delegation):
     import json
-    from types import SimpleNamespace
+
+    from fastapi import Request
 
     from app.api.mcp_passthrough import InvokeRequest, invoke_passthrough_tool
     from connectors.mcp.client import ToolCallResult
@@ -295,7 +296,7 @@ def test_the_audit_row_names_who_drove_the_call_and_whose_account_signed_in(seed
             invoke_passthrough_tool(
                 d["linear"]["tool_id"],
                 InvokeRequest(arguments={}),
-                SimpleNamespace(state=SimpleNamespace()),
+                Request({"type": "http", "headers": []}),
                 d["child"](),
             )
         )
@@ -373,7 +374,8 @@ def test_an_unreadable_agent_token_refuses_cleanly(seeded_app, monkeypatch, dele
 
 def test_an_agent_token_call_is_not_audited_as_the_drivers_sign_in(seeded_app, monkeypatch, delegation):
     import json
-    from types import SimpleNamespace
+
+    from fastapi import Request
 
     from app.api.mcp_passthrough import InvokeRequest, invoke_passthrough_tool
     from connectors.mcp.client import ToolCallResult
@@ -387,7 +389,7 @@ def test_an_agent_token_call_is_not_audited_as_the_drivers_sign_in(seeded_app, m
             invoke_passthrough_tool(
                 d["linear"]["tool_id"],
                 InvokeRequest(arguments={}),
-                SimpleNamespace(state=SimpleNamespace()),
+                Request({"type": "http", "headers": []}),
                 d["child"](),
             )
         )

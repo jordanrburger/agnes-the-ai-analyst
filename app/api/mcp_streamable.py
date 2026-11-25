@@ -81,7 +81,6 @@ from app.auth.mcp_edge_identity import (
 )
 from app.auth.mcp_edge_identity import STATE_KEY as EDGE_STATE_KEY
 from app.auth.mcp_edge_identity import active_config as edge_active_config
-from app.auth.mcp_edge_identity import full_tools as edge_full_tools
 from app.auth.mcp_oauth import MCP_OAUTH_DEFAULT_SCOPES, AgnesMCPOAuthProvider
 from app.auth.public_url import (
     alias_hosts,
@@ -159,12 +158,23 @@ def _transport_label() -> str:
     return "mcp_streamable"
 
 
+def _admin_reads_only() -> bool:
+    from app.auth.admin_gate import chat_admin_reads_open
+    from app.auth.jwt import verify_token
+    from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
+
+    access = get_access_token()
+    if access is None or not access.token or getattr(access, "client_id", None) != NATIVE_SANDBOX_BROKER_CLIENT_ID:
+        return False
+    return chat_admin_reads_open(verify_token(access.token), "GET")
+
+
 def _admin_gate_closed() -> bool:
     from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
 
     access = get_access_token()
     client_id = getattr(access, "client_id", None)
-    return client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID or (is_edge_client(client_id) and not edge_full_tools())
+    return client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID and not _admin_reads_only()
 
 
 class _EdgeIdentityMiddleware:
@@ -265,6 +275,16 @@ def _current_caller_id() -> str | None:
     return str(sub) if sub else None
 
 
+def _current_chat_session_id() -> str | None:
+    access = get_access_token()
+    if access is None or not access.token:
+        return None
+    from app.auth.jwt import verify_token
+
+    session_id = (verify_token(access.token) or {}).get("chat_session_id")
+    return session_id if isinstance(session_id, str) and session_id else None
+
+
 def _current_chat_turn_id() -> str | None:
     access = get_access_token()
     if access is None or not access.token:
@@ -320,17 +340,22 @@ def _current_passthrough_caller() -> object | None:
         from app.auth.jwt import verify_token
 
         payload = verify_token(access.token) or {}
-        if payload.get("typ") != "agent_session":
+        if payload.get("typ") != "agent_session" and not payload.get("chat_session_id"):
             sub = payload.get("sub")
             return str(sub) if sub else None
         from app.auth.pat_resolver import resolve_token_to_user
-        from app.auth.session_principal import AgentPrincipal
+        from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
 
         principal, _ = resolve_token_to_user(None, access.token)
     except Exception:
         logger.exception("Streamable MCP: passthrough caller resolution failed")
         return None
-    return principal if isinstance(principal, AgentPrincipal) else None
+    if isinstance(principal, PRINCIPAL_TYPES):
+        return principal
+    if payload.get("typ") == "agent_session":
+        return principal if isinstance(principal, AgentPrincipal) else None
+    sub = payload.get("sub")
+    return str(sub) if principal is not None and sub else None
 
 
 def _caller_may_remember() -> bool:
@@ -1059,13 +1084,15 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_may_read_repository_fn=_caller_may_read_repository,
             caller_has_shared_notes_fn=_caller_has_shared_notes,
             caller_is_person_fn=_caller_is_person,
+            admin_reads_only_fn=_admin_reads_only,
+            chat_session_fn=_current_chat_session_id,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool call,
     # shared with the SSE transport via the same wrapper — see its docstring.
     try:
-        install_tool_call_audit(mcp, caller_id_fn=_current_passthrough_caller)
+        install_tool_call_audit(mcp, caller_id_fn=_current_passthrough_caller, chat_session_fn=_current_chat_session_id)
     except Exception:
         logger.exception("Streamable MCP: tool-call audit install failed")
     mcp.middleware.append(_mark_always_loaded_tools)

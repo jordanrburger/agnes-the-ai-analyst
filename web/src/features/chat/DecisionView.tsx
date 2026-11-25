@@ -11,7 +11,6 @@ export interface DecisionHandlers {
   client: ChatApi
   memory: boolean
   quickChoices?: boolean
-  askAgain?: boolean
   focusComposer?: () => void
   onApproval: (requestId: string, decision: ApprovalChoice, change?: string) => void
   onAnswer: (requestId: string, answers: Record<string, string>) => void

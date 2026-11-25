@@ -16,16 +16,19 @@ from src.models.session_classification import (
     SessionSensitivityState,
 )
 from src.models.session_classification_chunk import SessionClassificationChunk
+from src.models.session_sensitivity_answer import SessionSensitivityAnswer
+from src.session_telemetry.clients import STORED_CLIENTS
 
 _TABLE = SessionClassification.__table__
 _CHUNKS = SessionClassificationChunk.__table__
 _HISTORY = SessionClassificationHistory.__table__
+_ANSWERS = SessionSensitivityAnswer.__table__
 _STATE = SessionSensitivityState.__table__
 ENABLED_SINCE_KEY = "enabled_since"
 ANALYST_SOURCE = "analyst"
 CHAT_SOURCE = "chat"
 SOURCES = (ANALYST_SOURCE, CHAT_SOURCE)
-STORE_CLIENTS = ("claude_code", "codex")
+STORE_CLIENTS = STORED_CLIENTS
 _ATTENTION = "(content_seen_at is null or status = 'error')"
 _CHAT_OWNER = (
     "coalesce((select u.id from users u where u.email = cs.user_email order by u.id limit 1), "
@@ -76,7 +79,7 @@ _DUE_CANDIDATES = sa.text(
     "sessions as (select * from store union all select * from files "
     "union all select * from chats where user_id is not null) "
     "select c.source, c.thread_id, c.user_id, c.owners, c.first_at, c.end_at, c.changed_at, "
-    "sc.checked, sc.decision, sc.status, sc.rated_at, sc.categories, "
+    "sc.checked, sc.decision, sc.status, sc.rated_at, sc.categories, sc.provider, sc.versions, "
     "coalesce(" + _WINDOW_REQUESTIONED + ", false) as requestioned "
     "from sessions c left join session_classification sc on sc.source = c.source and sc.thread_id = c.thread_id "
     "where sc.purged_at is null "
@@ -326,6 +329,47 @@ class SessionClassificationPgRepository:
         with self._engine.begin() as conn:
             return int(conn.execute(stmt).scalar_one())
 
+    def store_chunks(self, source: str, thread_id: str, chunks: Sequence[Mapping[str, Any]]) -> bool:
+        with self._engine.begin() as conn:
+            where = (_TABLE.c.source == source, _TABLE.c.thread_id == thread_id)
+            row = conn.execute(sa.select(_TABLE.c.rated_at, _TABLE.c.purged_at).where(*where).with_for_update()).first()
+            if row is None or row.rated_at is not None or row.purged_at is not None:
+                return False
+            conn.execute(sa.delete(_CHUNKS).where(_CHUNKS.c.source == source, _CHUNKS.c.thread_id == thread_id))
+            if chunks:
+                conn.execute(
+                    sa.insert(_CHUNKS),
+                    [
+                        {
+                            "source": source,
+                            "thread_id": thread_id,
+                            "idx": chunk["idx"],
+                            "sha256": chunk["sha256"],
+                            "chars": chunk["chars"],
+                            "details": dict(chunk.get("details") or {}),
+                        }
+                        for chunk in chunks
+                    ],
+                )
+        return True
+
+    def cached_answers(self, digests: Sequence[str], *, model: str, questions: int) -> dict[str, dict[str, Any]]:
+        wanted = list(dict.fromkeys(digests))
+        if not wanted:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.select(_ANSWERS.c.sha256, _ANSWERS.c.scores).where(
+                    _ANSWERS.c.sha256.in_(wanted), _ANSWERS.c.model == model, _ANSWERS.c.questions == questions
+                )
+            )
+            return {row.sha256: dict(row.scores or {}) for row in rows}
+
+    def save_answer(self, digest: str, *, model: str, questions: int, scores: Mapping[str, Any]) -> None:
+        stmt = pg_insert(_ANSWERS).values(sha256=digest, model=model, questions=questions, scores=dict(scores))
+        with self._engine.begin() as conn:
+            conn.execute(stmt.on_conflict_do_nothing(index_elements=["sha256", "model", "questions"]))
+
     def chunk_details(self, source: str, thread_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -381,8 +425,6 @@ class SessionClassificationPgRepository:
                     "SELECT cs.id, CASE WHEN cs.channel_thread_id IS NOT NULL THEN 'channel' ELSE 'participant' END "
                     "FROM chat_sessions cs WHERE cs.id = ANY(:ids) AND (cs.channel_thread_id IS NOT NULL "
                     "OR (:email <> '' AND (lower(cs.user_email) = lower(:email) "
-                    "OR EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = cs.id "
-                    "AND (p.user_id = :uid OR lower(p.user_email) = lower(:email))) "
                     "OR EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = cs.id "
                     "AND lower(m.sender_email) = lower(:email)))) "
                     "OR (:uid <> '' AND (EXISTS (SELECT 1 FROM agent_runs r WHERE r.session_id = cs.id "
@@ -523,6 +565,7 @@ class SessionClassificationPgRepository:
                     _TABLE.c.decision,
                     _TABLE.c.rated_at,
                     sa.func.greatest(_TABLE.c.last_event_at, received).label("last_event_at"),
+                    _TABLE.c.content_seen_at,
                 )
                 .where(*conditions)
                 .order_by(_TABLE.c.source, _TABLE.c.thread_id)
@@ -692,6 +735,7 @@ class SessionClassificationPgRepository:
                     _TABLE.c.decision,
                     _TABLE.c.rated_at,
                     _TABLE.c.last_event_at,
+                    _TABLE.c.content_seen_at,
                 )
                 .where(*conditions)
                 .order_by(_TABLE.c.source, _TABLE.c.thread_id)

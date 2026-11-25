@@ -76,8 +76,6 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = True) -> s
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
-    if getattr(session, "is_co_session", False):
-        raise HTTPException(status_code=403, detail="mcp_not_available_to_co_session")
     agent = None
     agent_id = getattr(session, "agent_id", None)
     if agent_id:
@@ -115,6 +113,9 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = True) -> s
         extra_claims = {"scope": "mcp-oauth", "chat_session_id": session_id}
         if shape.admin_gate_closed:
             extra_claims = {"scope": "chat", "chat_session_id": session_id, ADMIN_GATE_CLOSED_CLAIM: True}
+        from src.source_access.channel_reach import channel_claims
+
+        extra_claims.update(channel_claims(session))
         token = create_access_token(
             user_id=user["id"],
             email=user["email"],

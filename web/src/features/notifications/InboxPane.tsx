@@ -28,6 +28,7 @@ export interface InboxPaneProps {
   onClose: () => void
   onOpenPage: (item: NotificationItem, href: string) => void
   onMarkRead: (item: NotificationItem) => void
+  onRemove: (item: NotificationItem) => void
   onLeave: (href: string) => void
   onChanged?: () => void
 }
@@ -69,6 +70,7 @@ export function InboxPane({
   onClose,
   onOpenPage,
   onMarkRead,
+  onRemove,
   onLeave,
   onChanged,
 }: InboxPaneProps) {
@@ -159,7 +161,7 @@ export function InboxPane({
             {displayTitle(item)}
           </RecordTitle>
         )}
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
+        <div className="tw:ml-auto tw:flex tw:items-center tw:gap-1">
           {item && content.kind === 'panel' && content.panel.name === 'share_request' && (
             <PageLink
               item={item}
@@ -254,6 +256,7 @@ export function InboxPane({
               agentProfiles={agentProfiles}
               now={now}
               onMarkRead={onMarkRead}
+              onRemove={onRemove}
               onViewDetails={setDetailsId}
               onOpenPage={onOpenPage}
               onLeave={onLeave}

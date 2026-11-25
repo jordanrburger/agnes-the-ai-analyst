@@ -72,8 +72,16 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "agent_responsibilities": ["agent_id", "position"],
+    "directory_admin_edits": ["person_id", "field"],
+    "directory_scim_resources": ["source", "scim_id"],
+    "directory_photos": ["person_id", "provider"],
+    "directory_source_rows": ["source", "person_id"],
+    "unit_groups": ["group_id"],
+    "directory_absences": ["source", "person_id", "start_date", "end_date"],
     "access_policy_writers": ["table_id"],
     "data_app_jobs": ["app_id", "name"],
+    "data_app_agent_access": ["app_id"],
     "agent_channels": ["channel_id"],
     "agent_exchange_policies": ["owner_user_id"],
     "agent_handoff_permissions": ["owner_user_id", "from_agent_id", "to_agent_id"],
@@ -98,6 +106,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_thread_post_receipts": ["producer_key"],
     "user_memory_settings": ["user_id"],
     "session_classification_chunks": ["source", "thread_id", "idx"],
+    "session_sensitivity_answers": ["sha256", "model", "questions"],
     "session_sensitivity_state": ["key"],
     "chat_channel_members": ["channel_id", "user_id"],
     "chat_channel_scope_items": ["channel_id", "resource_type", "resource_id"],
@@ -107,6 +116,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "admin_queue_backlog": ["queue_key", "item_id"],
     "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],
+    "chat_card_facts": ["session_id", "request_id"],
+    "fast_path_decisions": ["source", "thread_id", "turn_index"],
     "chat_owner": ["chat_id"],
     "artifact_search_sections": ["artifact_id", "page_id", "ordinal"],
     "artifact_page_aliases": ["artifact_id", "alias"],
@@ -121,7 +132,10 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_parts": ["artifact_id", "sha256"],
     "artifact_version_parts": ["artifact_id", "number", "role", "name"],
     "artifact_look_locks": ["artifact_id"],
+    "artifact_working_copy_revisions": ["working_copy_id", "revision"],
+    "artifact_working_copy_md_edits": ["working_copy_id", "revision"],
     "render_evidence": ["job_id", "idx"],
+    "artifact_previews": ["artifact_id", "version_number"],
     "chat_turns": ["chat_id", "turn_id"],
     "llm_call_intents": ["call_id"],
     "client_session_events": ["part", "session_id", "event_key"],
@@ -139,6 +153,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_sheet_drafts": ["artifact_id"],
     "artifact_reader_drafts": ["artifact_id", "version_number", "page_key", "reader_kind", "reader_id"],
     "artifact_response_receipts": ["artifact_id", "reader_kind", "reader_id", "ref"],
+    "artifact_thumbs": ["artifact_id", "width"],
+    "artifact_link_words": ["words"],
     "artifact_sheet_draft_changes": ["artifact_id", "revision"],
     "artifact_page_versions": ["page_id", "number"],
     "artifact_spaces": ["artifact_id"],
@@ -150,6 +166,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_voice_settings": ["agent_id"],
     "user_preferences": ["user_id"],
     "user_agent_approval_levels": ["user_id", "agent_id"],
+    "user_agent_listings": ["user_id", "agent_id"],
     "agent_voice_extensions": ["extension"],
     "user_phone_pins": ["user_id"],
     "voice_dtmf_failures": ["call_sid", "kind", "seq"],
@@ -176,7 +193,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_priorities": ["agent_id"],
     "agent_avatars": ["agent_id"],
     "home_layouts": ["user_id"],
+    "data_package_quality_reports": ["package_id"],
     "agent_contacts": ["agent_id", "user_id"],
+    "agent_question_hops": ["question_id", "seq"],
     "agent_task_runs": ["run_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
     "mcp_source_member_access": ["source_id"],
@@ -185,6 +204,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "metric_execution_policies": ["metric_id"],
     "metric_owners": ["metric_id"],
     "certified_query_checks": ["certification_id"],
+    "certified_query_recertification_notices": ["certification_id", "artifact_id"],
     "metric_reference_links": ["metric_id"],
     "semantic_feedback_votes": ["feedback_id", "user_id"],
     "mcp_source_status": ["source_id"],
@@ -283,6 +303,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # source; PK is (connection_id, kind, stable_id), not "id".
     "sharepoint_crawl_items": ["connection_id", "kind", "stable_id"],
     "sharepoint_facts_docs": ["connection_id", "doc_key"],
+    "sharepoint_label_observations": ["connection_id", "item_id"],
     # per-collection fact stats (0105) — PG-only with no DuckDB source; the
     # summary row is keyed by the collection alone, the two membership
     # tables by (collection, fact) / (collection, edge). `extraction_
@@ -328,6 +349,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_data_snapshots": ["artifact_id", "query_name"],
     "artifact_metric_usage": ["artifact_id", "query_name"],
     "artifact_certified_query_usage": ["artifact_id", "query_name"],
+    "artifact_certified_locks": ["artifact_id", "query_name"],
     # artifacts personal tags (0125) — PG-only with no DuckDB source; one
     # row per (user, artifact, tag), so the triple IS the identity.
     "artifact_user_tags": ["user_id", "artifact_id", "tag"],
@@ -347,6 +369,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # Session-analysis clustering (0146_session_topics). Like session_facets
     # above, these are keyed on natural pairs/triples rather than "id".
     "session_facet_embeddings": ["source", "thread_id"],
+    "embedding_serving": ["key"],
+    "corpus_chunk_vectors": ["chunk_id", "model"],
+    "knowledge_repository_chunk_vectors": ["chunk_id", "model"],
     "session_topics": ["run_id", "topic_id"],
     "session_topic_assignments": ["run_id", "source", "thread_id"],
     "session_failure_issues": ["cluster_key"],

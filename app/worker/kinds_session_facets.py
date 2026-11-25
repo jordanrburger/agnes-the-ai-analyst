@@ -61,7 +61,7 @@ from urllib.parse import urlsplit
 
 from app.instance_config import get_memory_config, get_public_url, get_session_analysis_config
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
-from src.agent_runs import UNATTENDED_TRIGGER_KINDS, end_reason
+from src.agent_runs import TASK_YIELD, UNATTENDED_TRIGGER_KINDS, end_reason
 from src.corporate_memory.capture import (
     CaptureStatus,
     capture_memory_signals,
@@ -70,11 +70,19 @@ from src.corporate_memory.capture import (
     retry_capture,
     unreadable_capture,
 )
+from src.corporate_memory.brain_links import definitions_for
 from src.corporate_memory.llm_client import build_memory_extractor
 from src.observability.llm_context import current_llm_context, llm_context
-from src.repositories import agent_runs_repo, chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
+from src.repositories import (
+    agent_runs_repo,
+    agent_tasks_repo,
+    chat_message_feedback_repo,
+    export_watermarks_repo,
+    session_facets_repo,
+)
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import (
+    MIN_CALL_BUDGET_S,
     FacetExtractionError,
     FacetsProviderRefused,
     extract_facets,
@@ -119,11 +127,16 @@ def walk_watermark_name(version: int) -> str:
 
 
 ENDING_KEPT_WATERMARK = "session_facets:ending_kept"
+DELIVERED_RESULT_WATERMARK = "session_facets:delivered_result"
 CORRECT_REFUSAL_SINCE_WATERMARK = "session_facets:correct_refusal_since"
 
 
 def note_ending_kept_rendering() -> None:
     export_watermarks_repo().set_if_absent(ENDING_KEPT_WATERMARK, datetime.now(UTC), "")
+
+
+def note_delivered_result_rendering() -> None:
+    export_watermarks_repo().set_if_absent(DELIVERED_RESULT_WATERMARK, datetime.now(UTC), "")
 
 
 def note_correct_refusal_cutover() -> None:
@@ -210,11 +223,6 @@ def _is_transient(exc: BaseException) -> bool:
 
 TICK_BUDGET_SECONDS = 240
 
-#: Below this many remaining seconds, a conversation is not even started —
-#: too little of the tick budget is left for a round trip to realistically
-#: finish, so starting one would just occupy a worker thread until the
-#: provider itself times out. Treated exactly like running out of budget
-#: entirely: the record is left for the next tick, never marked failed.
 MIN_CALL_TIMEOUT_SECONDS = 5.0
 
 #: A watermark-less first run walks every conversation ever held — mirrors
@@ -478,6 +486,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
                 output=tool_text(t.get("output")),
                 input=tool_text(t.get("input")),
                 turn_id=str(t.get("turn_id") or ""),
+                is_error=bool(t.get("is_error")),
             )
             for t in tool_calls
             if isinstance(t, dict)
@@ -493,12 +502,33 @@ def with_public_host(records: list[ConversationRecord]) -> list[ConversationReco
 def with_run_ends(records: list[ConversationRecord]) -> list[ConversationRecord]:
     try:
         runs = agent_runs_repo().latest_run_ends([record.thread_id for record in records])
+        ends = {thread: end_reason(run) for thread, run in runs.items()}
+        delivering = {
+            thread: str(run["id"])
+            for thread, run in runs.items()
+            if ends[thread] == "completed" and run.get(TASK_YIELD) == "deliver"
+        }
+        delivered = agent_tasks_repo().delivered_results(delivering.values()) if delivering else {}
     except RequiresPostgresBackend:
         return records
-    return [
-        replace(record, run_end_reason=end_reason(runs[record.thread_id])) if record.thread_id in runs else record
-        for record in records
-    ]
+    deliveries = {thread: delivered[run_id] for thread, run_id in delivering.items() if run_id in delivered}
+    topics = _chat_readiness([topic for topic, _text in deliveries.values()]) if deliveries else {}
+    out = []
+    for record in records:
+        if record.thread_id not in runs:
+            out.append(record)
+            continue
+        topic, text = deliveries.get(record.thread_id, (None, None))
+        readiness = topics.get(topic, "wait") if topic else None
+        out.append(
+            replace(
+                record,
+                run_end_reason=ends[record.thread_id],
+                delivered_result=text if readiness == "ready" else None,
+                delivery_readiness=readiness,
+            )
+        )
+    return out
 
 
 def with_unattended(records: list[ConversationRecord]) -> list[ConversationRecord]:
@@ -580,6 +610,7 @@ def run_session_facets(payload: dict) -> dict:
         # DuckDB app-state instance: this feature does not exist there.
         return _skipped("requires the Postgres app-state backend")
     note_correct_refusal_cutover()
+    note_delivered_result_rendering()
     if personal_signals:
         note_ending_kept_rendering()
 
@@ -712,9 +743,13 @@ def run_session_facets(payload: dict) -> dict:
     cached = facets_repo.get_cache_keys("chat", [r.thread_id for r in page])
     candidates = [r for r in page if not already_extracted(cached.get(r.thread_id), r.conversation_end, version)]
     readiness = _chat_readiness([r.thread_id for r in candidates])
+    for r in candidates:
+        if r.delivery_readiness == "wait" and readiness.get(r.thread_id) == "ready":
+            readiness[r.thread_id] = "wait"
     unrated = sum(1 for state in readiness.values() if state == "wait")
     held = sum(1 for state in readiness.values() if state == "never")
     candidates = [r for r in candidates if readiness.get(r.thread_id) == "ready"]
+    brain = definitions_for(candidates)
 
     processed = 0
     failed = 0
@@ -723,24 +758,8 @@ def run_session_facets(payload: dict) -> dict:
     provider_refusals: list[FacetsProviderRefused] = []
 
     def _one(record):
-        """Extract and store one conversation. Returns True on a stored row.
-
-        The deadline bounds each call directly now: the REMAINING tick
-        budget is passed to ``extract_facets`` as ``timeout_s`` (see
-        ``connectors/llm/base.py::StructuredExtractor.extract_json``), so a
-        call already in flight is cut by the provider client's own timeout
-        at our deadline instead of running to the provider's worst case.
-        Below ``MIN_CALL_TIMEOUT_SECONDS`` remaining, a call is not even
-        started — too little budget is left for a round trip to
-        realistically finish, so starting one would just occupy a worker
-        thread until the provider itself times out. Either way (budget
-        already gone, or too little left to start) the record is left for
-        the next tick exactly like a transient provider failure: the page
-        holds and is re-read, and conversations that already succeeded are
-        cache hits next time.
-        """
         remaining = deadline - time.monotonic()
-        if remaining < MIN_CALL_TIMEOUT_SECONDS or provider_refusals:
+        if remaining < MIN_CALL_BUDGET_S or provider_refusals:
             return None
         try:
             result = extract_facets(
@@ -750,6 +769,7 @@ def run_session_facets(payload: dict) -> dict:
                 timeout_s=remaining,
                 knowledge_signals=knowledge_signals,
                 personal_signals=personal_signals,
+                **({} if brain is None else {"brain_definitions": brain.get(record.thread_id, ())}),
             )
         except FacetExtractionError as exc:
             refusal = provider_refusal(exc, model)
@@ -1011,6 +1031,56 @@ def _chat_records(thread_ids: list[str]) -> list[dict]:
 
 def chat_capture_records(thread_ids: list[str]) -> dict[str, ConversationRecord]:
     return {str(conv.get("thread_id") or ""): record_from_conversation(conv) for conv in _chat_records(thread_ids)}
+
+
+def chat_record_now(thread_id: str) -> tuple[ConversationRecord, datetime | None] | None:
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(thread_id)
+    if session is None or getattr(session, "profile", None):
+        return None
+    for conv in _chat_records([thread_id]):
+        record = record_from_conversation(conv)
+        if record.thread_id == thread_id and record.has_conversation:
+            ready = with_public_host(with_run_ends(with_unattended([record])))[0]
+            return ready, _feedback_seen_at(conv.get("feedback_json"))
+    return None
+
+
+def analyse_chat_now(record: ConversationRecord, feedback_seen_at: datetime | None, *, deadline: float) -> str:
+    cfg = get_session_analysis_config()
+    if cfg is None or "chat" not in cfg["corpora"]:
+        return "corpus_off"
+    if get_memory_config() is None:
+        return "memory_off"
+    readiness = _chat_readiness([record.thread_id]).get(record.thread_id)
+    if readiness != "ready" or record.delivery_readiness == "wait":
+        return "not_ready"
+    extractor = session_analysis_extractor(cfg["model"], "session_facets")
+    memory_extractor = build_memory_extractor()
+    model = extractor_model(extractor) or cfg["model"] or "unknown"
+    brain = definitions_for([record])
+    result = extract_facets(
+        record,
+        extractor,
+        model=model,
+        timeout_s=max(MIN_CALL_BUDGET_S, deadline - time.monotonic()),
+        knowledge_signals=True,
+        personal_signals=_personal_capture_on(),
+        **({} if brain is None else {"brain_definitions": brain.get(record.thread_id, ())}),
+    )
+    row = result.to_row()
+    row["feedback_seen_at"] = feedback_seen_at
+    if not session_facets_repo().upsert(row):
+        return "newer_stored"
+    capture_memory_signals(
+        result,
+        memory_extractor,
+        model=extractor_model(memory_extractor) or model,
+        arrived_at=record.conversation_end,
+        deadline=deadline,
+    )
+    return "analysed"
 
 
 def _model_failure_fields(row: dict) -> tuple[str, str]:

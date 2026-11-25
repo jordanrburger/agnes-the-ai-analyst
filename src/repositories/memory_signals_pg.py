@@ -226,18 +226,15 @@ class MemorySignalsPgRepository:
         prompt_version: int,
         conversation_end: datetime | None,
         same_version: bool = False,
-        earlier_ends: bool = False,
     ) -> list[dict[str, Any]]:
         if conversation_end is None:
             return []
         table = self._table
         below = prompt_version + 1 if same_version else prompt_version
-        replaced = sa.and_(table.c.prompt_version < below, table.c.conversation_end == conversation_end)
-        if earlier_ends:
-            replaced = sa.or_(
-                replaced,
-                sa.and_(table.c.prompt_version <= prompt_version, table.c.conversation_end < conversation_end),
-            )
+        replaced = sa.or_(
+            sa.and_(table.c.prompt_version < below, table.c.conversation_end == conversation_end),
+            sa.and_(table.c.prompt_version <= prompt_version, table.c.conversation_end < conversation_end),
+        )
         stmt = (
             sa.select(table)
             .where(
@@ -263,7 +260,6 @@ class MemorySignalsPgRepository:
         agent_rows: Sequence[dict[str, Any]] = (),
         same_end_recapture: bool = False,
         reconcile_without_superseded: bool = False,
-        earlier_ends: bool = False,
     ) -> bool:
         table = self._table
         older = table.c.prompt_version < prompt_version
@@ -299,7 +295,6 @@ class MemorySignalsPgRepository:
                 prompt_version=prompt_version,
                 conversation_end=conversation_end,
                 same_version=same_end_recapture,
-                earlier_ends=earlier_ends,
             )
             conn.execute(sa.delete(table).where(same_conversation))
             unconsumed = 0
@@ -928,6 +923,55 @@ class MemorySignalsPgRepository:
             )
             .order_by(captures.c.updated_at, captures.c.source, captures.c.thread_id)
             .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    @contextmanager
+    def conversation_claim(self, *, source: str, thread_id: str) -> Iterator[bool]:
+        key = f"memory_improve:{source}:{thread_id}"
+        with self._engine.connect() as conn:
+            held = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": key}).scalar())
+            conn.commit()
+            try:
+                yield held
+            finally:
+                if held:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": key})
+                conn.commit()
+
+    def unconsumed_conversation(
+        self, *, source: str, thread_id: str, prompt_version: int, reader: MemoryReader
+    ) -> dict[str, Any] | None:
+        reader.require_organisation()
+        captures = self._captures
+        stmt = sa.select(
+            captures.c.source, captures.c.thread_id, captures.c.conversation_end, captures.c.updated_at
+        ).where(
+            captures.c.source == source,
+            captures.c.thread_id == thread_id,
+            captures.c.prompt_version == prompt_version,
+            captures.c.status == CAPTURE_COMPLETE,
+            sa.or_(captures.c.consumed_end.is_(None), captures.c.consumed_end < captures.c.conversation_end),
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).first()
+        return dict(row._mapping) if row is not None else None
+
+    def analysis_signals_since(
+        self, *, since: datetime, kinds: Sequence[str], reader: MemoryReader
+    ) -> list[dict[str, Any]]:
+        reader.require_organisation()
+        table = self._table
+        stmt = (
+            sa.select(table.c.source, table.c.thread_id, table.c.signal_kind, table.c.subject, table.c.created_at)
+            .where(
+                table.c.origin == ORIGIN_SESSION_ANALYSIS,
+                table.c.signal_kind.in_(list(kinds)),
+                table.c.created_at >= since,
+                reader.signal_clause(table),
+            )
+            .order_by(table.c.created_at)
         )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]

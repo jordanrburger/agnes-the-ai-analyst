@@ -228,6 +228,16 @@ def _by_token(request: Request, share_id: str, sha256: str, token: str) -> dict 
             level = reader_auth.reader_level(user, artifact)
         if not at_least(level, "read"):
             return None
+    elif isinstance(claims.get("bnd"), dict) and claims["bnd"].get("sb") == "preview":
+        from app.render.grants import preview_binding_holds
+
+        if not preview_binding_holds(claims["bnd"], artifact):
+            return None
+    elif isinstance(claims.get("bnd"), dict) and claims["bnd"].get("sb") == "read_aloud":
+        from app.render.grants import read_aloud_binding_holds
+
+        if not read_aloud_binding_holds(claims["bnd"], artifact):
+            return None
     else:
         if claims.get("bnd") is not None:
             return None

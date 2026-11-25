@@ -108,7 +108,6 @@ host, and `owner/repo` must match the binding's `allowed_repos` (a literal
 | 401 | `ticket_scope_mismatch` | a ticket of another scope (`main`, `mcp`, …) |
 | 403 | `git_credential_missing` | no agent on the session, a deleted agent, or no `git` credential for the host (always the answer on the DuckDB app-state backend) |
 | 403 | `git_repo_not_allowed` | the repository is outside `allowed_repos` |
-| 403 | `git_not_available_to_co_session` | a shared (co-)session — there is no single agent to act as |
 | 403 | `git_github_app_disabled` | the credential is a GitHub App and `features.agent_git_github_app` is off |
 | 413 | `git_request_too_large` | the request body passed the broker's cap (512 MiB) |
 | 502 | `git_app_auth_failed` | GitHub refused the App's ID and key (the key was revoked, or belongs to another App) |

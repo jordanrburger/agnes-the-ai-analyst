@@ -93,6 +93,25 @@ TABLES = {
             "claims",
             "documents_with_claims",
             "graph_enabled",
+            "ontology_models",
+            "ontology_node_types",
+            "ontology_edge_types",
+            "ontology_fingerprint",
+        ],
+        "primaryKey": ["instance", "as_of"],
+    },
+    "search_index": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "pgvector_installed",
+            "postgres_major",
+            "embedding_model",
+            "embedding_dimension",
+            "chunks_total_estimate",
+            "chunks_embedded_estimate",
+            "artifact_sections_embedded_percent",
         ],
         "primaryKey": ["instance", "as_of"],
     },
@@ -109,6 +128,26 @@ TABLES = {
             "distinct_users",
         ],
         "primaryKey": ["instance", "day", "action"],
+    },
+    "fast_path_daily": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "day",
+            "source",
+            "language",
+            "turns_scored",
+            "turns_flagged",
+            "conversations_scored",
+            "conversations_flagged",
+            "conversations_with_learning",
+            "caught",
+            "early_analyses",
+            "early_analyses_with_learning",
+            "cost_micro_usd",
+            "median_seconds_to_analysis",
+        ],
+        "primaryKey": ["instance", "day", "source", "language"],
     },
     "change_events_daily": {
         "columns": ["instance", "captured_at", "day", "change_kind", "actor_class", "n", "distinct_actors"],
@@ -420,7 +459,7 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
 
     env.storage.import_status["actions_daily"] = 400
     result = runner.tick(force=True)
-    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 7
+    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 9
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "failing" and status["consecutive_failures"] == 1
@@ -509,8 +548,13 @@ def test_graph_size_is_one_row_of_totals_and_says_whether_the_graph_is_on(env, m
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     _, on = read_instance_table("graph_size")
 
-    assert off == [{"nodes": 0, "edges": 0, "claims": 0, "documents_with_claims": 0, "graph_enabled": False}]
-    assert on == [{"nodes": 11, "edges": 23, "claims": 32, "documents_with_claims": 5, "graph_enabled": True}]
+    no_ontology = {"ontology_models": 0, "ontology_node_types": 0, "ontology_edge_types": 0, "ontology_fingerprint": ""}
+    assert off == [
+        {"nodes": 0, "edges": 0, "claims": 0, "documents_with_claims": 0, "graph_enabled": False, **no_ontology}
+    ]
+    assert on == [
+        {"nodes": 11, "edges": 23, "claims": 32, "documents_with_claims": 5, "graph_enabled": True, **no_ontology}
+    ]
 
 
 def test_graph_size_reads_the_claims_until_the_statistics_are_rebuilt(env, monkeypatch):
@@ -537,7 +581,114 @@ def test_graph_size_reads_the_claims_until_the_statistics_are_rebuilt(env, monke
             conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
             conn.execute(sa.text("DELETE FROM claims"))
 
-    assert exported == [{"nodes": 1, "edges": 1, "claims": 3, "documents_with_claims": 2, "graph_enabled": True}]
+    assert [{k: v for k, v in row.items() if not k.startswith("ontology_")} for row in exported] == [
+        {"nodes": 1, "edges": 1, "claims": 3, "documents_with_claims": 2, "graph_enabled": True}
+    ]
+
+
+_ONTOLOGY_DOCUMENT = {
+    "version": "0.1.0",
+    "semantic_model": [
+        {
+            "name": "Contoso ontology",
+            "datasets": [
+                {"name": "engagement", "source": "ontology_node_type:engagement", "fields": [{"name": "name"}]},
+                {"name": "client", "source": "ontology_node_type:client", "fields": [{"name": "name"}]},
+            ],
+            "relationships": [
+                {
+                    "name": "for_client",
+                    "from": "engagement",
+                    "to": "client",
+                    "ai_context": {"instructions": "Use the primary client"},
+                }
+            ],
+        }
+    ],
+}
+
+
+def test_graph_size_counts_the_ontology_without_naming_it(env, monkeypatch):
+    import json
+    import re
+
+    from src.ops_export.instance_tables import read_instance_table
+    from src.repositories import semantic_model_repo
+
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    semantic_model_repo().upsert(
+        id="sm_ontology_export",
+        slug="contoso-ontology",
+        name="Contoso ontology",
+        description="ontology",
+        document=json.dumps(_ONTOLOGY_DOCUMENT),
+        document_json=_ONTOLOGY_DOCUMENT,
+        spec_version="0.1.0",
+        content_hash="hash1",
+        source="upload",
+        source_ref=None,
+        status="valid",
+        validation_errors=None,
+        validated_at=None,
+    )
+    try:
+        columns, [row] = read_instance_table("graph_size")
+    finally:
+        semantic_model_repo().delete("sm_ontology_export")
+
+    assert (row["ontology_models"], row["ontology_node_types"], row["ontology_edge_types"]) == (1, 2, 1)
+    assert re.fullmatch(r"[0-9a-f]{16}", row["ontology_fingerprint"])
+    assert {c["name"] for c in columns if c["name"].startswith("ontology_")} == {
+        "ontology_models",
+        "ontology_node_types",
+        "ontology_edge_types",
+        "ontology_fingerprint",
+    }
+    assert "Contoso" not in json.dumps(row) and "engagement" not in json.dumps(row)
+
+
+@pytest.mark.parametrize("sampled", [False, True], ids=["exact_count", "page_sample"])
+def test_search_index_reports_the_embedded_share_of_chunks_and_the_vector_extension(env, monkeypatch, sampled):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+
+    chunks = (
+        "INSERT INTO corpus_chunks (id, corpus_id, file_id, ordinal, text, embedding) VALUES "
+        "('sx1', 'sxc', 'sxf', 0, 'a', array_fill(0.1::real, ARRAY[384])), "
+        "('sx2', 'sxc', 'sxf', 1, 'b', array_fill(0.2::real, ARRAY[384])), "
+        "('sx3', 'sxc', 'sxf', 2, 'c', array_fill(0.3::real, ARRAY[384])), ('sx4', 'sxc', 'sxf', 3, 'd', NULL), "
+        "('sx5', 'sxc', 'sxf', 4, 'e', ARRAY[0.1]::real[])"
+    )
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM corpus_chunks"))
+        conn.execute(sa.text(chunks))
+        conn.execute(sa.text("ANALYZE corpus_chunks"))
+    if sampled:
+        monkeypatch.setattr("src.repositories.ops_export_pg._SEARCH_INDEX_SAMPLE_ROWS", 2)
+        monkeypatch.setattr("src.repositories.ops_export_pg._SEARCH_INDEX_MIN_SAMPLE_PERCENT", 100)
+
+    _, (row,) = read_instance_table("search_index")
+
+    with get_engine().connect() as conn:
+        installed = bool(conn.execute(sa.text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).first())
+    assert row["pgvector_installed"] is installed and row["postgres_major"] >= 14
+    assert row["chunks_total_estimate"] == 5 and row["chunks_embedded_estimate"] == 3
+    assert row["artifact_sections_embedded_percent"] == 0
+
+
+def test_search_index_of_an_empty_instance_is_all_zero(env):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM corpus_chunks"))
+    _, (row,) = read_instance_table("search_index")
+
+    assert row["chunks_total_estimate"] == 0 and row["chunks_embedded_estimate"] == 0
 
 
 def test_graph_reads_daily_counts_empty_searches_and_skips_calls_without_a_result_count(env):
@@ -759,11 +910,9 @@ def test_product_events_stay_in_the_outbox_while_the_destination_table_is_missin
         ("product_events", {"enabled": False}),
         ("ops_export", {"include_product_events": False}),
     ],
-    ids=["endpoint", "switch_off", "destination_not_opted_in"],
+    ids=["endpoint", "switch_off", "explicit_off"],
 )
-def test_product_events_stay_out_of_the_export_unless_switched_on_opted_in_and_without_a_receiver(
-    env, section, patch
-):
+def test_product_events_stay_out_of_the_export_with_a_receiver_while_off_or_explicitly_excluded(env, section, patch):
     from app.instance_overlay import overlay_path, write_overlay_sections
     from src.repositories import product_events_repo
 

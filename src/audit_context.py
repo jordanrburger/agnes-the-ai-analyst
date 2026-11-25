@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -77,6 +77,30 @@ class _WriteCounter:
 
 
 _written: ContextVar["_WriteCounter | None"] = ContextVar("audit_written_count", default=None)
+
+ADMIN_BYPASS_NAMES_CAP = 20
+
+
+class _BypassNotes:
+    __slots__ = ("tables", "collections")
+
+    def __init__(self) -> None:
+        self.tables: set[str] = set()
+        self.collections: set[str] = set()
+
+
+_bypass: ContextVar["_BypassNotes | None"] = ContextVar("audit_admin_bypass", default=None)
+
+
+class _Attribution:
+    __slots__ = ("client_kind", "identity")
+
+    def __init__(self) -> None:
+        self.client_kind: str | None = None
+        self.identity: tuple[str | None, str | None] | None = None
+
+
+_attribution: ContextVar["_Attribution | None"] = ContextVar("audit_attribution", default=None)
 
 _broker_replay_session: ContextVar[str | None] = ContextVar("audit_broker_replay_session", default=None)
 
@@ -154,12 +178,19 @@ def set_client_kind(kind: str) -> None:
     (mcp/slack/telegram/...) should call this directly rather than going
     through ``client_kind_from_user`` + ``app/auth/dependencies.py``'s
     generic web/cli/scheduler classification."""
-    _client_kind.set(kind)
+    holder = _attribution.get()
+    if holder is not None:
+        holder.client_kind = kind
+    else:
+        _client_kind.set(kind)
 
 
 def auto_client_kind() -> str | None:
     """The current context's client kind, or ``None`` if nothing has
     stamped one yet."""
+    holder = _attribution.get()
+    if holder is not None and holder.client_kind is not None:
+        return holder.client_kind
     return _client_kind.get()
 
 
@@ -167,13 +198,20 @@ def set_audit_identity(user_id: str | None, email: str | None) -> None:
     """Stamp the current context's authenticated identity, for the F1
     fallback middleware (Task 2) to attribute a generic audit row without
     re-running the auth dependency."""
-    _audit_identity.set((user_id, email))
+    holder = _attribution.get()
+    if holder is not None:
+        holder.identity = (user_id, email)
+    else:
+        _audit_identity.set((user_id, email))
 
 
 def auto_audit_identity() -> "tuple[str | None, str | None]":
     """``(user_id, email)`` stamped by ``set_audit_identity``, or
     ``(None, None)`` if nothing has stamped one yet (unauthenticated
     request, or a non-HTTP context)."""
+    holder = _attribution.get()
+    if holder is not None and holder.identity is not None:
+        return holder.identity
     identity = _audit_identity.get()
     return identity if identity is not None else (None, None)
 
@@ -238,6 +276,35 @@ def begin_request_write_tracking() -> None:
     every inner context copy sees and mutates.
     """
     _written.set(_WriteCounter())
+    _bypass.set(_BypassNotes())
+    _attribution.set(_Attribution())
+
+
+def admin_bypass_noting() -> bool:
+    return _bypass.get() is not None
+
+
+def note_admin_bypass(*, tables: "Iterable[str]" = (), collections: "Iterable[str]" = ()) -> None:
+    notes = _bypass.get()
+    if notes is None:
+        return
+    notes.tables.update(str(t) for t in tables)
+    notes.collections.update(str(c) for c in collections)
+
+
+def apply_admin_bypass_attribution(params: "dict | None") -> "dict | None":
+    notes = _bypass.get()
+    if notes is None or not (notes.tables or notes.collections):
+        return params
+    enriched = dict(params or {})
+    mark: dict = {}
+    if notes.tables:
+        mark["tables"] = sorted(notes.tables)[:ADMIN_BYPASS_NAMES_CAP]
+    if notes.collections:
+        mark["collections"] = sorted(notes.collections)[:ADMIN_BYPASS_NAMES_CAP]
+        mark["collections_count"] = len(notes.collections)
+    enriched.setdefault("admin_bypass", mark)
+    return enriched
 
 
 def mark_audit_written() -> None:
@@ -278,4 +345,6 @@ def _reset_for_tests() -> None:
     _client_kind.set(None)
     _audit_identity.set(None)
     _written.set(None)
+    _bypass.set(None)
+    _attribution.set(None)
     _broker_replay_session.set(None)

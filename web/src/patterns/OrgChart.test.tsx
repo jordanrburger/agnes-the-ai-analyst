@@ -52,41 +52,88 @@ function Chart() {
 }
 
 describe('OrgChart keyboard', () => {
-  it('opens a collapsed card with ArrowRight, then moves into the first child once it has loaded', async () => {
+  it('opens a closed card with ArrowDown, lands on the loading item, then on the first report', async () => {
     render(<Chart />)
     const ana = screen.getAllByRole('treeitem')[0]!
     ana.focus()
-    fireEvent.keyDown(ana, { key: 'ArrowRight' })
+    fireEvent.keyDown(ana, { key: 'ArrowDown' })
     expect(ana).toHaveAttribute('aria-expanded', 'true')
-    await screen.findByRole('treeitem', { name: 'Ben' })
-    fireEvent.keyDown(ana, { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: 'Ben' }))
-    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: 'Cleo' }))
-    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
-    expect(document.activeElement).toBe(ana)
-  })
-
-  it('does nothing on ArrowRight for a card with nobody under it', async () => {
-    render(<Chart />)
-    const ana = screen.getAllByRole('treeitem')[0]!
-    ana.focus()
-    fireEvent.keyDown(ana, { key: 'ArrowRight' })
-    await screen.findByRole('treeitem', { name: 'Ben' })
-    const ben = screen.getByRole('treeitem', { name: 'Ben' })
-    ben.focus()
-    fireEvent.keyDown(ben, { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(ben)
-  })
-
-  it('moves into the loading item when ArrowRight is pressed again before the branch arrives', async () => {
-    render(<Chart />)
-    const ana = screen.getAllByRole('treeitem')[0]!
-    ana.focus()
-    fireEvent.keyDown(ana, { key: 'ArrowRight' })
-    fireEvent.keyDown(ana, { key: 'ArrowRight' })
     expect(document.activeElement).toHaveAccessibleName('Loading Ana')
     await screen.findByRole('treeitem', { name: 'Ben' })
     expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: 'Ben' }))
+  })
+
+  it('goes Up to the manager and Left and Right between siblings', async () => {
+    render(<Chart />)
+    const ana = screen.getAllByRole('treeitem')[0]!
+    ana.focus()
+    fireEvent.keyDown(ana, { key: 'ArrowDown' })
+    await screen.findByRole('treeitem', { name: 'Ben' })
+    const ben = screen.getByRole('treeitem', { name: 'Ben' })
+    fireEvent.keyDown(ben, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: 'Cleo' }))
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(screen.getByRole('treeitem', { name: 'Cleo' }))
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(ben)
+    fireEvent.keyDown(ben, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(ana)
+  })
+
+  it('stays put on ArrowDown for a card with nobody under it and closes an open card with Shift+ArrowUp', async () => {
+    render(<Chart />)
+    const ana = screen.getAllByRole('treeitem')[0]!
+    ana.focus()
+    fireEvent.keyDown(ana, { key: 'ArrowDown' })
+    await screen.findByRole('treeitem', { name: 'Ben' })
+    const ben = screen.getByRole('treeitem', { name: 'Ben' })
+    ben.focus()
+    fireEvent.keyDown(ben, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(ben)
+    ana.focus()
+    fireEvent.keyDown(ana, { key: 'ArrowUp', shiftKey: true })
+    expect(ana).toHaveAttribute('aria-expanded', 'false')
+  })
+})
+
+describe('OrgChart lens', () => {
+  function Stubbed({ below }: { below: number }) {
+    const nodes: OrgChartNode[] = [
+      { ...card('ana', 'Ana', 3), muted: true, matchesBelow: below },
+      { ...card('ben', 'Ben', 0), muted: false },
+      { ...card('cleo', 'Cleo', 0), muted: true },
+      { ...card('dan', 'Dan', 0), muted: true },
+    ]
+    return (
+      <OrgChart
+        label="Lines"
+        tree={{
+          nodes: new Map(nodes.map((node) => [node.id, node])),
+          children: new Map([['ana', ['ben', 'cleo', 'dan']]]),
+          roots: ['ana'],
+        }}
+        isOpen={(id) => id === 'ana'}
+        onToggle={() => undefined}
+        onLoadMore={() => undefined}
+        loading={new Set()}
+        failed={new Map()}
+        retryLabel="Press Enter to try again."
+        path={new Set(['ana', 'ben'])}
+        active="ben"
+        resetKey="k"
+        stubs={new Map([['ana', ['ben']]])}
+        lensOn
+      />
+    )
+  }
+
+  it('dims the folded colleagues when no match hides among them', () => {
+    const { unmount } = render(<Stubbed below={1} />)
+    const stub = screen.getByText('+ 2 more here').closest('[data-more]')
+    expect(stub?.hasAttribute('data-muted')).toBe(true)
+    unmount()
+    render(<Stubbed below={2} />)
+    const lit = screen.getByText('+ 2 more here').closest('[data-more]')
+    expect(lit?.hasAttribute('data-muted')).toBe(false)
   })
 })

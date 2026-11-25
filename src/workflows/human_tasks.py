@@ -10,7 +10,13 @@ from typing import Any
 
 from src.job_priority import PERSON_STARTED
 from src.workflows.actions.common import digest_of
-from src.workflows.approvals import approval_ttl, person_user_id
+from src.workflows.approvals import (
+    approval_ttl,
+    decision_fingerprint,
+    person_binding_label,
+    person_user_id,
+    replayed_decision,
+)
 from src.workflows.engine.evaluate import output_problems, reject_unstorable
 from src.workflows.engine.executors import (
     AuthorityVerdict,
@@ -22,7 +28,7 @@ from src.workflows.engine.executors import (
     StepWaiting,
     registry,
 )
-from src.workflows.errors import InvalidAnswer, NotEligible
+from src.workflows.errors import InvalidAnswer, NotEligible, TaskClosed
 from src.workflows.shorthand import ShorthandError, compile_shorthand
 
 logger = logging.getLogger(__name__)
@@ -74,7 +80,7 @@ def assignee_for(ctx: StepContext) -> tuple[str | None, str | None]:
         return None, "the human step does not name a person binding"
     user_id = person_user_id(ctx, match.group(1))
     if user_id is None:
-        return None, f"the person binding {match.group(1)!r} names nobody Agnes knows"
+        return None, f"the person binding {person_binding_label(ctx, match.group(1))} names nobody Agnes knows"
     return user_id, None
 
 
@@ -211,13 +217,15 @@ def item_view(row: Mapping[str, Any], workflow_title: str | None = None) -> dict
 def list_pending(
     user_id: str, limit: int = 100, artifact_id: str | None = None, q: str | None = None
 ) -> list[dict[str, Any]]:
-    from src.repositories import workflow_human_tasks_repo
+    from src.repositories import artifacts_repo, workflow_human_tasks_repo
 
     terms = fold(q or "").split()
     rows = workflow_human_tasks_repo().pending_for_user(user_id, _now(), MAX_PENDING, artifact_id)
     if terms:
         rows = [r for r in rows if all(t in fold(f"{humanise_step(r['step_name'])} {r['task']}") for t in terms)]
-    return [item_view(r) for r in rows[:limit]]
+    rows = rows[:limit]
+    artifacts = artifacts_repo().get_many(sorted({str(r["artifact_id"]) for r in rows if r.get("artifact_id")}))
+    return [item_view(r, (artifacts.get(str(r.get("artifact_id"))) or {}).get("title")) for r in rows]
 
 
 def fold(text: str) -> str:
@@ -255,7 +263,7 @@ def answer_problems(task: Mapping[str, Any], answer: Any) -> list[str]:
     return output_problems(task["output_schema"], answer)
 
 
-def answer_task(*, task_id: str, user_id: str, answer: Any) -> dict[str, Any]:
+def answer_task(*, task_id: str, user_id: str, answer: Any, idempotency_key: str | None = None) -> dict[str, Any]:
     from src.repositories import workflow_human_tasks_repo
 
     repo = workflow_human_tasks_repo()
@@ -265,7 +273,22 @@ def answer_task(*, task_id: str, user_id: str, answer: Any) -> dict[str, Any]:
         if problems:
             raise InvalidAnswer("the answer does not fit: " + "; ".join(problems[:3]))
 
-    row = repo.answer(task_id, user_id=user_id, answer=answer, now=_now(), check=check)
+    fingerprint = decision_fingerprint(answer)
+    try:
+        row = repo.answer(
+            task_id,
+            user_id=user_id,
+            answer=answer,
+            now=_now(),
+            check=check,
+            idempotency_key=idempotency_key,
+            idempotency_fingerprint=fingerprint,
+        )
+    except TaskClosed:
+        replay = replayed_decision(repo.get(task_id), user_id, idempotency_key, fingerprint, "answered_by_user_id")
+        if replay is None:
+            raise
+        return {**replay, "state": "answered"}
     wake_run(row["root_run_id"])
     resolve_notices([row["id"]], "Answered")
     return row

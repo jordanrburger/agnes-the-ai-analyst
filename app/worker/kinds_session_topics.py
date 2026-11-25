@@ -19,6 +19,7 @@ shaped like ``{"status": "failed"}``, is treated as a success and marked
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -26,10 +27,10 @@ from typing import Any
 from app.instance_config import get_session_analysis_clustering_config, get_session_analysis_taxonomy_policy
 from app.switches import switch_value
 from src.ingest.embeddings import (
-    embed_texts,
-    embedding_available,
+    embed_builtin_texts,
+    builtin_available,
     embedding_extra_installed,
-    embedding_model_name,
+    builtin_model_name,
 )
 from src.repositories import (
     RequiresPostgresBackend,
@@ -68,10 +69,12 @@ logger = logging.getLogger(__name__)
 #: isolation with a retry, not this key.
 FIT_IDEMPOTENCY_KEY = "session-topics-fit"
 FIT_N_INIT = 10
+EMBED_SLICE = 16
+EMBED_SECONDS_PER_RUN = 300.0
 
 
 class EmbedderDegraded(RuntimeError):
-    """Raised by ``run_assign`` when ``embed_texts`` degrades at runtime.
+    """Raised by ``run_assign`` when ``embed_builtin_texts`` degrades at runtime.
 
     The message MUST begin with the exact marker ``"embedder_degraded:"`` —
     ``app/worker/runtime.py`` persists ``str(exc)`` into ``jobs.error`` on any
@@ -168,7 +171,7 @@ def _gate(*, needs_embedder: bool) -> tuple[dict[str, Any] | None, dict[str, Any
 
     ``needs_embedder`` is True for ``run_assign`` and False for ``run_fit``:
     the fit only reads ALREADY-stored vectors and needs scikit-learn, never
-    the embedding model itself — gating it on ``embedding_available()`` would
+    the embedding model itself — gating it on ``builtin_available()`` would
     defeat the entire point of the tier split (the fit surviving a degraded
     embedder; see ``EmbedderDegraded``'s docstring).
 
@@ -204,7 +207,7 @@ def _gate(*, needs_embedder: bool) -> tuple[dict[str, Any] | None, dict[str, Any
             f"embedder_degraded: embedder degraded on this worker ({_DEGRADATION['detail']}); "
             "restart the worker to recover"
         )
-    if needs_embedder and not embedding_available():
+    if needs_embedder and not builtin_available():
         if embedding_extra_installed():
             # THREE states, not two (Devin review PR #2746). `_load_model`
             # caches `_model = False` on a failed model CONSTRUCTION exactly
@@ -217,7 +220,7 @@ def _gate(*, needs_embedder: bool) -> tuple[dict[str, Any] | None, dict[str, Any
             # reports the feature healthy while every tick silently does
             # nothing. Persist and raise, exactly as for an encode failure.
             detail = (
-                f"the {embedding_model_name()} embedding model would not load on this worker "
+                f"the {builtin_model_name()} embedding model would not load on this worker "
                 "(missing weights, or no egress to fetch them); fix the model cache or egress "
                 "and restart the worker"
             )
@@ -313,7 +316,7 @@ def _embed_pending(facets: Any, embeddings: Any, cfg: dict[str, Any]) -> int | N
     states = embeddings.get_states()
     pending: list[tuple[tuple[str, str], str, str]] = []
     orphaned: list[tuple[str, str]] = []
-    model = embedding_model_name()
+    model = builtin_model_name()
 
     # Materialize BEFORE capping: `iter_text_facets()` is a generator backed
     # by an open connection (a `with self._engine.connect()` inside it), and
@@ -348,11 +351,22 @@ def _embed_pending(facets: Any, embeddings: Any, cfg: dict[str, Any]) -> int | N
     if not pending:
         return 0
 
-    vectors = embed_texts([text for _, text, _ in pending])
-    if vectors is None:
-        _record_degradation("embedder_degraded", "embed_texts returned None")
-        logger.warning("session-topics: embedder degraded on this worker; restart to recover")
-        return None
+    vectors: list[list[float]] = []
+    deadline = time.monotonic() + EMBED_SECONDS_PER_RUN
+    for start in range(0, len(pending), EMBED_SLICE):
+        slice_started = time.monotonic()
+        part = embed_builtin_texts([text for _, text, _ in pending[start : start + EMBED_SLICE]])
+        if part is None:
+            if vectors:
+                break
+            _record_degradation("embedder_degraded", "embed_builtin_texts returned None")
+            logger.warning("session-topics: embedder degraded on this worker; restart to recover")
+            return None
+        vectors.extend(part)
+        now = time.monotonic()
+        if now + (now - slice_started) >= deadline:
+            break
+    pending = pending[: len(vectors)]
 
     now = datetime.now(UTC)
     embeddings.upsert_many(
@@ -398,7 +412,7 @@ def _assign_pending(topics: Any, run: dict[str, Any]) -> int:
     if not centroids:
         return 0
 
-    pending = topics.rows_needing_assignment(run["id"], EMBEDDING_VERSION)
+    pending = topics.rows_needing_assignment(run["id"], EMBEDDING_VERSION, run["embedding_model"])
     if not pending:
         return 0
 
@@ -445,7 +459,7 @@ _STALE_SPACE_REASONS = frozenset({"embedding_version_changed", "embedding_model_
 
 
 def _embedding_model_changed(run: dict[str, Any]) -> bool:
-    return run.get("embedding_model") is not None and run["embedding_model"] != embedding_model_name()
+    return run.get("embedding_model") is not None and run["embedding_model"] != builtin_model_name()
 
 
 def _cold_refit_due(topics: Any, cfg: dict[str, Any]) -> bool:
@@ -513,7 +527,7 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
     # Capturing `now` first can only make it look EARLIER than any
     # concurrent re-embed, never later, so the repair predicate stays sound.
     now = datetime.now(UTC)
-    rows = embeddings.load_for_version(EMBEDDING_VERSION, embedding_model_name())
+    rows = embeddings.load_for_version(EMBEDDING_VERSION, builtin_model_name())
     if len(rows) < cfg["min_conversations"]:
         return _skip(f"not enough analysed conversations to cluster ({len(rows)} < {cfg['min_conversations']})")
 
@@ -527,7 +541,7 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
         created_at=now,
         random_seed=cfg["random_seed"],
         n_init=FIT_N_INIT if fit_mode == "cold" else 1,
-        embedding_model=embedding_model_name(),
+        embedding_model=builtin_model_name(),
         embedding_version=EMBEDDING_VERSION,
         fit_mode=fit_mode,
     )

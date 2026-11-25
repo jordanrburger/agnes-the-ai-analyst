@@ -124,6 +124,16 @@ _UNSAFE_WORKSPACE_PATHS = (
 )
 
 
+def _elevation_refusal_message(resp) -> str | None:
+    from cli.client import error_detail_object
+
+    detail = error_detail_object(resp)
+    if not isinstance(detail, dict) or not str(detail.get("code") or "").startswith("elevation_"):
+        return None
+    message = detail.get("message")
+    return str(message) if message else None
+
+
 def _unsafe_workspace_reason(workspace: Path) -> str | None:
     """Return a short reason when ``workspace`` is an unsafe init target,
     ``None`` when it is fine.
@@ -668,6 +678,9 @@ def init(
     ),
 ):
     """Bootstrap workspace: auth, CLAUDE.md, hooks, first pull, AGNES_WORKSPACE.md."""
+    from cli.chat_sandbox import stop_in_chat_sandbox
+
+    stop_in_chat_sandbox("init")
     workspace = Path(workspace_str).resolve() if workspace_str else Path.cwd()
 
     _validate_client_ids([*(client or []), *(remove_client or [])])
@@ -1205,6 +1218,12 @@ def init(
                     token = new_token
                     save_token(token, email="")
                     typer.echo("Workspace surface: FULL (--as-admin) — catalog/query see every registered table.")
+            elif resp.status_code == 403 and _elevation_refusal_message(resp):
+                typer.echo(
+                    f"warn: --as-admin ignored — {_elevation_refusal_message(resp)} "
+                    "Continuing with the stack-scoped surface.",
+                    err=True,
+                )
             elif resp.status_code == 403:
                 typer.echo(
                     "warn: --as-admin ignored — this account is not an Admin-group member; "

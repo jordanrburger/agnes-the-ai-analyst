@@ -23,10 +23,8 @@ def world(pg_engine_with_schema, monkeypatch, tmp_path):
     return w
 
 
-def _session(chat_id="chat-1", *, agent_id=None, co=False):
-    return SimpleNamespace(
-        id=chat_id, user_email="both1@example.com", agent_id=agent_id, is_co_session=co, started_at=None
-    )
+def _session(chat_id="chat-1", *, agent_id=None):
+    return SimpleNamespace(id=chat_id, user_email="both1@example.com", agent_id=agent_id, started_at=None)
 
 
 def _rows(chat_id="chat-1"):
@@ -66,16 +64,15 @@ def test_a_scoped_agent_session_records_only_its_scope(world, monkeypatch):
     assert _rows("chat-2") == [("delivered", finance, 1)]
 
 
-def test_a_co_session_and_a_switched_off_instance_record_nothing(world, monkeypatch):
+def test_a_switched_off_instance_records_nothing(world, monkeypatch):
     from app.chat.memory_rules import record_session_memory_delivery
 
     world.approve("Payroll closes on day three.", domains=["md_finance"])
-    assert record_session_memory_delivery(_session("chat-3", co=True)) == 0
     import src.corporate_memory.delivery as delivery
 
     monkeypatch.setattr(delivery, "get_memory_config", lambda: None)
     assert record_session_memory_delivery(_session("chat-4")) == 0
-    assert _rows("chat-3") == [] and _rows("chat-4") == []
+    assert _rows("chat-4") == []
 
 
 def test_the_engine_tarball_records_delivery_and_a_refetch_adds_nothing(world):

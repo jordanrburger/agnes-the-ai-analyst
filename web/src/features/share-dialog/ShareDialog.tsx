@@ -13,7 +13,7 @@ import {
 import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
-import { copyText } from '../../patterns/useCopy'
+import { copyText, copyTitledLink } from '../../patterns/useCopy'
 import { dialogOpener, useDiscardGuard } from '../../patterns/DialogShell'
 import { IconButton, Note, PersonAvatar } from '../../patterns'
 import {
@@ -26,25 +26,24 @@ import {
   buildRows,
   changeSummary,
   clearedDeclines,
-  desiredGroupIds,
   endChangeOf,
   endKey,
-  groupEndsBody,
+  everyPerson,
   isEveryoneId,
   groupName,
-  groupsDirty,
   needsMarkReady,
   needsSharingSave,
   newModel,
   noteLines,
   notReadyToPublish,
-  peopleBody,
   withArrivals,
   removePerson,
   savedToast,
   setGroupEnds,
   setPersonEnds,
   setPersonLevel,
+  RELOAD_FAILED,
+  SAVE_UNCONFIRMED,
   sharingSaveError,
   type Act,
   type Model,
@@ -55,6 +54,26 @@ import {
   type ShareState,
   type Tone,
 } from './model'
+import {
+  checkBody,
+  CHECKING,
+  leftOutOf,
+  leftOutText,
+  outcomeLine,
+  allowedText,
+  partialToast,
+  personOutcomes,
+  savePreview,
+  saveRefusal,
+  shareBody,
+  waitingForData,
+  withoutSkipped,
+  type LeftOut,
+  type OutcomeLine,
+  type PersonOutcome,
+} from './outcome'
+import { AllowDataNote, BlockedNote, CheckFailedNote, LeftOutNote } from './OutcomeNotes'
+import { postShareCheck, useShareCheck } from './useShareCheck'
 import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
@@ -62,9 +81,11 @@ import { formatTimestamp } from '../../patterns/timeFormat'
 import { pluralWord } from '../../patterns/pluralize'
 import { AccessEndField } from '../artifact-detail/AccessEndField'
 import { addPersonProblem } from '../artifact-detail/access'
-import { endSavedText } from '../artifact-detail/accessEnds'
+import { endSavedText, hasEnded } from '../artifact-detail/accessEnds'
 import type { PersonMatch } from '../artifact-detail/api'
 import { PeopleRows } from '../artifact-detail/PeopleGrants'
+import { AllowData, type AllowTarget, type DataApprovalWrite } from '../data-approvals/AllowData'
+import { RevokeApproval, type RevokeTarget } from '../data-approvals/RevokeApproval'
 
 const C = {
   text: 'var(--ds-text-primary)',
@@ -98,6 +119,7 @@ const TILE: Record<Tone, { background: string; color: string }> = {
 export interface SavedResult {
   state: ShareState
   queued: boolean
+  leftOut?: boolean
 }
 
 export interface ExtraSave {
@@ -230,6 +252,27 @@ export function ShareDialog({
   )
   const leadSaving = leadHolds > 0 || merged < mergeNeeded
 
+  const wanted = useMemo(() => (model?.artifact ? checkBody(model) : null), [model])
+  const check = useShareCheck({
+    id,
+    body: wanted,
+    revision: model?.generation ?? null,
+    post: (artifactId, body) => postShareCheck(api, artifactId, body),
+  })
+  const recheck = check.retry
+  const [leftOut, setLeftOut] = useState<LeftOut[]>([])
+  useEffect(() => {
+    if (!model) return
+    const touched = (key: string) => {
+      const now = model.people.find((p) => p.id === key)
+      const before = model.peopleAtOpen.find((p) => p.id === key)
+      return Boolean(now) && (now?.level !== before?.level || now?.endsAt !== before?.endsAt)
+    }
+    setLeftOut((current) =>
+      current.some((p) => touched(p.key)) ? current.filter((p) => !touched(p.key)) : current,
+    )
+  }, [model])
+
   const [query, setQuery] = useState('')
   const [dating, setDating] = useState<string | null>(null)
   const [personProblem, setPersonProblem] = useState<string | null>(null)
@@ -250,6 +293,9 @@ export function ShareDialog({
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [savedAll, setSavedAll] = useState(false)
   const [confirmBroad, setConfirmBroad] = useState<{ hint: string } | null>(null)
+  const [allowing, setAllowing] = useState<AllowTarget | null>(null)
+  const [revoking, setRevoking] = useState<RevokeTarget | null>(null)
+  const deciding = allowing !== null || revoking !== null
   const [readied, setReadied] = useState(false)
   const [notReady, setNotReady] = useState(false)
   const listRef = useRef<HTMLUListElement | null>(null)
@@ -287,10 +333,22 @@ export function ShareDialog({
   const dirty = Boolean(summary?.dirty) || extraDirty
   const unsaved = dirty || Boolean(draftNote)
   useDiscardGuard({ open: true, dirty: unsaved })
+  const left = model && check.fresh ? leftOutText(check.data) : ''
+  const effective = model && left ? changeSummary(withoutSkipped(model, check.data)) : summary
+  const refusal = model?.artifact
+    ? saveRefusal(check, { changes: Boolean(effective?.dirty) || extraDirty })
+    : undefined
+  const refused = Boolean(refusal && check.data?.refused)
+  const summaryText = savePreview({
+    refused,
+    changes: Boolean(effective?.dirty),
+    text: effective?.text ?? '',
+    left,
+  })
   const footerText = summary?.dirty
-    ? extraDirty
-      ? `${summary.text} Link changes save too.`
-      : summary.text
+    ? extraDirty && !refused
+      ? `${summaryText} Link changes save too.`
+      : summaryText
     : extraDirty
       ? 'Changes not saved yet.'
       : draftNote
@@ -425,15 +483,25 @@ export function ShareDialog({
     return true
   }
 
-  const save = async (confirmBroadShare = false) => {
-    if (!model || leadSaving) return
+  const reload = async (): Promise<boolean> => {
+    const result = await refetchState()
+    if (!result.data || result.isError) return false
+    const saved = result.data
+    setModel((current) => (current ? withArrivals(current, saved) : current))
+    recheck()
+    return true
+  }
+
+  const save = async (confirmBroadShare = false, approval?: DataApprovalWrite) => {
+    if (!model || leadSaving || (refusal && !approval)) return
     if (!checkExtras()) return
     const hadExtras = extraDirty
-    if (!needsSharingSave(model)) {
+    if (!approval && !needsSharingSave(model)) {
       setBusy(true)
       setError(null)
       const cleared = clearedDeclines(model).length
       const ok = (await saveExtras()) && (await clearDeclines(model))
+      if (model.artifact && hadExtras) await reload()
       setBusy(false)
       if (!ok) return
       setSavedAll(true)
@@ -445,21 +513,10 @@ export function ShareDialog({
       if (!extra) onClose()
       return
     }
-    const ids = desiredGroupIds(model)
-    const users = model.editPeople ? peopleBody(model) : null
-    const groupEnds = groupEndsBody(model)
-    const sendGroups = !users || groupsDirty(model)
-    const levels =
-      model.levelOptions.length > 0
-        ? Object.fromEntries(
-            ids
-              .filter((g) => (model.levels[g] || 'read') !== 'read')
-              .map((g) => [g, model.levels[g] ?? 'read']),
-          )
-        : undefined
     setBusy(true)
     setError(null)
     setNotReady(false)
+    setLeftOut([])
     let justReadied = false
     const undoReady = async () => {
       if (!justReadied) return
@@ -492,28 +549,42 @@ export function ShareDialog({
       } = await api.PUT('/api/sharing/{resource_type}/{resource_id}', {
         params: { path: { resource_type: type, resource_id: id } },
         body: {
-          ...(sendGroups ? { group_ids: ids } : {}),
+          ...shareBody(model),
           confirm_broad_share: confirmBroadShare,
-          ...(sendGroups && levels ? { levels } : {}),
-          ...(users ? { users } : {}),
-          ...(groupEnds ? { group_ends_at: groupEnds } : {}),
+          ...(model.artifact ? { skip_uncovered: true } : {}),
+          ...(approval ? { ...approval, users: everyPerson(model) } : {}),
+          ...(model.artifact && model.generation !== null
+            ? { expected_share_generation: model.generation }
+            : {}),
         },
       })
-      const data = (ok ?? failed ?? {}) as { detail?: unknown } & ShareState
-      const detail = data.detail as { error?: string; hint?: string } | undefined
+      const data = (ok ?? failed ?? {}) as {
+        detail?: unknown
+        outcomes?: PersonOutcome[] | null
+      } & ShareState
+      const detail = data.detail as { error?: string; hint?: string; message?: string } | undefined
       if (
         type === 'data_app' &&
         res.status === 409 &&
         detail &&
-        ['broad_share_needs_confirmation', 'recipient_missing_package_grant'].includes(
-          detail.error ?? '',
-        )
+        [
+          'broad_share_needs_confirmation',
+          'recipient_missing_package_grant',
+          'service_app_share_needs_confirmation',
+        ].includes(detail.error ?? '')
       ) {
-        setConfirmBroad({ hint: detail.hint || 'Resend with confirmation to proceed anyway.' })
+        setConfirmBroad({
+          hint: detail.message || detail.hint || 'Resend with confirmation to proceed anyway.',
+        })
         return
       }
       if (!res.ok) {
         await undoReady()
+        if (res.status === 409 && data.detail === 'share_changed_since' && !(await reload())) {
+          setError(RELOAD_FAILED)
+          return
+        }
+        if (approval) recheck()
         setError(sharingSaveError(res.status, data.detail, model.agent))
         return
       }
@@ -522,12 +593,28 @@ export function ShareDialog({
       const withdrawn = model.pending.filter((g) => model.removed[g])
       const nameOf = (g: string) => groupName(model, g) || 'this group'
       const endChange = endChangeOf(model)
+      const left = leftOutOf(
+        data.outcomes,
+        (userId) => model.people.find((p) => p.id === userId)?.name ?? 'A person',
+      )
+      const unchanged =
+        left.length > 0 && model.generation !== null && data.share_generation === model.generation
       const extrasSaved = await saveExtras()
       if (!extrasSaved) {
         toast(
           "Access saved, but the link settings weren't. See the message in the dialog.",
           'error',
         )
+      } else if (left.length > 0) {
+        toast(
+          approval
+            ? `${allowedText(approval.approve_data.length)} ${partialToast(left, true)}`
+            : partialToast(left, !unchanged || hadExtras),
+          'warning',
+        )
+      } else if (approval) {
+        toast(allowedText(approval.approve_data.length), 'success')
+        setSavedAll(true)
       } else {
         toast(
           extra
@@ -543,6 +630,7 @@ export function ShareDialog({
         )
         setSavedAll(true)
       }
+      if (left.length > 0) setSavedAll(false)
       if (!(await clearDeclines(model))) {
         toast("Shared, but the decline wasn't cleared. Open Share to clear it.", 'error')
       }
@@ -551,10 +639,14 @@ export function ShareDialog({
         const saved = newModel(request, current.groups, data)
         return { ...saved, declined: current.declined, cleared: current.cleared }
       })
-      onSaved({ state: data, queued: res.status === 202 })
+      setLeftOut(left)
+      if (left.length === 0 || !unchanged || hadExtras)
+        onSaved({ state: data, queued: res.status === 202, leftOut: left.length > 0 })
+      if (model.artifact && (hadExtras || approval)) await reload()
     } catch {
       await undoReady()
-      setError("Sharing couldn't be saved. Try again.")
+      if (model.artifact) setError((await reload()) ? SAVE_UNCONFIRMED : RELOAD_FAILED)
+      else setError("Sharing couldn't be saved. Try again.")
     } finally {
       setBusy(false)
     }
@@ -570,6 +662,54 @@ export function ShareDialog({
     !r.removing &&
     (r.kind === 'granted' || r.kind === 'added') &&
     !(model && isEveryoneId(model, r.id) && model.audience === 'everyone')
+  const outcomeOf = personOutcomes(check.data)
+  const personLine = (personId: string): OutcomeLine | null => {
+    const isNew = !model?.peopleAtOpen.some((p) => p.id === personId)
+    const person = model?.people.find((p) => p.id === personId)
+    const outcome = person ? outcomeOf(person) : undefined
+    if (outcome) {
+      const line = outcomeLine(outcome, isNew)
+      const held = state.data?.users?.find((u) => u.user_id === personId)?.data_approval
+      if (!line || !person || !outcome.approved_by || !held || !check.data?.data_tables) return line
+      return {
+        ...line,
+        action: {
+          label: 'Revoke data…',
+          description: `Revoke the data approval of ${person.name}`,
+          onClick: () =>
+            setRevoking({
+              id: held.id,
+              person: person.name,
+              artifact: request.title ? `“${request.title}”` : 'this artifact',
+            }),
+        },
+      }
+    }
+    return isNew && check.checking && check.data?.shared_data
+      ? { text: CHECKING, attention: false }
+      : null
+  }
+  const waiting =
+    check.fresh && model?.editPeople
+      ? waitingForData(
+          check.data,
+          (personId) => !hasEnded(model?.people.find((p) => p.id === personId)?.endsAt),
+        )
+      : null
+  const allowTarget = (): AllowTarget | null =>
+    waiting && {
+      people: waiting.ids.map((personId) => ({
+        id: personId,
+        name: model?.people.find((p) => p.id === personId)?.name ?? 'A person',
+        isNew: !model?.peopleAtOpen.some((p) => p.id === personId),
+      })),
+      tables: waiting.tables.tables,
+      fingerprint: waiting.tables.fingerprint,
+    }
+  const notesStyle =
+    leftOut.length > 0 || waiting || check.failed || (check.data?.blockers ?? []).length > 0
+      ? { marginBottom: 16 }
+      : undefined
   const editor: PeopleEditor = {
     people: model?.people ?? [],
     add: (person) => setModel((m) => (m ? addPerson(m, person) : m)),
@@ -582,7 +722,7 @@ export function ShareDialog({
 
   return (
     <>
-      <Modal open onOpenChange={(next) => !next && requestClose()}>
+      <Modal open onOpenChange={(next) => !next && !deciding && requestClose()}>
         <Modal.Content
           size="medium"
           className="share-dialog-react"
@@ -597,13 +737,15 @@ export function ShareDialog({
             opener.current = null
           }}
           onEscapeKeyDown={(e) => {
-            if (unsaved) {
+            if (deciding) e.preventDefault()
+            else if (unsaved) {
               e.preventDefault()
               requestClose()
             }
           }}
           onInteractOutside={(e) => {
-            if (unsaved) {
+            if (deciding) e.preventDefault()
+            else if (unsaved) {
               e.preventDefault()
               requestClose()
             }
@@ -638,7 +780,7 @@ export function ShareDialog({
               <div className="tw:flex tw:flex-col">
                 {typeof lead === 'function' ? lead(leadControls) : lead}
                 {lines.length > 0 && (
-                  <div className="tw:flex tw:flex-col tw:gap-2" style={{ marginBottom: 16 }}>
+                  <div className="tw:flex tw:flex-col tw:gap-2 tw:mb-4">
                     {lines.map((l) => (
                       <Alert key={l.text} variant={l.warn ? 'warning' : 'info'}>
                         {l.text}
@@ -646,6 +788,20 @@ export function ShareDialog({
                     ))}
                   </div>
                 )}
+                <div className="tw:flex tw:flex-col tw:gap-2" style={notesStyle}>
+                  <LeftOutNote
+                    people={leftOut}
+                    onDismiss={(key) =>
+                      setLeftOut((current) => current.filter((p) => p.key !== key))
+                    }
+                  />
+                  <BlockedNote check={check} linkPending={extraDirty} />
+                  <CheckFailedNote check={check} />
+                  <AllowDataNote
+                    count={waiting?.ids.length ?? 0}
+                    onAllow={() => setAllowing(allowTarget())}
+                  />
+                </div>
                 {(findPeople || !noGroups) && (
                   <label
                     htmlFor="share-dialog-search"
@@ -893,6 +1049,7 @@ export function ShareDialog({
                     onDating={setDating}
                     isNew={(personId) => !model.peopleAtOpen.some((p) => p.id === personId)}
                     ownership={ownership}
+                    outcome={personLine}
                   />
                 )}
                 {typeof extra === 'function' ? extra(editor) : extra}
@@ -938,7 +1095,13 @@ export function ShareDialog({
               <Button
                 type="button"
                 variant="secondary"
-                onClick={() => void copyText(request.linkUrl ?? '', { copied: 'Link copied' })}
+                onClick={() =>
+                  void (request.linkTitle === undefined
+                    ? copyText(request.linkUrl ?? '', { copied: 'Link copied' })
+                    : copyTitledLink(request.linkUrl ?? '', request.linkTitle, {
+                        copied: 'Link copied',
+                      }))
+                }
               >
                 <LinkIcon aria-hidden size={16} />
                 Copy link
@@ -961,7 +1124,7 @@ export function ShareDialog({
                     type="button"
                     variant="primary"
                     disabled={busy || leadSaving}
-                    disabledReason={leadSaving ? LEAD_SAVING : undefined}
+                    disabledReason={leadSaving ? LEAD_SAVING : refusal}
                     onClick={() => void save()}
                   >
                     {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}
@@ -994,6 +1157,22 @@ export function ShareDialog({
           Unsaved changes will be lost. Changes already saved will be kept.
         </AlertModal.Content>
       </AlertModal>
+
+      {allowing && (
+        <AllowData
+          target={allowing}
+          busy={busy}
+          otherChanges={dirty}
+          onClose={() => setAllowing(null)}
+          onAllow={(write) => void save(false, write).finally(() => setAllowing(null))}
+        />
+      )}
+      <RevokeApproval
+        api={api}
+        target={revoking}
+        onClose={() => setRevoking(null)}
+        onRevoked={() => void reload()}
+      />
 
       <AlertModal
         open={!!confirmBroad}

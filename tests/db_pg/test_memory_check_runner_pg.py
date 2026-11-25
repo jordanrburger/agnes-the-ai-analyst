@@ -537,19 +537,8 @@ def test_a_proposal_the_budget_stopped_is_checked_once_the_budget_has_room(world
     proposal = _create_proposal()
     _settled(proposal["id"], "budget_exhausted")
     stats = _run(_executor())
-    assert stats["requeued"] == 1
+    assert stats["budget_requeued"] == 1
     assert (_latest(proposal["id"])["status"], _status(proposal["id"])) == ("verified", "verified")
-
-
-def test_a_proposal_the_budget_stopped_three_times_is_left_for_a_person(world):
-    proposal = _create_proposal()
-    for _ in range(3):
-        _settled(proposal["id"], "budget_exhausted")
-    executor = _executor()
-    stats = _run(executor)
-    assert stats["requeued"] == 0
-    assert executor.calls == 0
-    assert _status(proposal["id"]) == "unverified"
 
 
 def test_a_proposal_waiting_on_a_spent_budget_knows_its_place_and_the_reset(world):
@@ -1120,6 +1109,7 @@ def test_a_regression_in_the_targets_own_check_blocks_an_update(world):
         item_id=item_id,
         origin="authored",
     )
+    _clean_pass(own)
     executor = _executor()
     _run(executor)
     latest = _latest(proposal["id"])
@@ -1242,7 +1232,7 @@ def _correction_of_a_checked_item(world, unrelated=None):
 
     item_id = world.approve(OLD, domains=["md_company"])
     if unrelated:
-        _item_check(item_id, unrelated)
+        _clean_pass(_item_check(item_id, unrelated))
     own = memory_checks_repo().create_check(
         question="Who counts as on bench?",
         expectations=_expectations(must_contain=["zero billable hours"]),
@@ -1286,7 +1276,7 @@ def test_a_correction_that_breaks_another_items_check_is_still_refused(world, mo
 
     use_check_config(world, monkeypatch, approval_policy="auto", check_daily_budget_usd=50.0)
     neighbour = world.approve("NEIGHBOUR Bench hours are reported weekly.", domains=["md_company"])
-    other = _item_check(neighbour, "weekly")
+    other = _clean_pass(_item_check(neighbour, "weekly"))
     proposal, item_id, own = _correction_of_a_checked_item(world)
     executor = _executor(wrong=f"{WRONG} Bench hours are reported weekly.")
     _run(executor, extractor=DraftingExtractor(revised=[REVISED]))
@@ -1298,6 +1288,30 @@ def test_a_correction_that_breaks_another_items_check_is_still_refused(world, mo
     assert roles[(other["id"], "baseline")] == ("regression", "pass")
     assert roles[(other["id"], "candidate")] == ("regression", "fail")
     assert memory_checks_repo().get_check(own["id"], reader=MemoryReader.organisation())["status"] == "active"
+
+
+def _clean_pass(check):
+    from src.repositories import memory_checks_repo
+
+    repo = memory_checks_repo()
+    evaluation = repo.open_recheck(
+        item_id=check["item_id"], item_revision=1, runs_per_arm=2, margin=0.5, leased_by="seed", lease_seconds=60
+    )
+    run = repo.ensure_run(
+        evaluation_id=evaluation["id"], check_id=check["id"], arm="candidate", role="recheck", overlay=None
+    )
+    repo.close_run(
+        run["id"],
+        verdict="pass",
+        passes=2,
+        attempts=2,
+        detail={},
+        retrieval_set=[],
+        attempts_detail=[],
+        knowledge_fingerprint=None,
+        cost_usd=0.0,
+    )
+    return check
 
 
 def _item_check(item_id, must_contain):
@@ -1352,7 +1366,7 @@ def test_resolve_conflict_losers_are_never_regression_checks(world):
 
 @pytest.mark.parametrize(
     ("payload", "reason"),
-    [({"scope": "group:g_finance"}, "audience_not_checkable"), ({"domain_ids": ["md_deleted"]}, "domains_deleted")],
+    [({"scope": "group:g_finance"}, "audience_group_unavailable"), ({"domain_ids": ["md_deleted"]}, "domains_deleted")],
 )
 def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(world, payload, reason):
     from src.repositories import memory_checks_repo, memory_domains_repo
@@ -1390,14 +1404,7 @@ def test_a_group_refused_twice_is_checked_once_its_group_has_a_member(world, mon
     from src.repositories import user_group_members_repo
 
     real = switches.switch_value
-    monkeypatch.setattr(
-        switches,
-        "switch_value",
-        lambda name: (
-            name == "memory_group_checks"
-            or (name not in ("memory_group_scoped_knowledge", "memory_team_hint_scope") and real(name))
-        ),
-    )
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_team_hint_scope" and real(name))
     group_id = world.add_group("Finance", [], [])
     proposal = _create_proposal("Group BENCH-NEW statement", scope=f"group:{group_id}")
     _settled(proposal["id"], "audience_not_checkable")

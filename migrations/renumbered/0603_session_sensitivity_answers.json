@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0603_users_admin_reset_token"
+  ],
+  "stamp": "0604_session_sensitivity_answers"
+}

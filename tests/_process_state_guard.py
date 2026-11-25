@@ -27,7 +27,10 @@ def _fail_on_leak(env_before: dict[str, str], cwd_before: str, scope: str, heavy
         tolerated = tolerated | _IMPORT_TIME_LIBRARY_ENV
     env_after = dict(os.environ)
     changed = sorted(k for k in (set(env_before) | set(env_after)) - tolerated if env_before.get(k) != env_after.get(k))
-    cwd_after = os.getcwd()
+    try:
+        cwd_after: str | None = os.getcwd()
+    except FileNotFoundError:
+        cwd_after = None
     for name in changed:
         if name in env_before:
             os.environ[name] = env_before[name]

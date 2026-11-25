@@ -13,6 +13,8 @@ import { ErrorPage } from '../features/error-page/ErrorPage'
 import { FORBIDDEN } from '../features/error-page/forbidden'
 import { NOT_FOUND } from '../features/error-page/notFound'
 import { FeatureOff } from '../patterns/FeatureOff'
+import { settleFrame } from '../afterFrame'
+import { leaveEarlyFrame } from '../artifactOpen'
 import type { Bootstrap, PageError } from '../bootstrap'
 import { useTellPaneUnavailable } from '../embeddedUnavailable'
 import { pageBootstrap } from '../pageData'
@@ -22,6 +24,18 @@ import { isServerPath, servedAsSpa, shellKey } from '../routePattern'
 export const Route = createRootRouteWithContext<RouterContext>()({
   beforeLoad: async ({ context, location }): Promise<{ gate: Gate; bootstrap: Bootstrap }> => {
     const memory = (context.gateMemory ??= createGateMemory())
+    leaveEarlyFrame(location.pathname)
+    const early =
+      memory.firstLoad && !context.embedded
+        ? pageBootstrap(
+            context.bootstrap,
+            context.api,
+            memory.pageData,
+            location.pathname,
+            location.searchStr,
+          )
+        : null
+    early?.catch(() => undefined)
     const gate = context.embedded
       ? OPEN
       : await clientGate(
@@ -31,17 +45,23 @@ export const Route = createRootRouteWithContext<RouterContext>()({
           location.pathname,
           location.searchStr,
         )
+    if (gate.state !== 'open') {
+      leaveEarlyFrame(null)
+      settleFrame()
+    }
     if (gate.state === 'leave') {
       handoff.go(gate.href)
       return { gate, bootstrap: context.bootstrap }
     }
-    const bootstrap = await pageBootstrap(
-      context.bootstrap,
-      context.api,
-      memory.pageData,
-      location.pathname,
-      location.searchStr,
-    )
+    const bootstrap = await (early && gate.state === 'open'
+      ? early
+      : pageBootstrap(
+          context.bootstrap,
+          context.api,
+          memory.pageData,
+          location.pathname,
+          location.searchStr,
+        ))
     return { gate, bootstrap }
   },
   component: ServerGate,
@@ -165,7 +185,7 @@ function PageNotFound() {
 }
 
 function ErrorState({ error }: { error: PageError }) {
-  const { bootstrap } = Route.useRouteContext()
+  const { bootstrap, api } = Route.useRouteContext()
   const instance = bootstrap.instance.name
   useEffect(() => {
     const before = document.title
@@ -175,5 +195,5 @@ function ErrorState({ error }: { error: PageError }) {
       if (document.title === title) document.title = before
     }
   }, [error.code, instance])
-  return <ErrorPage error={error} />
+  return <ErrorPage error={error} api={api} />
 }

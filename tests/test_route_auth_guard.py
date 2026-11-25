@@ -212,6 +212,11 @@ _EXEMPT: dict[str, str] = {
         "401 and the preview token is pinned to the slug being polled; "
         "tests/test_data_apps_proxy.py covers both"
     ),
+    "/api/artifacts/thumbs": (
+        "uses Depends(get_optional_user) plus a manual 401 in the handler body so the refusal carries "
+        "Cache-Control: no-store; every returned thumbnail passes the per-artifact read check "
+        "(src/artifacts/thumbs.py::bundle_hashes)"
+    ),
     "/api/initial-workspace.zip": (
         "uses Depends(get_optional_user) plus a manual 401/redirect check in the "
         "handler body (not a Depends-chain auth dependency) so an anonymous browser "

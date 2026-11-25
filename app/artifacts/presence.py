@@ -139,8 +139,8 @@ def script_tag(ctx: Any, version_number: int | None, page_id: str | None = None,
 
 def access_holds(artifact: dict, grant: dict) -> dict | None:
     from app.artifacts.access import at_least
-    from app.artifacts.reader_auth import binding_holds, reader_level
-    from src.artifacts.audience import audience_covers
+    from app.artifacts.reader_auth import binding_holds, bound_reader, reader_level
+    from src.artifacts.audience import audience_covers, reader_open
     from src.artifacts.secrets import password_active
     from src.repositories import users_repo
 
@@ -164,7 +164,8 @@ def access_holds(artifact: dict, grant: dict) -> dict | None:
         and int(grant.get("pep", -1)) != int(artifact.get("password_epoch") or 0)
     ):
         return None
-    if not audience_covers(artifact):
+    held = reader_open(artifact, reader=bound_reader(user, binding))
+    if not (audience_covers(artifact) if held is None else held):
         return None
     return {"user": dict(user), "level": str(level)}
 

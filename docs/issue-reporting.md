@@ -21,9 +21,9 @@ Each is off by default.
 | --- | --- | --- |
 | `issue_reports_enabled` | Postgres app-state | [What it does](#what-it-does) |
 | `issue_triage` | A rubric, turned on | [Triage](#triage-who-answers-a-report) |
-| `issue_connectors` | Nothing | [Issue connectors](#issue-connectors) |
-| `issue_answer_first` | `issue_connectors`, `issue_triage` | [Automated answers](#automated-answers) |
-| `session_analysis.failure_issues.enabled` | Session analysis | [Recurring failures](session-analysis.md#recurring-failures-become-issues) |
+
+Session analysis files [recurring failures](session-analysis.md#recurring-failures-become-issues)
+as reports wherever it is on; there is no separate switch.
 
 ## What it does
 
@@ -1096,10 +1096,19 @@ the instance last pulled changes and the last error (cleared by the next
 success), and warns while that error stands; the support bundle and
 `agnes doctor` carry the same.
 
+Every call this instance makes to the support intake, the `changes` pull
+included, carries `X-Agnes-Build: <build_tag>`, the value `/api/version`
+reports as `build_tag`, so the support intake knows which build an instance it
+cannot reach runs. The header is left out when the tag is empty, `unknown` or
+not a plain tag (up to 100 letters, digits, `.`, `_` or `-`, starting with a
+letter or digit). It is a header rather than a
+field so that a support intake that does not read it ignores it, and
+`contract_version` stays 1.
+
 ## Issue connectors
 
 An Issue Connector files reports and comments from a chat or ticketing tool's
-threads, behind the `issue_connectors` switch; its routes are in the
+threads; its routes are in the
 [API reference](api-reference.md#issue-connector-api). A report it files is
 linked to the thread in `issue_connector_links`, beside the support tracker's
 own link on the report, so the tracker sees an ordinary report and ordinary
@@ -1154,11 +1163,11 @@ and the connector catches up from its links.
 
 ## Automated answers
 
-Behind the `issue_answer_first` switch, one Issue Connector per instance can
-answer each report before a person sees it: its `answers_first` setting (see the
-[API reference](api-reference.md#issue-connector-api)). With `issue_connectors`
-and triage (its rubric on) also on, the triage job that picks a responder starts
-an answer hold in the same transaction, instead of routing the report
+One Issue Connector per instance can answer each report before a person sees
+it: its `answers_first` setting (see the
+[API reference](api-reference.md#issue-connector-api)). With triage on (its
+rubric on), the triage job that picks a responder starts an answer hold in the same
+transaction, instead of routing the report
 (`issue_answer_holds`, one row per report). A report is held only when the
 answer-first connector is enabled, triage decided or failed (a restricted report
 is skipped, so never held), the report is not withheld from connectors, it has
@@ -1184,6 +1193,10 @@ waiting on its reporter, the hold stays active (state `solved`, with an
 for your reply**. With `escalate`, the hold ends and routes the report, and a
 body reaches them as **New reply**. While held, a connector sees `responder`
 null and the held responder under `answer`.
+
+The connector can add follow-up answers to a report it answered with a body
+(`POST /followups`). Each is stored like the first answer and, while the hold
+is `solved`, restarts the seven working days below.
 
 While a hold is `solved`, the reporter's or a participant's reply decides, in
 the comment's own transaction. A reply through a connector with a `verdict`
@@ -1239,8 +1252,8 @@ sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `resolve_assigned_issue`, `issue_reassign`, `issue_mark_duplicate` and
 `assigned_issue_awaiting_reporter`, listed only while responder queues are on;
 `shared_issues_list`, `issue_participant_add`, `issue_participant_remove` and
-`issue_await_reporter` (admin); and `issue_escalate`, listed only while
-`issue_answer_first` is on.
+`issue_await_reporter` (admin); and, for the reporter and participants,
+`issue_escalate`.
 
 In a chat, `report_issue(screenshot_file=...)` and
 `issue_comment(attachment_file=...)` attach a file from the conversation's

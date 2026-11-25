@@ -228,3 +228,82 @@ def test_a_render_binding_level_needs_the_same_person_and_a_running_job(world):
     assert grants.binding_level(job_id, "someone_else", artifact) is None
     world["jobs"].job["status"] = "done"
     assert grants.binding_level(job_id, "person1", artifact) is None
+
+
+class _Previews:
+    def __init__(self) -> None:
+        self.held = True
+
+    def lease_holds(self, artifact_id: str, number: int, token: str) -> bool:
+        return self.held and artifact_id == ARTIFACT["id"] and number == 1 and token == "lease1"
+
+
+@pytest.mark.parametrize("change", ["none", "viewer", "trashed", "sha", "lease", "reuse", "authority"])
+def test_a_preview_grant_opens_one_version_once_and_never_viewer_data(world, monkeypatch, change):
+    from src.artifacts.previews import authority_of
+
+    previews = _Previews()
+    monkeypatch.setattr("src.repositories.artifact_previews_repo", lambda: previews)
+    token = grants.mint_preview(
+        artifact_id=ARTIFACT["id"],
+        share_id=SHARE,
+        number=1,
+        html_sha256="other" if change == "sha" else "abc",
+        lease_token="lease1",
+        authority=authority_of(ARTIFACT),
+        host=HOST,
+        ttl_s=60,
+    )
+    artifact = world["artifacts"].artifact
+    if change == "viewer":
+        artifact["data_mode"] = "viewer"
+    elif change == "trashed":
+        artifact["status"] = "trashed"
+    elif change == "lease":
+        previews.held = False
+    elif change == "authority":
+        artifact["data_generation"] = 7
+    elif change == "reuse":
+        grants.redeem_preview(token, share_id=SHARE, number=1, host=HOST)
+
+    granted = grants.redeem_preview(token, share_id=SHARE, number=1, host=HOST)
+
+    if change == "none":
+        assert isinstance(granted, grants.RedeemedPreview)
+        assert grants.preview_binding_holds(grants.preview_binding(granted), artifact)
+        artifact["data_mode"] = "viewer"
+        assert not grants.preview_binding_holds(grants.preview_binding(granted), artifact)
+    else:
+        assert granted == "sign_in"
+
+
+@pytest.mark.parametrize("change", ["none", "trashed", "sha", "host", "reuse", "render_token"])
+def test_a_read_aloud_grant_opens_one_live_version_once_until_it_expires(world, monkeypatch, change):
+    token = grants.mint_read_aloud(
+        artifact_id=ARTIFACT["id"],
+        share_id=SHARE,
+        number=1,
+        html_sha256="other" if change == "sha" else "abc",
+        host=HOST,
+        ttl_s=60,
+    )
+    artifact = world["artifacts"].artifact
+    if change == "trashed":
+        artifact["status"] = "trashed"
+    elif change == "reuse":
+        grants.redeem_read_aloud(token, share_id=SHARE, number=1, host=HOST)
+    elif change == "render_token":
+        token = _mint(world, None)
+
+    granted = grants.redeem_read_aloud(token, share_id=SHARE, number=1, host="evil" if change == "host" else HOST)
+
+    if change == "none":
+        assert isinstance(granted, grants.RedeemedReadAloud)
+        binding = grants.read_aloud_binding(granted)
+        assert grants.read_aloud_binding_holds(binding, artifact)
+        assert not grants.read_aloud_binding_holds({**binding, "ver": 2}, artifact)
+        assert not grants.read_aloud_binding_holds({**binding, "sexp": 1}, artifact)
+        monkeypatch.setitem(artifact, "status", "trashed")
+        assert not grants.read_aloud_binding_holds(binding, artifact)
+    else:
+        assert granted == "sign_in"

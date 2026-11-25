@@ -188,3 +188,27 @@ function ServerNarrowed(args: SectionArgs) {
 export const ServerSideNarrowing: Story = {
   render: (args) => <ServerNarrowed {...args} />,
 }
+
+function ServerDebounced(args: SectionArgs) {
+  const [term, setTerm] = useState('')
+  const served = DATASETS.filter((d) => d.name.toLowerCase().includes(term.toLowerCase()))
+  return (
+    <IndexSection<Dataset>
+      {...args}
+      query={{ data: served, isPending: false, isError: false }}
+      search={{
+        label: 'Search datasets',
+        placeholder: 'Search datasets…',
+        value: term,
+        onChange: setTerm,
+        server: true,
+        debounce: { maxLength: 40 },
+      }}
+      count={{ text: `${served.length} loaded — committed after a pause, at most 40 characters` }}
+    />
+  )
+}
+
+export const ServerSearchDebounced: Story = {
+  render: (args) => <ServerDebounced {...args} />,
+}

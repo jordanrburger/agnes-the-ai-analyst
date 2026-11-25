@@ -21,6 +21,8 @@ from src.artifacts.errors import ArtifactError
 
 COVER_WIDTH = 1200
 COVER_HEIGHT = 630
+SCREENSHOT_WIDTH = 1200
+SCREENSHOT_HEIGHT = 900
 THUMBNAIL_WIDTH = 480
 MAX_DECODED_BYTES = 2 * 1024 * 1024
 MAX_BASE64_CHARS = -(-MAX_DECODED_BYTES // 3) * 4
@@ -32,7 +34,7 @@ MAX_EXTRACT_CANDIDATES = 8
 CARD_RENDERER_VERSION = 1
 CARD_SUMMARY_CHARS = 200
 log = logging.getLogger(__name__)
-SOURCES = ("author", "extracted", "generated")
+SOURCES = ("author", "extracted", "rendered", "generated")
 
 _FONT_DIR = Path(__file__).resolve().parent / "fonts"
 _DATA_URL = re.compile(r"^data:([^;,]*)((?:;[^;,]*)*),", re.IGNORECASE)
@@ -405,6 +407,42 @@ def card_key(artifact_id: str, digest: str) -> str:
     return f"artifacts/{artifact_id}/card/{digest}.png"
 
 
+def rendered_key(artifact_id: str, number: int, token: str) -> str:
+    return f"artifacts/{artifact_id}/v{int(number)}/rendered-{token}.jpg"
+
+
+def normalize_screenshot(png: bytes) -> NormalizedCover:
+    image = _open_checked(png)
+    source_size = image.size
+    rgb = _load_first_frame(image).convert("RGB")
+    data = _encode_jpeg(_fit_width(rgb, _edge_color(rgb)))
+    return NormalizedCover(data=data, ext="jpg", sha256=hashlib.sha256(data).hexdigest(), source_size=source_size)
+
+
+def _fit_width(image: Image.Image, background: Any) -> Image.Image:
+    width, height = image.size
+    scaled = image.resize(
+        (SCREENSHOT_WIDTH, max(1, round(height * SCREENSHOT_WIDTH / width))), Image.Resampling.LANCZOS
+    )
+    canvas = Image.new(image.mode, (SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT), background)
+    canvas.paste(scaled.crop((0, 0, SCREENSHOT_WIDTH, min(scaled.height, SCREENSHOT_HEIGHT))), (0, 0))
+    return canvas
+
+
+def cover_size(row: Mapping[str, Any]) -> tuple[int, int]:
+    if cover_source_of(row) == "rendered":
+        return SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT
+    return COVER_WIDTH, COVER_HEIGHT
+
+
+def is_blank(png: bytes, *, spread: int = 6) -> bool:
+    with Image.open(BytesIO(png)) as image:
+        image.load()
+        small = image.convert("L").resize((256, 160), Image.Resampling.BOX)
+    low, high = small.getextrema()
+    return int(high) - int(low) <= spread
+
+
 def card_prefix(artifact_id: str) -> str:
     return f"artifacts/{artifact_id}/card/"
 
@@ -428,6 +466,8 @@ def cover_source_of(row: Mapping[str, Any]) -> str:
         return "author"
     if row.get("head_cover_key"):
         return "extracted"
+    if row.get("rendered_cover_key"):
+        return "rendered"
     return "generated"
 
 
@@ -437,13 +477,15 @@ def cover_hash(row: Mapping[str, Any]) -> str:
         digest = row.get("cover_sha256")
     elif source == "extracted":
         digest = row.get("head_cover_sha256")
+    elif source == "rendered":
+        digest = row.get("rendered_cover_sha256")
     else:
         digest = card_hash_for_row(row)
     return str(digest or "0")[:16]
 
 
 def cover_extension(row: Mapping[str, Any]) -> str:
-    key = row.get("cover_key") or row.get("head_cover_key")
+    key = row.get("cover_key") or row.get("head_cover_key") or row.get("rendered_cover_key")
     return str(key).rsplit(".", 1)[-1].lower() if key else "png"
 
 

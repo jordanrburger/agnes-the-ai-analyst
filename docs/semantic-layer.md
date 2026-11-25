@@ -52,6 +52,104 @@ semantic_model:
               expression: SUM(amount)
 ```
 
+### Power BI models
+
+Part of the `semantic_ossie_0_3` switch (`semantic_layer.ossie_0_3_enabled`, off by
+default), an `upload` source with
+`adapter: powerbi_tmsl` takes one TMSL `model.bim` per entry in
+`config.documents` and composes an Ossie `0.3.0.dev0` document
+(`src/semantic/powerbi_tmsl.py`). A `createOrReplace` or `database` wrapper
+around the model is read too.
+
+`adapter: powerbi_tmdl` reads a Power BI project in TMDL (the
+`<name>.SemanticModel/definition/` folders of a PBIP): a `git` source reads every
+`**/*.tmdl` file of the clone (override with `config.glob`), an `upload` source
+takes `config.files` as `{path: text}`. The files are grouped by their
+`.SemanticModel/definition/` folder, so one repository can hold many models, and
+each group is parsed (`src/semantic/powerbi_tmdl.py`) into the TMSL shape and
+converted by the same code as a `model.bim`, so the output is identical. A
+table's source expression comes from its partition or, for an incremental
+refresh table, from the refresh policy.
+
+The admin API accepts Power BI source registration while the switch is off;
+the web form hides those formats. If the adapter refuses a manual sync because
+the switch is off, the API returns HTTP 409 (`feature_disabled`) with a hint
+naming `semantic_layer.ossie_0_3_enabled`.
+
+| Power BI | Ossie document |
+|---|---|
+| table | dataset, `source: powerbi:<table>` (never guessed from Power Query) |
+| column | field; a calculated column is declared in `DAX`, others in `ANSI_SQL` |
+| measure | model metric in `DAX`, `AGNES.dataset` names its table |
+| active relationship | relationship, many side `from`, one side `to` |
+| inactive, many-to-many, or to a table left out | not a relationship; listed in the model extension |
+| private, auto date and calculation group tables | left out; listed in the model extension |
+
+Roles with their filter expressions, perspectives, cultures, shared M
+expressions, hierarchies, KPIs, partitions, hidden state and formats are kept in
+the `AGNES` extension (`{"_v": 1, "powerbi": {...}}`) of the model, dataset,
+field, metric or relationship they belong to. Nothing reads the roles or the
+partitions yet; they are stored so a later step can propose table links and
+table access policies without re-parsing the model.
+
+A metric whose only expression is DAX, MDX, Tableau or MAQL is *definition
+only*: Agnes cannot run it anywhere, so it is not written to the metric list,
+`get_semantic_context` returns it with a reason that says so, and the sync
+report lists it under `definition_only`. A `NULL` or `BLANK()` placeholder is
+treated the same way. Such a metric is never counted as running server-side.
+
+What an agent reads from an imported model (`get_semantic_context`): a listing
+leaves hidden datasets and metrics out and reports the count as
+`hidden_omitted`; asking for one by name returns it with `hidden: true`. A full
+dataset adds `not_joinable`, one line per inactive or many-to-many relationship
+that touches it, and a `format` on fields and metrics that have a Power BI
+format string. Hidden columns stay in the dataset because relationships often
+join on them, and carry `hidden: true`.
+
+### Ossie 0.3.0
+
+Off by default, the `semantic_ossie_0_3` switch (`semantic_layer.ossie_0_3_enabled`
+in `/admin/server-config`, no restart) makes Agnes also accept the current
+schema, `0.3.0.dev0`. There the document *is* the model: `name`, `datasets`,
+`relationships` and `metrics` sit at the root, with no `semantic_model` list.
+Agnes stores it wrapped as `{version, semantic_model: [model]}`, so every reader
+sees the shape above. That wrapped form is Agnes's own: it is read back from
+a stored model, and an upload in that form is refused. Metrics declared on a
+dataset move to the model's `metrics` and keep their dataset as an AGNES
+binding, so they resolve against its table. A name already used on the model
+or another dataset is renamed `<dataset>_<name>`.
+
+- Each stored model carries the version of the translator that produced its
+  parsed form (`semantic_models.translator_version`, Postgres only). When Agnes
+  ships a better translator, every source sync first re-reads the stored
+  document text of each model with an older translator and rewrites its parsed
+  form and projection, without a fetch. Detached models are left alone.
+
+- A document that says `0.2.0.dev0` but has `datasets` at the root and no
+  `semantic_model` list is a draft snapshot, which is what the Apache Ossie Power BI
+  converter writes. With the switch on it is read as `0.3.0.dev0` and stored under
+  that version; its text is kept as it came.
+- `0.2.0.dev0` documents, stored or incoming, are read exactly as before. Nothing
+  is rewritten; turning the switch off loses nothing.
+- With the switch on, any version other than the ones the instance accepts is
+  refused with a message naming the accepted versions and the declared one. With
+  it off the messages are today's.
+- A document already stored, such as the one annotation approval re-checks, and
+  `agnes semantic-model validate` (offline, no instance configuration to read)
+  accept both versions whatever the switch says. `get_semantic_schema`
+  reports the `spec_version` it serves and the `accepted_versions`.
+- A dialect is any non-empty string. Only `ANSI_SQL` (and the dormant `DUCKDB`)
+  runs locally; `DAX` is kept as a readable definition and never spliced into
+  a local query. The 0.3 `sql` key and an `OSSIE_SQL_2026` entry in `dialects`
+  (the form the Power BI converter writes) are read as `ANSI_SQL` when they
+  pass the SQL gate (a parse, a function allow-list and no catalog listing) and
+  are otherwise kept as a definition.
+- A 0.3 document may carry extensions as `nonportable_extensions` with `data`
+  as an object (the form upstream Ossie uses since 2026-11-18) or as
+  `custom_extensions` with `data` as a string. Validation reads the first as
+  the second, so stored documents and every reader keep one shape.
+- The Keboola, Snowflake and Databricks adapters keep emitting `0.2.0.dev0`.
+
 Three shapes trip people up, all enforced by the schema:
 
 - `datasets` is required and must be non-empty. A model with `datasets: []` is
@@ -347,11 +445,12 @@ Return the document text **as produced**, never re-serialized through a YAML
 dumper. Export hands that exact text back out, so a round-trip through
 parse-and-dump would silently reorder keys and strip comments.
 
-Four adapters ship today: `native` (the source already publishes Ossie),
+Five adapters ship today: `native` (the source already publishes Ossie),
 `keboola_metastore` (composes a document from a Keboola project's metastore
 objects), `snowflake_semantic` (composes one document per Snowflake semantic
-view), and `databricks_metric_views` (composes one document per Unity Catalog
-metric view).
+view), `databricks_metric_views` (composes one document per Unity Catalog
+metric view), and `powerbi_tmsl` (composes one Ossie 0.3.0 document from each
+uploaded Power BI `model.bim`; see *Power BI models* below).
 
 Every `connection`-kind adapter must also be named by its `source_type` in
 `SEMANTIC_ADAPTER_BY_SOURCE_TYPE` (`src/semantic/coverage.py`) in the same
@@ -1183,7 +1282,7 @@ artifact entry's own `reader_filters`, which filters readers may apply to a repo
 The tables are **Postgres-only**; on the DuckDB backend the write routes answer
 `501 requires_postgres_backend` and the `approval` block of `GET
 /api/metrics/{id}` reports `state: unavailable`. The owner or an admin may
-approve; a restricted principal (co-session or agent token) may not.
+approve; a restricted principal (an agent token) may not.
 
 ## Commands
 

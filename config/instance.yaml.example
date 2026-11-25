@@ -107,12 +107,6 @@ instance:
   #                                  # where to ask for help. HTML in, HTML out (same `| safe`
   #                                  # filter as overview). Empty/unset = block hidden.
   #                                  # Env override: AGNES_INSTANCE_SUPPORT.
-  # hide_login_features: [mcp]       # Feature-cards to hide on the /login left panel.
-  #                                  # Accepts a YAML list ([mcp, memory]) or a comma-
-  #                                  # separated string ("mcp,memory"). Valid keys:
-  #                                  # data, marketplace, mcp, memory, anywhere. Empty/
-  #                                  # unset hides nothing (default). Env override:
-  #                                  # AGNES_INSTANCE_HIDE_LOGIN_FEATURES.
   # custom_preamble: |               # Plain-text block injected at the TOP of the `agnes init`
   #   Trust note: {instance_brand} is operated internally.
   #                                  # install prompt (above "Set up the … CLI"). {instance_brand}
@@ -159,6 +153,9 @@ instance:
                                   # Used to build absolute links from request-less
                                   # surfaces — notably the Slack bot's /slack/bind
                                   # magic links. The PUBLIC_URL env var overrides this.
+#   gateway_url: ""               # Split deployments: where a process without the gateway
+                                  # role sends its MCP tools' chat and agent calls, e.g.
+                                  # "http://gateway:8000". Empty → agent_ask uses public_url.
 
 # --- Deployment ---
 deployment:
@@ -523,6 +520,7 @@ auth:
 #       url: ""
 #       timeout_s: 120
 #       retries: 5
+#       gzip: false        # compress requests (Content-Encoding: gzip)
 #     actions:
 #       mnpi: restrict
 #       personal: erase
@@ -535,6 +533,7 @@ auth:
 #       quiet_minutes: 30
 #       min_tail_chars: 500
 #     error_after_attempts: 24
+#     concurrency: 8
 #     builtin:
 #       questions_version: 1
 #       categories:
@@ -593,8 +592,6 @@ auth:
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
 #   settle_unproven: false        # under auto: close already-known items, redraft checks that fail both arms once
-#   check_fair_scoring: false     # flag give-away checks; reliable neighbours fail a proposal only by the margin
-#   keep_unchanged_capture: false   # keep captured lessons when an unchanged conversation is read again
 
 # company_decisions:
 #   enabled: false
@@ -679,8 +676,6 @@ auth:
 #                                    # connections. Off (default): they stay in Library.
 #   knowledge_enabled: true          # A Knowledge page for definitions, decisions and
 #                                    # memory; Library keeps data and files. Off by default.
-#   agents_inbox_next_enabled: true  # Inbox resolve in place with Undo and keys, a
-#                                    # Today digest of agent runs. Off by default.
 #
 #   # Four surfaces the admin cleanup retired. All default false — the pages
 #   # and their APIs are intact, so setting one to true brings the surface
@@ -1543,6 +1538,12 @@ data_apps:
   default_mem_limit: 1g
   default_cpus: 1.0
   max_apps_per_user: 3
+  # Code tab limits, read on every call.
+  code_open_max_bytes: 524288          # largest file the Code tab opens as text
+  code_tree_max_entries: 5000          # files listed before the tree says it was cut
+  code_upload_max_file_bytes: 5242880  # largest single uploaded file
+  code_upload_max_bytes: 26214400      # total size of one upload
+  code_upload_max_files: 500           # files in one upload
   # Container-hardening posture, instance-wide (not per-app overridable).
   # `cap_drop: ALL` and `no-new-privileges` are always applied and have no
   # knob. Only these two are configurable:
@@ -1634,6 +1635,7 @@ graph:
   # A second distinct dst becomes a `single_valued_conflict` review item on
   # the collection detail page instead of silently picking one.
   single_valued_edges: ["owned_by", "for_client"]
+  facet_types: []
   library_read_timeout_s: 20
   exact_answers: false
   typed_values: false
@@ -1641,7 +1643,6 @@ graph:
   document_status_attributes: ["document_status", "doc_status", "status"]
   provisional_document_statuses: ["draft", "proposed", "superseded"]
   document_status_routes: ["source", "node", "status_line", "heading", "filename"]
-  type_first_edges: false
   source_anchors_document_mode: false
   aggregate_max_concurrent: 4
 
@@ -2601,6 +2602,20 @@ studio:
 #     # server-side model is configured, independent of llm_enabled):
 #     suggest_per_minute: 10          # per-user calls per minute
 #     suggest_timeout_seconds: 60     # whole-call model budget
+#   read_aloud:
+#     # The play button on an artifact page (switch artifact_read_aloud, on by
+#     # default). The voice model (ZONOS3-Mini, Apache-2.0) runs on the
+#     # instance's CPU through the zonos3-server binary in the image, so the
+#     # document's text never leaves it. Audio is prepared by a background job
+#     # when a version is published and kept under DATA_DIR/read_aloud/audio.
+#     # The model (about 1.1 GB, pinned revision, checksum-verified) is fetched
+#     # once into DATA_DIR/read_aloud/models; point model_url at an internal
+#     # mirror on an instance without internet access ({revision} is the model
+#     # revision, {file} the file name: backbone-ptq.gguf, zac-keep2.gguf).
+#     model_url: https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/{revision}/gguf/{file}
+#     cpu_threads: 2                  # audio decoder threads (1 to 16); the model uses up to 4 cores, all at low priority
+#     cache_max_mb: 5000              # kept audio; the least recently read versions go first
+#     download_deadline_s: 1800       # longest the model download may take
 #   code_review:
 #     # "Each reader sees their own" (viewer) live data hands the reader's rows
 #     # to the author's script, so each version is security-checked first: a
@@ -2654,6 +2669,13 @@ studio:
 #   handover:                         # bulk reassign of a leaver's artifacts; editable in
 #                                     # /admin/server-config, read per call
 #     request_budget_s: 20            # seconds one request keeps starting new artifacts
+#   readable_link:                    # slowdown of readable links (/a/<words>) and their API
+#                                     # lookup; editable in /admin/server-config, read per call
+#     burst: 100                      # lookups per client address and per account at once
+#     refill_seconds: 2               # then one more every this many seconds
+#     max_wait_seconds: 2             # a slowed-down lookup waits this long, then 429
+#     max_waiters: 200                # most waiting lookups in one app process
+#     idle_ttl_seconds: 600           # an unused allowance is forgotten after this
 #   engagement:                       # time and scroll on public links of artifacts with Access
 #                                     # analytics on; editable in /admin/server-config, read per call
 #     idle_seconds: 60                # no input for this long stops active time

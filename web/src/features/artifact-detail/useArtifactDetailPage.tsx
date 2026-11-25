@@ -381,7 +381,7 @@ export function useArtifactDetailPage(
   }, [redesigned, artifactId, navigate, locationHash, manager])
   const quickShare = Boolean(page.data?.context.quick_share_enabled)
   useEffect(() => {
-    if (locationHash !== 'share' || !page.data) return
+    if ((locationHash !== 'share' && locationHash !== 'pd-share') || !page.data) return
     if (quickShare && owner && page.data.artifact.status !== 'trashed') {
       setShareOpen(true)
       void navigate({
@@ -1144,6 +1144,7 @@ export function useArtifactDetailPage(
               inlineSharing={Boolean(inlineSharing)}
               editor={
                 <SharingEditor
+                  api={api}
                   sharing={sharing}
                   ownerLabel={context.owner_label}
                   brand={instanceName}
@@ -1623,6 +1624,7 @@ export function useArtifactDetailPage(
         {page.data.context.quick_share_enabled && (
           <ArtifactShareDialog
             open={shareOpen}
+            api={api}
             client={client}
             artifact={page.data.artifact}
             context={page.data.context}

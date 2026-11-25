@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
-from src.issue_answer_hold import OUTCOME_REPORTER_RESOLVED, answer_first_on
+from src.issue_answer_hold import OUTCOME_REPORTER_RESOLVED
 from src.issue_connectors import (
     FEED_SCAN_LIMIT,
     PENDING_COMMENTS_MAX,
@@ -12,6 +12,7 @@ from src.issue_connectors import (
     SEQUENCE_BATCH,
     withheld_from_connectors,
 )
+from src.service_accounts import is_person
 
 AUTHOR_KINDS = {"reporter": "reporter", "participant": "participant", "admin": "staff", "support": "support"}
 SUPPORT_TRACKER_NAME = "Support tracker"
@@ -83,6 +84,13 @@ class Responders:
             view["people"], view["people_more"] = responder_people(responder, report, members)
         return view
 
+    def reporter(self, report: Mapping[str, Any]) -> dict[str, Any]:
+        reporter = {"name": report["reporter_name"]}
+        account = {"email": report["reporter_email"], "kind": report["reporter_kind"]}
+        if self._people and account["email"] and is_person(account):
+            reporter["email"] = account["email"]
+        return reporter
+
 
 def _responder_fields(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:
     responder = responders.view(row["responder_id"], row["responder_kind"], row)
@@ -91,13 +99,13 @@ def _responder_fields(row: Mapping[str, Any], responders: Responders) -> dict[st
     return {"responder": responder, "answer": None}
 
 
-def _request_data(row: Mapping[str, Any]) -> dict[str, Any]:
-    return {"title": row["title"], "body": row["body"], "reporter": {"name": row["reporter_name"]}}
+def _request_data(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:
+    return {"title": row["title"], "body": row["body"], "reporter": responders.reporter(row)}
 
 
 def _answer_data(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:
     return {
-        **_request_data(row),
+        **_request_data(row, responders),
         "responder": responders.view(row["responder_id"], row["responder_kind"], row),
         "answer_by": row["answer_by"],
     }
@@ -146,8 +154,8 @@ def _event_data(
             "move": candidate["move"],
         }
     if kind == "thread.requested":
-        return _request_data(report)
-    if kind == "answer.requested" and report["hold_state"] == "answering" and answer_first_on():
+        return _request_data(report, responders)
+    if kind == "answer.requested" and report["hold_state"] == "answering":
         return _answer_data(report, responders)
     return None
 
@@ -222,7 +230,7 @@ def read_page(
     return events, cursor, more
 
 
-def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str, Any]], bool]:
+def thread_requests(connector_id: str, *, base_url: str, responders: Responders) -> tuple[list[dict[str, Any]], bool]:
     sequence_backlog()
     rows = _repo().pending_thread_requests(
         connector_id, limit=THREAD_REQUESTS_MAX + 1, resolved_within_days=RETENTION_DAYS
@@ -238,7 +246,7 @@ def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str,
                 "status": row["status"],
                 "url": report_url(base_url, row["issue_id"]),
             },
-            "data": _request_data(row),
+            "data": _request_data(row, responders),
         }
         for row in rows[:THREAD_REQUESTS_MAX]
         if not withheld_from_connectors(row)
@@ -247,8 +255,6 @@ def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str,
 
 
 def answer_requests(connector_id: str, *, base_url: str, responders: Responders) -> tuple[list[dict[str, Any]], bool]:
-    if not answer_first_on():
-        return [], False
     rows = _repo().pending_answer_requests(connector_id, limit=ANSWER_REQUESTS_MAX + 1)
     requests = [
         {

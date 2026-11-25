@@ -299,9 +299,12 @@ image() {
   fi
   log "building the computer image $alias in the background; progress in $IMAGE_LOG"
   setsid bash -c '
-    alias=$1 flavour=$2 sha=$3 record=$4 failed=$5 log=$6; shift 6
+    alias=$1 flavour=$2 sha=$3 record=$4 failed=$5 log=$6 build=$7; shift 7
     {
       echo "$(date -u +%FT%TZ) building $alias"
+      clean=(--clean)
+      if [ "$flavour" = container ]; then clean+=(--container); fi
+      timeout 900 "$build" "${clean[@]}" || true
       if "$@"; then
         rm -f "$failed"
         printf "%s\n" "$sha" > "$record"
@@ -314,11 +317,13 @@ image() {
         done
         echo "$(date -u +%FT%TZ) published $alias"
       else
+        timeout 900 "$build" "${clean[@]}" || true
         printf "%s\n" "$sha" > "$failed"
         echo "$(date -u +%FT%TZ) building $alias failed; the same build is tried again in six hours"
       fi
     } >>"$log" 2>&1
   ' agnes-computer-image "$alias" "$flavour" "$sha" "$IMAGE_DIR/sha-$tag-$flavour" "$failed" "$IMAGE_LOG" \
+    "$work/scripts/dev/lab/build-image.sh" \
     timeout 10800 "$work/scripts/dev/lab/build-image.sh" "${args[@]}" </dev/null >/dev/null 2>&1 &
   exec 9>&-
 }

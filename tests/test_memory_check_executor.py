@@ -219,9 +219,3 @@ def test_a_check_turn_keeps_its_database_calls_off_the_event_loop(fake_manager, 
     assert (outcome.session_id, outcome.error, outcome.cost_usd) == ("s-1", "turn_failed", 0.25)
     assert [m["role"] for m in outcome.messages] == ["user"]
     assert set(fake_manager.archived) == {"s-1"}
-
-
-def test_the_error_codes_are_the_closed_vocabulary():
-    from app.chat.check_executor import EXECUTOR_ERRORS
-
-    assert EXECUTOR_ERRORS == ("chat_limit", "concurrency_cap", "turn_failed", "timeout", "sandbox_full")

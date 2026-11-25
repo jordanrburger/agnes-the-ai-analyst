@@ -314,6 +314,7 @@ _DEFAULT_JIRA_REFRESH_LEASE_S = 300
 # follow-up.
 _DEFAULT_JIRA_ORG_REFRESH_LEASE_S = 1800
 _DEFAULT_LIGHT_LEASE_S = 300
+_DIRECTORY_SWEEP_LEASE_S = 1800
 _PRIVATE_BATCH_PURGE_LEASE_S = 1800
 _WALLET_CATALOG_SYNC_LEASE_S = 1200
 # merge_adjacent_files/expire_snapshots/cleanup_old_files/VACUUM can each
@@ -519,15 +520,44 @@ def _run_collections_purge(payload: dict) -> None:
             f"{corpus_id} carries an access policy; an admin must clear it before the file "
             "can be re-ingested"
         )
+    content = payload.get("purge_content")
     if file_id:
         _purge_derived_tabular_row_for_file(corpus_id, file_id)
-    else:
+    elif not content:
         _purge_derived_tabular_rows(corpus_id)
+
+    if content:
+        _purge_released_content(payload, content)
 
     if payload.get("reingest_after_purge") and file_id:
         from src.ingest.runner import ingest_file
 
         ingest_file(file_id)
+
+
+def _purge_released_content(payload: dict[str, Any], content: str) -> None:
+    from connectors.sharepoint.site_registration import _drop_drive_state, purge_collection_files
+    from src.repositories import file_corpora_repo
+    from src.sharepoint_access.connection_removal import collection_routed
+
+    corpus_id = payload["corpus_id"]
+    sharepoint_only = content == "sharepoint"
+
+    def wanted() -> bool:
+        if file_corpora_repo().get(corpus_id) is not None and not sharepoint_only:
+            return False
+        return not (
+            sharepoint_only
+            and collection_routed(corpus_id, excluding_connection_id=payload.get("exclude_connection_id"))
+        )
+
+    if not wanted():
+        return
+    purged = purge_collection_files(
+        corpus_id, trigger="collection_purge", sharepoint_only=sharepoint_only, proceed=wanted
+    )
+    if purged and payload.get("connection_id") and payload.get("state_keys"):
+        _drop_drive_state(payload["connection_id"], payload["state_keys"])
 
 
 def _maybe_enqueue_distribution_mirror() -> None:
@@ -1425,7 +1455,7 @@ def _run_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"webhook-deliver: POST to webhook {webhook_id} failed")
 
 
-def _run_artifact_webhook_deliver(payload: dict) -> None:
+def _run_artifact_webhook_deliver(payload: dict) -> Deferred | None:
     """Artifacts wave 2 Task 5 — deliver one artifact change notification.
 
     Sibling of ``_run_webhook_deliver`` above, reusing the SAME hardened HTTP
@@ -1459,6 +1489,11 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
     if webhook is None or not webhook.get("active", True):
         logger.info("artifact-webhook-deliver: webhook %s no longer exists/active — skipping", webhook_id)
         return
+    if "certification" in ((payload.get("body") or {}).get("kinds") or []):
+        from app.worker.kinds_certified_query_notices import delivery_held
+
+        if held := delivery_held():
+            return held
     # An expiry reminder's delivery carries what it was queued for; if the
     # artifact's expiry settings changed since, it is dropped, never sent.
     expiry = payload.get("expiry")
@@ -1695,6 +1730,12 @@ def _run_artifact_follow_maintenance(payload: dict) -> dict:
     from src.artifacts.follows import run_maintenance_job
 
     return run_maintenance_job(payload)
+
+
+def _run_artifact_thumbs_fill(payload: dict) -> dict:
+    from src.artifacts.thumbs import run_fill_job
+
+    return run_fill_job(payload)
 
 
 def _run_artifact_visits_close(payload: dict) -> dict:
@@ -2225,9 +2266,12 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
         raise FolderReindexFailed(ReindexFailure.ACCESS_REVOKED)
     agent_id = payload.get("requested_by_agent")
     if agent_id:
-        allowed = resolve_caller_authority(str(agent_id), payload.get("requested_by_caller")).get(
-            "collection", frozenset()
-        )
+        authority = dict(resolve_caller_authority(str(agent_id), payload.get("requested_by_caller")))
+        if payload.get("requested_in_channel"):
+            from src.source_access.channel_reach import narrow_to_channel
+
+            authority = narrow_to_channel(authority)
+        allowed = authority.get("collection", frozenset())
         return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed, read_scope=scope)
     requester = {"id": str(payload["requested_by"]), "credential_surface": payload.get("credential_surface") or "all"}
     return run_folder_reindex(
@@ -2392,13 +2436,19 @@ def _run_chat_upload_pdf_convert(payload: dict) -> dict:
     return run_chat_upload_pdf_convert(payload)
 
 
-def _run_corporate_memory_improve(payload: dict) -> dict:
+def _run_brain_fast_path(payload: dict) -> dict | Deferred:
+    from app.worker.kinds_brain_fast_path import run_brain_fast_path
+
+    return run_brain_fast_path(payload)
+
+
+def _run_corporate_memory_improve(payload: dict) -> dict | Deferred:
     from app.worker.kinds_corporate_memory import run_corporate_memory_improve
 
     return run_corporate_memory_improve(payload)
 
 
-def _run_corporate_memory_checks(payload: dict) -> dict:
+def _run_corporate_memory_checks(payload: dict) -> dict | Deferred:
     from app.worker.kinds_memory_checks import run_corporate_memory_checks
 
     return run_corporate_memory_checks(payload)
@@ -2455,6 +2505,12 @@ def _run_session_taxonomy_name(payload: dict) -> dict:
 
 def _run_session_failure_issues(payload: dict) -> dict:
     from app.worker.kinds_session_failure_issues import run
+
+    return run()
+
+
+def _run_session_data_requests(payload: dict) -> dict:
+    from app.worker.kinds_session_data_requests import run
 
     return run()
 
@@ -2609,6 +2665,12 @@ def dispatch_job(job: dict) -> Any:
     return result
 
 
+def _run_artifact_read_aloud_render(payload: dict) -> dict:
+    from src.artifacts.read_aloud_render import run_render_job
+
+    return run_render_job(payload)
+
+
 def _run_artifact_mention_deliver(payload: dict) -> None:
     from app.worker.kinds_artifact_mentions import run_mention_delivery
 
@@ -2634,6 +2696,12 @@ def _run_capability_evidence(payload: dict) -> dict:
     return run_capability_evidence(payload)
 
 
+def _run_directory_sweep(payload: dict) -> dict:
+    from app.worker.kinds_directory_sweep import run_directory_sweep
+
+    return run_directory_sweep(payload)
+
+
 def _run_computers_idle_sweep(payload: dict) -> dict:
     from app.worker.kinds_computers_sweep import run_computers_idle_sweep
 
@@ -2641,9 +2709,10 @@ def _run_computers_idle_sweep(payload: dict) -> dict:
 
 
 def _run_render_sweep(payload: dict) -> dict:
+    from app.render import previews
     from app.render.service import sweep
 
-    return sweep()
+    return {**sweep(), "previews": previews.sweep()}
 
 
 def _run_sharepoint_origin_classify(payload: dict):
@@ -2718,6 +2787,12 @@ def _run_certified_queries_check(payload: dict) -> dict:
     return run_certified_queries_check(payload)
 
 
+def _run_certified_query_recertified(payload: dict) -> dict:
+    from app.worker.kinds_certified_query_notices import run_certified_query_recertified
+
+    return run_certified_query_recertified(payload)
+
+
 def _run_wallet_reconcile(payload: dict) -> dict:
     from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
 
@@ -2728,6 +2803,12 @@ def _run_push_maintenance(payload: dict) -> dict:
     from src.push.maintenance import run_push_maintenance
 
     return run_push_maintenance(payload)
+
+
+def _run_push_inbox_drain(payload: dict) -> dict:
+    from src.push.inbox import run_inbox_drain
+
+    return run_inbox_drain(payload)
 
 
 def _run_push_deliver(payload: dict):
@@ -3345,6 +3426,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifact-thumbs-fill",
+            handler=_run_artifact_thumbs_fill,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifact-visits-close",
             handler=_run_artifact_visits_close,
             lane=LIGHT_LANE,
@@ -3462,6 +3552,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifact-read-aloud-render",
+            handler=_run_artifact_read_aloud_render,
+            lane=HEAVY_LANE,
+            lease_seconds=1800,
+            retry_in_seconds=600,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifact-mention-deliver",
             handler=_run_artifact_mention_deliver,
             lane=LIGHT_LANE,
@@ -3484,6 +3583,15 @@ def register_all_kinds() -> None:
             handler=_run_capability_evidence,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="directory-sweep",
+            handler=_run_directory_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DIRECTORY_SWEEP_LEASE_S,
             retry_in_seconds=None,
         )
     )
@@ -3538,6 +3646,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="certified-query-recertified",
+            handler=_run_certified_query_recertified,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
             name="wallet-reconcile",
             handler=_run_wallet_reconcile,
             lane=LIGHT_LANE,
@@ -3549,6 +3666,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="push-maintenance",
             handler=_run_push_maintenance,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="push-inbox-drain",
+            handler=_run_push_inbox_drain,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -4080,6 +4206,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="brain-fast-path",
+            handler=_run_brain_fast_path,
+            lane=LIGHT_LANE,
+            lease_seconds=420,
+            retry_in_seconds=120,
+        )
+    )
+    register_kind(
+        JobKind(
             name="corporate-memory-improve",
             handler=_run_corporate_memory_improve,
             lane=LIGHT_LANE,
@@ -4156,6 +4291,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="session-failure-issues",
             handler=_run_session_failure_issues,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-data-requests",
+            handler=_run_session_data_requests,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=3600,

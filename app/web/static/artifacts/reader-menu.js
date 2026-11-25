@@ -490,6 +490,10 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   if (manageUrl.indexOf("https:") !== 0 && manageUrl.indexOf("http:") !== 0) {
     manageUrl = "";
   }
+  var sharingUrl = script.getAttribute("data-sharing") || "";
+  if (sharingUrl.indexOf("https:") !== 0 && sharingUrl.indexOf("http:") !== 0) {
+    sharingUrl = "";
+  }
   var editUrl = script.getAttribute("data-edit") || "";
   if (editUrl.indexOf("https:") !== 0 && editUrl.indexOf("http:") !== 0) {
     editUrl = "";
@@ -552,6 +556,11 @@ html.agnes-presenting .pubmenu-notice { display: none; }
         copyUrl = parsedCopyUrl.href;
       }
     } catch (_) {}
+  }
+  var linkUrl = copyUrl;
+  var suppliedShareUrl = script.getAttribute("data-share-url") || "";
+  if (copyUrl === origin + base && /^https?:\/\/[^\/?#]+\/a\/[a-z]+(?:-[a-z]+){3}$/.test(suppliedShareUrl)) {
+    linkUrl = suppliedShareUrl;
   }
 
   var style = document.createElement("style");
@@ -817,6 +826,12 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   var actionCount = 0;
   var copy = null;
   var field = null;
+  if (sharingUrl) {
+    var sharingLink = el("a", "pubmenu-action", "Share");
+    sharingLink.href = sharingUrl;
+    actions.appendChild(sharingLink);
+    actionCount += 1;
+  }
   if (!isHidden("copy_link")) {
     copy = el("button", "pubmenu-action", "Copy link");
     copy.type = "button";
@@ -827,7 +842,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     field.readOnly = true;
     field.hidden = true;
     field.setAttribute("aria-label", "Link to this document");
-    field.value = copyUrl;
+    field.value = linkUrl;
   }
   var showCommentCount = openComments > 0 && !isHidden("comment");
   if ((mayComment || showCommentCount) && !isHidden("comment")) {
@@ -856,7 +871,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   function resetManualCopy() {
     if (!manualCopy) { return; }
     manualCopy = false;
-    field.value = copyUrl;
+    field.value = linkUrl;
     field.hidden = true;
     copy.textContent = "Copy link";
   }

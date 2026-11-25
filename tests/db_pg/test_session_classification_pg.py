@@ -146,14 +146,14 @@ def _due_all(repo, threads, days=1):
         repo.set_erase_due("analyst", thread, datetime.now(UTC) - timedelta(days=days))
 
 
-def _insert_store_session(engine, thread_id, received_at):
+def _insert_store_session(engine, thread_id, received_at, client="claude_code"):
     with engine.begin() as conn:
         conn.execute(
             sa.text(
                 "insert into client_sessions (id, client, client_session_id, owner_user_id, first_received_at, part, "
-                "last_received_at) values (:t, 'claude_code', :t, 'owner', :at, current_date, :at)"
+                "last_received_at) values (:t, :c, :t, 'owner', :at, current_date, :at)"
             ),
-            {"t": thread_id, "at": received_at},
+            {"t": thread_id, "c": client, "at": received_at},
         )
 
 
@@ -401,14 +401,19 @@ def test_redecide_skips_rows_already_on_the_current_thresholds(pg_engine_at_head
     assert repo.get("analyst", "held")["decision"] == "restrict"
 
 
-def test_redecide_never_loosens_a_running_session(pg_engine_at_head, monkeypatch):
+def test_redecide_never_loosens_a_running_or_partly_checked_session(pg_engine_at_head, monkeypatch):
     from datetime import UTC, datetime, timedelta
 
     from src.session_sensitivity.policy import SensitivityConfig
 
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     now = datetime.now(UTC)
-    for thread, last in (("running", now - timedelta(minutes=5)), ("ended", now - timedelta(hours=2))):
+    ended = now - timedelta(hours=2)
+    for thread, last, seen in (
+        ("running", now - timedelta(minutes=5), None),
+        ("ended", ended, ended),
+        ("partly-checked", ended, None),
+    ):
         _rate(
             repo,
             thread,
@@ -417,10 +422,12 @@ def test_redecide_never_loosens_a_running_session(pg_engine_at_head, monkeypatch
             chunks=SCORED_CHUNKS,
             versions={"thresholds": "old"},
             last_event_at=last,
+            content_seen_at=seen,
         )
     _redecide(repo, monkeypatch, SensitivityConfig())
     assert repo.get("analyst", "running")["decision"] == "restrict"
     assert repo.get("analyst", "ended")["decision"] == "normal"
+    assert repo.get("analyst", "partly-checked")["decision"] == "restrict"
 
 
 def test_redecide_keeps_and_sets_erase_due_dates(pg_engine_at_head, monkeypatch):
@@ -1049,3 +1056,38 @@ def test_a_release_while_the_erase_runs_is_refused(pg_engine_at_head, monkeypatc
     for worker in workers:
         worker.join(10)
     assert outcome == ["already erased"]
+
+
+@pytest.mark.parametrize("client", ["claude_code", "codex", "cowork"])
+def test_a_stored_session_is_shown_to_others_only_rated_and_not_marked_private_by_its_owner(
+    pg_engine_at_head, monkeypatch, client
+):
+    monkeypatch.setattr(session_taxonomy_pg, "_sensitivity_gate_active", lambda: True)
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    thread = f"{client}-session"
+    _facet(pg_engine_at_head, thread, user_id=None)
+    _insert_store_session(pg_engine_at_head, thread, datetime.now(UTC), client=client)
+
+    def shown():
+        with pg_engine_at_head.connect() as conn:
+            rows = conn.execute(
+                sa.text(f"select thread_id from session_facets f where {session_taxonomy_pg.not_private_sql('f')}")
+            )
+            return {row.thread_id for row in rows}
+
+    def mark(user_id):
+        with pg_engine_at_head.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "insert into private_client_sessions (client_session_id, user_id, marked_at) values (:t, :u, now())"
+                ),
+                {"t": thread, "u": user_id},
+            )
+
+    assert shown() == set()
+    _classify(repo, thread, "normal")
+    assert shown() == {thread}
+    mark("stranger")
+    assert shown() == {thread}
+    mark("owner")
+    assert shown() == set()

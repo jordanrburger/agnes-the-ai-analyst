@@ -10,10 +10,33 @@ import { removalOutcome } from './importSummary'
 export interface RemoveSourceDialogProps {
   source: string
   people: number
+  scim?: boolean
+  main?: boolean
   onClose: () => void
 }
 
-export function RemoveSourceDialog({ source, people, onClose }: RemoveSourceDialogProps) {
+export function scimRemovalBody(source: string, people: number): string {
+  const who =
+    people > 0
+      ? `${pluralize(people, 'person', 'people')} depart with the grace period, unless another source or sync still reports them`
+      : `${source} holds nobody, so nobody leaves`
+  return `${who}. Agnes also drops the SCIM source’s settings and its token, so your identity provider is refused until you issue another one. Admin edits stay. This cannot be reverted from History, because the SCIM source was pushed, not imported from a file. To bring it back, add ${source} again and let your identity provider push everyone.`
+}
+
+function removalBody(source: string, people: number, scim?: boolean): string {
+  if (scim) return scimRemovalBody(source, people)
+  if (people > 0)
+    return `${pluralize(people, 'person', 'people')} depart with the grace period and show in the Departed list, unless another source or directory sync still holds them. Admin edits stay. The removal is kept in the source’s history; find it under Removed sources to revert it.`
+  return `${source} holds nobody, so nobody leaves. The source is removed from the list.`
+}
+
+export function RemoveSourceDialog({
+  source,
+  people,
+  scim,
+  main,
+  onClose,
+}: RemoveSourceDialogProps) {
   const queryClient = useQueryClient()
   const [error, setError] = useState<string | undefined>()
   const remove = useMutation({
@@ -31,11 +54,7 @@ export function RemoveSourceDialog({ source, people, onClose }: RemoveSourceDial
     <ConfirmAction
       open
       title={`Remove ${source}?`}
-      body={
-        people > 0
-          ? `${pluralize(people, 'person', 'people')} leave the directory, unless directory sync still reports them, and the fields an admin corrected for them go too. This cannot be undone; import the file again to bring them back.`
-          : `${source} holds nobody, so nobody leaves. The source is removed from the list.`
-      }
+      body={`${main ? `${source} is the main source. Removing it means there is no main source: Okta, Google and Microsoft add people again. ` : ''}${removalBody(source, people, scim)}`}
       confirmLabel={`Remove ${source}`}
       busyLabel="Removing…"
       busy={remove.isPending}

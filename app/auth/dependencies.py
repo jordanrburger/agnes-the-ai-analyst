@@ -245,6 +245,19 @@ def _stash_chat_session_id_from_token(request: Optional[Request], token: str) ->
         pass
 
 
+def _stash_dev_bearer_session(request: Optional[Request], authorization: Optional[str]) -> None:
+    token = bearer_token(authorization) if authorization else None
+    if request is None or not token:
+        return
+    try:
+        payload = verify_token(token) or {}
+    except Exception:
+        return
+    session_id = payload.get("chat_session_id")
+    if isinstance(session_id, str) and session_id:
+        request.state.chat_session_id = session_id
+
+
 def _stash_user(request: Optional[Request], user: dict) -> dict:
     """Park the resolved user on ``request.state.user``.
 
@@ -259,8 +272,7 @@ def _stash_user(request: Optional[Request], user: dict) -> dict:
     Authorization/cookie token path all return through here) — so this is
     "the shared get_current_user return path" the F0 audit-context contract
     means by "stamp audit identity after user resolution, one place, every
-    authenticated request" (a restricted principal — SessionPrincipal /
-    AgentPrincipal — returns directly from ``get_current_user`` without
+    authenticated request" (a restricted principal — AgentPrincipal — returns directly from ``get_current_user`` without
     going through here, since it's a frozen dataclass this function's
     ``request.state.user = user`` assignment would reject anyway).
     """
@@ -284,7 +296,10 @@ def _stash_user(request: Optional[Request], user: dict) -> dict:
         # (e.g. an MCP session's own context setup) must survive the
         # generic web/cli/scheduler classification below.
         if auto_client_kind() in (None, "web"):
-            set_client_kind(client_kind_from_user(user))
+            kind = client_kind_from_user(user)
+            if kind == "cli" and request is not None and request.headers.get("x-agnes-client") == "mcp":
+                kind = "mcp"
+            set_client_kind(kind)
     except Exception:
         pass
     if request is not None:
@@ -334,6 +349,7 @@ def get_current_user(
             from app.auth.pat_resolver import _stash_payload
 
             _stash_payload(request, {"typ": "session"})
+            _stash_dev_bearer_session(request, authorization)
             return _stash_user(request, user)
         # Fall through to normal auth if seed missing — surfaces the bug
         # instead of hiding it.
@@ -573,7 +589,7 @@ def get_optional_user(
         return None
 
 
-_CHAT_SESSION_TOKEN_TYPES = frozenset({"co_session", "agent_session"})
+_CHAT_SESSION_TOKEN_TYPES = frozenset({"agent_session"})
 
 
 def _request_credential(request: Request) -> tuple[str | None, dict]:
@@ -613,8 +629,7 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
     session JWT) or no credential at all.
 
     A chat-session credential is any JWT minted for a chat sandbox: the
-    broker's replay identity (``scope="chat"``, or ``typ`` ``co_session`` /
-    ``agent_session``) and the per-user runner token. It is a session JWT by
+    broker's replay identity (``scope="chat"``, or ``typ`` ``agent_session``) and the per-user runner token. It is a session JWT by
     shape, but the sandbox's agent drives it, not a person.
 
     This is the single definition of the rule ``require_session_token``
@@ -802,7 +817,8 @@ _STACK_SURFACE_MESSAGE = (
     "This action needs an interactive session or your own full-surface personal token. "
     "The token `agnes auth login` stores is stack-surface. Create a full-surface token on your profile's "
     "tokens page in the web UI and load it with `agnes auth import-token`. That makes this CLI credential "
-    "able to control spending: never put it in a sandbox or chat."
+    "able to control spending: never put it in a sandbox or chat. An admin can instead run `agnes auth elevate` "
+    "for one hour of full access."
 )
 
 
@@ -823,7 +839,10 @@ def _surface_refusal(surface: str, payload: dict) -> dict:
     return _credential_refusal("sandbox_credential_not_allowed", _SANDBOX_CREDENTIAL_MESSAGE)
 
 
-def require_session_or_user_pat(*, allow_stack_surface: bool = False):
+_OWN_SIGN_IN_PAT_SCOPES = frozenset({"cli-login", "general"})
+
+
+def require_session_or_user_pat(*, allow_stack_surface: bool = False, stack_surface_login_token_only: bool = False):
     """Factory for a dependency like ``require_session_token``, but ALSO
     accepting a user PAT (``typ="pat"``).
 
@@ -854,7 +873,7 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
 
     Still rejects, fail-closed, regardless of ``allow_stack_surface``:
 
-    1. **Every restricted principal** (``SessionPrincipal`` / ``AgentPrincipal``,
+    1. **Every restricted principal** (``AgentPrincipal``,
        ``PRINCIPAL_TYPES``) — neither carries a single owner identity these
        owner-scoped reads can run against, and an ``AgentPrincipal`` is the
        sandbox's own narrowed credential, which must never drive the
@@ -939,6 +958,8 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
             surface = user.get("credential_surface")
             if surface is not None and surface != "all":
                 qualifies = allow_stack_surface and surface == "stack"
+                if qualifies and stack_surface_login_token_only:
+                    qualifies = payload.get("typ") == "pat" and payload.get("scope") in _OWN_SIGN_IN_PAT_SCOPES
                 if not qualifies:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,

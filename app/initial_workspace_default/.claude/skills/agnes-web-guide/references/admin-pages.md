@@ -22,6 +22,9 @@ Review, Corporate memory and Conflicts tabs from the Improvement row in the main
   still own artifacts, with how many each owns. Open one to see what a move
   changes for each artifact (live data, workflows, pins) and hand over all or
   some of them to one active person; the result is listed per artifact.
+- `/admin/artifact-data-approvals` — Data approvals (only where the
+  `artifact_data_approvals` switch is on): who an admin allowed the live data
+  of which artifact, whether it still holds and why not, and revoking it.
 - `/admin/service-accounts/{id}` — one service account (when service
   accounts for automations is on; its name on `/admin/users` opens it): owner
   group, purpose, its groups and grants, and its tokens with what each can do
@@ -267,6 +270,11 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   Counts only, no names. Hidden until the app opens switch is on; answers 404 while
   it is off.
 - `/admin/adoption` — adoption overview per user.
+- `/admin/artifacts` — the Artifacts tab of the Activity center: how artifacts are
+  used, exposed, read and rendered (tabs Attention, Usage, Exposure, Live data,
+  Reading, Services over a 7, 30 or 90 day window). Owners, sizes and counts, never
+  content. The admin can turn off one artifact's public link and retry failed
+  previews there, each with a reason. Shown while Artifacts is on.
 - `/admin/session-analysis` — conversation facet analysis: task categories,
   why conversations failed, sentiment, and success rate across both the
   chat and analyst corpora. Off by default (`session_analysis.enabled`).

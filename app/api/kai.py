@@ -81,7 +81,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from app.api.broker import _require_scope, require_broker_ticket
@@ -103,6 +103,7 @@ from src.agent_credentials import agent_has_git_credential
 from src.audit_helpers import log_safe
 from src.memory_rules import AGENT_NOTES_PATH, USER_NOTES_PATH
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
+from src.source_access import outside_text
 from src.service_accounts import is_system_identity
 from src.source_access.session_origin import origin_for_request
 
@@ -422,6 +423,8 @@ def _sandbox_profile_claim(session_id: str) -> dict[str, Any] | None:
     claim = exec_policy.engine_claim(exec_policy.load_effective_profile(agent_id))
     if is_channel_seat(session):
         return {**(claim or {}), "allow_out": []}
+    if outside_text.session_is_outside_text(session):
+        return {k: v for k, v in (claim or {}).items() if k not in ("allow_out", "git")} | {"allow_out": []}
     # Git broker (§D/§F): the engine enables its `insteadOf` rewrite only on
     # `sandbox_profile.git is true`, so the flag rides here under the same
     # condition `/api/kai/tickets` mints the `git` ticket on — and is emitted
@@ -837,20 +840,13 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
     Slack channel binding: the mentioner), mirroring ``_mint_identity_jwt``'s
     owner-mismatch branch.
 
-    **A co-session is still refused, not resolved to the owner.** Its live
-    participant grant-intersection has an equivalent token
-    (``mint_co_session_jwt``), but the co-drive surfaces on this provider
-    (workspace, copresence seams) have not been built out — refusing keeps
-    the documented "conversation without host data access" posture instead
-    of shipping tools without the rest.
-
     On reachability, corrected: this once read "ANY ``mcp``-scoped ticket
     satisfies this route", which was true only while the engine and the native
     relay shared a scope. Confining the tool ticket to ``kai_mcp`` closed that
     path — the native runner mints ``{main, mcp, data_apps}``
     (``app/chat/manager.py``) and none of them reach here. The guards below stay
     because the remaining path is narrower but real: a row created by
-    ``/api/kai/sessions`` can BECOME a co-session, or acquire a scope-limited
+    ``/api/kai/sessions`` can acquire a scope-limited
     agent, while ``/api/kai/tickets`` keeps minting ``kai_mcp`` against it.
     Guards found by Devin Review on the original PR; the stale reachability
     claim likewise.
@@ -877,8 +873,6 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
-    if getattr(session, "is_co_session", False):
-        raise HTTPException(status_code=403, detail="mcp_not_available_to_co_session")
     agent = None
     agent_id = getattr(session, "agent_id", None)
     if agent_id:
@@ -933,6 +927,9 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
         extra_claims = {"scope": "mcp-oauth", "chat_session_id": session_id}
         if shape.admin_gate_closed:
             extra_claims = {"scope": "chat", "chat_session_id": session_id, ADMIN_GATE_CLOSED_CLAIM: True}
+        from src.source_access.channel_reach import channel_claims
+
+        extra_claims.update(channel_claims(session))
         token = create_access_token(
             user_id=user["id"],
             email=user["email"],
@@ -1009,6 +1006,12 @@ async def kai_mcp(
     seat_session = await asyncio.to_thread(chat_session_repo().get_session, row["session_id"])
     if is_channel_seat(seat_session):
         return await handle_channel_mcp(request, row)
+    outside_refused = await asyncio.to_thread(
+        outside_text.refused_tool_calls, request.app, seat_session, await request.body()
+    )
+    if outside_refused:
+        answers = outside_text.refusal_response(outside_refused)
+        return JSONResponse(answers if len(answers) > 1 else answers[0])
     token = await asyncio.to_thread(_mint_mcp_access_token, row["session_id"])
     return await _forward_mcp_request(request, token)
 
@@ -1230,29 +1233,27 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
     template's static ``CLAUDE.md`` unchanged.
 
     The rendered document is RBAC-filtered for the session's USER — it names
-    the tables, metrics and skills that identity may reach. A co-session gets
-    the un-filtered bundled text instead (the live participant intersection
-    cannot be expressed in a static render), expressed as a downgrade rather
-    than a refusal because this route's contract is closed (``200`` or
-    ``204``) and a ``403`` would fail the turn instead of degrading it.
+    the tables, metrics and skills that identity may reach.
     """
     if override_active and not _editor_prompt_overrides_a_git_template():
         # Git-bound prompt (or none): the clone's own CLAUDE.md ships verbatim,
         # which is what the native surface does too. See the helper for why
         # "override mode" alone is NOT the right condition.
         return None
-    if getattr(session, "is_co_session", False):
-        return None
     agent_id = getattr(session, "agent_id", None)
     agent = None
     access_reader = None
-    if agent_id:
-        from app.chat.session_identity import narrowed_reader
-        from src.repositories import agents_repo
+    from src.source_access.channel_reach import is_channel_session
 
-        agent = agents_repo().get_by_id(agent_id)
-        if agent is None or agent.get("deleted_at") is not None:
-            return None
+    if agent_id or is_channel_session(session):
+        from app.chat.session_identity import narrowed_reader
+
+        if agent_id:
+            from src.repositories import agents_repo
+
+            agent = agents_repo().get_by_id(agent_id)
+            if agent is None or agent.get("deleted_at") is not None:
+                return None
         resolved, access_reader = narrowed_reader(session)
         if not resolved:
             return None
@@ -1370,7 +1371,7 @@ def _profile_workspace_members(session: Any, owner: dict[str, Any] | None = None
     """The static chat profile's overlay for this session's tarball — its
     persona (plus the session's own context) as ``CLAUDE.md`` and its skill at
     ``.claude/skills/<skill_name>/SKILL.md`` — or empty for an unprofiled
-    session, a co-session, or on any failure.
+    session, or on any failure.
 
     The native providers materialize the profile into the session directory
     (``WorkdirManager._materialize_profile``); this provider reads no
@@ -1381,7 +1382,7 @@ def _profile_workspace_members(session: Any, owner: dict[str, Any] | None = None
     manager's spawn uses — never from the gateway's filesystem, which the api
     process serving this route may not share.
     """
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         return {}
     try:
         from app.chat import profile_context
@@ -1424,8 +1425,7 @@ def _session_memory_members(
     (``app.chat.session_memory.select_session_memory``), the same one the
     native workdir writes, so both providers ship the same bytes at the same
     paths. Organisation items resolve for the session's effective identity
-    (``content_principal``) and fail closed when it cannot be resolved; a
-    co-session receives no organisation files and no personal notes. The
+    (``content_principal``) and fail closed when it cannot be resolved. The
     clock is pinned to the session's start, because the engine re-fetches
     this archive on every SDK respawn.
     """
@@ -1441,7 +1441,7 @@ def _session_memory_members(
     from app.chat.session_memory import organisation_rule_files, select_session_memory, session_memory_members
     from src.memory_rules import DECISIONS_FILENAME
 
-    if not getattr(session, "is_co_session", False) and getattr(session, "user_email", None):
+    if getattr(session, "user_email", None):
         check_files = render_check_session_rules(session)
         if check_files is not None:
             return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in check_files.items()}
@@ -1516,13 +1516,15 @@ def _data_overview_members(
 ) -> dict[str, bytes]:
     if not _data_overview_enabled():
         return {}
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         return {}
     user_email = getattr(session, "user_email", None)
     started_at = getattr(session, "started_at", None)
     if not user_email or started_at is None:
         return {}
-    if getattr(session, "agent_id", None):
+    from src.source_access.channel_reach import is_channel_session
+
+    if getattr(session, "agent_id", None) or is_channel_session(session):
         if owner is None:
             return {}
         from app.chat.session_identity import content_principal, narrows_the_caller
@@ -1600,17 +1602,12 @@ def _uploads_dir_for(session: Any) -> Path | None:
     each other's work or contradicting each other about what the sandbox
     holds.
 
-    Skipped for a co-session, matching ``_session_memory_members`` beside it and
-    the native side it mirrors: ``prepare_ephemeral_session_dir`` links no
-    workspace entries at all, so a co-drive sandbox has never had the owner's
-    uploads and must not start now.
-
     Budgeted (``MAX_ARCHIVE_UPLOAD_BYTES``) and newest-first: a per-file cap
     of 20 MiB times a workspace's accumulated uploads would otherwise walk
     into the engine's 100 MiB ceiling and turn a slow first token into a
     failed turn.
     """
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         return None
     user_email = getattr(session, "user_email", None)
     if not user_email:
@@ -1695,13 +1692,12 @@ def _runtime_history_member(session: Any, conn: Any = None) -> dict[str, bytes]:
     from types import SimpleNamespace
 
     from app.chat import runtime_handoff
-    from src.repositories import chat_message_repo, chat_session_participants_repo
+    from src.repositories import chat_message_repo
 
     if session is None or not runtime_handoff.engine_seed_pending(session.id):
         return {}
     repo = SimpleNamespace(
         list_messages=chat_message_repo().list_messages,
-        get_session_participants=chat_session_participants_repo().get_session_participants,
     )
     return {".agnes/history.md": runtime_handoff.history_archive(repo, session).encode("utf-8")}
 
@@ -1709,12 +1705,12 @@ def _runtime_history_member(session: Any, conn: Any = None) -> dict[str, bytes]:
 def _visible_upload_names_for(session: Any) -> dict[str, Path]:
     """This session's chat-scoped subset of ``_uploads_dir_for`` (TEAG-212).
 
-    Same co-session / missing-email short-circuit as :func:`_uploads_dir_for`
+    Same missing-email short-circuit as :func:`_uploads_dir_for`
     (an empty mapping either way, so the archive carries no uploads for a session
     that has none by design) — the chat id is what narrows the shared
     directory down to what THIS chat may see.
     """
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         return {}
     user_email = getattr(session, "user_email", None)
     chat_id = getattr(session, "id", None)
@@ -2054,6 +2050,9 @@ def _build_workspace_archive_once(
     marketplace_identity = _marketplace_identity(session, owner)
     overlay, hooks, mcp_servers = _marketplace_components(conn, marketplace_identity)
     plugin_roots = _marketplace_plugin_roots(conn, marketplace_identity)
+    if outside_text.session_is_outside_text(session):
+        mcp_servers = {}
+        plugin_roots = None
     if profile_members:
         # A profiled session drops the workspace's BUNDLED skills — they are
         # written for a chat user and out-shout the persona — exactly as
@@ -2137,7 +2136,9 @@ def _build_workspace_archive_once(
         # `is not None`: a zero-byte template file still gets the contract,
         # as it does natively.
         if claude_md is not None:
-            claude_md = ensure_provenance_rails(claude_md)
+            from app.chat.views_rails import sync_views_rails
+
+            claude_md = sync_views_rails(ensure_provenance_rails(claude_md))
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: dict[str, Any] = dict(hooks)

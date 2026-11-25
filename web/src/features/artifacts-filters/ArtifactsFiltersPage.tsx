@@ -2,7 +2,7 @@ import { useRouter } from '@tanstack/react-router'
 import { AppLink } from '../../patterns/AppLink'
 import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
 import { toast } from '../../patterns/toast'
-import { copyText } from '../../patterns/useCopy'
+import { copyTitledLink } from '../../patterns/useCopy'
 import { dialogOpener } from '../../patterns/DialogShell'
 import {
   keepPreviousData,
@@ -12,14 +12,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import {
-  ArrowUpRight,
-  Bell,
-  ChevronDown,
-  BellIcon,
-  Sparkles,
-  Trash2Icon,
-} from '@keboola/design/icons'
+import { ArrowUpRight, ChevronDown, EyeIcon, Sparkles, Trash2Icon } from '@keboola/design/icons'
 import { askAgnes } from '../../patterns/askHandoff'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -90,7 +83,8 @@ import {
   type DisplayPrefs,
 } from './Display'
 import { ArtifactExamples, ArtifactExamplesButton, useArtifactsGuide } from './ArtifactExamples'
-import { ArtifactPreview, canPreview } from './ArtifactPreview'
+import { ArtifactPreview, canPreview, isScreenshot } from './ArtifactPreview'
+import { GRID_CARD_WIDTH, useSeenCards, useThumbs } from './thumbs'
 import {
   AddContentSystemPanel,
   ContentSystemDetails,
@@ -102,7 +96,12 @@ import {
 import { AppPreview } from './AppPreview'
 import { dataAppsApi } from '../data-apps-index/api'
 import { dataAppDetailApi } from '../data-app-detail/api'
-import { NewAppDialog, type NewAppKind } from '../data-apps-index/NewAppDialog'
+import {
+  LINK_APP_HINT,
+  NEW_APP_HINT,
+  NewAppDialog,
+  type NewAppKind,
+} from '../data-apps-index/NewAppDialog'
 import {
   APP,
   KIND_HINTS,
@@ -192,6 +191,7 @@ import {
   type FiltersSearch,
   type Place,
 } from './state'
+import { ALL_ARTIFACTS_HREF } from './rememberedPlace'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const NARROW_QUERY = '(max-width: 760px)'
@@ -248,7 +248,9 @@ function appsSelectionNote(rows: readonly ArtifactRowData[], appsChecked: number
 
 function withoutAppFacets(selection: FacetSelection): FacetSelection {
   const kinds = (selection.kind ?? []).filter((kind) => kind !== APP)
-  const rest = Object.entries(selection).filter(([key]) => key !== 'kind' && key !== 'hosting')
+  const rest = Object.entries(selection).filter(
+    ([key]) => key !== 'kind' && key !== 'hosting' && key !== 'type',
+  )
   return Object.fromEntries(kinds.length > 0 ? [...rest, ['kind', kinds]] : rest)
 }
 
@@ -387,8 +389,13 @@ export function ArtifactsFiltersPage({
   const place = placeOf(search)
   const isRecent = place === 'recent' && recentlyOpened
   const recentApi = useMemo(() => recentArtifactsApi(client), [client])
-  const recent = useRecentlyOpened(recentApi, isRecent, search.q ?? '', (next) =>
-    patch({ q: next || undefined }, { replace: true }),
+  const recent = useRecentlyOpened(
+    recentApi,
+    isRecent,
+    search.q ?? '',
+    (next) => patch({ q: next || undefined }, { replace: true }),
+    me,
+    narrow,
   )
   const selectedTags = tagsOf(search)
   const [baseDisplay, setBaseDisplay] = useDisplay(place)
@@ -949,7 +956,7 @@ export function ArtifactsFiltersPage({
       const rest = { ...selection }
       delete rest[f.key]
       return {
-        label: `“${f.label}: ${(selection[f.key] ?? []).join(', ')}”`,
+        label: `“${f.label}: ${(selection[f.key] ?? []).map(f.display ?? ((v) => v)).join(', ')}”`,
         next: withSelection(search, rest),
         total: applyFacets(baseRows, facets, rest).length,
       }
@@ -1110,15 +1117,12 @@ export function ArtifactsFiltersPage({
     onSuccess: (_d, row) => {
       setNeedsChannel(false)
       if (row.i_watch)
-        toast.success('Stopped following', {
+        toast.success('Stopped watching', {
           id: `unwatch-${row.id}`,
-          action: {
-            label: 'Follow again',
-            onClick: () => watch.mutate({ ...row, i_watch: false }),
-          },
+          action: { label: 'Watch again', onClick: () => watch.mutate({ ...row, i_watch: false }) },
         })
       else
-        toast.success('Following', {
+        toast.success('Watching', {
           id: `watch-${row.id}`,
           description: (
             <span>
@@ -1170,13 +1174,14 @@ export function ArtifactsFiltersPage({
   })
   const copyLink = (row: ArtifactRowData) => {
     let href: string
+    const link = row.share_url || row.url
     try {
-      href = row.url ? new URL(row.url, window.location.origin).toString() : ''
+      href = link ? new URL(link, window.location.origin).toString() : ''
     } catch {
       href = ''
     }
     if (!href) return toast.error('No link to copy')
-    void copyText(href, { copied: 'Link copied' })
+    void copyTitledLink(href, row.title, { copied: 'Link copied' })
   }
 
   const scopeKey = JSON.stringify([query, selectionOf(search), search.status, place])
@@ -1272,7 +1277,7 @@ export function ArtifactsFiltersPage({
       const what = {
         final: 'Marked as final',
         draft: 'Reopened as draft',
-        watch: 'Following',
+        watch: 'Watching',
         tag: `Labelled “${tag ?? ''}”`,
         trash: 'Moved to trash',
         restore: pluralWord(done.length, 'Restored as a draft', 'Restored as drafts'),
@@ -1353,8 +1358,27 @@ export function ArtifactsFiltersPage({
     true,
   )
   const unpublished = useMemo(() => unpublishedArtifactIds(myCopies.data?.pages), [myCopies.data])
+  const ordered = spacesFirst
+    ? [...rows.filter((row) => row.is_space), ...rows.filter((row) => !row.is_space)]
+    : rows
+  const drawn = ordered.slice(0, shownCount)
+  const thumbsOn = shownLayout === 'grid' && instanceSettings?.static_previews === true
+  const seenCards = useSeenCards(thumbsOn)
+  const refreshList = () => void queryClient.invalidateQueries({ queryKey: KEYS.list(query) })
+  const thumbFor = useThumbs(
+    client,
+    JSON.stringify(KEYS.list(query)),
+    list.data?.pages.map((page) =>
+      page.data.filter((row) => !(row.is_space && isScreenshot(row))),
+    ) ?? [],
+    GRID_CARD_WIDTH,
+    thumbsOn,
+    refreshList,
+    seenCards,
+  )
   const ctx: RowContext = {
     me,
+    thumbFor,
     activeTags: selectedTags,
     activeTopics: splitValues(search.topic),
     onTopic:
@@ -1447,9 +1471,9 @@ export function ArtifactsFiltersPage({
       }
     if (place === 'watching')
       return {
-        title: 'You’re not following anything yet',
-        icon: <BellIcon aria-hidden />,
-        message: 'Select the bell on an artifact to hear about its new versions and comments.',
+        title: 'You’re not watching anything yet',
+        icon: <EyeIcon aria-hidden />,
+        message: 'Select the eye on an artifact to hear about its new versions and comments.',
         action: seeAll,
       }
     if (place === 'shared')
@@ -1551,10 +1575,6 @@ export function ArtifactsFiltersPage({
       />
     </>
   ) : null
-  const ordered = spacesFirst
-    ? [...rows.filter((row) => row.is_space), ...rows.filter((row) => !row.is_space)]
-    : rows
-  const drawn = ordered.slice(0, shownCount)
   const lookable = viewer ? drawn.filter((row) => !row.app && !row.is_space && canPreview(row)) : []
   lookableIds.current = new Set(lookable.map((row) => row.id))
   const lookIndex = quickLookId ? lookable.findIndex((row) => row.id === quickLookId) : -1
@@ -1736,6 +1756,7 @@ export function ArtifactsFiltersPage({
                   row={row}
                   api={api}
                   staticOnly={instanceSettings?.static_previews === true}
+                  thumb={thumbFor(row.id)}
                 />
               )
             }
@@ -1850,7 +1871,9 @@ export function ArtifactsFiltersPage({
       activePlace={place}
       activeViewId={activeView?.id ?? null}
       views={savedViews.views}
-      hrefFor={(target) => searchHref(placeSearch(target))}
+      hrefFor={(target) =>
+        target === 'all' ? ALL_ARTIFACTS_HREF : searchHref(placeSearch(target))
+      }
       viewHref={(view) => searchHref({ ...view.search, v: view.id })}
       onPlace={openPlace}
       onView={(view) => leaveDraft(() => openView(view))}
@@ -1929,7 +1952,7 @@ export function ArtifactsFiltersPage({
   ) : null
   const headerMenu: OverflowMenuItem[] = [
     ...(headerSearch
-      ? [{ label: 'What you follow', onSelect: () => router?.history.push(WATCHES_PATH) }]
+      ? [{ label: 'My watches', onSelect: () => router?.history.push(WATCHES_PATH) }]
       : []),
     ...(['systems', 'trash'] as const).map((target) => ({
       label: PLACE_TITLES[target],
@@ -2078,7 +2101,7 @@ export function ArtifactsFiltersPage({
                   disabledReason={bulkReason('watch')}
                   onClick={() => runBulk('watch')}
                 >
-                  Follow
+                  Watch
                 </Button>
                 {canAddToSpace && (
                   <Button
@@ -2208,7 +2231,7 @@ export function ArtifactsFiltersPage({
                 disabledReason={bulkReason('watch')}
                 onClick={() => runBulk('watch')}
               >
-                Follow
+                Watch
               </Button>
               {anyEditable && (
                 <Button
@@ -2257,9 +2280,9 @@ export function ArtifactsFiltersPage({
 
   const watchesButton = (
     <Button asChild variant="secondary">
-      <AppLink href={WATCHES_PATH} title="Opens what you follow and where notifications go">
-        <Bell aria-hidden size={16} />
-        What you follow
+      <AppLink href={WATCHES_PATH} title="Opens your watches and notification channels">
+        <EyeIcon aria-hidden size={16} />
+        {narrow && !lookNext ? 'Watches' : 'My watches'}
         <ArrowUpRight aria-hidden size={14} />
       </AppLink>
     </Button>
@@ -2383,12 +2406,12 @@ export function ArtifactsFiltersPage({
                   {
                     label: 'New app',
                     onClick: () => setCreatingApp('hosted' as const),
-                    hint: KIND_HINTS[APP],
+                    hint: NEW_APP_HINT,
                   },
                   {
                     label: 'Link an app',
                     onClick: () => setCreatingApp('linked' as const),
-                    hint: 'Adds an app hosted somewhere else, so people find it here.',
+                    hint: LINK_APP_HINT,
                   },
                 ]
               : []),
@@ -2448,9 +2471,8 @@ export function ArtifactsFiltersPage({
               subtitle={
                 headerSearch && !activeView?.description && !spaceTitle ? undefined : (
                   <span
-                    className="tw:line-clamp-2"
+                    className="tw:line-clamp-2 tw:wrap-anywhere"
                     title={activeView?.description}
-                    style={{ overflowWrap: 'anywhere' }}
                   >
                     {spaceTitle ? 'Artifacts in this space you can open.' : placeLede}
                   </span>
@@ -2693,7 +2715,9 @@ export function ArtifactsFiltersPage({
             {isRecent && recent.view}
             {!isLibrary && !isRecent && (
               <div>
-                {searchMode && <SearchModeBadge mode={searchMode} />}
+                {searchMode && (
+                  <SearchModeBadge mode={searchMode} stats={list.data?.pages[0]?.search_stats} />
+                )}
                 {body()}
               </div>
             )}
@@ -2773,18 +2797,18 @@ export function ArtifactsFiltersPage({
                     })
                   return refresh()
                 })
-              toast.success('Following', {
+              toast.success('Watching', {
                 id: `watch-${watchTarget.id}`,
                 description: (
                   <span>
                     {isDefault
-                      ? 'Later follows go to the same place.'
-                      : 'It is not your default channel, so the next follow asks again. Set one on'}{' '}
+                      ? 'Later watches go to the same place.'
+                      : 'It is not your default channel, so the next watch asks again. Set one on'}{' '}
                     <AppLink
                       href={WATCHES_PATH}
                       style={{ color: 'inherit', textDecoration: 'underline' }}
                     >
-                      What you follow
+                      My watches
                     </AppLink>
                   </span>
                 ),
@@ -2860,8 +2884,8 @@ export function ArtifactsFiltersPage({
             }}
             onClose={() => setShareTarget(null)}
             onDeclinesSeen={() => undefined}
-            onSaved={() => {
-              setShareTarget(null)
+            onSaved={({ leftOut }) => {
+              if (!leftOut) setShareTarget(null)
               void refresh()
             }}
           />

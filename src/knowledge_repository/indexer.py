@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import logging
 import re
+import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import yaml
 
+from src.ingest import embeddings
+from src.ingest.embeddings import builtin_dimension
 from src.knowledge_repository import paths as kr_paths
 from src.knowledge_repository import privacy, storage
 from src.knowledge_repository.reader import RepositoryReader
@@ -14,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 JOB_KIND = "knowledge-repository-index"
 RELABEL_SWEEP_LIMIT = 100
+FILL_BATCH = 8
+FILL_SECONDS = 60.0
 MAX_INDEXED_BYTES = 2 * 1024 * 1024
 _MAX_PASSES = 5
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
@@ -26,7 +32,7 @@ def _repos() -> tuple[Any, Any]:
     return knowledge_repositories_repo(), knowledge_repository_index_repo()
 
 
-def enqueue(user_id: str, *, follow_up: str | None = None) -> None:
+def enqueue(user_id: str, *, follow_up: str | None = None, run_after: datetime | None = None) -> None:
     from app.worker.registry import job_max_attempts
     from src.repositories import jobs_repo
 
@@ -37,6 +43,7 @@ def enqueue(user_id: str, *, follow_up: str | None = None) -> None:
             {"user_id": user_id},
             idempotency_key=key,
             max_attempts=job_max_attempts(JOB_KIND),
+            run_after=run_after,
         )
     except Exception:
         logger.exception("could not enqueue the knowledge repository index job")
@@ -130,7 +137,7 @@ def _jsonable(value: Any) -> Any:
 
 def _chunks(sections: list[tuple[str | None, str]]) -> list[dict[str, Any]]:
     from src.ingest.chunking import chunk_text
-    from src.ingest.embeddings import embed_texts
+    from src.ingest.embeddings import embed_builtin_texts
     from src.ingest.text_extract import ExtractResult
 
     full = "\n\n".join(text for _, text in sections)
@@ -139,7 +146,7 @@ def _chunks(sections: list[tuple[str | None, str]]) -> list[dict[str, Any]]:
         {"ordinal": p.ordinal, "text": p.text, "section_path": p.section_path} for p in pieces if p.text.strip()
     ]
     if rows:
-        vectors = embed_texts([row["text"] for row in rows])
+        vectors = embed_builtin_texts([row["text"] for row in rows])
         if vectors and len(vectors) == len(rows):
             for row, vector in zip(rows, vectors):
                 row["embedding"] = vector
@@ -220,7 +227,12 @@ def index_once(user_id: str) -> dict[str, Any]:
         repositories.set_indexed_sha(user_id, None)
         return {"status": "empty"}
     stale = index.has_stale_labels(reader=reader, classifier_version=privacy.CLASSIFIER_VERSION)
-    if head == state["indexed_sha"] and not stale:
+    other_vectors = set(
+        index.paths_with_other_embeddings(
+            reader=reader, dimension=builtin_dimension(), model=embeddings.vector_model_key()
+        )
+    )
+    if head == state["indexed_sha"] and not stale and not other_vectors:
         return {"status": "current", "head_sha": head}
     blobs = storage.tree_blobs(user_id, head)
     policy, policy_sha = _policy(user_id, blobs)
@@ -234,7 +246,7 @@ def index_once(user_id: str) -> dict[str, Any]:
         wanted[path] = (sha, size)
     indexed = index.indexed_files(reader=reader)
     removed = [p for p in indexed if p not in wanted]
-    changed = [p for p, (sha, _) in wanted.items() if indexed.get(p) != sha]
+    changed = [p for p, (sha, _) in wanted.items() if indexed.get(p) != sha or p in other_vectors]
     moved: list[tuple[str, str]] = []
     by_blob = {indexed[p]: p for p in removed}
     for path in list(changed):
@@ -293,7 +305,59 @@ def run(payload: dict) -> dict:
         from src.knowledge_repository import capture
 
         capture.after_index(user_id, str(result["head_sha"]), base)
+    try:
+        rest = fill_target_vectors(user_id)
+    except Exception:
+        logger.exception("could not fill the target vectors of %s", user_id)
+        rest = None
+    if rest is not None:
+        result = {**result, "fill_rest_seconds": rest}
     return result
+
+
+def continue_fill(job: dict, result: dict | None) -> None:
+    rest = (result or {}).get("fill_rest_seconds")
+    user_id = str((job.get("payload_json") or {}).get("user_id") or "")
+    if rest is None or not user_id:
+        return
+    enqueue(user_id, follow_up="fill", run_after=datetime.now(UTC) + timedelta(seconds=float(rest)))
+
+
+class VectorSource:
+    def stored_models(self) -> set[str]:
+        return _repos()[1].stored_models(reader=RepositoryReader.vector_state())
+
+    def has_missing_embeddings(self, model: str) -> bool:
+        return _repos()[1].has_missing_embeddings(reader=RepositoryReader.vector_state(), model=model)
+
+
+def _transitioning() -> bool:
+    return embeddings.transition_enabled() and embeddings.vector_model_key() != embeddings.target_model_key()
+
+
+def fill_target_vectors(user_id: str) -> float | None:
+    from src.ingest.embeddings import embed_builtin_texts
+
+    if not embeddings.transition_enabled():
+        return None
+    target = embeddings.target_model_key()
+    _, index = _repos()
+    reader = RepositoryReader.indexer(user_id)
+    started = time.monotonic()
+    more = True
+    while time.monotonic() - started < FILL_SECONDS:
+        rows = index.list_missing_embeddings(reader=reader, model=target, limit=FILL_BATCH)
+        if not rows:
+            more = False
+            break
+        vectors = embed_builtin_texts([row["text"] for row in rows], target)
+        if not vectors or len(vectors) != len(rows):
+            return None
+        index.set_missing_embeddings({row["id"]: v for row, v in zip(rows, vectors)}, reader=reader, model=target)
+    if more:
+        return embeddings.background_rest_seconds(time.monotonic() - started)
+    embeddings.promote_if_complete()
+    return None
 
 
 def run_relabel_sweep(_payload: dict) -> dict:
@@ -309,6 +373,13 @@ def run_relabel_sweep(_payload: dict) -> dict:
     )
     for owner_id in owners:
         enqueue(owner_id)
+    if _transitioning():
+        for owner_id in index.owners_missing_embeddings(
+            reader=RepositoryReader.relabel_sweep(), model=embeddings.target_model_key(), limit=RELABEL_SWEEP_LIMIT
+        ):
+            if owner_id not in owners:
+                enqueue(owner_id, follow_up="fill")
+                owners.append(owner_id)
     return {"status": "ok", "queued": len(owners)}
 
 

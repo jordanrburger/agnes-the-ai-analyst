@@ -5,6 +5,7 @@ a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .agents/skills
 65bd9e0ae7735bf6e47be220cdfb01e4d16a0841f7eec1929e14fbb341a28912  .agents/skills/api-auth-audit/SKILL.md
 151e45ab0f711db00c7ebcb6ebc24aed762d95e106fbf9b4ab10df277eb9614a  .agents/skills/app-state/SKILL.md
 d0076da566e32b423dbc59c0fe20de372ee75f6090313e80c6a809326f136425  .agents/skills/artifacts/SKILL.md
+47d15e1d12106339f6b5494979e6ea79bfa90324e65c57e3a091db2c79a54700  .agents/skills/brain/SKILL.md
 807062684284691318e90c826b900ae09412d329c13ac329879d13450897dc8c  .agents/skills/c4-model/SKILL.md
 07b97d77849f3339d6a93b182742f5937c0c6daf646121403c097f4b26ae4705  .agents/skills/configuration/SKILL.md
 eaf99db27a7e6799b239bcf034fba71bfc54396b706f723746c9b6c18194249f  .agents/skills/connectors/SKILL.md
@@ -16,7 +17,7 @@ b522c468c8376b7e865adb2b18142504e73a9df5efe0194074d07cb1e6819d68  .agents/skills
 8861c0a845553650f0eba54f92aeceb05c71ac7253996de774ac10495da6817d  .agents/skills/remote-table-support/SKILL.md
 d97ba0c13345567098a0058bb8db7dc3fc116c201bca798caa0c76c8b5c3a8e9  .agents/skills/semantic-layer/SKILL.md
 2c6342a36822352676a2c21f01a643c43ebfe85b1e69efff396c227668efa652  .agents/skills/session-facet-analysis/SKILL.md
-d564cdb376721b1de33f5cbfb66363851dc9a5a03cfa932ad4e07f58433de44a  .agents/skills/telemetry-export/SKILL.md
+bab095b2efa71c06713ce75c56f0097d3f790367822db76935ff4e3c6508ab98  .agents/skills/telemetry-export/SKILL.md
 9190a52bd588ded00637d9790410c78beedbfe57ae878265e91597656cc3c921  .agents/skills/ux-principles/SKILL.md
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/agnes-product-news/agents/openai.yaml
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/agnes-rc-regression/agents/openai.yaml

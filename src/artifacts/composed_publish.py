@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from src.artifacts import composed as model
 from src.artifacts import composed_content as grammar
 from src.artifacts.errors import ArtifactError, InvalidState, NotFound, StorageFailed
+from src.artifacts.sections import COMPOSED_READING
 
 log = logging.getLogger(__name__)
 
@@ -416,6 +417,7 @@ class ComposedArtifacts:
                 publish_token=token,
                 in_version_txn=self.recorder(built, token, uploaded, kwargs.pop("in_version_txn", None)),
                 artifact_id=artifact_id,
+                section_source_kind=COMPOSED_READING,
                 **kwargs,
             )
         except Exception:
@@ -506,6 +508,7 @@ class ComposedArtifacts:
                 publish_token=token,
                 in_version_txn=self.recorder(built, token, uploaded, in_version_txn),
                 look=built.look,
+                section_source_kind=COMPOSED_READING,
                 **kwargs,
             )
         except Exception:
@@ -603,12 +606,15 @@ class ComposedArtifacts:
         html_sha256: str | None,
         cursor: str | None = None,
         limit: int = 200,
+        sections: list[dict] | None = None,
     ) -> dict[str, Any]:
+        from src.artifacts.span_sections import composed_sections
         from src.artifacts.text_edit import outline_cursor, outline_offset
 
         offset = outline_offset(cursor, number)
         root = grammar.parse(loaded.parts.content)
         blocks = grammar.blocks(root)
+        addresses = composed_sections(root, sections, *model.generated_headings(loaded.parts))
         counts = Counter(block["text"] for block in blocks)
         seen: Counter[str] = Counter()
         for block in blocks:
@@ -616,6 +622,7 @@ class ComposedArtifacts:
             seen[text] += 1
             block["duplicates"] = counts[text] if text else 1
             block["occurrence"] = seen[text] if text else 1
+            block["section_id"] = addresses.get(block["id"])
         page = blocks[offset : offset + limit]
         more = offset + len(page) < len(blocks)
         sizes = {(row["role"], row["name"]): int(row["bytes"]) for row in loaded.rows}

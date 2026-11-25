@@ -130,7 +130,7 @@ function tableCell(
 
 function sourceCell(source: string) {
   return (
-    <span className="tw:block tw:min-w-40" style={{ maxWidth: '16rem' }}>
+    <span className="tw:block tw:min-w-40 tw:max-w-64">
       <Truncated text={source} className="tw:font-mono tw:text-xs" />
     </span>
   )

@@ -69,13 +69,15 @@ def _semantic_members(user: dict[str, Any], conn: Any, started_at: Any) -> dict[
 def _data_overview_members(session: Any, conn: Any = None, owner: dict[str, Any] | None = None) -> dict[str, bytes]:
     if not _data_overview_enabled():
         return {}
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         return {}
     user_email = getattr(session, "user_email", None)
     started_at = getattr(session, "started_at", None)
     if not user_email or started_at is None:
         return {}
-    if getattr(session, "agent_id", None):
+    from src.source_access.channel_reach import is_channel_session
+
+    if getattr(session, "agent_id", None) or is_channel_session(session):
         if owner is None:
             return {}
         from app.chat.session_identity import content_principal, narrows_the_caller
@@ -170,6 +172,17 @@ class _CopyBudget:
     max_entries: int
     entries: int = 0
     total_bytes: int = 0
+
+
+def _replace_file(path: Path, text: str) -> None:
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def _positive_int(value: Any, default: int) -> int:
@@ -322,98 +335,6 @@ def refresh_session_marketplace(session_dir: Path, workspace: Path) -> None:
             shutil.rmtree(staging_name, dir_fd=descriptors[1])
 
 
-def refresh_ephemeral_session_context(session_dir: Path, template: Path, allowed: frozenset[str]) -> None:
-    from contextlib import ExitStack, contextmanager
-    from uuid import uuid4
-
-    from app.chat.agent_profile import PERIOD_BOUND_RAILS
-
-    @contextmanager
-    def directory(parent: int, parts: tuple[str, ...], *, create: bool = False):
-        with ExitStack() as paths:
-            current = parent
-            for part in parts:
-                if create:
-                    try:
-                        os.mkdir(part, dir_fd=current)
-                    except FileExistsError:
-                        pass
-                current = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=current)
-                paths.callback(os.close, current)
-            yield current
-
-    with ExitStack() as stack:
-        root = os.open(session_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        stack.callback(os.close, root)
-        claude = os.open(".claude", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
-        stack.callback(os.close, claude)
-        skills = os.open("skills", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=claude)
-        stack.callback(os.close, skills)
-        try:
-            source = os.open(template / ".claude" / "skills", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        except FileNotFoundError:
-            source = None
-        names = []
-        if source is not None:
-            stack.callback(os.close, source)
-            with os.scandir(source) as entries:
-                first = sorted(entry.name for entry in entries if entry.is_dir(follow_symlinks=False))
-            for name in first:
-                with directory(source, (name,)) as parent:
-                    try:
-                        mode = os.stat("SKILL.md", dir_fd=parent, follow_symlinks=False).st_mode
-                    except FileNotFoundError:
-                        mode = None
-                    if mode is not None and stat.S_ISREG(mode):
-                        names.append((name,))
-                    else:
-                        with os.scandir(parent) as entries:
-                            names.extend((name, entry.name) for entry in entries if entry.is_dir(follow_symlinks=False))
-                if len(names) > 10000:
-                    raise ValueError("Co-session template skill count limit exceeded")
-        names.sort()
-        for parts in names:
-            try:
-                with directory(skills, parts[:-1]) as parent:
-                    mode = os.stat(parts[-1], dir_fd=parent, follow_symlinks=False).st_mode
-            except FileNotFoundError:
-                continue
-            if not stat.S_ISDIR(mode):
-                raise ValueError("Co-session template skills must be directories")
-        staging_name = f".context-{uuid4().hex}"
-        os.mkdir(staging_name, mode=0o700, dir_fd=root)
-        staging = os.open(staging_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
-        try:
-            budget = _marketplace_copy_budget()
-            for index, parts in enumerate(names):
-                if "/".join(parts) not in allowed:
-                    continue
-                with directory(source, parts) as incoming:
-                    os.mkdir(str(index), dir_fd=staging)
-                    with directory(staging, (str(index),)) as destination:
-                        _copy_context_directory(incoming, destination, budget)
-            output = os.open("CLAUDE.md", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=staging)
-            with os.fdopen(output, "w", encoding="utf-8") as stream:
-                stream.write("# Co-drive session\n" + PERIOD_BOUND_RAILS)
-            for index, parts in enumerate(names):
-                selected = "/".join(parts) in allowed
-                try:
-                    with directory(skills, parts[:-1], create=selected) as parent:
-                        try:
-                            shutil.rmtree(parts[-1], dir_fd=parent)
-                        except FileNotFoundError:
-                            pass
-                        if selected:
-                            os.replace(str(index), parts[-1], src_dir_fd=staging, dst_dir_fd=parent)
-                except FileNotFoundError:
-                    if selected:
-                        raise
-            os.replace("CLAUDE.md", "CLAUDE.md", src_dir_fd=staging, dst_dir_fd=root)
-        finally:
-            os.close(staging)
-            shutil.rmtree(staging_name, dir_fd=root)
-
-
 def materialize_session_context(
     session: Any,
     session_dir: Path,
@@ -424,7 +345,7 @@ def materialize_session_context(
 ) -> None:
     _materialize_prompt_links(session_dir, workspace)
     members: dict[str, bytes] = {}
-    if not getattr(session, "is_co_session", False) and not getattr(session, "profile", None):
+    if not getattr(session, "profile", None):
         try:
             owner = _overview_user(session.user_email, conn)
         except Exception:
@@ -449,6 +370,13 @@ def materialize_session_context(
     if rules_dir.is_symlink():
         rules_dir.unlink()
     rules_dir.mkdir(exist_ok=True)
+    from src.source_access.channel_reach import CHANNEL_RULES_FILE, CHANNEL_RULES_TEXT, is_channel_session
+
+    channel_rules = rules_dir / CHANNEL_RULES_FILE
+    if is_channel_session(session):
+        _replace_file(channel_rules, CHANNEL_RULES_TEXT)
+    else:
+        channel_rules.unlink(missing_ok=True)
     if not getattr(session, "profile", None):
         from src.memory_rules import write_rule_files
 
@@ -482,7 +410,7 @@ def materialize_session_context(
 
 
 def _memory_rule_members(session: Any, conn: Any = None, owner: dict[str, Any] | None = None) -> dict[str, bytes]:
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         return {}
     user_email = getattr(session, "user_email", None)
     if not user_email:

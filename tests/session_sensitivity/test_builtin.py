@@ -10,13 +10,16 @@ CONFIG = SensitivityConfig(seal_chars=100)
 class FakeExtractor:
     model = "test-model"
 
-    def __init__(self, fail: bool = False) -> None:
+    def __init__(self, fail: bool = False, fail_on: str | None = None) -> None:
         self.calls = 0
         self.fail = fail
+        self.fail_on = fail_on
+        self.asked: list[str] = []
 
     def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, **kwargs):
         self.calls += 1
-        if self.fail:
+        self.asked.extend(mark for mark in "abcdef" if mark * 10 in prompt)
+        if self.fail or (self.fail_on is not None and self.fail_on in prompt):
             raise RuntimeError("model down")
         personal = 0.9 if "zzprivate" in prompt else 0.0
         return {
@@ -70,3 +73,27 @@ def test_builtin_error_when_extractor_fails():
     provider = BuiltinProvider(CONFIG, extractor_factory=lambda: FakeExtractor(fail=True))
     rating = _rate(provider, _events("hello"))
     assert rating.status == "error"
+
+
+def test_builtin_failed_chunk_keeps_the_answered_prefix():
+    events = _events("a" * 50, "b" * 50, "c" * 50, "d" * 50)
+    failing = FakeExtractor(fail_on="c" * 10)
+    first = _rate(BuiltinProvider(CONFIG, extractor_factory=lambda: failing), events)
+    assert first.status == "ok"
+    assert first.covered_through_key == "k1"
+    assert [chunk.index for chunk in first.chunks] == [0, 1]
+    assert failing.asked == ["a", "b", "c"]
+
+    healthy = FakeExtractor()
+    second = _rate(BuiltinProvider(CONFIG, extractor_factory=lambda: healthy), events, first.chunks)
+    assert second.covered_through_key == "k3"
+    assert healthy.asked == ["c", "d"]
+
+
+def test_builtin_event_split_over_chunks_is_covered_only_when_whole():
+    events = _events("a" * 50, "e" * 250, "f" * 50)
+    extractor = FakeExtractor(fail_on="continued")
+    rating = _rate(BuiltinProvider(CONFIG, extractor_factory=lambda: extractor), events)
+    assert rating.status == "ok"
+    assert rating.covered_through_key == "k0"
+    assert [chunk.index for chunk in rating.chunks] == [0, 1]

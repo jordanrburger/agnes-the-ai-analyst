@@ -3,14 +3,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.workflows import require_workflows_authoring
 from app.artifacts.access import require_person
 from app.auth.dependencies import get_current_user, require_session_token
 from src.workflows import human_tasks
-from src.workflows.errors import InvalidAnswer, NotEligible, TaskClosed, WorkflowError
+from src.workflows.errors import IdempotencyConflict, InvalidAnswer, NotEligible, TaskClosed, WorkflowError
 
 router = APIRouter(tags=["workflows"], dependencies=[Depends(require_workflows_authoring)])
 
@@ -48,7 +48,7 @@ class WorkflowTaskAnswerOut(BaseModel):
 def _refused(exc: WorkflowError) -> HTTPException:
     if isinstance(exc, NotEligible):
         status = 403
-    elif isinstance(exc, TaskClosed):
+    elif isinstance(exc, TaskClosed | IdempotencyConflict):
         status = 409
     elif isinstance(exc, InvalidAnswer):
         status = 422
@@ -80,11 +80,23 @@ def show_task(task_id: str, user: Any = Depends(get_current_user)) -> dict[str, 
 
 
 @router.post("/api/workflow-tasks/{task_id}/answer", response_model=WorkflowTaskAnswerOut)
-def answer_task(task_id: str, body: WorkflowTaskAnswerBody, user: Any = Depends(require_session_token)) -> dict[str, Any]:
+def answer_task(
+    task_id: str,
+    body: WorkflowTaskAnswerBody,
+    user: Any = Depends(require_session_token),
+    idempotency_key: str | None = Header(
+        default=None,
+        max_length=200,
+        description="A key you choose per answer. Resending the same answer with it returns the first result; "
+        "the same key with a different answer is refused with 409.",
+    ),
+) -> dict[str, Any]:
     """Answer one workflow task. Only the named person in an interactive session may; tokens and agents are refused."""
     person = require_person(user)
     try:
-        row = human_tasks.answer_task(task_id=task_id, user_id=person, answer=body.answer)
+        row = human_tasks.answer_task(
+            task_id=task_id, user_id=person, answer=body.answer, idempotency_key=idempotency_key or None
+        )
     except WorkflowError as exc:
         raise _refused(exc) from exc
     return {"id": row["id"], "state": row["state"], "answered_at": row["answered_at"]}

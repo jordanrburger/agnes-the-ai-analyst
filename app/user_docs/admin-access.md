@@ -25,11 +25,11 @@ Two groups exist on every instance and can't be renamed or deleted:
 
 | Group | What it means |
 |---|---|
-| **Admin** | Members can do everything and reach everything, whatever the grants say. Keep this group small. When your operator turns on [super admin mode](#super-admins-content-admins-and-the-two-rights), it is shown as **Content admin** and no longer does everything. |
+| **Admin** | Members can do everything and reach everything, whatever the grants say. Keep this group small. When your operator turns on [super admin mode](#super-admins-content-admins-and-the-three-rights), it is shown as **Content admin** and no longer does everything. |
 | **Everyone** | Every account joins it automatically when the account is created. A grant to Everyone reaches the whole instance. |
 
 With super admin mode on, a third group, **Super admin**, also exists, and
-the two rights described below appear among the things that can be granted.
+the three rights described below appear among the things that can be granted.
 Only super admins see that group and those rights on [Access](/admin/access).
 
 Create any other group you need, such as `finance`, `sales-emea` or
@@ -37,10 +37,37 @@ Create any other group you need, such as `finance`, `sales-emea` or
 from the **+ Invite person** flow on [People](/admin/users) while you add
 someone.
 
+When owned groups are enabled, groups owned by service accounts appear under
+**Service-managed** in the [Access](/admin/access) group list. Open a group
+there to review its members and grants.
+
 ### Where members come from
 
 Membership can come from more than one place, and [Access](/admin/access)
 labels each member with its source:
+
+- **Followed from the directory**: a unit group is made from a unit of the
+  directory, and its members are the people whose directory record gives the
+  full path of that unit or, by default, of a unit below it. They join and
+  leave as the directory changes and cannot be added or removed by hand. On
+  [Access](/admin/access), **New group** offers **Ordinary group** or **From a
+  unit** while the unit groups switch is on: pick the unit, choose **This unit
+  and everything below it** or **This unit only**, and the dialog shows who
+  would join now, a few names, how many people there have no account yet (they
+  join when it pairs) and how many name only the unit without its path (they
+  don't join until the directory gives it). Access then shows the group as
+  *Directory*, says which unit it follows ("Members follow the directory: Sales
+  and everything below it") and has no add or remove for members. **Change
+  unit** points the group at another unit, for example after the directory
+  renamed it, shows the effect first and reports who joined and left. A unit
+  group can't be granted transcript access, audit log access, full data access
+  or memory domain curation, because its members follow the directory rather
+  than a super admin's choice; grant those to a group whose members you choose.
+  Full data access also refuses any group with a synced or owned member: only
+  memberships an admin added count. Rename and
+  delete work as for any group. You can also use
+  `agnes admin group create <name> --from-unit "Company/Sales"`; see
+  [the directory guide](/documentation/admin-directory#unit-groups).
 
 - **Added by an admin**: on Access, on a person's own page reached from
   [People](/admin/users), or with the CLI. Only these memberships can be
@@ -106,8 +133,10 @@ Library collections, knowledge (memory) domains, marketplace plugins, MCP
 tools and more. On [Access](/admin/access), groups are listed beside the
 open group: pick one to see its members and what it can use, add people (or
 invite someone who has no account yet), change a grant's tier, revoke it, or
-use **Grant access** to give the group more. To start from
-the resource instead, open [Access by resource](/admin/access/resources): it
+use **Grant access** to give the group more. When available, the owner's email
+appears under an agent's name so you can tell it apart from other agents with
+the same name. You can also search by the owner's email. To start from the
+resource instead, open [Access by resource](/admin/access/resources): it
 lists everything that can be granted with the groups that hold it. Open one to
 change a group's tier, revoke a grant or share it with more groups.
 
@@ -148,6 +177,25 @@ granted package that carries the table and the command that adds it.
 The same package can be Automatic for one group and Optional for another.
 If any of a person's grants is Automatic, Automatic wins.
 
+### What a package's readers see
+
+Sharing a package gives each member of the group every table in it, but not
+always every row. A package's page in Admin marks the tables that limit what
+a reader sees:
+
+- **Access policy**: rows are filtered or columns hidden per reader. The
+  link opens the policy; the info icon beside it shows the policy's note.
+- **Passthrough**: reads run as each person, with their own permissions in
+  the source. The source decides what they see; an access policy can only
+  narrow it. The info icon beside it says the same.
+
+Under **Sharing**, **Check what each group sees** previews every table with
+an access policy once per shared group and shows how many rows a member of
+only that group sees. Columns a policy hides, and rules that depend on who
+the person is, show in the table's own policy preview. For passthrough tables it says the source decides, because the answer
+differs per person. When a person's preview is missing a table, the note
+naming the fix also says what sharing the whole package would expose.
+
 ## Check before you tell someone: Access by person
 
 Open [Access by person](/admin/access/people) and pick the person. The panel
@@ -167,7 +215,7 @@ Starting and stopping the view is recorded in the [Audit log](/admin/activity),
 and so is each of the person's own records you open while viewing (their
 conversations, uploads, profile and the like), under your name. With super
 admin mode on, viewing needs Transcript access (see below), and only a super
-admin can view as a super admin or as someone who holds one of the two rights.
+admin can view as a super admin or as someone who holds one of the rights.
 
 ## Row and column access policies
 
@@ -189,6 +237,12 @@ ID or an email), attach an access policy to the table.
   **Advanced SQL** lets you write the policy by hand. Each saved policy
   needs a note saying why it exists, and the history lets you compare and
   restore earlier versions.
+- **Name groups by their key.** A policy matches the group's key, not the
+  display name [Access](/admin/access) shows. A group you created keeps its
+  name as its key; a group from Okta is keyed `okta:` plus its Okta group ID,
+  for example `okta:00g1abc`. A group name the instance does not have gives that
+  audience no rows. Saving still works, and Tables warns you which tables
+  name a group that does not exist.
 - **Owned groups.** With `owned_groups` on, a group can have an owner, set
   when it is created: you (tick **Owned** when you create it, or
   `agnes admin group create --owned`) or a service account whose app job has
@@ -247,13 +301,54 @@ ID or an email), attach an access policy to the table.
   seeing a filtered slice, so they don't mistake it for the whole table.
 - **Admins are not filtered** when they use the browser. An admin's own CLI
   workspace token usually is filtered, like an analyst's.
-- **Previews and snapshots of live tables.** With
-  `features.access_policy_remote_surfaces` on in [Instance
-  settings](/admin/server-config), **Preview data** in the catalog and
+- **Previews and snapshots of live tables.** **Preview data** in the catalog and
   `agnes snapshot create` apply the policy on a live (`remote`) BigQuery or
   Databricks table, and a snapshot estimate prices the filtered statement.
-  With it off, those two surfaces refuse a policied live table for everyone
-  except admins; `agnes query` applies the policy either way.
+
+- **Readers see the restriction.** With `features.package_access_requests` on in
+  [Instance settings](/admin/server-config), a data package page marks a table the
+  policy gives the reader no rows of as locked (**No access**), names the columns
+  a mask hides from that reader, and counts the restricted tables. The reason never
+  names the policy's groups. Set `access_requests.decided_by_text` (one plain-text
+  sentence, up to 200 characters) to tell readers who decides access, for
+  example the team or process to ask; empty shows "Access is decided by the people
+  who manage this package." A query that touches such a table tells the agent to
+  say it is restricted, not that there is no data.
+
+- **Request access.** Set `access_requests.destination` in [Instance
+  settings](/admin/server-config) (it needs the `package_access_requests` switch
+  too; Postgres app-state only):
+  - `off` (default): no **Request access** button; the Not shared with you yet
+    page keeps Copy request for your admin.
+  - `url`: the button opens `access_requests.url_template` in a new tab. It must
+    be an https address; `{package}` (the package's name), `{package_slug}`,
+    `{package_id}`, `{table}`, `{user_email}` and `{reason}` are filled in, URL-encoded, and the host cannot contain one.
+    The reader's table shows **Request opened**.
+  - `webhook`: {{ brand }} POSTs JSON `{package_id, tables, user, reason,
+    requested_at}` to `access_requests.webhook_url` (https only, under the same
+    egress rules as agent webhooks, up to three attempts, every attempt audited
+    as `package_access_request.deliver`). The body is signed: the
+    `x-agnes-signature` header is `sha256=` and the hex HMAC-SHA256 of the raw
+    body with the secret you store with `agnes admin access-requests
+    webhook-secret-set` (or `PUT /api/admin/access-requests/webhook-secret`; it
+    is never shown again). Answer 2xx with `{"request_id": "...", "status_url":
+    "https://..."}`; the reader sees the id and, if it is https, the link. Any
+    other answer, a refused address or a timeout shows the reader an error and
+    lets them try again.
+  - One open request per reader, package and table; a declined request does not
+    block a new one. The reason is plain text of at most 500 characters. A reader
+    files a request from a signed-in browser session; a CLI login token or personal
+    token works only while the `agent_surface_parity` switch is on (off by default).
+- **Reporting a decision.** `POST /api/admin/data-packages/access-requests/decision`
+  with `{"request_id": "<the id you answered>", "decision": "approved" |
+  "declined", "note": "..."}` closes the request. A declined request shows to the
+  reader as **Declined** with the note (plain text, up to 500 characters). It
+  never grants access: add the person to a group yourself, and the request
+  clears on their next visit. Call it with an admin token, or give a service
+  account only this: put it in a group and grant that group **Data package
+  access decisions** on Access (`agnes admin grant create <group>
+  data_package_access_decision data_package_access_decision`). The right cannot
+  be given to Everyone, and the token needs the default scope.
 
 A policy protects future reads. It does not recall copies. If a table was
 copied to laptops before you attached a policy, those copies are removed at
@@ -273,11 +368,11 @@ counts cover every token, the list shows the newest first and loads older
 ones as you scroll, and searching by owner email finds any of them.
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
-Transcript access or Audit log access, can be reset, deleted, deactivated or
+Transcript access, Audit log access or Full data access, can be reset, deleted, deactivated or
 have their tokens revoked only by a super admin. The accounts your automations
 run as are covered in [Admin guide: service accounts](/documentation/service-accounts).
 
-## Super admins, Content admins and the two rights
+## Super admins, Content admins and the three rights
 
 Super admin mode is an option your operator can turn on, and it is off unless
 they do. Everything above describes an instance where it is off: members of
@@ -285,7 +380,7 @@ they do. Everything above describes an instance where it is off: members of
 With it on:
 
 - **Super admin** is a smaller role. Only a super admin decides who is a
-  Content admin or a super admin, grants the two rights below, changes
+  Content admin or a super admin, grants the three rights below, changes
   [Instance settings](/admin/server-config) and the system secrets (the AI
   provider key, sign-in provider secrets, telemetry export, messaging and
   similar), and manages protected accounts. A super admin can do everything a
@@ -320,21 +415,35 @@ With it on:
   page as them**. Without it these read *withheld* or are left out.
 - **Audit log access** lets someone read the [Audit log](/admin/activity) of
   everyone, with its saved views. Everyone still reads their own entries.
+- **Full data access** lets someone read every row of a table that has a row
+  policy and every document, whatever the policy or the SharePoint permission
+  says. Without it a Content admin is filtered by row policies and reads
+  documents by their own SharePoint permissions, like anyone else, and the
+  hybrid query and the policy preview pages are refused (*full data access
+  required*). A Content admin still sees and manages every table and
+  collection and still edits policies. A super admin does not hold this right
+  until a super admin, themselves included, grants it. Every read that uses it
+  is marked in the audit log, and so is an admin's read past a policy while
+  super admin mode is off.
 
 Anyone signed in can see who the super admins are, to know whom to ask when
 something needs one: run `agnes super-admins`. The Artifacts page lists them
 when it refuses the **All on instance** view.
 
-A super admin grants a right to a group on [Access](/admin/access), and the
-group need not consist of admins: a compliance group is the expected case. For
-one person, make a group of one. Someone who holds a right but is not an admin
-gets read-only access to exactly the pages of that right and nothing else of the
-admin area; actions on those pages, such as saving a note on a session or
-starting a session analysis, need admin as well as the right. A super admin
-holds both rights without being granted them.
+A super admin grants a right to a group on [Access](/admin/access). For
+Transcript access and Audit log access the group need not consist of admins: a
+compliance group is the expected case. For one person, make a group of one.
+Someone who holds one of those two rights but is not an admin gets read-only
+access to exactly the pages of that right and nothing else of the admin area;
+actions on those pages, such as saving a note on a session or starting a session
+analysis, need admin as well as the right. Full data access goes to a group
+whose members an admin added by hand, never to a directory or synced group, and
+it adds nothing for someone who is not an admin. A super admin holds Transcript
+access and Audit log access without being granted them, but not Full data access.
 
 What you see when something is refused is a plain message: *super admin
-required*, *transcript access required* or *audit log access required*. The
+required*, *transcript access required*, *audit log access required* or *full data access
+required*. The
 pages and menu entries a Content admin cannot use are hidden. **Report a
 problem** on a transcript or audit log page sends no screenshot, such a report
 is visible only to holders of the matching right, and it leaves {{ brand }} only
@@ -407,8 +516,8 @@ lists of collections and files to grant (and of facts, ingest runs and an
 agent's reach) show only what that admin can open themselves; another person's
 private collection is left out. Grants and revokes still work there. To see
 and manage every collection and file, use the [Access](/admin/access) page in
-the browser, a regular personal access token or a workspace set up with
-`agnes init --as-admin`.
+the browser, a regular personal access token, a workspace set up with
+`agnes init --as-admin`, or the CLI for an hour after `agnes auth elevate`.
 
 `grant batch` applies a list of changes all together or not at all: if any item is
 refused, nothing changes and every refused item is listed with the reason. The file
@@ -426,7 +535,20 @@ is a JSON list:
 Run these from your own terminal. Your chat agent works without admin
 rights: it can read admin lists such as `agnes admin group list` or
 `agnes admin grant list`, but it cannot make admin changes, and it sees data
-only through the grants of your other groups.
+only through the grants of your other groups. It still knows you are an
+admin: `whoami` in a chat reports `person_is_admin`, and a refusal tells you
+the chat acted without your admin rights rather than that you are not an
+admin.
+
+Where your administrator has turned on admin reads in chat, your own web
+chat reads with your admin rights: its tools and the `agnes` command in the
+chat read admin lists and settings the way your own `agnes` login does, and
+`whoami` reports the chat as admin. Changes that need admin rights, such as
+creating a data app when only your admin role allows Build apps, are still
+yours to make in the web app or from your own terminal.
+Conversations you share with other people, agent conversations other than
+your own unrestricted agent, and Slack or Teams conversations keep working
+without admin rights.
 
 ## Best practices
 
@@ -444,16 +566,14 @@ only through the grants of your other groups.
   [Access settings](/settings/access#admin-mode) to avoid using admin powers by accident.
   The pause belongs to that browser: pages and admin actions behave as the
   admin's groups allow, while commands signed in with a token keep admin
-  powers. When your admin has turned on **Paused admin mode also applies to
-  reads** in [Instance settings](/admin/server-config), the pause also
-  filters the admin's rows by every table access policy, like any other
-  person, and the tables, plugins, decision rights, usage tables, hidden
-  data packages and other people's collections the admin reaches follow the
-  admin's groups too. Your access summary on the same page shows the
+  powers. The pause also filters the admin's rows by every table access
+  policy, like any other person, and the tables, plugins, decision rights,
+  usage tables, hidden data packages and other people's collections the
+  admin reaches follow the admin's groups too. Your access summary on the same page shows the
   tables and counts the pause leaves you while it lasts.
-- **Keep super admins fewer still, and give the two rights to groups.** If
+- **Keep super admins fewer still, and give the rights to groups.** If
   your instance uses super admin mode, name a few super admins and give
-  Transcript access and Audit log access to the small groups that need them,
+  Transcript access, Audit log access and Full data access to the small groups that need them,
   so reading people's conversations stays a decision somebody made.
 - **Simulate before you promise.** Run [Simulate a
   person](/admin/users) before you tell anyone they have

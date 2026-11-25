@@ -31,6 +31,8 @@ INSTANCE_TABLES = (
     "llm_routes",
     "graph_size",
     "graph_reads_daily",
+    "fast_path_daily",
+    "search_index",
     "change_events_daily",
     "change_events_recent",
     STATUS_TABLE,

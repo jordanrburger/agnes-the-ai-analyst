@@ -56,6 +56,7 @@ export function agentFixApi(api: ApiClient) {
     acknowledge: (scheduleId: string, options: { keepalive?: boolean } = {}) =>
       schedules.acknowledgeAttention(scheduleId, options),
     acknowledgeRun: (slug: string, runId: string) => schedules.acknowledgeRun(slug, runId),
+    unacknowledgeRun: (slug: string, runId: string) => schedules.unacknowledgeRun(slug, runId),
     approvals: (agentId: string): Promise<ToolApprovals> =>
       unwrap(api.GET('/api/v1/agents/{agent_id}/tool-approvals', path(agentId))),
     setApprovals: (agentId: string, approvals: string[]): Promise<ToolApprovals> =>
@@ -74,18 +75,6 @@ export function agentFixApi(api: ApiClient) {
         api.POST('/api/v1/agent-questions/{question_id}/answer', {
           params: { path: { question_id: questionId } },
           body: { text },
-        }),
-      ),
-    decideAccess: (
-      requestId: string,
-      decision: 'approve' | 'decline',
-      options: { keepalive?: boolean } = {},
-    ) =>
-      unwrap(
-        api.POST('/api/artifacts/access-requests/{request_id}/decision', {
-          params: { path: { request_id: requestId } },
-          body: { decision },
-          ...(options.keepalive ? { keepalive: true } : {}),
         }),
       ),
     decideConnectionAccess: (
@@ -125,13 +114,21 @@ function rerun(client: AgentFixApi, fix: AgentFix) {
   return slug && scheduleId ? () => client.runNow(slug, scheduleId) : undefined
 }
 
-async function settle(client: AgentFixApi, fix: AgentFix): Promise<void> {
+async function settle(
+  client: AgentFixApi,
+  fix: AgentFix,
+): Promise<(() => Promise<unknown>) | undefined> {
   try {
-    if (fix.runId && fix.slug) await client.acknowledgeRun(fix.slug, fix.runId)
-    else if (fix.settles && fix.scheduleId) await client.acknowledge(fix.scheduleId)
+    if (fix.runId && fix.slug) {
+      const { runId, slug } = fix
+      await client.acknowledgeRun(slug, runId)
+      return () => client.unacknowledgeRun(slug, runId)
+    }
+    if (fix.settles && fix.scheduleId) await client.acknowledge(fix.scheduleId)
   } catch {
-    return
+    return undefined
   }
+  return undefined
 }
 
 export async function applyFix(fix: AgentFix, deps: FixDeps): Promise<FixOutcome> {
@@ -148,12 +145,20 @@ export async function applyFix(fix: AgentFix, deps: FixDeps): Promise<FixOutcome
     if (!hit) return { resolved: false, follow: fix.href }
     const before = current.approvals
     if (!before.includes(hit.key)) await client.setApprovals(agentId, [...before, hit.key])
-    await settle(client, fix)
+    const reopen = await settle(client, fix)
+    const restore = before.includes(hit.key)
+      ? undefined
+      : () => client.setApprovals(agentId, before)
     return {
       resolved: true,
       message: `Allowed ${hit.label} for ${who(fix)}`,
       runAgain: rerun(client, fix),
-      undo: before.includes(hit.key) ? undefined : () => client.setApprovals(agentId, before),
+      undo: restore
+        ? async () => {
+            await restore()
+            if (reopen) await reopen()
+          }
+        : undefined,
     }
   }
   if (fix.kind === 'sign_in' && fix.sourceId) {

@@ -35,8 +35,6 @@ from .content_check import component_descriptions
 from .prompts import (
     GATES_JSON_SCHEMA,
     GATES_SYSTEM_PROMPT,
-    REVIEW_JSON_SCHEMA,
-    SYSTEM_PROMPT,
     _ranked_text_files,
     build_review_payload,
 )
@@ -64,12 +62,6 @@ _QUOTED = re.compile(
     r"\"([^\"]{20,300})\"|\u201c([^\u201d]{20,300})\u201d|`([^`]{20,300})`|(?<!\w)['\u2018]([^\n]{20,300}?)['\u2019](?!\w)"
 )
 _MAX_HINT_CHARS = 1000
-
-
-def review_gates_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("store_review_gates"))
 
 
 _PURPOSE_MAX_CHARS = 240
@@ -130,14 +122,12 @@ def review_bundle(
     in the admin UI. On success ``error`` is None and the schema fields
     are populated by the model.
     """
-    large = review_gates_enabled()
     user_payload, coverage = build_review_payload(
         plugin_dir,
         type_=type_,
         name=name,
         version=version,
         description=description,
-        large=large,
         platform_tools=platform_tools_named(plugin_dir),
     )
     enabled = routing.routing_enabled()
@@ -149,13 +139,12 @@ def review_bundle(
         _review_once,
         user_payload,
         coverage=coverage,
-        large=large,
         api_key=api_key,
         label=f"{type_}/{name}@{version}",
         review_model=first_model,
     )
     verdict = review(model=first_model, purpose="llm_review")
-    if not large or verdict.get("error") or GATE_SECURITY not in verdict["blocked_by"]:
+    if verdict.get("error") or GATE_SECURITY not in verdict["blocked_by"]:
         return verdict
     second_model = _second_review_model(first_model, model, ai_config, enabled=enabled)
     second = review(model=second_model, purpose="llm_review_second_opinion")
@@ -229,7 +218,6 @@ def _review_once(
     user_payload: str,
     *,
     coverage: dict[str, Any],
-    large: bool,
     api_key: str,
     model: str,
     purpose: str,
@@ -255,9 +243,9 @@ def _review_once(
         with llm_context(workload="store_guardrails", purpose=purpose):
             result = extractor.extract_json(
                 prompt=user_payload,
-                system=GATES_SYSTEM_PROMPT if large else SYSTEM_PROMPT,
+                system=GATES_SYSTEM_PROMPT,
                 max_tokens=MAX_RESPONSE_TOKENS,
-                json_schema=GATES_JSON_SCHEMA if large else REVIEW_JSON_SCHEMA,
+                json_schema=GATES_JSON_SCHEMA,
                 schema_name="store_guardrails_review",
             )
     except LLMError as e:
@@ -325,11 +313,10 @@ def _review_once(
         "reviewed_by_model": model,
         "error": None,
     }
-    if large:
-        verdict["coverage"] = coverage
-        verdict["review_rules"] = REVIEW_RULES_GATES
-        verdict["review_model"] = review_model or model
-        verdict["blocked_by"] = blocking_gates(verdict)
+    verdict["coverage"] = coverage
+    verdict["review_rules"] = REVIEW_RULES_GATES
+    verdict["review_model"] = review_model or model
+    verdict["blocked_by"] = blocking_gates(verdict)
     return verdict
 
 

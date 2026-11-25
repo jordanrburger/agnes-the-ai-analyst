@@ -603,6 +603,20 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "when": "can_app_usage",
             },
             {
+                "label": "Artifacts",
+                "href": "/admin/artifacts",
+                "gloss": "How artifacts are used, exposed and rendered",
+                "match": ["/admin/artifacts"],
+                "when": "can_artifacts",
+            },
+            {
+                "label": "Data approvals",
+                "href": "/admin/artifact-data-approvals",
+                "gloss": "Who was allowed an artifact's numbers",
+                "match": ["/admin/artifact-data-approvals"],
+                "when": "can_artifact_data_approvals",
+            },
+            {
                 "label": "Analyst sessions",
                 "href": "/admin/sessions",
                 "gloss": "Collected transcripts and a viewer",

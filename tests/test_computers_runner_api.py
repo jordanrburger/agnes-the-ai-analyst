@@ -133,6 +133,8 @@ def test_up_creates_volume_launches_and_starts(client, fake):
     assert config["user.agnes.owner"] == "u@x.io"
     assert "COMPUTER_ACCESS_TOKEN=" + "a" * 43 in config["cloud-init.user-data"]
     assert "HTTPS_PROXY=http://proxy:3128" in config["cloud-init.user-data"]
+    assert "/etc/agnes-computer/brand" not in config["cloud-init.user-data"]
+    assert "/etc/agnes-computer/launcher" not in config["cloud-init.user-data"]
     assert devices["home"]["path"] == "/home/agent"
     assert devices["home"]["source"] == f"{NAME}-home"
     assert devices["root"]["size"] == "20GiB"
@@ -366,6 +368,18 @@ def test_render_keeps_the_spec_uid_over_labels():
     rendered = render(ComputerSpec(**spec(labels={"owner": "x"})), NAME)
     assert rendered["config"]["user.agnes.uid"] == "1234"
     assert rendered["config"]["user.agnes.owner"] == "x"
+
+
+def test_render_writes_the_brand_as_one_line_in_its_own_file():
+    import base64
+
+    import yaml
+
+    rendered = render(ComputerSpec(**spec(brand="Acme 🌍\nLD_PRELOAD=x $(id)")), NAME)
+    env, brand = yaml.safe_load(rendered["config"]["cloud-init.user-data"])["write_files"]
+    assert (brand["path"], brand["permissions"], brand["encoding"]) == ("/etc/agnes-computer/brand", "0644", "b64")
+    assert base64.b64decode(brand["content"]).decode() == "Acme 🌍LD_PRELOAD=x $(id)\n"
+    assert "Acme" not in env["content"]
 
 
 def test_rm_body_is_typed(client, fake):

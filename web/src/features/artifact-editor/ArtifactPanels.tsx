@@ -69,7 +69,8 @@ export function ArtifactPanels({
           resourceId: artifactId,
           title: title || artifact.title || 'Untitled artifact',
           editPeople: true,
-          linkUrl: artifact.url ?? null,
+          linkUrl: artifact.share_url ?? artifact.url ?? null,
+          linkTitle: title || artifact.title || 'Untitled artifact',
         }}
         extraDirty={extraDirty}
         lead={

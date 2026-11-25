@@ -64,7 +64,7 @@ class WatchChannelCreate(BaseModel):
         max_length=w.MAX_INSTRUCTION_CHARS,
         description="agent channels: what the agent does with each digest of changes.",
     )
-    deliver_to: Literal["agnes", "telegram", "slack"] = Field(
+    deliver_to: Literal["agnes", "telegram", "slack", "google_chat"] = Field(
         default="agnes", description="agent channels: where the agent's answer reaches you."
     )
     digest_minutes: int = Field(
@@ -93,7 +93,7 @@ class WatchChannelUpdate(BaseModel):
         "in the same request (409 auth_header_reentry_required).",
     )
     instruction: str | None = Field(default=None, max_length=w.MAX_INSTRUCTION_CHARS)
-    deliver_to: Literal["agnes", "telegram", "slack"] | None = None
+    deliver_to: Literal["agnes", "telegram", "slack", "google_chat"] | None = None
     digest_minutes: int | None = Field(default=None, ge=0, le=w.MAX_DIGEST_MINUTES)
     active: bool | None = None
     is_default: bool | None = Field(default=None, description="true = make this your default channel.")
@@ -150,7 +150,8 @@ def _person(user: Any) -> str:
 def list_watch_channels(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """Your channels, your default (``default_channel_id``), the surfaces an
     agent channel can deliver to right now (``surfaces``) and why one is not
-    (``surface_status``: ``ready`` / ``not_linked`` / ``not_configured``),
+    (``surface_status``: ``ready`` / ``not_linked`` / ``not_reachable`` /
+    ``not_configured``; ``google_chat`` only while Google Chat is on),
     and the per-user channel cap."""
     return w.list_channels(_person(user))
 
@@ -332,7 +333,7 @@ def list_watches(
 
     user, pub, level = ctx
     if all_users:
-        if not admin_reach(user, rolling_out=True):
+        if not admin_reach(user):
             raise HTTPException(status_code=403, detail={"error": "admin_only", "message": "?all=true is for admins"})
         rows = svc.list_all_watches(pub["id"])
         log_safe(

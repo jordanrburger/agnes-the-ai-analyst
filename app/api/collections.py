@@ -74,7 +74,7 @@ from src.repositories import (
     table_registry_repo,
 )
 from src.sharepoint_access import turn_marks
-from src.sharepoint_access.scope import ReadScope, read_scope_for_request
+from src.sharepoint_access.scope import ReadScope, read_scope_for_management, read_scope_for_request
 from src.source_links import source_urls_for_files
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
@@ -400,16 +400,17 @@ def _accessible_corpus_ids(user) -> list[str]:
     """The collection ids the caller may access (fail-closed).
 
     Resolves the set **once** via ``accessible_collection_ids`` (admin -> None
-    => every collection; ``SessionPrincipal`` co-session callers get their
+    => every collection; restricted principals get their
     intersection set; other non-admins get granted collections plus the ones
     they own) instead of a per-row check. Goes through the repository factory
     (no raw DuckDB conn) → correct on the Postgres backend.
     """
+    from app.auth.super_admin import private_collection_ids_of_others
+
     allowed = read_scope_for_request(user).accessible_collection_ids
     rows = file_corpora_repo().list_all()
-    if allowed is None:
-        return [r["id"] for r in rows]
-    return [r["id"] for r in rows if r["id"] in allowed]
+    withheld = private_collection_ids_of_others(user, rows)
+    return [r["id"] for r in rows if (allowed is None or r["id"] in allowed) and r["id"] not in withheld]
 
 
 @router.get("", response_model=CollectionListOut)
@@ -417,11 +418,21 @@ def list_collections(
     user=Depends(get_current_user),
 ):
     """List collections accessible to the caller (fail-closed)."""
-    reader = read_scope_for_request(user)
+    reader = read_scope_for_management(user)
     allowed = reader.accessible_collection_ids
+    from app.auth.super_admin import withheld_collection_ids
+
+    withheld = withheld_collection_ids(user)
     rows = [r for r in file_corpora_repo().list_all() if allowed is None or r["id"] in allowed]
     sources = collection_sources(reader)
-    return {"items": [_collection_out(r, sources.get(r["id"])) for r in rows]}
+    return {
+        "items": [
+            {**_collection_out(r, sources.get(r["id"])), "description": None}
+            if r["id"] in withheld
+            else _collection_out(r, sources.get(r["id"]))
+            for r in rows
+        ]
+    }
 
 
 def _empty_search_hint(searched: int, corpus_id: str | None) -> str:
@@ -653,7 +664,7 @@ async def search_collections(
 
     results = [r for r in results if _chunk_text_visible(r.get("corpus_id"))]
     turn_marks.note_files(r.get("file_id") for r in results)
-    payload: dict = {"results": results, "retrieval": retrieval_mode()}
+    payload: dict = {"results": results, "retrieval": await run_in_threadpool(retrieval_mode)}
     if meta["truncated"]:
         # The bounded candidate scan filled its cap — `min(knowledge.
         # retrieval.max_candidate_chunks, collections.search_max_chunks)`,
@@ -1128,6 +1139,7 @@ def delete_collection(
         file_corpora_repo().soft_delete(collection_id)
     try:
         _schedule_derived_purge(collection_id)
+        _schedule_content_purge(collection_id)
     except Exception:
         file_corpora_repo().restore(collection_id)
         raise
@@ -1185,6 +1197,16 @@ def _purge_file_row(collection_id: str, row: dict, *, keep_blob_path: str | None
             continue
         if cf_repo.count_by_storage_path(collection_id, blob) == 0:
             delete_corpus_file(blob)
+
+
+def _schedule_content_purge(collection_id: str, mode: str = "all", release: dict | None = None) -> None:
+    from src.repositories import jobs_repo
+
+    jobs_repo().enqueue(
+        "collections-purge",
+        payload={"corpus_id": collection_id, "purge_content": mode, **(release or {})},
+        idempotency_key=f"collections-purge:{collection_id}:content:{mode}",
+    )
 
 
 def _sweep_facts_orphans_after_delete(*, trigger: str) -> None:

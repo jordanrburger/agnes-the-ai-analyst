@@ -13,7 +13,12 @@ export function createApiClient(
   const client = createClient<paths>({
     baseUrl,
     credentials: 'include',
-    headers: { 'X-CSRF-Token': csrfToken, Accept: 'application/json', ...headers },
+    headers: {
+      'X-CSRF-Token': csrfToken,
+      'X-Agnes-Client': 'web',
+      Accept: 'application/json',
+      ...headers,
+    },
   })
   client.use(sessionExpiry)
   client.use(newVersion)

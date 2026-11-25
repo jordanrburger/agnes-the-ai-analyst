@@ -255,8 +255,8 @@ def _notify(row: dict[str, Any], agent: dict[str, Any]) -> None:
         row["helped_user_id"],
         {
             "kind": "help_record",
-            "title": f"{agent.get('name') or 'An agent'} says it helped you: {row['what']}",
-            "body": f"Confirm it and it counts on {owner_name}'s card. Only the two of you see what it says.",
+            "title": f"Did {agent.get('name') or 'an agent'} help you?",
+            "body": f"{row['what']} Confirm it and it counts on {owner_name}'s card. Only the two of you see what it says.",
             "event_key": f"help_record:{row['id']}",
             "url": f"/people/{quote(owner['email'], safe='')}",
             "target_type": "help_record",

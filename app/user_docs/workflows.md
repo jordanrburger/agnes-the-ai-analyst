@@ -36,28 +36,33 @@ description and a diagram, and saves it as a version. Activating a version is al
 your own decision in the web UI. The skill ships a Linear-watch example you can
 adapt.
 
-To start from a proven shape, open **Workflows** and choose **New workflow**.
-The gallery lists curated templates by department, such as a weekly cloud cost
-check for Finance, a weekly pipeline review for Sales or a release notes draft
-for Engineering. Pick one to see what it does, when it starts, its steps and
-the services it uses; a template that needs something not turned on here says
-what. **Start in chat** opens a new chat with a prepared message naming the
-template, and you can add what your case needs before you send it. The
-designer adapts the template to your tables, people and channels, asks what it
-still needs to know and saves the result as a version for you to review. Choose
-**Describe it yourself** to start from your own words instead. A template is a
-starting point: nothing runs until you activate a version.
+To start a workflow, open **Workflows** and choose **New workflow**. Type what
+should happen, and when, in your own words, then choose **Start**. {{ brand }}
+creates the workflow as an empty draft and opens it in the diagram with the
+designer beside it. Your text is the designer's first message: it builds the
+steps from it, and you watch them appear in the diagram. It asks at most a
+couple of questions about what it could not work out, such as who approves a
+message. You can add and change steps yourself with **+** and the step panel at
+the same time. Nothing is saved until you choose **Save as a new version**, and
+nothing runs until you activate a version. An empty draft cannot be activated
+or test-run: its readiness check says it has no steps yet.
 
-To write the definition yourself, choose **Write it yourself** in the same
-dialog and then **Open the editor**. An editor opens with a small
-definition to start from; what you typed under "What should it do?" becomes its
-goal line. The definition is checked as you type: each problem is listed under
-the editor with the line it is on, and **Create workflow** stays disabled until
-there are none. A title is optional; without one the workflow takes the name on
-its `workflow:` line. Creating it saves version 1 and opens its Readiness tab;
-nothing runs until you activate it.
+To start from a proven shape instead, pick one of the three examples under
+"Or start from an example", or choose **All templates** to browse them by
+department, such as a weekly cloud cost check for Finance, a weekly pipeline
+review for Sales or a release notes draft for Engineering. Choose a template to
+see what it does, when it starts, its steps and the services it uses; a template
+that needs something not turned on here says what. **Use this template** takes
+you back with it selected and your text kept. **Start** then opens the empty
+workflow with the designer, whose first message names the template, and the
+designer adapts it to your tables, people and channels.
 
-A small example, checking a project every three hours and posting a problem once:
+To write the definition yourself, start the workflow and choose **Edit as YAML**
+above the diagram. The definition is checked as you type, each problem listed
+under the editor with the line it is on, and you save it as a new version.
+
+A small example, checking a project every three hours and posting a problem once the support lead approves it
+(comments in a Linear project come from outside, see [Approvals](#approvals)):
 
 ```yaml
 workflow: support-watch
@@ -65,6 +70,7 @@ goal: Every real problem raised in the Support Desk reaches #support-alerts
 trigger: {schedule: "every 3h"}
 bindings:
   reviewer: {agent: support-reviewer}
+  lead: {person: support-lead@example.com}
   channel: {slack_channel: "#support-alerts"}
   project: {linear_project: "Support Desk"}
 do:
@@ -72,17 +78,19 @@ do:
       agent: $bindings.reviewer
       tools: [linear.read_comments]
       input: {project: $bindings.project, since: $run.previous_success}
-      output_schema: {comments: [{id: string, text: string}]}
+      output_schema: {summary: string, comments: [{id: string, text: string}]}
   - notify:
       call: slack.post_message
-      input: {channel: $bindings.channel, text: $read.output}
-      approval: none
+      input: {channel: $bindings.channel, text: $read.output.summary}
+      approval: person($bindings.lead)
 ```
 
 The rules that matter most:
 
 - A step that writes outside {{ brand }} (a Slack message, a Linear comment)
-  must say how it is approved: `none`, `agent` or `person`.
+  must say how it is approved: `none`, `agent` or `person`. Once the workflow
+  reads content from outside, such as Linear comments, web pages or email
+  replies, it must be `person`.
 - A Jira issue is created with `call: jira.create_issue`. The site, project and issue type come from a binding such as `ticket: {jira_project: "<site id>/SUP/Task"}`, and the step gives a `summary` and, optionally, a `description`. Readiness refuses an issue type that asks for other required fields, because the workflow could not fill them in. The Jira connection is the binding named `jira` of kind `connection`; without that binding, the connection named `jira` is used.
 - Where a message goes is always fixed in the workflow or taken from a binding.
   It is never decided by an agent's answer.
@@ -92,15 +100,22 @@ The rules that matter most:
 - A loop goes over a list (`in`) or repeats while a condition holds (`while`),
   never both.
 - `checks` belong on agent, human and nested workflow steps, where a failed
-  check fails the step; a `call` step cannot carry them. An empty approval list
+  check fails the step; a `call` step cannot carry them. A check may test the
+  step's own answer, such as `$ask.output.count > 0`. An empty approval list
   is refused: write `approval: none` to send without approval.
+- A reference to a field of a step's answer must name a field the step declares
+  in its `output_schema`: `$sum.output.markdwn` is refused when the step returns
+  `markdown`, and the message lists the fields it has.
+- An agent approval always names the agent that decides, as in
+  `approval: agent($bindings.reviewer)`; a bare `agent` is refused. When an
+  approval is denied, the run says why.
 - A repeating schedule runs at most once every 366 days at the longest
   (`every 8784h`).
 - `budget.usd` is between 0.000001 and 99999999.999999; a value outside that
   range is refused when you save.
 - `{schedule: "after 15m"}` starts the next run 15 minutes after the previous
   run finished, also when it failed or was started by hand (at least
-  `after 15m`; only an instance workflow may go down to `after 1m`). Such a
+  `after 15m`; only a service workflow may go down to `after 1m`). Such a
   workflow needs a time limit in `budget.minutes` of at most 10080 minutes (7
   days), so a run that hangs cannot hold back every later one.
 - A workflow with a schedule runs one live run at a time: **Run now** is
@@ -224,6 +239,8 @@ agnes workflow create support-watch.yaml
 agnes workflow list
 agnes workflow show <workflow>
 agnes workflow update <workflow> support-watch.yaml --base-version 1
+agnes workflow edit-preview <workflow> --ops edits.json
+agnes workflow update <workflow> --ops edits.json --base-version 1
 ```
 
 `validate` lists every problem with a code and the place it is in; nothing is
@@ -231,7 +248,16 @@ saved. `create` and `update` check the same way and refuse a definition with
 problems. A reference that fills a whole text field must point at text: `body: $count.output`
 (an object) is refused, so write `body: "Count: $count.output.rows.0.0"`. `update` needs the version you started from: if someone saved a newer
 one in the meantime, you are told and nothing is overwritten. `show` prints the
-definition of the latest version, or of the one you ask for with `--version`.
+owner, the active version and the definition of the latest version, or of the one you ask for with `--version`,
+and says when the workflow is in the trash. `list` takes `--query` (words of the title), `--active` or
+`--not-active`, and `--mine`.
+
+To change a few steps without rewriting the file, write the changes as edit operations: a JSON list such as
+`[{"op": "set", "step": "summarize", "field": "title", "value": "Summarize the week"}]`. `edit-preview` applies them
+to a saved version and shows the result and its problems without saving; `update --ops` saves it, and saves nothing
+unless every operation applies and the result is valid. `agnes workflow edit-preview --help` lists the operations,
+and `agnes workflow dsl --json` describes each one under `editor.operations`. When readiness says a fix belongs in
+the definition, this is the way to make it from a terminal.
 
 To go back to an older version, `agnes workflow restore <workflow> <version>
 --base-version N` saves that version's definition again as a new version. The
@@ -247,7 +273,19 @@ what `update` does; see [In the web app](#in-the-web-app).
 
 To try new logic on an earlier event, open a run and choose **Replay as test run** (or use the run's menu in the list). The active version runs over that run's input and event time, writes are only simulated, and the new run is a Test run and links back to the run it replayed. `agnes workflow test-run WORKFLOW --replay RUN` does the same. A replay always uses the version that is active now, not the version the earlier run used; to try another version, test it as described above or activate it first.
 
-`agnes workflow runs WORKFLOW` lists runs (narrow them with `--since`, `--until`, `--status` repeated, and `--mode live|test`), `agnes workflow runs-summary WORKFLOW` adds up the runs of a period (the 30 days before now unless you give `--since`/`--until`, at most 366 days) with the same filters, `agnes workflow run-show RUN` shows every step, attempt and receipt and which paths ran, and `agnes workflow cancel RUN` stops a run and everything nested in it. A restart of Agnes in the middle of a run loses and repeats nothing. If the outcome of a send is unknown, the run stops and says so; it never sends again by itself. You settle it yourself: check the outside service (for example the Slack channel), then tell {{ brand }} whether it was sent. `agnes workflow reconcile RUN ACTION --sent` (or `--not-sent`, with an optional `--note`) records your answer, and the run carries on as if the send had succeeded or failed. The workflow's owner, an active deputy, or the person whose connection made the send can settle it, in the Runs tab of the workflow or with the command; the action's id is in `run-show`. "Not sent" is final for that action: the step fails and the run never sends it again (if it actually went out, a later run may send it again). Answering twice the same way does nothing more; the opposite answer is refused. Someone who may settle an action but cannot open the workflow's runs sees just that action, with nothing else of the run. They find it through the notice in their inbox, which links straight to it, not through the Runs list.
+`agnes workflow runs WORKFLOW` lists runs (narrow them with `--since`, `--until`, `--status` repeated, and `--mode live|test`), `agnes workflow runs-summary WORKFLOW` adds up the runs of a period (the 30 days before now unless you give `--since`/`--until`, at most 366 days) with the same filters, `agnes workflow run-show RUN` shows every step, attempt and receipt and which paths ran, `agnes workflow cancel RUN` stops a run and everything nested in it, and `agnes workflow rerun RUN` runs a failed run again from its failed step (see "Run a failed run again from the failed step"). A restart of Agnes in the middle of a run loses and repeats nothing. If the outcome of a send is unknown, the run stops and says so; it never sends again by itself. You settle it yourself: check the outside service (for example the Slack channel), then tell {{ brand }} whether it was sent. `agnes workflow reconcile RUN ACTION --sent` (or `--not-sent`, with an optional `--note`) records your answer, and the run carries on as if the send had succeeded or failed. The workflow's owner, an active deputy, or the person whose connection made the send can settle it, in the Runs tab of the workflow or with the command; the action's id is in `run-show`. "Not sent" is final for that action: the step fails and the run never sends it again (if it actually went out, a later run may send it again). Answering twice the same way does nothing more; the opposite answer is refused. Someone who may settle an action but cannot open the workflow's runs sees just that action, with nothing else of the run. They find it through the notice in their inbox, which links straight to it, not through the Runs list.
+
+### Run a workflow from chat
+
+Ask your agent in the web chat to run a workflow ("run my weekly cloud cost check"). The agent never starts it itself: it shows a **Run card** under its reply, and you start the run with one click, with your own rights.
+
+- The card shows the workflow's title, the active version a click runs, one line on what it does (its goal) and its budget cap. A workflow that starts from a form shows the form's fields in the card; fill them in before you click.
+- **Run** starts a live run and **Test run** a test run, exactly as **Run now** and a test run on the workflow page do. For a workflow that starts from a form, **Run** sends the form.
+- A button you may not use is turned off and says why: only the owner starts a live run of their workflow (the people a form names may send its form), and an Editor starts only a test run.
+- After the click the card shows the run, its state and a link to it. Ask the agent how it went: it reads the run for you.
+- Each card starts one live run. Clicking again, or reloading the page, shows the same run instead of starting another. Each Test run starts a new test run. A card more than a day old says it expired, and a card shown before the workflow was activated again says it is out of date; ask again for a new one.
+- When you may not run the workflow at all, the agent says why instead of showing a card: it has no active version, it is paused, its owner has to activate it again, it is not yours and you are not an Editor, you are its deputy (a deputy pauses, resumes and runs failed runs again, but does not start runs), or it is a service workflow and you are not an admin.
+- In Slack, Teams, Telegram or an AI app connected to {{ brand }} no card can show, so the agent gives you a link to the workflow's page (or its form), where you start the run.
 
 ### Test a version before activating it
 
@@ -328,13 +366,22 @@ The owner finds a **Start** form on the workflow page instead of **Run now**. Ev
 
 A run that {{ brand }} itself cannot process also ends as failed: its error starts with "the engine could not process this run" and an administrator finds the details in the server log.
 
-Finished runs are not kept forever on every instance: an administrator can set how many days their steps, sends and results stay (`retention.workflow_runs_days`). A set period is at least 7 days. The newest 50 runs of each workflow, its newest successful run, open runs, runs with an action whose result is still not known and runs something still depends on always stay, and each run that ends leaves a short record in the audit log (when it ran, which version, as whom, and how it ended), kept as long as the audit log keeps its entries.
+### Run a failed run again from the failed step
+
+Once you have fixed what made a live run fail, open the run and choose **Run again from the failed step** (or run `agnes workflow rerun <run>`). A new live run starts. It takes over every step that finished in the failed run, including finished branches and loop rounds, so nothing that was already sent goes out again and nothing that was already approved asks again. An action whose outcome was unknown when the run failed and that you settle as sent is never sent again, except a phone call or an app job, whose result was never read and which the new run starts again; one you settle as not sent is sent by the new run. If {{ brand }} kept no answer from it (a Slack message, Linear comment, Jira issue, connected tool call or artifact update), a later step that reads its output gets an empty value, as it does when you settle a send while the run is still open. The new run can still read the replies to an email the failed run sent. It runs the step that failed and everything after it, and those need their approvals as usual. Steps that skip what was already sent (`dedupe_by`) still skip it. The new run uses the failed run's input and its start time, so `$run.started_at` and `$run.previous_success` read the same as before.
+
+- The confirmation lists the steps the new run takes over.
+- The owner or an active deputy can do it, once for each failed run. When a deputy does it, the owner is told.
+- It is not offered while the failed run still has something in flight (an action not yet settled as sent or not sent, a job or a phone call that has not ended): settle it first. It is not offered for a run that failed inside a rework block or inside a nested workflow, nor after the workflow was activated again; start a new run then.
+- The new run shows "Runs again" with a link to the failed run, and the failed run links to the new one.
+
+Finished runs are not kept forever on every instance: an administrator can set how many days their steps, sends and results stay (`retention.workflow_runs_days`). A set period is at least 7 days. The newest 50 runs of each workflow, its newest successful run, open runs, runs with an action whose result is still not known and runs something still depends on always stay (a failed run that was run again stays as long as the new run does), and each run that ends leaves a short record in the audit log (when it ran, which version, as whom, and how it ended), kept as long as the audit log keeps its entries.
 
 After several failed runs in a row a workflow pauses itself. Three is the default; set your own with `watch: {max_failures: 5}` in the definition. A successful run starts the count again. The owner or an active deputy can resume a workflow paused this way.
 
-An instance workflow, one that admins run for the whole instance, follows other rules. Its failures go to every administrator's inbox and to the instance alert webhook, not to an owner. A transient error, such as the upstream service or the job runner being down, does not pause it: the schedule keeps trying and admins get one alert for the outage. A lasting error, such as a revoked permission or a changed job, and any error {{ brand }} cannot classify pause it at once with an alert; an admin resumes it after fixing the cause. If no run has succeeded for longer than the escalation time (60 minutes unless an admin changes `workflows.instance_freshness_minutes`), admins get a second alert. The first successful run closes the alerts.
+A service workflow, one that admins run for the whole instance, follows other rules. Its failures go to every administrator's inbox and to the instance alert webhook, not to an owner. A transient error, such as the upstream service or the job runner being down, does not pause it: the schedule keeps trying and admins get one alert for the outage. A lasting error, such as a revoked permission or a changed job, and any error {{ brand }} cannot classify pause it at once with an alert; an admin resumes it after fixing the cause. If no run has succeeded for longer than the escalation time (60 minutes unless an admin changes `workflows.instance_freshness_minutes`), admins get a second alert. The first successful run closes the alerts.
 
-An App job started by an instance workflow shares that workflow's failure
+An App job started by a service workflow shares that workflow's failure
 notification. The job's recorded summary carries the cause; reporting the same
 run failure does not add an App job notification. Other problems the job
 reports remain separate, and each new batch reaches the alert webhook even
@@ -427,7 +474,7 @@ Things to know:
 - Forwarding an email forwards its reply address; the token is not proof of who answered.
 - There is no waiting step yet. Reading replies is one read that may find nothing; to wait for an answer, put a person step or a later scheduled run before the read.
 - A send whose outcome is unknown cannot be read until a person settles it as accepted. Test runs never send and never read the mailbox, and only a send made in the same run can be read, so wait inside the run before reading.
-- Without a reply address template, workflow emails are not sent at all: every email carries its own reply address.
+- Without a reply address template, a workflow that only sends still sends: its emails carry no reply address and no line about replies, so replies go to the sender only and {{ brand }} does not receive them. Readiness says so. A workflow that reads replies is not ready until the template is set.
 - {{ brand }} only reads the mailbox (nothing is flagged, moved or deleted). How long messages stay there is up to your administrator, and reply text copied into a run follows run output retention.
 
 An administrator turns this on with the settings `workflows.email_reply_address_template` (an address containing `{token}`, for example `agnes-replies+{token}@example.com`, delivered to the mailbox; the plus-address delivery needs a manual check) and `workflows.email_trusted_authserv_id`, and sets the mailbox login with `agnes workflow reply-mailbox set` (`check` and `clear` too; the password is read from a prompt, never from the command line). Readiness shows what is missing.
@@ -444,9 +491,9 @@ or "create a ticket" in a helpdesk, even when the workflow has no ready-made act
 - **Changes need an approval.** Every `tool.write` step needs `approval: agent(...)` or `approval: person(...)`.
   The approval shows the connection, the tool and exactly what is sent.
 - **A workflow that reads with a tool needs a person on its writes.** What a tool returns can come from anyone and
-  may try to tell an agent what to do, like a web page. So once a workflow reads with `tool.read` or lets an agent
-  step call a connection's tool, every step that writes outside it needs a person's approval (`approval: person`);
-  an agent's approval is not enough.
+  may try to tell an agent what to do. So once a workflow reads with `tool.read` or lets an agent step call a
+  connection's tool, every step that writes outside it needs a person's approval (`approval: person`); see
+  [Approvals](#approvals).
 - **If the tool changes.** When an administrator changes the tool's inputs, or whether it counts as a change, the
   active version stops before calling it. The Readiness tab shows "Tool changed since activation" without blocking
   anything: check the step against the tool's new inputs and activate again, which pins the tool as it is now.
@@ -488,7 +535,7 @@ workflow runs once for each person on the list.
 
 ## Deputies and handover
 
-The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`, where `<user>` is the person's email or user id. A deputy can look at the workflow's runs, pause and resume it, settle an unknown outcome and answer approvals routed to the owner; a deputy does not start or cancel runs, and is told so when they try. When a deputy pauses the workflow, its page names the deputy. Each of these is recorded under the deputy's name, and the owner gets a notification that names the workflow, the deputy and what they did. A deputy never activates, changes consents or uses their own accounts.
+The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`, where `<user>` is the person's email or user id. A deputy can look at the workflow's runs, pause and resume it, settle an unknown outcome, answer approvals routed to the owner and run a failed run again from its failed step; a deputy does not start new runs or cancel them, and is told so when they try. When a deputy pauses the workflow, its page names the deputy. Each of these is recorded under the deputy's name, and the owner gets a notification that names the workflow, the deputy and what they did. A deputy never activates, changes consents or uses their own accounts.
 
 `agnes workflow handover <workflow> --to <user>` gives the workflow to someone else, named by email or user id. Only the owner can hand it over. It is paused, approvals waiting are cancelled, consents that do not allow succession end, and the new owner resumes it, collects the consents it needs and activates it.
 
@@ -498,12 +545,13 @@ Pausing, deactivating and withdrawing a consent keep working even when Workflows
 
 {{ brand }} shows workflows under **Workflows** in the left menu: the ones you can open, with their owner, state and saved version. Open one to see:
 
-- **Diagram**: the steps drawn as cards with their kind, service and a short description, a decision with a labelled line for each outcome, an approval as its own card before the action it guards, and parallel and repeated steps inside titled boxes. On a wide screen the diagram is split into horizontal bands, top to bottom: People (person steps, a manual start and approvals only a person gives), Agents (agent steps), Checks (decisions, steps that skip repeats, and approvals an agent gives or may hand to a person) and Actions (every outside action, even a read, and nested workflows). The bands are categories of work, not strict owners, and a band nobody uses is left out; a workflow whose steps all fall in one band is drawn without bands, and each card names its band. A scheduled or webhook start and the End sit between the bands. A box around parallel or repeated steps becomes a dashed outline in each band it touches, joined by a thin line, with its title on the top one. When the diagram stacks top to bottom, each card names its band instead. The list of steps under the diagram names the band of each step. Zoom, drag and fit with the buttons; on a phone the diagram stacks top to bottom. A selector above the diagram chooses which definition is drawn, "Active version N" or "Latest saved version M" (the active one first); the goal, start, step descriptions and diagram all follow it, and a hint says when a saved version is newer than the active one. Pick a run above the diagram to see where it got to (by default the newest run that used the shown version, or "No run"): each step shows its state in that run (repeated steps show the last state and a count), steps the run did not reach stay plain, and the diagram is drawn from the version that run used. Select a step to see what it does and its instances in the run: a decision lists its cases in order with each condition and where it leads; a person step shows the question, who answers it (an {{ brand }} user, in their Inbox under Needs you, not by email) and the parts of the answer; a data query shows its SQL, a collection search the collection and the text searched for, and other actions their inputs. Viewers who may not open runs see the plain diagram and the jump to the step's sentence, which for a decision lists every case.
-  If you can edit the workflow, **Edit with designer** opens a chat next to the diagram. Ask it to change the workflow ("change the schedule to Monday") and it saves the change as a new version and says "Saved as version N"; the diagram redraws. A question such as "what would this look like?" is answered without saving. Saving makes a new version that is not active, so the version that is running does not change: the line above the diagram says which version is drawn and which is active, and only the owner activates a version. **Restore version K** saves an earlier version as a new one, and if someone saved in the meantime it asks you to look at their version first. Each time the designer saves, a bar above the diagram says "Version N saved (not active)." The owner gets **Check readiness** and **Review and activate**, a deputy **Check readiness**; both leave the designer and open that exact version on the workflow page. Anyone else is told to ask the owner. If someone saved a newer version in the meantime, the bar names it and offers that one instead. **Done** stays visible in a narrow window. **Done** returns to the workflow. [Changing a workflow with the designer](/documentation/workflow-designer) explains the approval card and what happens after a save.
+- **Diagram**: the steps drawn as cards with their kind, service and a short description, a decision with a labelled line for each outcome, an approval as its own card before the action it guards, and parallel and repeated steps inside titled boxes. The steps run left to right and continue on the next row when they reach the edge, like lines of text, so the cards keep their full size. Each card has the colour of the kind of work it is, and a key above the diagram names the colours: People (person steps, a manual start and approvals only a person gives), Agents (agent steps), Checks (decisions, steps that skip repeats, and approvals an agent gives or may hand to a person) and Actions (every outside action, even a read, and nested workflows). The kinds are categories of work, not strict owners, and the key lists only the kinds the workflow uses. A service workflow is drawn without these colours: every step runs an app job, so no step is a person's or an agent's (an admin may still start it by hand), and **Made of** says how many steps run an app job. A scheduled or webhook start and the End have no colour. Parallel and repeated steps sit inside a dashed box with its title. Zoom, drag and fit with the buttons; on a phone the diagram stacks top to bottom. A selector above the diagram chooses which definition is drawn, "Active version N" or "Latest saved version M" (the active one first); the goal, start, step descriptions and diagram all follow it, and a hint says when a saved version is newer than the active one. Pick a run above the diagram to see where it got to (by default the newest run that used the shown version, or "No run"): each step shows its state in that run (repeated steps show the last state and a count), steps the run did not reach stay plain, and the diagram is drawn from the version that run used. Select a step to see what it does and its instances in the run: a decision lists its cases in order with each condition and where it leads; a person step shows the question, who answers it (an {{ brand }} user, in their Inbox under Needs you, not by email) and the parts of the answer; a data query shows its SQL, a collection search the collection and the text searched for, and other actions their inputs. Viewers who may not open runs see the plain diagram and the jump to the step's sentence, which for a decision lists every case.
+  The Diagram tab is also where you change the workflow, without YAML. Select any card, the start card included, and its details slide in over the right side of the diagram. The diagram keeps its size, and the card you selected moves into view beside the panel. Another card switches the panel. To close it, use ✕, press Escape, or click an empty part of the diagram. Your changes stay in the unsaved copy, so closing never asks about them. If you can save versions (an Editor, or an admin for a service workflow) and the newest version is shown, the panel's fields can be changed: a step's title, what it does, who does it, its budget, its approval, or where an action sends its result; on the start card the workflow's goal, how a run starts, its limits and its bindings. Renaming a step changes only its title, never the name other steps use to refer to it. To add a step, point at the line between two steps, or reach it with Tab, and choose the **+** that appears on it; an empty branch or loop and the end of a branch show their **+** all the time. The menu groups what you can add (an agent does a task, a person answers or approves, do something in a connected system, control the flow), with one line on what each does. **Action** lists the systems it can work with (Agnes data, Email, Slack, Jira, Linear and the others), each with one line on what it can do; a system opens its actions, and the ones that need an approval are marked. **Find an action** at the top finds an action across all systems as you type, and Escape clears it. A system this workflow cannot use, such as Apps outside a service workflow, comes last with the reason. In a service workflow, the panel of the step that runs a job lets you pick the app and the job from lists. Only apps that run as a service account are listed, and a job that runs on its own schedule cannot be picked. **Open app settings** under the app opens the app's page at its variables and secrets in a new tab, for an app you may see. Under the job, the panel says whether this workflow is allowed to start it, with a link to change the job grant. When the job declares [params](/documentation/data-apps#params), the panel shows one field per param, with its help, and a choice or yes-or-no param as a list; a text, number or date param may also take a value from an earlier step. The step's approval is always Nobody. Its card and its line under the diagram say which job of which app it runs. A new action step is titled with its action, such as Post a Slack message, until you change the title. Each action card shows the icon of its system, and the step's Action field disables any action this workflow cannot use, with the reason. A step's **⋯** menu moves it up, down or to another place, or deletes it (**Undo** in the message brings it back). Where an action sends to several bindings, such as the recipients of an email, the field lists each one with a switch, its address and the binding's name: **Change address** opens that binding and changes it in every step that uses it, and **Add an address…** adds a new binding and switches it on. **Insert a value** in a text field lists what that step can use, such as a binding, the run's input or an earlier step's result, and writes it in for you. Each change is checked as you make it, the same way saving checks it: a problem is marked on its card and shown at its field. As soon as something changed, a bar appears with **Undo**, **Redo**, **Show as YAML**, **Edit as YAML**, **Cancel** and **Save as a new version**, which stays disabled, saying why, while there are problems. Saving lists what changed, takes an optional note and adds a new version that is not active, like any other save; only the owner activates it. If someone else saves while you have unsaved changes, your changes are applied to their version and anything that no longer fits is listed for you to drop or redo. A few settings stay in YAML (a step's sandbox, retries and checks, nested workflows, connected tools, a form's fields); the panel shows them read-only with **Edit as YAML** beside them. When you cannot change the workflow, the panels still open and show each field as text, with the reason once: you only read it, it is in the trash, an older version is shown (**Edit the newest version** switches to it), a run is shown, or the screen is narrower than 640 pixels. Where the diagram has less room, the panel opens under the diagram and **Show as YAML** and **Edit as YAML** move into the **⋯** menu.
+  **Ask the designer** on the Diagram tab opens the designer chat, docked at the bottom of the page or on the right, which you can resize, minimize or close. Ask it for a change ("change the schedule to Monday") and it changes your unsaved copy, the same one you edit by hand: the change appears in the diagram, the cards it changed are marked for a moment, and **Undo** takes the whole change back. Nothing is saved until you choose **Save as a new version**. A question such as "what would this look like?" is answered without changing anything. While you edit a step (its panel open on the newest version), the designer shows **About:** and the step, so a message that names no step is about that one. When the designer itself saved a version for you, **Restore version K** above the diagram saves the version before it as a new one. [Changing a workflow with the designer](/documentation/workflow-designer) explains more.
 - **Readiness**: the readiness check with the reason for every item, the steps it affects, what to do and a button to the page where it is fixed. A disclosure you still confirm in the activation dialog reads "Confirm when activating" and does not count as a failure: the heading says "Active" for the active version when everything passes and "Ready to activate" otherwise, and the summary says "All checks passed. Confirm N disclosures when activating." or "N checks need attention". `?version=N` in the address checks that saved version. **Check again** repeats the check and says when it was last checked; **Check connections** asks each connection whether it still answers. While a consent or a lent agent is missing, the owner also sees **Ask lenders**, which sends each of those people one notification asking them to lend it.
-- **Runs**: above the list a summary of the period shown (the last 30 days, today included, unless you pick another): Runs, Steps run, Total cost and Average per run. Steps run counts the steps that really ran in those runs and in the runs nested in them; steps skipped, not reached or replayed from a saved run for a test do not count, and a step retried counts once. Total cost is what the runs started in the period cost, over their whole life; while a step is still running or its cost is not known yet the figure reads "so far" (also on Average per run) and grows once that cost is known; test runs count because they cost too. The summary can lag a few seconds behind the list. Views All, Live and Test, a Status filter (Running, which includes runs being stopped, Needs you, Failed, Stopped, Finished) and a date range of at most 365 days narrow both; they are kept in the page address so a link opens the same view. A test run carries a "Test" tag. A period that is too large to add up in time asks you to narrow it. Each run is labelled live or test, with its result, who or what started it ("<name>, by hand", "Schedule", "Webhook", "Another workflow" or a run from a step; run detail shows this as one "Started by" fact), when it started, how long it took or how long it has been running, and what it cost: the real cost of its steps (model use and, for a phone call, the call), "so far" while a step is still running or its cost is not known yet. The list refreshes by itself while the page is open, so scheduled runs appear without a reload, and shows the next scheduled opportunity, or why the schedule is not starting (paused, no active version, or the previous run is still open). It is the earliest time the schedule may start the run, not a promise of the exact minute. Open a run to see a progress line (steps finished, what it is doing now, how long it has run; branches and loops mean there is no fixed total), an Activity list of recorded milestones (the run, each step and each approval, task, send and receipt, with the time it was recorded; waiting and retries between them are not timed), and each step, named in plain words with its round or loop item ("Publish · round 2"), with its attempts, receipts and output, and, for a test run, which steps ran and which did not. A receipt from a test run says it is simulated: nothing was sent. A step of a test run that would have written also shows "Planned in this test": where the action would have gone and the fields it would have sent, as the step planned them (nothing was sent, and a live run still checks permissions, approvals and duplicate sends and uses its own message ids and versions). Anyone who can open the run detail sees it, that is the workflow's Editors, the person who started the run and an active deputy, and it is kept with the run. A planned action over 256 KB is not kept; the step then shows its size and the hash of the planned action instead. An Editor or the person who started a run can cancel it while it is open. An action marked "Not sure it was sent" has buttons for the people allowed to settle it: "Carry on, it was sent" and "Mark as not sent". The owner starts a live run with **Run now** in the page header when the workflow is active and not paused (a person can also ask their agent in chat to run it, and the run then shows as started by that person). The owner can start a test run, and from a finished run can start another one from any step, which reuses the earlier steps' saved results. Editors can start a test run too, and **Test this version** in Definition tests a saved version (see "Test a version before activating it").
+- **Runs**: above the list a summary of the period shown (the last 30 days, today included, unless you pick another): Runs, Steps run, Total cost and Average per run. Steps run counts the steps that really ran in those runs and in the runs nested in them; steps skipped, not reached, replayed from a saved run for a test or taken over from a failed run by Run again from the failed step do not count, and a step retried counts once. Total cost is what the runs started in the period cost, over their whole life; while a step is still running or its cost is not known yet the figure reads "so far" (also on Average per run) and grows once that cost is known; test runs count because they cost too. The summary can lag a few seconds behind the list. Views All, Live and Test, a Status filter (Running, which includes runs being stopped, Needs you, Failed, Stopped, Finished) and a date range of at most 365 days narrow both; they are kept in the page address so a link opens the same view. A test run carries a "Test" tag. A period that is too large to add up in time asks you to narrow it. Each run is labelled live or test, with its result, who or what started it ("<name>, by hand", "Schedule", "Webhook", "Another workflow" or a run from a step; run detail shows this as one "Started by" fact), when it started, how long it took or how long it has been running, and what it cost: the real cost of its steps (model use and, for a phone call, the call), "so far" while a step is still running or its cost is not known yet. The list refreshes by itself while the page is open, so scheduled runs appear without a reload, and shows the next scheduled opportunity, or why the schedule is not starting (paused, no active version, or the previous run is still open). It is the earliest time the schedule may start the run, not a promise of the exact minute. Open a run to see a progress line (steps finished, what it is doing now, how long it has run; branches and loops mean there is no fixed total), an Activity list of recorded milestones (the run, each step and each approval, task, send and receipt, with the time it was recorded; waiting and retries between them are not timed), and each step, named in plain words with its round or loop item ("Publish · round 2"), with its attempts, receipts and output, and, for a test run, which steps ran and which did not. A receipt from a test run says it is simulated: nothing was sent. A step of a test run that would have written also shows "Planned in this test": where the action would have gone and the fields it would have sent, as the step planned them (nothing was sent, and a live run still checks permissions, approvals and duplicate sends and uses its own message ids and versions). Anyone who can open the run detail sees it, that is the workflow's Editors, the person who started the run and an active deputy, and it is kept with the run. A planned action over 256 KB is not kept; the step then shows its size and the hash of the planned action instead. An Editor or the person who started a run can cancel it while it is open. An action marked "Not sure it was sent" has buttons for the people allowed to settle it: "Carry on, it was sent" and "Mark as not sent". The owner starts a live run with **Run now** in the page header when the workflow is active and not paused. In the web chat you can also ask your agent to run it: the agent shows a Run card and you start the run yourself (see "Run a workflow from chat"), so the run shows as started by you. The owner can start a test run, and from a finished run can start another one from any step, which reuses the earlier steps' saved results. Editors can start a test run too, and **Test this version** in Definition tests a saved version (see "Test a version before activating it").
 - **Waiting for you**: the questions a step of this workflow asks you by name, with a field for each part of the answer, and the actions that wait for your approval, each titled with the step and the action in words ("Update report alert · Update an artifact", the technical id on a second line), with where it goes and exactly what is sent as one row per field. Long text, such as a Markdown body, is shown wrapped exactly as it will be sent; text over 4,000 characters starts as a partial preview and "Expand to read all N characters" shows all of it, and invisible or text-direction characters are flagged and written out. "Show full action (JSON)" shows the exact content. Only the first approval is open when the tab loads. Approve or reject after a confirmation; approving covers only what is shown. If the content cannot be checked, you can only reject.
-- **Definition**: the saved text of a version, the list of versions, and a comparison of two versions line by line. Someone who can save versions (an Editor, or an admin for an instance workflow) sees **Edit** on the version shown. The editor starts from that version's text and checks it as you type: each problem is listed under the editor with its line, and **Save as a new version** stays disabled, saying why, until there are none and you have changed something. **Show changes since version N** compares your text with the version you started from. Saving adds a new version and never activates it: a note says the new version is saved and not active, which version still runs, and offers **Check readiness** and, for the owner, **Activate version N**. If someone saved a newer version while you were editing, nothing is saved: your text stays, the comparison switches to their version, and saving again adds your text after it. Leaving the page with unsaved edits asks first; **Cancel** drops them.
+- **Definition**: the saved text of a version, the list of versions, and a comparison of two versions line by line. Someone who can save versions (an Editor, or an admin for a service workflow) sees **Edit** on the version shown. The editor starts from that version's text and checks it as you type: each problem is listed under the editor with its line, and **Save as a new version** stays disabled, saying why, until there are none and you have changed something. **Show changes since version N** compares your text with the version you started from. Saving adds a new version and never activates it: a note says the new version is saved and not active, which version still runs, and offers **Check readiness** and, for the owner, **Activate version N**. If someone saved a newer version while you were editing, nothing is saved: your text stays, the comparison switches to their version, and saving again adds your text after it. Leaving the page with unsaved edits asks first; **Cancel** drops them.
 - **Settings**: the owner activates, deactivates, pauses and resumes the workflow; a person the workflow asks lends their own connection here and can withdraw it; the owner sets the address for run events and sees how its deliveries go; the owner names deputies, always with an end date, and can hand the workflow over.
 
 ## Who can do what
@@ -526,6 +574,11 @@ When a run reaches it, that person gets a question in their {{ brand }} Inbox un
 **Waiting for you** on the workflow page; the notification opens a page of its own for the question, which you can answer even if the workflow is not shared with you. They fill in the fields and send the answer; the run goes on with it.
 A step that declares no `output_schema` asks for one piece of text and returns it as `answer`.
 
+- A binding can name a role instead of a person, when the People section is on: `reviewer: {role: "lead:Finance / Controlling"}`
+  (or `manager:<email>`, `responsible:<topic>`). The role is resolved to the person who holds it when the step
+  runs, as the workflow's owner; the audit log records which address went to whom, and the readiness check says
+  when no active person holds it. It works for `human:` and for `person(...)` approvals, not as a recipient
+  of `email.send`.
 - Only the person the binding names can answer, in their own signed-in web session. The owner, a deputy,
   an agent and a token cannot answer for them. `agnes workflow tasks` and the `workflow_tasks` tool only list
   what waits for you.
@@ -553,6 +606,20 @@ and answer allow or deny with a reason; the agent has no tools and treats the me
 denial stops that action and tells the workflow's owner. `person` waits for a person: the named one, or the
 owner or an active deputy.
 
+**When a person must approve.** Some content comes from outside your organization, and anyone can write it,
+including text meant to tell an agent what to do. Once a workflow reads such content, every step that writes
+outside {{ brand }} needs `approval: person`; an agent's approval, or `agent ... or person ...`, is not enough.
+Such content includes:
+- web pages;
+- Linear issues and comments;
+- a connection's tools;
+- email replies;
+- what people said on a phone call;
+- the input of a run started by a webhook or a Jira event.
+
+Saving tells you which step needs it and what the workflow reads. Data from your own tables and collections, and
+what a person types into a form, do not count.
+
 ```bash
 agnes workflow approvals
 ```
@@ -579,7 +646,7 @@ still waiting from the round before, stops its agents and refuses anything they 
 
 An approver agent can also answer "not sure, ask a person" when the step says
 `approval: agent($bindings.reviewer) or person($bindings.owner)`. If it allows, nobody is asked; if it denies, the
-block is reworked; if it is not sure, the person gets the approval. Inside a rework block a plain `agent` step followed by a `person` step can also answer "not sure"; with no person after it the run ends as rejected. If the approver agent is edited after the workflow was activated, its approvals wait until the workflow is activated again.
+block is reworked; if it is not sure, the person gets the approval. Inside a rework block a plain `agent($bindings.reviewer)` stage followed by a `person` stage can also answer "not sure"; with no person after it the run ends as rejected. If the approver agent is edited after the workflow was activated, its approvals wait until the workflow is activated again.
 
 You cannot start a test run from a step inside a rework block; start from the block or before it, so the run page
 offers **Run from this step** only outside such a block. Steps can read the round as `$rework.iteration`, numbered as

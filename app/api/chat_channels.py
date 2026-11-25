@@ -851,7 +851,7 @@ def get_channel(channel_id: str, user: dict = Depends(_person)) -> dict:
 
 @router.patch("/chat-channels/{channel_id}", response_model=ChatChannelOut)
 def update_channel(channel_id: str, body: ChatChannelUpdateBody, user: dict = Depends(_person)) -> dict:
-    """Rename a channel, change its description or archive it (owners and managers). Archiving is final: the channel becomes read-only and its running turn is cancelled."""
+    """Rename a channel, change its description or archive it (owners and managers). Archiving is final: the channel becomes read-only and its running turn is cancelled; a rename or a new description of an archived channel is `409 channel_archived`."""
     channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
     _require_role(member, pg.ROLE_OWNER, pg.ROLE_MANAGER)
     if body.archived is False:
@@ -859,10 +859,13 @@ def update_channel(channel_id: str, body: ChatChannelUpdateBody, user: dict = De
     if body.name is None and body.description is None and body.archived is None:
         raise _error(422, "nothing_to_update")
     repo = chat_channel_repo()
+    renames = body.name is not None or body.description is not None
+    if renames and channel["archived_at"] is not None:
+        raise _error(409, "channel_archived")
     if body.archived:
         _end_session_artifact_access(channel)
     try:
-        if body.name is not None or body.description is not None:
+        if renames:
             channel = repo.update_channel(channel_id, name=body.name, description=body.description)
             _audit(user, "chat_channel.update", f"chat_channel:{channel_id}", {})
         if body.archived:
@@ -871,6 +874,8 @@ def update_channel(channel_id: str, body: ChatChannelUpdateBody, user: dict = De
             channel_turns.schedule_revocation(cancelled)
     except pg.ChannelNotFound as exc:
         raise _error(404, "channel_not_found") from exc
+    except pg.ChannelArchived as exc:
+        raise _error(409, "channel_archived") from exc
     return _channel_view(channel, role=member["role"])
 
 

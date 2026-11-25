@@ -382,6 +382,14 @@ export function editHref(
   return null
 }
 
+export function editToolShown(
+  edit: ViewerContext['edit'] | undefined,
+  agnesPanel: boolean,
+): boolean {
+  if (!edit) return false
+  return !(agnesPanel && edit.state === 'edit' && edit.route === 'agnes')
+}
+
 export function EditTool({
   edit,
   artifactId,
@@ -399,6 +407,7 @@ export function EditTool({
 }) {
   if (!edit) return null
   const label = editLabel(edit, brand)
+  const hint = editHint(edit, brand)
   const content = (
     <>
       <Pencil aria-hidden size={14} />
@@ -408,7 +417,7 @@ export function EditTool({
   const href = editHref(edit, artifactId)
   return (
     <TooltipProvider>
-      <Tooltip tooltip={editHint(edit, brand)} placement="bottom" triggerAsChild>
+      <Tooltip tooltip={hint} placement="bottom" triggerAsChild>
         {href ? (
           <Button variant="invisible" size="small" asChild>
             <AppLink href={href}>{content}</AppLink>
@@ -439,16 +448,19 @@ export function Lead({ space = false }: { space?: boolean }) {
 
 export interface MenuHandlers {
   edit?: OverflowMenuItem
+  editInMenu?: boolean
   shownUrl?: string | null
   newTabHref?: string
   printUrl?: string | null
   chatHref?: string | null
   presentUrl?: string | null
   narrow: boolean
+  readAloud?: OverflowMenuItem[]
   present?: () => void
   cursor?: OverflowMenuItem
   brand: string
-  copy: (text: string, what: string) => void
+  copy: (text: string, what: string, title?: string | null) => void
+  watch: () => void
   settings: () => void
   offer?: { open: () => void; review: () => void; waiting: boolean }
   space?: { isSpace: boolean; open: () => void }
@@ -472,6 +484,16 @@ export function aiHandover(artifact: ArtifactView, brand: string): string {
   ].join('\n\n')
 }
 
+export function ownLink(
+  artifact: ArtifactView,
+  shownUrl?: string | null,
+): { href: string; own: boolean } {
+  const base = String(artifact.url ?? '').replace(/\/+$/, '')
+  const shown = shownUrl || artifact.url || ''
+  const own = shown.replace(/\/+$/, '') === base
+  return { href: own && artifact.share_url ? artifact.share_url : shown, own }
+}
+
 export function screenLink(url: string): string {
   const link = new URL(url)
   link.searchParams.set('refresh', 'auto')
@@ -489,10 +511,12 @@ export function viewerMenu(
   const trashed = artifact.status === 'trashed'
   const hides = readerHides(artifact, level)
   const live = !!artifact.url && !trashed
-  const edit: OverflowMenuItem[] = on.edit && on.narrow && !trashed ? [on.edit] : []
+  const edit: OverflowMenuItem[] =
+    on.edit && (on.narrow || on.editInMenu) && !trashed ? [on.edit] : []
   const view: OverflowMenuItem[] = []
   if (live && on.newTabHref && on.narrow)
     view.push({ label: 'Open full page', href: on.newTabHref, external: true })
+  if (live && on.readAloud && on.narrow) view.push(...on.readAloud)
   if (live && on.present) view.push({ label: 'Present', onSelect: on.present })
   if (on.versions && !hides.has('versions'))
     view.push({ label: 'All versions…', onSelect: on.versions })
@@ -516,11 +540,14 @@ export function viewerMenu(
     })
   const share: OverflowMenuItem[] = []
   if (live) {
-    if (!hides.has('copy_link'))
+    if (!hides.has('copy_link')) {
+      const link = ownLink(artifact, on.shownUrl)
       share.push({
         label: 'Copy link',
-        onSelect: () => on.copy(on.shownUrl || artifact.url!, 'Link'),
+        onSelect: () =>
+          link.own ? on.copy(link.href, 'Link', artifact.title) : on.copy(link.href, 'Link'),
       })
+    }
     const more: OverflowMenuItem[] = []
     if (artifact.review_url && !hides.has('comment')) {
       more.push({
@@ -550,6 +577,7 @@ export function viewerMenu(
       share.push({ label: `Open in ${on.brand} chat`, href: on.chatHref })
   }
   const manageItems: OverflowMenuItem[] = []
+  if (!trashed) manageItems.push({ label: 'Watch…', onSelect: on.watch })
   if (on.status && !trashed) manageItems.push(on.status)
   if (manage && !trashed) manageItems.push({ label: 'Rename…', onSelect: on.rename })
   manageItems.push({

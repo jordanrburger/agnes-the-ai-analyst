@@ -208,6 +208,8 @@ export const ALIAS_OPTIONS: Record<string, string[]> = {
 export const GROUP_LISTS: Record<string, { anyCase: boolean }> = {
   'session_telemetry.required_for_groups': { anyCase: true },
   'corporate_memory_v2.knowledge_groups': { anyCase: false },
+  'people.hidden_groups': { anyCase: false },
+  'people.unlisted_groups': { anyCase: false },
 }
 
 export const TOOL_LISTS: readonly string[] = ['mcp_edge_identity.tool_allowlist']

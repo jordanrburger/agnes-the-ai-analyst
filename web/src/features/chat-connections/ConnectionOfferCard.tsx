@@ -1,3 +1,4 @@
+import { retryWhileServerIsAway } from '../../api/queryClient'
 import { Button, ButtonInline } from '@keboola/design'
 import { Link2Icon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -13,10 +14,10 @@ import {
   PairStage,
 } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { useAgentConversationHost } from '../agent-conversation/host'
 import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
 import { cardDetail, cardState, cardTitle } from './copy'
-import { tellConnectionsChanged } from './parentBridge'
 import { returnParams } from './returnParams'
 
 const FAILED = 'That didn’t work. Try again.'
@@ -43,6 +44,7 @@ export const ConnectionOfferCard = ({
   client: ChatConnectionsClient
 }) => {
   const queryClient = useQueryClient()
+  const host = useAgentConversationHost()
   const target = card.source_id ? { sourceId: card.source_id } : { service: card.name }
   const key = connectionCardKey(card.session_id, card.source_id ?? `service:${card.name}`)
   const live = useQuery({
@@ -50,7 +52,7 @@ export const ConnectionOfferCard = ({
     queryFn: () => client.card(target, card.session_id),
     initialData: card,
     initialDataUpdatedAt: 0,
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
   const current = live.data
   const sourceId = current.source_id ?? ''
@@ -95,14 +97,14 @@ export const ConnectionOfferCard = ({
       () => client.attach(sourceId, card.session_id),
       () => {
         setUndoable(true)
-        tellConnectionsChanged(card.agent_id)
+        host?.onConnectionsChanged(card.agent_id ?? null)
       },
     )
   const undo = () =>
     run(async () => {
       await client.detach(sourceId, card.session_id)
       setUndoable(false)
-      tellConnectionsChanged(card.agent_id)
+      host?.onConnectionsChanged(card.agent_id ?? null)
       return null
     })
   const ask = () =>
@@ -110,11 +112,17 @@ export const ConnectionOfferCard = ({
       await client.requestAccess(sourceId, card.session_id)
       return null
     })
+  const allowSelf = () =>
+    run(async () => {
+      const request = await client.requestAccess(sourceId, card.session_id)
+      await client.approveAccess(request.id)
+      return null
+    })
 
   const action =
     current.kind === 'connect' && current.href && current.redirect ? (
       <Button
-        variant="secondary"
+        variant="primary"
         size="small"
         disabled={busy}
         onClick={() => openConnect(current.href ?? '')}
@@ -133,6 +141,14 @@ export const ConnectionOfferCard = ({
       <ButtonInline color="link" disabled={busy} onClick={undo}>
         Undo
       </ButtonInline>
+    ) : current.kind === 'request_access' && current.admin && current.href ? (
+      <AppLink href={current.href} external className="tw:text-sm">
+        Open {current.name} in MCP sources
+      </AppLink>
+    ) : current.kind === 'request_access' && current.admin ? (
+      <Button variant="secondary" size="small" disabled={busy} onClick={allowSelf}>
+        Give me access
+      </Button>
     ) : current.kind === 'request_access' ? (
       <Button variant="secondary" size="small" disabled={busy} onClick={ask}>
         Ask an admin for access

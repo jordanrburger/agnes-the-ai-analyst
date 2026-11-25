@@ -56,7 +56,7 @@ Body in Markdown. No H1 — the title is rendered from front matter.
   `bigquery_passthrough`, `agent_conversations`, `agent_topics`,
   `autonomous_agent`, `standing_instructions`, `chat_channels`, `agent_panel`,
   `agent_instruction_history`, `graph_source_anchors`, `copilot_conversation_background_runs`,
-  `artifact_knowledge_spaces`, `mcp_edge_identity`, `artifact_live_cursors`, `artifact_recently_opened`, `artifact_guests`,
+  `artifact_knowledge_spaces`, `better_search`, `mcp_edge_identity`, `artifact_live_cursors`, `artifact_recently_opened`, `artifact_guests`,
   `people`, `directory`). The page is
   listed and served only while that feature is on, read live — each gate is
   the same predicate that draws the feature's own nav entry. A link to a

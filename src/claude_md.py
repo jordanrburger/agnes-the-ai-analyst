@@ -46,6 +46,7 @@ from app.instance_config import (
     get_sync_interval,
 )
 from src.chat_icons import CHAT_INLINE_ICON_NAMES
+from src.how_to_talk import HOW_TO_TALK, HOW_TO_TALK_INTRO
 from src.prompt_render import make_prompt_env
 
 logger = logging.getLogger(__name__)
@@ -266,10 +267,10 @@ def _company_decisions_enabled() -> bool:
         return False
 
 
-def _cant_answer_reports_enabled() -> bool:
-    from app.switches import switch_value
+def _cant_answer_reports_available() -> bool:
+    from src.repositories import use_pg
 
-    return bool(switch_value("cant_answer_reports"))
+    return bool(use_pg())
 
 
 def _metric_governance_enabled() -> bool:
@@ -284,10 +285,10 @@ def _answer_card_enabled() -> bool:
     return bool(switch_value("answer_card"))
 
 
-def _short_answers_enabled() -> bool:
-    from app.switches import switch_value
+def _data_app_agent_access_enabled() -> bool:
+    from app.instance_config import get_agent_data_app_access_enabled
 
-    return bool(switch_value("short_answers"))
+    return get_agent_data_app_access_enabled()
 
 
 def _quick_choices_enabled() -> bool:
@@ -542,9 +543,12 @@ def build_claude_md_context(
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
-        "cant_answer_reports": {"enabled": _cant_answer_reports_enabled()},
+        "cant_answer_reports": {"enabled": _cant_answer_reports_available()},
         "metric_governance": {"enabled": _metric_governance_enabled()},
-        "short_answers": {"enabled": _short_answers_enabled()},
+        "how_to_talk": HOW_TO_TALK,
+        "short_answers": {"enabled": False},
+        "texting_style": {"enabled": False},
+        "data_app_agent_access": {"enabled": _data_app_agent_access_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},
         "agent_chat_setup": {"enabled": _agent_chat_setup_enabled()},
@@ -684,6 +688,46 @@ def _with_period_bound_rule(rendered: str) -> str:
     return rendered.rstrip("\n") + "\n" + PERIOD_BOUND_RULE
 
 
+CHECKED_FACTS_MARKER = "<!-- agnes:checked-facts -->"
+
+CHECKED_FACTS_PHRASE = "Never save a value you inferred or guessed"
+
+CHECKED_FACTS_RULE = f"""
+---
+
+## Say what you checked, and never save a guess {CHECKED_FACTS_MARKER}
+
+- State as fact only what you read or ran in this conversation. When you could
+  not check something, such as whether a system has an API, the name of a table
+  or an address, say that you could not check it and give it as an assumption.
+- {CHECKED_FACTS_PHRASE}: not in an app's settings or
+  secrets, a workflow, an agent's settings or a connection. Ask the person to
+  confirm it first, and show the value you would use.
+"""
+
+
+def _with_checked_facts_rule(rendered: str) -> str:
+    if CHECKED_FACTS_MARKER in rendered and CHECKED_FACTS_PHRASE in rendered:
+        return rendered
+    return rendered.rstrip("\n") + "\n" + CHECKED_FACTS_RULE
+
+
+HOW_TO_TALK_HEADING = "## How to talk"
+
+HOW_TO_TALK_RULE = f"""
+---
+
+{HOW_TO_TALK_HEADING}
+
+{HOW_TO_TALK}"""
+
+
+def _with_how_to_talk_rule(rendered: str) -> str:
+    if HOW_TO_TALK_HEADING in rendered and HOW_TO_TALK_INTRO in rendered:
+        return rendered
+    return rendered.rstrip("\n") + "\n" + HOW_TO_TALK_RULE
+
+
 PERSONAL_INSTRUCTIONS_IMPORT = "@.claude/CLAUDE.local.md"
 
 PERSONAL_INSTRUCTIONS_RULE = f"""
@@ -774,4 +818,6 @@ def render_claude_md(
     # for the open-period date-bound rule — see PERIOD_BOUND_RULE.
     if not content:
         return rendered
-    return _with_personal_instructions(_with_period_bound_rule(_with_locale_rule(rendered)))
+    return _with_personal_instructions(
+        _with_how_to_talk_rule(_with_checked_facts_rule(_with_period_bound_rule(_with_locale_rule(rendered))))
+    )

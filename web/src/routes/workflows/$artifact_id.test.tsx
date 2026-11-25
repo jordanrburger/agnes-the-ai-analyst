@@ -27,11 +27,13 @@ vi.mock('../../patterns/FlowDiagram', () => ({
   FlowDiagram: ({
     nodes,
     onOpen,
+    insertMenu,
   }: {
     nodes: { id: string; title: string; openable?: boolean }[]
     onOpen: (id: string) => void
+    insertMenu?: unknown
   }) => (
-    <ul data-testid="diagram">
+    <ul data-testid="diagram" data-editable={insertMenu ? 'yes' : 'no'}>
       {nodes.map((node) => (
         <li key={node.id}>
           {node.openable ? (
@@ -61,6 +63,64 @@ const check = (over: Record<string, unknown>) => ({
   ...over,
 })
 const FORBIDDEN = () => json({ detail: { error: 'insufficient_level', message: 'no' } }, 403)
+const READER = { id: 'u-reader', email: 'reader@example.com' }
+const PREVIEW = `/api/workflows/${WF_ID}/edits/preview`
+const CATALOGUE = {
+  workflow: {
+    fields: [
+      { key: 'goal', label: 'Goal', help: 'The one sentence.', control: 'text', required: true },
+    ],
+    structure: [],
+    yaml_only: [],
+  },
+  kinds: {
+    agent: {
+      label: 'Agent',
+      fields: [
+        {
+          key: 'task',
+          label: 'Task',
+          help: 'What the agent does.',
+          control: 'multiline',
+          required: false,
+        },
+      ],
+      structure: [],
+      yaml_only: [],
+    },
+  },
+  insertable: [{ kind: 'agent', label: 'Agent' }],
+}
+const DSL = () => json({ contracts: [], editor: CATALOGUE })
+const PREVIEWS = async (req: Request) => {
+  const body = (await req.json()) as { ops: unknown[] }
+  return json({
+    base_version: 2,
+    head_version: 2,
+    definition: DEFINITION_V2,
+    valid: true,
+    errors: [],
+    warnings: [],
+    yaml: 'workflow: support-watch\n',
+    changes: { steps: [], other: body.ops.length > 0 ? ['goal'] : [] },
+    ops: [],
+    scope: {},
+  })
+}
+const OLD_FIRST = (req: Request) =>
+  new URL(req.url).searchParams.get('version') === '1'
+    ? json({
+        ...SHOW,
+        version: {
+          ...VERSION_1.version,
+          definition: {
+            workflow: 'support-watch',
+            goal: 'Old goal',
+            do: [{ read: { agent: 'a', task: 'Old task' } }],
+          },
+        },
+      })
+    : json(SHOW)
 
 describe('Workflow detail', () => {
   it('hands the saved definition to the diagram and lists every step', async () => {
@@ -72,23 +132,193 @@ describe('Workflow detail', () => {
       expect(screen.getAllByText(path).length).toBeGreaterThan(0)
   })
 
-  it('takes a step picked in the diagram to its description below', async () => {
-    const scrolled = vi.fn()
-    Element.prototype.scrollIntoView = scrolled
-    vi.stubGlobal(
-      'matchMedia',
-      vi.fn().mockReturnValue({
-        matches: false,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-      }),
+  it('lets an editor change a picked step beside the diagram, with no Edit to press', async () => {
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
+      'GET /api/workflows/dsl': DSL,
+      [`POST ${PREVIEW}`]: PREVIEWS,
+    })
+    expect(await screen.findByTestId('diagram')).toHaveAttribute('data-editable', 'yes')
+    expect(screen.getByRole('heading', { name: 'Workflow diagram' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Edit/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save as a new version' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Diagram step Read' }))
+    const panel = await screen.findByRole('dialog', { name: 'Read' })
+    const task = await within(panel).findByRole('textbox', { name: /Task/ })
+    expect(task).toHaveValue('Read the new comments and mark the real problems')
+    await userEvent.type(task, '!')
+    expect(await screen.findByText('Changes to version 2')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save as a new version' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Run shown')).toBeDisabled()
+    expect(screen.getByLabelText('Run shown')).toHaveAccessibleDescription(
+      'Save or cancel your changes to show a run.',
     )
-    renderAt(PAGE, { [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE })
-    fireEvent.click(await screen.findByRole('button', { name: 'Diagram step Ask' }))
-    const row = document.getElementById('workflow-step-Decide_20_E2_80_BA_20Ask')!
-    expect(row).toHaveFocus()
-    expect(scrolled).toHaveBeenCalled()
-    vi.unstubAllGlobals()
+    fireEvent.click(screen.getByRole('button', { name: 'Diagram step Notify' }))
+    expect(await screen.findByRole('dialog', { name: 'Notify' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Read' })).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByText('Changes to version 2')).toBeInTheDocument()
+  })
+
+  it('says there is nothing to draw before the first save, and checks no changes', async () => {
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}`]: () =>
+        json({ ...SHOW, active_version: null, versions: [], version: null }),
+    })
+    expect(
+      await screen.findByText(
+        'This workflow has no saved version yet, so there is nothing to draw.',
+      ),
+    ).toBeInTheDocument()
+    expect(requestsTo('POST', PREVIEW)).toHaveLength(0)
+  })
+
+  it('saves the changes as a new version and goes back to the plain diagram header', async () => {
+    let head = 2
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}`]: () =>
+        json({
+          ...SHOW,
+          active_version: 2,
+          versions: [
+            ...(head === 3
+              ? [{ ...SHOW.versions[0]!, version_number: 3, digest: 'sha256:3' }]
+              : []),
+            ...SHOW.versions,
+          ],
+          version: { ...SHOW.version!, version_number: head },
+        }),
+      'GET /api/workflows/dsl': DSL,
+      [`POST ${PREVIEW}`]: PREVIEWS,
+      [`POST /api/workflows/${WF_ID}/versions`]: () => {
+        head = 3
+        return json(
+          {
+            version_number: 3,
+            digest: 'sha256:3',
+            created_by: OWNER.id,
+            created_at: '2026-10-21T09:00:00Z',
+            contract_drift: [],
+          },
+          201,
+        )
+      },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Diagram step Read' }))
+    const panel = await screen.findByRole('dialog', { name: 'Read' })
+    await userEvent.type(await within(panel).findByRole('textbox', { name: /Task/ }), '!')
+    const save = () => screen.getByRole('button', { name: 'Save as a new version' })
+    await waitFor(() => expect(save()).not.toHaveAttribute('aria-disabled', 'true'), {
+      timeout: 3000,
+    })
+    fireEvent.click(save())
+    const dialog = await screen.findByRole('dialog', { name: 'Save as a new version' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save as a new version' }))
+    await waitFor(() =>
+      expect(requestsTo('POST', `/api/workflows/${WF_ID}/versions`)).toHaveLength(1),
+    )
+    expect(await bodyOf('POST', `/api/workflows/${WF_ID}/versions`)).toMatchObject({
+      base_version: 2,
+    })
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Save as a new version' })).toBeNull(),
+    )
+    expect(await screen.findByRole('heading', { name: 'Workflow diagram' })).toBeInTheDocument()
+    expect(screen.queryByText('Changes to version 2')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save as a new version' })).toBeNull()
+    expect(screen.getByLabelText('Run shown')).not.toBeDisabled()
+  })
+
+  it('gives a reader the same panels with nothing to change, and says why', async () => {
+    renderAt(
+      PAGE,
+      {
+        [`GET /api/workflows/${WF_ID}`]: () =>
+          json({ ...SHOW, active_version: 2, can_manage: false }),
+        'GET /api/workflows/dsl': DSL,
+      },
+      READER,
+    )
+    expect(await screen.findByTestId('diagram')).toHaveAttribute('data-editable', 'no')
+    expect(
+      screen.getByText(
+        /Select a step to see its details\. Only the owner and the workflow’s Editors change it\./,
+      ),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Diagram step Read' }))
+    const panel = await screen.findByRole('dialog', { name: 'Read' })
+    expect(
+      await within(panel).findByText('Read the new comments and mark the real problems'),
+    ).toBeInTheDocument()
+    expect(within(panel).queryAllByRole('textbox')).toHaveLength(0)
+    expect(requestsTo('POST', PREVIEW)).toHaveLength(0)
+    expect(screen.getAllByText('Decide › Ask').length).toBeGreaterThan(0)
+  })
+
+  it('says a trashed workflow cannot be changed, even to its editor', async () => {
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}`]: () =>
+        json({ ...SHOW, active_version: 2, artifact_status: 'trashed' }),
+    })
+    expect(await screen.findByTestId('diagram')).toHaveAttribute('data-editable', 'no')
+    expect(
+      screen.getByText(/This workflow is in the trash, so it cannot be changed\./),
+    ).toBeInTheDocument()
+    expect(requestsTo('POST', PREVIEW)).toHaveLength(0)
+  })
+
+  it('shows an editor an older version read-only and offers the newest one to change', async () => {
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}`]: OLD_FIRST,
+      [`POST ${PREVIEW}`]: PREVIEWS,
+    })
+    expect(await screen.findByText('Old goal')).toBeInTheDocument()
+    expect(await screen.findByTestId('diagram')).toHaveAttribute('data-editable', 'no')
+    expect(
+      screen.getByText(/Changes start from the newest version, version 2\./),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Version 2 is newer than the active version.')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the newest version' }))
+    expect(await screen.findByText(/Every real problem raised/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByTestId('diagram')).toHaveAttribute('data-editable', 'yes'),
+    )
+    expect(screen.queryByRole('button', { name: 'Edit the newest version' })).toBeNull()
+  })
+
+  it('opens the newest version with no run, and draws a run only once one is picked', async () => {
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
+      [`GET /api/workflows/${WF_ID}/runs`]: () =>
+        json({ data: [{ ...RUN_LIVE, id: 'run-new', definition_version: 2 }] }),
+      [`GET /api/workflow-runs/run-new`]: () =>
+        json({
+          ...RUN_LIVE_DETAIL,
+          run: { ...RUN_LIVE, id: 'run-new', definition_version: 2 },
+          reduced: false,
+          console: { definition_version: 2, definition: DEFINITION_V2, field_origins: {} },
+        }),
+      [`POST ${PREVIEW}`]: PREVIEWS,
+    })
+    const user = userEvent.setup()
+    expect(await screen.findByTestId('diagram')).toHaveAttribute('data-editable', 'yes')
+    const asked = requestsTo('GET', `/api/workflows/${WF_ID}/runs`).map((r) => new URL(r.url))
+    expect(asked.some((url) => url.searchParams.get('limit') === '1')).toBe(false)
+    expect(requestsTo('GET', '/api/workflow-runs/run-new')).toHaveLength(0)
+    await user.click(await screen.findByLabelText('Run shown'))
+    await user.click((await screen.findAllByRole('option'))[1]!)
+    await waitFor(() =>
+      expect(requestsTo('GET', '/api/workflow-runs/run-new').length).toBeGreaterThan(0),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('diagram')).toHaveAttribute('data-editable', 'no'),
+    )
+    expect(screen.getByText(/A run is shown; pick No run above the diagram/)).toBeInTheDocument()
+    await user.click(screen.getByLabelText('Run shown'))
+    await user.click(await screen.findByRole('option', { name: 'No run' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('diagram')).toHaveAttribute('data-editable', 'yes'),
+    )
   })
 
   it('checks the shown version, and asks the connections only on request', async () => {
@@ -524,22 +754,16 @@ describe('Workflow detail', () => {
   })
 
   it('draws the selected definition everywhere and hints at a newer version', async () => {
-    renderAt(PAGE, {
-      [`GET /api/workflows/${WF_ID}`]: (req) =>
-        new URL(req.url).searchParams.get('version') === '1'
-          ? json({
-              ...SHOW,
-              version: {
-                ...VERSION_1.version,
-                definition: {
-                  workflow: 'support-watch',
-                  goal: 'Old goal',
-                  do: [{ read: { agent: 'a', task: 'Old task' } }],
-                },
-              },
-            })
-          : json(SHOW),
-    })
+    renderAt(
+      PAGE,
+      {
+        [`GET /api/workflows/${WF_ID}`]: async (req) => {
+          const shown = (await OLD_FIRST(req).json()) as Record<string, unknown>
+          return json({ ...shown, can_manage: false })
+        },
+      },
+      READER,
+    )
     expect(await screen.findByText('Old goal')).toBeInTheDocument()
     expect(screen.getByText('Version 2 is newer than the active version.')).toBeInTheDocument()
     expect(screen.queryByText(/Every real problem raised/)).not.toBeInTheDocument()
@@ -571,13 +795,12 @@ describe('Workflow detail', () => {
     expect(within(dialog).getByRole('checkbox')).not.toBeChecked()
   })
 
-  it('asks the server for the newest run of the shown version and draws that one', async () => {
+  it('asks the server for the newest run of an older shown version and draws that one', async () => {
     renderAt(PAGE, {
-      [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
       [`GET /api/workflows/${WF_ID}/runs`]: (req) =>
-        new URL(req.url).searchParams.get('definition_version') === '2'
-          ? json({ data: [{ ...RUN_LIVE, id: 'run-new', definition_version: 2 }] })
-          : json({ data: [{ ...RUN_TEST, id: 'run-old', definition_version: 1 }] }),
+        new URL(req.url).searchParams.get('definition_version') === '1'
+          ? json({ data: [{ ...RUN_LIVE, id: 'run-new', definition_version: 1 }] })
+          : json({ data: [{ ...RUN_TEST, id: 'run-old', definition_version: 2 }] }),
     })
     await screen.findByTestId('diagram')
     await waitFor(() =>
@@ -588,7 +811,7 @@ describe('Workflow detail', () => {
     expect(
       asked.some(
         (url) =>
-          url.searchParams.get('definition_version') === '2' &&
+          url.searchParams.get('definition_version') === '1' &&
           url.searchParams.get('limit') === '1',
       ),
     ).toBe(true)
@@ -833,10 +1056,7 @@ describe('Workflow detail', () => {
     await user.click(await screen.findByLabelText('Run shown'))
     const options = await screen.findAllByRole('option')
     await user.click(options[2]!)
-    await waitFor(() =>
-      expect(screen.getAllByRole('button', { name: 'Show version 2' })).toHaveLength(2),
-    )
-    await user.click(screen.getAllByRole('button', { name: 'Show version 2' })[1]!)
+    await user.click(await screen.findByRole('button', { name: 'Show version 2' }))
     await screen.findByText('Version 2, the version this run used')
     await waitFor(() =>
       expect(requestsTo('GET', '/api/workflow-runs/run-r1').length).toBeGreaterThan(0),
@@ -870,13 +1090,13 @@ describe('Workflow detail', () => {
     }
     renderAt(PAGE, { [`GET /api/workflows/${WF_ID}`]: shown })
     expect(await screen.findByText('Goal of version 1')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Show version 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the newest version' }))
     expect(await screen.findByText('Goal of version 2')).toBeInTheDocument()
     state.head = 3
     focusManager.setFocused(false)
     focusManager.setFocused(true)
     expect(
-      await screen.findByText('Version 3 is newer than the active version.'),
+      await screen.findByText(/Changes start from the newest version, version 3\./),
     ).toBeInTheDocument()
     expect(await screen.findByText('Goal of version 1')).toBeInTheDocument()
     expect(screen.getByText('Definition shown')).toBeInTheDocument()
@@ -891,20 +1111,18 @@ describe('Workflow detail', () => {
           : json(SHOW),
     })
     expect(await screen.findByText('Definition shown')).toBeInTheDocument()
-    expect(screen.getByText('Version 2 is newer than the active version.')).toBeInTheDocument()
     broken = false
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull())
   })
 
-  it('consumes an activation link that arrives with the designer and exits the designer', async () => {
+  it('opens both the activation and the designer from one link, and consumes both', async () => {
     const rendered = renderAt(`${PAGE}?designer=1&activate=2`)
-    await waitFor(() => expect(rendered.router.state.location.searchStr).not.toContain('activate'))
-    expect(rendered.router.state.location.searchStr).not.toContain('designer')
-    expect(
-      await screen.findByText(/The designer was closed and the activation link was not used/),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Activate version 2?')).toBeInTheDocument()
+    await waitFor(() => expect(rendered.router.state.location.searchStr).toBe(''))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByRole('dialog', { name: 'Designer' })).toBeInTheDocument()
   })
 
   it('says when a run of another version is drawn and drops the run when the version is switched', async () => {
@@ -916,10 +1134,8 @@ describe('Workflow detail', () => {
           console: { definition_version: 2, definition: DEFINITION_V2, field_origins: {} },
         }),
     })
-    await waitFor(() =>
-      expect(screen.getAllByRole('button', { name: 'Show version 2' })).toHaveLength(2),
-    )
-    fireEvent.click(screen.getAllByRole('button', { name: 'Show version 2' })[0]!)
+    await screen.findByRole('button', { name: 'Show version 2' })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the newest version' }))
     await waitFor(() => expect(rendered.router.state.location.searchStr).not.toContain('run='))
   })
 
@@ -1028,7 +1244,7 @@ describe('Workflow detail', () => {
     ).toBeInTheDocument()
   })
 
-  it('gives an admin the operator controls of an instance workflow the server allows', async () => {
+  it('gives an admin the operator controls of a service workflow the server allows', async () => {
     const instance = (operations: string[]) => () =>
       json({ ...SHOW, owner_user_id: 'agnes', instance: true, instance_operations: operations })
     const admin = { id: 'u-admin', email: 'admin@example.com' }
@@ -1055,6 +1271,70 @@ describe('Workflow detail', () => {
     expect(await screen.findByText('Support watch')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Activate version/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull()
+  })
+
+  it('does not let an admin grant a job that still runs on its own schedule', async () => {
+    const user = userEvent.setup()
+    const job = (name: string, schedule: string, words: string) => ({
+      name,
+      command: `python ${name}.py`,
+      schedule,
+      schedule_words: words,
+      timeout_s: 600,
+      defined_at: '2026-11-01T09:00:00Z',
+    })
+    renderAt(
+      `${PAGE}?tab=settings`,
+      {
+        [`GET /api/workflows/${WF_ID}`]: () =>
+          json({
+            ...SHOW,
+            owner_user_id: 'agnes',
+            instance: true,
+            instance_operations: ['grant_job'],
+            version: {
+              ...SHOW.version,
+              definition: {
+                do: [{ sync: { call: 'app.run_job', input: { app: 'iwf-test', job: 'nightly' } } }],
+              },
+            },
+          }),
+        'GET /api/data-apps': () =>
+          json([
+            {
+              slug: 'iwf-test',
+              name: 'IWF test',
+              repo_mode: 'git',
+              data_identity: 'service_account',
+              service_account: { id: 'sa-1', name: 'iwf-test', active: true },
+            },
+          ]),
+        'GET /api/data-apps/iwf-test/jobs': () =>
+          json({
+            data: [
+              job('ping', 'manual', 'Run by hand only'),
+              job('nightly', 'daily 05:00', 'Every day at 05:00 UTC'),
+            ],
+            has_more: false,
+            enabled: true,
+          }),
+      },
+      { id: 'u-admin', email: 'admin@example.com' },
+    )
+    await user.click(await screen.findByRole('button', { name: 'Grant job…' }))
+    const dialog = await screen.findByRole('dialog')
+    const picker = await within(dialog).findByRole('combobox', { name: /^Job/ })
+    await waitFor(() => expect(picker).toHaveTextContent('nightly'))
+    const grant = () => within(dialog).getByRole('button', { name: 'Grant job' })
+    expect(grant()).toHaveAttribute('aria-disabled', 'true')
+    await user.click(picker)
+    expect(await screen.findByRole('option', { name: /nightly/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    await user.click(screen.getByRole('option', { name: /ping/ }))
+    await waitFor(() => expect(picker).toHaveTextContent('ping'))
+    expect(grant()).toHaveAttribute('aria-disabled', 'false')
   })
 
   it('shows a deputy only the status, the reduced readiness and the pause controls', async () => {

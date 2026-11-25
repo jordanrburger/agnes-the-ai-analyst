@@ -59,6 +59,7 @@
   var manifest = null;           /* the last /data answer */
   var cache = {};                /* name -> snapshot */
   var fetchedAt = {};
+  var disclosureEpoch = 0;
   var VERIFICATION_TTL_MS = 60000;
   var timer = null;
   var pollSeconds = 0;
@@ -152,6 +153,21 @@
     }, Math.max(wait, 0));
   }
 
+  function dropRowsIfRefused(error) {
+    if (error.code !== "audience_exceeded" || !error.detail || !error.detail.reason) { return; }
+    disclosureEpoch += 1;
+    cache = {};
+    fetchedAt = {};
+  }
+
+  function refusedSince(epoch) {
+    if (epoch === disclosureEpoch) { return null; }
+    var error = helperError("audience_exceeded", "audience_exceeded");
+    error.status = 403;
+    error.detail = {};
+    return error;
+  }
+
   /* Trade the current, still-valid token for a fresh one. Single-flight: a
      second caller while one renewal is out gets the same promise. A refusal
      disconnects for good; a failure retries (retryRenewal). */
@@ -169,6 +185,8 @@
           var error = new Error((body && body.error) || ("http_" + response.status));
           error.status = response.status;
           error.code = (body && body.error) || null;
+          error.detail = body;
+          dropRowsIfRefused(error);
           if (REFUSED[response.status]) { disconnect(); } else { retryRenewal(); }
           throw error;
         }
@@ -305,6 +323,7 @@
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(payload);
     }
+    var epoch = disclosureEpoch;
     return fetch(url, init).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) {
@@ -312,8 +331,11 @@
           error.status = response.status;
           error.code = (body && body.error) || null;
           error.detail = body;
+          dropRowsIfRefused(error);
           throw error;
         }
+        var late = refusedSince(epoch);
+        if (late) { throw late; }
         return body;
       });
     });
@@ -335,10 +357,15 @@
     return ready.then(function () {
       if (disconnected) { throw disconnectedError(); }
       return send(url, method, payload).catch(function (error) {
-        if (!token || disconnected || error.status !== 403 || error.code !== "invalid_data_token") { throw error; }
-        return renew().then(function () { return send(url, method, payload); }, function () { throw error; });
+        if (!token || disconnected || error.status !== 403 || error.code !== "invalid_data_token") { return locked(error); }
+        return renew().then(function () { return send(url, method, payload).catch(locked); }, function () { throw error; });
       });
     });
+  }
+
+  function locked(error) {
+    if (token && error.status === 403 && error.code === "password_required") { disconnect(); }
+    throw error;
   }
 
   function minInterval() {
@@ -476,17 +503,17 @@
     };
   }
 
-  function followRun(name, runKey, maxWaitS) {
-    var key = name + "\u0000" + runKey;
+  function followRun(name, runKey, maxWaitS, epoch) {
+    var key = name + "\u0000" + runKey + "\u0000" + epoch;
     if (!following[key]) {
       var done = function () { delete following[key]; };
-      following[key] = pollRun(name, runKey, maxWaitS);
+      following[key] = pollRun(name, runKey, maxWaitS, epoch);
       following[key].then(done, done);
     }
     return following[key];
   }
 
-  function pollRun(name, runKey, maxWaitS) {
+  function pollRun(name, runKey, maxWaitS, epoch) {
     var started = Date.now();
     var ceilingMs = followCeilingMs(maxWaitS);
     var delay = 500;
@@ -499,6 +526,8 @@
         delay = Math.min(Math.round(delay * 1.5), elapsed < RUN_FAST_POLL_MS ? 5000 : 15000);
       }
       function poll() {
+        var late = refusedSince(epoch);
+        if (late) { reject(late); return; }
         call("/" + encodeURIComponent(name) + "/runs/" + encodeURIComponent(runKey), { method: "GET" }).then(function (body) {
           if (body.status === "ready") { resolve(runResult(body)); return; }
           if (body.status === "failed") {
@@ -655,6 +684,7 @@
        has not been run for this reader yet answers 409, which is a request to
        refresh rather than a failure, so that is what happens. */
     data: function (name) {
+      var epoch = disclosureEpoch;
       return call("/" + encodeURIComponent(name), { method: "GET" })
         .catch(function (error) {
           if (error.status === 409 && error.code === "refresh_required") {
@@ -666,6 +696,8 @@
           throw error;
         })
         .then(function (body) {
+          var late = refusedSince(epoch);
+          if (late) { throw late; }
           cache[name] = body;
           fetchedAt[name] = Date.now();
           return body;
@@ -677,6 +709,7 @@
       if (options && options.filters) { payload.filters = options.filters; }
       if (options && options.time_range) { payload.time_range = options.time_range; }
       if (options && options.params) { payload.params = options.params; }
+      var epoch = disclosureEpoch;
       return call("/" + encodeURIComponent(name) + "/runs", { method: "POST", body: payload }).then(function (body) {
         if (body.status === "ready") { return runResult(body); }
         if (body.status === "failed") {
@@ -684,7 +717,11 @@
           failed.detail = body;
           throw failed;
         }
-        return followRun(name, body.run_key, body.max_wait_s);
+        return followRun(name, body.run_key, body.max_wait_s, epoch);
+      }).then(function (result) {
+        var late = refusedSince(epoch);
+        if (late) { throw late; }
+        return result;
       });
     },
 
@@ -759,10 +796,16 @@
       var incomplete = false;
       var staleRows = false;
       var refusals = [];
+      var missingColumns = [];
       for (var i = 0; i < queries.length; i++) {
         var q = queries[i];
         if (q.complete === false && !q.refusal) { incomplete = true; }
         if (q.stale) { staleRows = true; }
+        Object.keys(q.missing_columns || {}).forEach(function (input) {
+          q.missing_columns[input].forEach(function (column) {
+            missingColumns.push({ query: q.name, column: input + "." + column });
+          });
+        });
         if (q.refusal && q.refusal.kind) {
           refusals.push({
             query: q.name,
@@ -795,6 +838,7 @@
         incomplete: incomplete,
         stale: staleRows,
         refusals: refusals,
+        missing_columns: missingColumns,
         /* `viewer` data held for this page: `{state, error, message}` —
            awaiting / failed security check, or an unapproved author. */
         held: (manifest && manifest.held) || null,

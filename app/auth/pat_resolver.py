@@ -127,7 +127,7 @@ ADMIN_GATE_CLOSED_CLAIM = "admin_gate_closed"
 # is refused before any lookup. `None` is the claim-less chat-runner token
 # (`app.auth.access.mint_session_jwt`, `scope="chat"`).
 GENERAL_AUTH_TOKEN_TYPES = frozenset(
-    {None, "session", "pat", "agent_pat", "co_session", "agent_session", "data_app_viewer", "channel_session"}
+    {None, "session", "pat", "agent_pat", "agent_session", "data_app_viewer", "channel_session"}
 )
 
 
@@ -354,6 +354,7 @@ def _stash_payload(request: Request | None, payload: dict) -> None:
 # the `scope` claim, so a sandboxed authoring agent holding it could call any
 # non-admin (or admin, if the owner is Admin) REST/MCP endpoint.
 DATA_APP_GIT_SCOPE_PREFIX = "data-app-git:"
+DIRECTORY_SCIM_SCOPE_PREFIX = "directory-scim:"
 TELEMETRY_SCOPE = "telemetry"
 _RESOLVABLE_STORED_PAT_SCOPES = frozenset({"general", "bootstrap-analyst", TELEMETRY_SCOPE})
 
@@ -443,6 +444,7 @@ def _job_run_refused(payload: Mapping[str, Any]) -> bool:
     except RequiresPostgresBackend:
         return True
     return run is None or run["status"] != "running" or run["app_slug"] != scope[len(DATA_APP_SERVICE_SCOPE_PREFIX) :]
+
 
 # The API surface a hosted data app may reach.
 #
@@ -548,6 +550,14 @@ def _client_ip(request: Request | None) -> str | None:
     return trusted_client_ip(request)
 
 
+def _carry_reader_session(user: dict[str, Any], payload: dict[str, Any]) -> None:
+    from app.auth.session_binding import CARRIED_SESSION_CLAIM
+
+    claim = payload.get("chat_session_id") or payload.get(CARRIED_SESSION_CLAIM)
+    if claim:
+        user["reader_session_id"] = str(claim)
+
+
 def resolve_token_to_user(
     conn: duckdb.DuckDBPyConnection | None,
     token: str,
@@ -556,6 +566,7 @@ def resolve_token_to_user(
     allow_data_app_git_scope: bool = False,
     allow_data_app_preview_scope: bool = False,
     allow_telemetry_scope: bool = False,
+    allow_directory_scim_scope: bool = False,
 ) -> tuple[dict | None, ResolutionReason | None]:
     """Validate a bearer token and return (user_dict, None) on success.
 
@@ -601,6 +612,8 @@ def resolve_token_to_user(
     if scope.startswith(DATA_APP_GIT_SCOPE_PREFIX) and not allow_data_app_git_scope:
         return None, "pat_scope_forbidden"
     if scope.startswith(DATA_APP_PREVIEW_SCOPE_PREFIX) and not allow_data_app_preview_scope:
+        return None, "pat_scope_forbidden"
+    if scope.startswith(DIRECTORY_SCIM_SCOPE_PREFIX) and not allow_directory_scim_scope:
         return None, "pat_scope_forbidden"
     if scope == TELEMETRY_SCOPE and not allow_telemetry_scope:
         return None, "pat_scope_forbidden"
@@ -668,7 +681,8 @@ def resolve_token_to_user(
         return viewer_principal, None
 
     typ = payload.get("typ")
-    co_session_id = payload.get("chat_session_id")
+    chat_session_id = payload.get("chat_session_id")
+    channel_session = None
 
     if typ == "channel_session":
         from src.chat_channels.capabilities import CAPABILITY_REFUSAL_CODE, channel_capability_allowed
@@ -693,32 +707,8 @@ def resolve_token_to_user(
         _stash_payload(request, payload)
         return channel_principal, None
 
-    if typ in ("co_session", "agent_session") or co_session_id:
-        # Route chat-session reads through the repo factory so co-session
-        # resolution works on either backend (DuckDB or Postgres). The old
-        # path read these tables off the always-DuckDB system connection, so on
-        # a PG instance the participant / is_co_session lookups came back empty
-        # and every co-session token failed closed.
-        from src.repositories import chat_session_participants_repo, chat_session_repo
-
-        if typ == "co_session":
-            from app.auth.session_principal import SessionPrincipal
-            from src.grant_intersection import compute_grant_intersection
-
-            participants = chat_session_participants_repo().get_session_participants(co_session_id)
-            if not participants:
-                return None, "invalid_token"  # no live participants -> deny
-            emails = [p.user_email for p in participants]
-            principal = SessionPrincipal(
-                session_id=co_session_id,
-                participant_user_ids=[p.user_id for p in participants],
-                participant_emails=emails,
-                # No conn → compute_grant_intersection resolves through the
-                # factory (backend-correct) rather than a raw DuckDB conn.
-                intersection=compute_grant_intersection(emails),
-            )
-            _stash_payload(request, payload)
-            return principal, None
+    if typ == "agent_session" or chat_session_id:
+        from src.repositories import chat_session_repo
 
         if typ == "agent_session":
             # V1d: session -> agent_id -> agent row -> owner -> AgentPrincipal.
@@ -730,15 +720,16 @@ def resolve_token_to_user(
             from src.agent_scope_intersection import resolve_caller_authority
             from src.repositories import agents_repo, users_repo
 
-            if not co_session_id:
+            if not chat_session_id:
                 return None, "invalid_token"
-            session = chat_session_repo().get_session(co_session_id)
+            session = chat_session_repo().get_session(chat_session_id)
             if session is None:
                 return None, "invalid_token"
             agent_id = getattr(session, "agent_id", None)
             if not agent_id:
                 return None, "invalid_token"
             from src.agents_managed import is_managed
+            from src.source_access.channel_reach import is_channel_session
 
             if is_managed(agent_id):
                 from src.workflows.agent_claims import managed_session_refusal
@@ -761,7 +752,7 @@ def resolve_token_to_user(
                 return None, "agent_paused"
             from app.auth.run_identity import session_run_is_yielded
 
-            if session_run_is_yielded(co_session_id):
+            if session_run_is_yielded(chat_session_id):
                 return None, "task_yielded"
             # C2.3 caller binding: WHO is actually driving this turn — the
             # owner when they run their own agent, a different user when the
@@ -783,23 +774,25 @@ def resolve_token_to_user(
             if not bool(caller.get("active", True)):
                 return None, "deactivated"
             agent_principal = AgentPrincipal(
-                session_id=co_session_id,
+                session_id=chat_session_id,
                 agent_id=agent_id,
                 owner_user_id=owner["id"],
                 owner_email=owner["email"],
-                intersection=resolve_caller_authority(agent_id, caller["id"]),
+                intersection=_channel_narrowed(session, resolve_caller_authority(agent_id, caller["id"])),
                 caller_user_id=caller["id"],
                 caller_email=caller["email"],
                 action_mode=is_action_mode_session(session),
+                channel_answer=is_channel_session(session),
             )
             _stash_payload(request, payload)
             return agent_principal, None
 
-        # Defense-in-depth (SR-3): a plain single-user token that names a
-        # co-session must never drive it, regardless of _spawn_runner.
-        session = chat_session_repo().get_session(co_session_id)
-        if session is not None and bool(session.is_co_session):
-            return None, "invalid_token"  # FAIL CLOSED
+        session = chat_session_repo().get_session(chat_session_id)
+        from src.source_access.channel_reach import CHANNEL_SESSION_CLAIM, is_channel_session
+
+        if session is None and payload.get(CHANNEL_SESSION_CLAIM) is True:
+            return None, "invalid_token"
+        channel_session = session if is_channel_session(session) else None
         if session is not None and getattr(session, "channel_thread_id", None):
             return None, "invalid_token"
         if session is not None and getattr(session, "agent_id", None):
@@ -809,7 +802,7 @@ def resolve_token_to_user(
                 return None, "agent_paused"
             from app.auth.run_identity import session_run_is_yielded
 
-            if session_run_is_yielded(co_session_id):
+            if session_run_is_yielded(chat_session_id):
                 return None, "task_yielded"
 
     from src.repositories import access_token_repo, users_repo
@@ -819,6 +812,17 @@ def resolve_token_to_user(
         return None, "user_not_found"
     if not bool(user.get("active", True)):
         return None, "deactivated"
+
+    if channel_session is not None:
+        from src.source_access.channel_reach import channel_principal
+
+        if str(user.get("email") or "").lower() != str(channel_session.user_email or "").lower():
+            return None, "invalid_token"
+        narrowed_principal = channel_principal(channel_session, user)
+        if narrowed_principal is None:
+            return None, "invalid_token"
+        _stash_payload(request, payload)
+        return narrowed_principal, None
 
     if payload.get("typ") not in _PAT_LIKE_TYPES:
         # v106 follow-up: session-JWT-backed AGENT surfaces get the stack
@@ -837,7 +841,10 @@ def resolve_token_to_user(
         if payload.get("scope") in ("chat", "mcp-oauth"):
             user["credential_surface"] = "stack"
         if payload.get(ADMIN_GATE_CLOSED_CLAIM) is True:
-            user["admin_gate_closed"] = True
+            from app.auth.admin_gate import chat_admin_reads_open
+
+            if not chat_admin_reads_open(payload, getattr(request, "method", "") if request is not None else ""):
+                user["admin_gate_closed"] = True
         if payload.get("scope") == "mcp-oauth":
             from app.auth.mcp_oauth import issued_access_token
 
@@ -871,6 +878,7 @@ def resolve_token_to_user(
             return None, "session_revoked"
 
         user.setdefault("credential_surface", "all")
+        _carry_reader_session(user, payload)
         _schedule_group_resync(user)
         _stash_payload(request, payload)
         return user, None
@@ -976,11 +984,20 @@ def resolve_token_to_user(
         user["token_scopes"] = list(token_scopes)
     if payload.get(JOB_RUN_CLAIM):
         user["job_run_id"] = str(payload[JOB_RUN_CLAIM])
+    _carry_reader_session(user, payload)
 
     if payload.get("typ") != "agent_pat":
         _schedule_group_resync(user)
     _stash_payload(request, payload)
     return user, None
+
+
+def _channel_narrowed(session, intersection):
+    from src.source_access.channel_reach import is_channel_session, narrow_to_channel
+
+    if not is_channel_session(session):
+        return intersection
+    return narrow_to_channel(dict(intersection))
 
 
 def _schedule_group_resync(user: dict) -> None:

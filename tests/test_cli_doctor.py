@@ -199,6 +199,50 @@ class TestDegradedServerSection:
         assert "not logged in" in content.lower()
 
 
+def _chained_exception(depth):
+    exc = None
+    for i in range(depth):
+        try:
+            raise RuntimeError(f"layer {i}") from exc
+        except RuntimeError as e:
+            exc = e
+    return exc
+
+
+class TestRecentErrors:
+    def test_a_long_last_entry_keeps_its_header_and_its_exception(self, tmp_env):
+        from cli.client import _log_traceback
+
+        _log_traceback(_chained_exception(2), context="GET /api/catalog")
+        _log_traceback(_chained_exception(20), context="POST /api/query")
+        assert len((tmp_env / "config" / "last-error.log").read_text().splitlines()) > 80
+        with patch("cli.commands.doctor.api_get", side_effect=_route()):
+            result = runner.invoke(app, ["doctor"])
+        assert result.exit_code == 0, result.output
+        content = _bundle_file(tmp_env).read_text()
+        first = re.search(r"^=== \S+ GET /api/catalog ===$", content, re.M)
+        last = re.search(r"^=== \S+ POST /api/query ===$", content, re.M)
+        assert first and last and first.start() < last.start()
+        assert "RuntimeError: layer 19" in content
+        assert "POST /api/query" in result.output
+
+    def test_a_headerless_prefix_is_kept_without_a_made_up_header(self, tmp_env):
+        (tmp_env / "config" / "last-error.log").write_text(
+            '  File "x.py", line 1, in f\nValueError: cut off\n\n=== 2026-11-24T17:00:00Z GET /api/pull ===\n'
+            "Traceback (most recent call last):\nhttpx.ReadTimeout: The read operation timed out\n"
+        )
+        with patch("cli.commands.doctor.api_get", side_effect=_route()):
+            result = runner.invoke(app, ["doctor", "--json"])
+        assert result.exit_code == 0, result.output
+        errors = json.loads(result.output)["client"]["recent_errors"]
+        assert [(e["time"], e["context"]) for e in errors["entries"]] == [
+            (None, None),
+            ("2026-11-24T17:00:00Z", "GET /api/pull"),
+        ]
+        assert errors["entries"][0]["lines"][-1] == "ValueError: cut off"
+        assert errors["entries"][1]["lines"][-1] == "httpx.ReadTimeout: The read operation timed out"
+
+
 class TestRedaction:
     def test_token_value_never_reaches_the_bundle(self, tmp_env):
         (tmp_env / "config" / "last-error.log").write_text(
@@ -255,6 +299,21 @@ class TestRedaction:
             result = runner.invoke(app, ["doctor", "--json"])
         assert result.exit_code == 0, result.output
         assert SENTINEL_TOKEN not in result.output
+
+    def test_the_section_an_issue_report_attaches_is_scrubbed_and_bounded(self, tmp_env):
+        from cli.commands.issue import _doctor_client_section
+
+        long_entry = "".join(f"  frame {i} {'x' * 280}\n" for i in range(40))
+        (tmp_env / "config" / "last-error.log").write_text(
+            "".join(f"=== 2026-11-24T17:00:0{n}Z GET /api/old{n} ===\n{long_entry}" for n in range(4))
+            + f"=== 2026-11-24T17:00:09Z GET /api/pull ===\n{long_entry}Authorization: Bearer {SENTINEL_TOKEN}\n"
+        )
+        with patch("cli.commands.doctor.api_get", side_effect=_route()):
+            section = _doctor_client_section()
+        assert SENTINEL_TOKEN not in json.dumps(section)
+        entries = section["recent_errors"]["entries"]
+        assert entries[-1]["context"] == "GET /api/pull"
+        assert len(json.dumps(section).encode()) < 32 * 1024
 
 
 class TestBundleFilename:

@@ -9,9 +9,38 @@ from cli.client import api_get, api_post
 BASE = "/api/admin/directory/sync"
 PROVIDERS = ("entra", "okta", "google")
 
-admin_directory_sync_app = typer.Typer(
-    help="Admin: read people's name, manager, title and unit from the identity provider."
-)
+admin_directory_sync_app = typer.Typer(help="Admin: sweep the identity providers for people, renames and departures.")
+
+
+NEEDS_YOU = ("missing_permission", "partial")
+
+
+def needed_permissions(provider: dict) -> list[str]:
+    names: list[str] = []
+    for part in (provider.get("groups"), provider.get("people")):
+        if part and part.get("state") in NEEDS_YOU:
+            name = part.get("missing_permission") or "a read permission"
+            if name not in names:
+                names.append(name)
+    return [name for name in names if not any(name != other and name in other for other in names)]
+
+
+def _part_lines(provider: dict) -> list[str]:
+    parts = (provider["groups"], provider["people"])
+    grants = [(p["missing_permission"], p["where_to_grant"]) for p in parts if p["missing_permission"]]
+    lines: list[str] = []
+    for name, where in dict.fromkeys(grants):
+        both = " (groups and people)" if grants.count((name, where)) > 1 else ""
+        lines.append(f"  Grant {name}{both}: {where}")
+    said = [part["provider_message"] for part in parts]
+    words = f"  In {provider['label']}'s words"
+    if said[0] and said[1] and said[0] != said[1]:
+        lines += [f"{words} (groups): {said[0]}", f"{words} (people): {said[1]}"]
+    elif said[0] and said[1]:
+        lines.append(f"{words} (groups and people): {said[0]}")
+    elif said[0] or said[1]:
+        lines.append(f"{words}: {said[0] or said[1]}")
+    return lines
 
 
 def _fail(resp) -> None:
@@ -28,7 +57,7 @@ def _fail(resp) -> None:
 
 @admin_directory_sync_app.command("status")
 def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")) -> None:
-    """Show per identity provider whether sync can read, its last read and counts.
+    """Show per identity provider whether sync can read, its last sweep and counts.
 
     Sync state lives only on the server, so there is no local copy to choose; the output ends with
     `source: server`.
@@ -45,59 +74,52 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
             typer.echo("")
         state = "configured" if provider["configured"] else "not configured"
         typer.echo(f"{provider['label']} ({provider['source']}): {state}")
+        typer.echo(f"  Groups: {provider['groups']['summary']}")
+        typer.echo(f"  People: {provider['people']['summary']}")
+        for line in _part_lines(provider):
+            typer.echo(line)
         typer.echo(f"  Last read: {provider['last_run_at'] or 'never'}")
-        typer.echo(f"  Last success: {provider['last_success_at'] or 'never'}")
+        typer.echo(f"  Last sweep: {provider['last_sweep_at'] or 'never'} (every {provider['interval_minutes']} min)")
         counts = provider["counts"]
         typer.echo(
             f"  People {counts['people']}, owned {counts['owned']}, filled {counts['filled']}, "
-            f"shadowed {counts['shadowed']}, stale {counts['stale']}"
+            f"shadowed {counts['shadowed']}, stale {counts['stale']}, "
+            f"leaving {counts['departures_pending']}, unmatched {counts['unmatched']}"
         )
-        if provider["missing_scope"]:
-            typer.echo(f"  Missing permission: {provider['missing_scope']}")
-        elif provider["last_error"]:
-            typer.echo(f"  Last error: {provider['last_error']}")
-        if provider["hint"] and (provider["missing_scope"] or provider["last_error"]):
-            typer.echo(f"  {provider['hint']}")
+        if provider["last_error"]:
+            typer.echo(f"  Last error: {provider['last_error_message'] or provider['last_error']}")
     typer.echo("source: server")
 
 
 @admin_directory_sync_app.command("run")
 def run(
     provider: str | None = typer.Option(None, "--provider", help="entra, okta or google; every one when left out"),
-    limit: int = typer.Option(100, "--limit", min=1, max=500, help="How many people to read per provider"),
-    email: str | None = typer.Option(
-        None, "--email", help="Re-read this one person now, even when they were read in the last 15 minutes"
-    ),
+    limit: int = typer.Option(100, "--limit", min=1, max=500, help="Ignored; a sweep reads everyone"),
+    email: str | None = typer.Option(None, "--email", help="Re-read this one person now"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Read signed-in people's names, managers, titles and units now."""
+    """Sweep the identity providers now, or re-read one person."""
     if provider is not None and provider not in PROVIDERS:
         typer.echo(f"Error: --provider must be one of {', '.join(PROVIDERS)}.", err=True)
         raise typer.Exit(1)
-    resp = api_post(f"{BASE}/run", json={"provider": provider, "limit": limit, "email": email}, timeout=90.0)
+    resp = api_post(f"{BASE}/run", json={"provider": provider, "limit": limit, "email": email}, timeout=240.0)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    again = False
     for row in body["providers"]:
         if row["skipped"]:
             typer.echo(f"{row['provider']}: skipped. {row.get('message') or 'Not connected.'}")
             continue
         typer.echo(
             f"{row['provider']}: read {row['read']}, updated {row['updated']}, unchanged {row['unchanged']}, "
-            f"gone {row['gone']}, failed {row['failed']}, not eligible {row['not_eligible']}, "
-            f"remaining {row['remaining']}, blocked {row.get('blocked', 0)}"
+            f"gone {row['gone']}, failed {row['failed']}, blocked {row.get('blocked', 0)}"
         )
         if row["missing_scope"]:
             typer.echo(f"  Missing permission: {row['missing_scope']}")
         if row.get("message"):
             typer.echo(f"  {row['message']}")
-        stalled = bool(row.get("blocked")) and not (row["updated"] or row["unchanged"] or row["gone"])
-        again = again or (bool(row["remaining"]) and not stalled)
     if body["timed_out"]:
-        typer.echo("The run stopped at its time limit.")
-    if again:
-        typer.echo("Run it again to continue.")
+        typer.echo("The run stopped at its time limit; the next scheduled sweep continues.")

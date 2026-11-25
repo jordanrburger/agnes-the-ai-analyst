@@ -417,6 +417,22 @@ the `/agents` builder as clients, and run one-shot with
   artifacts. Viewer-specific live data inside an artifact stays unavailable to agents (shared
   snapshots are readable). An agent whose every mode is `all` already runs with its owner's own
   sign-in, unchanged. Off: only what the agent published and what an artifact grant names.
+- **Reading or writing a hosted data app has one identity rule (switch `agent_data_app_access`).**
+  The person is who asked (a chat or CLI turn), or the agent's owner (a schedule or trigger
+  run, which has no asking person). The acting identity then follows the app's data identity
+  (`src/data_apps/views_service.py::resolve_acting_identity`): `owner` acts as the app's
+  owner, `viewer` acts as that person, `service_account` acts as the bound service account
+  (needs `data_app_service_identity`). The reach is always intersected with the agent's own
+  scope, so the agent never sees more than the app shows that principal. The app's owner or an
+  Admin who reaches the app decides, per app, whether agents may read it and which agents
+  (`allowed_agents`; no list means every agent that can open the app, an empty list means none); an agent outside
+  the list is refused with `403 agent_not_allowed`; an agent whose every mode is `all` runs with its owner's own sign-in, so the list cannot tell it apart and does not limit it. Reads run declared SQL views through the
+  query path. A write is a declared action: Agnes calls the app itself with a signed
+  `X-Agnes-Viewer` assertion for the person plus the identity headers the app declares, filled
+  from the verified identity (also carried in the assertion's `hdr` claim), and the agent can
+  set none of them. Every read and call is audited with the agent, the person, the identity it
+  ran as and the surface (`web`, `cli`, `mcp`, or `cron` for a scheduled run; `data_app.agent_view_read`, `data_app.agent_action_call`), never
+  with rows, parameters or answers.
 - **The broker enforces model and budget.** The secret broker holds each agent to its
   pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an
   exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).
@@ -434,7 +450,13 @@ the `/agents` builder as clients, and run one-shot with
   It is a plain `/api/v1` caller with no privileged backchannel.
 - **Delegation.** During a live, user-driven turn an agent may delegate one sub-request to
   another agent the caller can run: the in-sandbox `delegate_to_agent` tool calls
-  `POST /api/v1/agents/{slug}/delegate`, and `ChatManager.handle_delegation` spawns the
+  `POST /api/v1/agents/{slug}/delegate` (the body's `agent`, when given, overrides `{slug}` so a
+  name with a `/` still arrives), naming the agent by slug, id or name (the same matching as a
+  handoff, over the agents the caller owns or was granted; once the conversation is private,
+  candidates list only the caller's own agents and a match on a shared agent is refused as
+  `session_private`). No match or several answer `agent_not_runnable` with `candidates`
+  (`id`, `slug`, `name`) and do not use up the turn's delegation; an Agent Exchange answering
+  run's consult rules are checked against the resolved agent. `ChatManager.handle_delegation` spawns the
   delegate as a fresh child session under the original caller's identity, never either
   agent owner's. Row-level access policies therefore bind to the caller, so a delegation
   cannot widen what the caller sees. Delegation is depth-1 (a delegate cannot delegate) and
@@ -453,6 +475,13 @@ the `/agents` builder as clients, and run one-shot with
   `agent_handoffs.max_chain`; and `POST /api/v1/agent-handoff-chains/{id}/stop` cancels every
   task in the chain. A question to one of your own agents is a handoff whose result is the
   answer; a question to someone else's agent is an Agent Exchange.
+  The approval card for `agent_ask` is skipped, with `chat.approval_auto_allowed` audited
+  as `app_agent_handoff:<slug>`, only in a `data-app-ask` session bound to an app
+  (`profile_subject_id`) whose `allowed_agent_ids` hold both the session's agent and the
+  named agent, while agent access is on and the person can open the app
+  (`approval_policy.agent_handoff_apps`). There is no separate switch; plain chats and other
+  apps' conversations keep the card. Only the card is skipped: the target runs under the
+  same caller, access and approvals as before.
 
 ## Inbound triggers
 
@@ -667,6 +696,75 @@ curl -sS -X POST "$FIRE_URL" \
 3. Linear stamps every body with `webhookTimestamp`; a delivery more than
    five minutes old is refused as `401 stale_timestamp`, so keep the
    instance's clock in sync.
+
+### Runs started by outside text
+
+A run is *started by outside text* when its session origin is `webhook` (a
+trigger) or `artifact_watch` (the text of a watched artifact), and so is every
+later run of a task such a run opened. The task row carries the mark in
+`agent_tasks.outside_origin`, and `dispatch_task` starts the later run with that
+origin, so the session origin alone tells every seam. The predicate is
+`src/source_access/outside_text.py`. Such a run reads with the owner's access
+and reports to the owner; it changes nothing outside its own session and sends
+nothing off the instance:
+
+- No standing approval and no approval level answers its cards
+  (`ChatManager._auto_allow_if_approved`, `_unattended_level_grant`,
+  `_allow_without_prompt`); every tool that needs a card is denied as
+  unattended.
+- Of the tools that run without a card only `post_to_conversation`,
+  `task_continue`, `task_wait`, `agent_task_list`, `ask_contact` and the
+  `*_get` / `*_list` tools stay. Every other posting route refuses with
+  `403 outside_text_run` (`require_posting_session` in `app/api/agent_topics.py`
+  is the refusing dependency; `require_reporting_session` is the one for the
+  routes that stay).
+- Memory is not written: `write_memory` and `POST /sessions/{id}/memories`
+  refuse with `outside_text_run`, and automatic capture skips the session.
+- `WebFetch`, `WebSearch`, every tool of an outside MCP server, the browser,
+  delegation and the mandate wallet tools are refused in the runner gate and,
+  for passthrough tools, on the server. The kai engine follows the same rule
+  (`mcp__host__remember` and the posting and wallet tools).
+- The in-process tools runtime (`app/chat/tool_runtime_turn.py`) holds the same
+  predicate: no standing approval answers for such a session, and a tool call
+  passes only when the tool is read-only or a reporting tool
+  (`read_only_tool_allowed`); the wallet and apify tools and `my_secret_test`
+  never pass, on any runtime (`wallet_access_list` included, whatever its name
+  ends in).
+- Such a run never runs in the agent's computer (`_computer_for_session` returns
+  none), so it gets the ordinary sandbox, not the computer's open internet or
+  persistent disk. The LLM proxy (`_anthropic_forward`) fails closed for such a
+  session: it refuses a POST outside `/v1/messages`, `/v1/messages/count_tokens`
+  and the Vertex model paths, a non-identity `Content-Encoding`, a body that is
+  not a JSON object, `mcp_servers`, and any tool that is not a client tool. The runner
+  also refuses the builtins `PushNotification`, `SendMessage`, `DesignSync`,
+  `Workflow`, `CronCreate` and `CronDelete`.
+- A task whose `outside_origin` is set cannot be bound or continued by a run
+  that was not started by outside text (`continue_task` refuses with
+  `403 outside_text_task`), that run's `history` carries no result text of such
+  tasks, and `agent_task_list` (`GET /api/v1/agent-tasks`) gives it only the
+  id, the state and `outside_text: true` for them. Later runs of the task still
+  come from `dispatch_task`. A question of such a task is never handed over
+  (`handover.applies`, and `hand_over` clears a handover set earlier): it waits
+  for the owner. A run not started by outside text also starts a fresh topic
+  instead of reusing the topic of an outside-text task.
+- For the kai engine the session claims carry no outbound allow list, no `git`
+  and no plugin MCP servers or plugin roots for such a session
+  (`_sandbox_profile_claim`, the workspace archive in `app/api/kai.py`). What the
+  engine itself runs inside its sandbox (its own builtin tools) is not seen by
+  Agnes and cannot be refused here.
+- The broker refuses every write replay of such a session except
+  `POST /api/query*`, `agent-posts` and `agent-tasks/{wait,continue,ask}`, and
+  every foundation tool call that is not read-only or a reporting tool, so the
+  `agnes` CLI inside the sandbox cannot do what the tools cannot
+  (`broker_outside_text_write_rejected` in the audit log).
+
+Accepted: `ask_contact` can carry text written by the run to a contact the
+owner chose. Scheduled runs and "Run now" are unchanged: the owner wrote the
+prompt and gave each approval on purpose. A task opened by a webhook run before
+this rule shipped carries no mark. Whether the sandbox itself can reach the
+network depends on `chat.docker_egress_mode` (`none` by default); with `open`
+or an allowlist a Bash command can still send data out, which the tool rules
+above do not cover.
 
 ### Limits and failure answers
 

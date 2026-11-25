@@ -2,14 +2,18 @@ import { describe, expect, it } from 'vitest'
 import {
   answerExtras,
   answerTableOf,
-  isSingleValue,
-  singleValueOf,
+  keyNumberOf,
   tableCsv,
   tableFileName,
   tableTsv,
   writtenOut,
 } from './answerTables'
 import type { ToolPart } from './model'
+import {
+  allQueryAccessOffers,
+  queryAccessOffersOf,
+} from '../package-access/packageAccessCardResult'
+import { formatAbsolute, formatMonth } from '../../patterns/timeFormat'
 
 const lookup = (result: unknown, extra: Partial<ToolPart> = {}): ToolPart =>
   ({
@@ -42,10 +46,30 @@ describe('answer tables', () => {
     ).not.toBeNull()
   })
 
-  it('treats a one-cell number as a key number, not a table', () => {
-    const table = answerTableOf(lookup({ columns: ['sessions'], rows: [[42]] }))
-    expect(table && isSingleValue(table)).toBe(true)
-    expect(table && singleValueOf(table)).toBe(42)
+  it('reads a key number from one cell or from one row with labels beside it', () => {
+    const cell = answerTableOf(lookup({ columns: ['sessions'], rows: [[42]] }))
+    expect(cell && keyNumberOf(cell)).toEqual({ value: 42, column: 'sessions', labels: [] })
+    const month = answerTableOf(
+      lookup({ columns: ['month', 'mrr'], rows: [['2026-10-01 00:00:00', 997191.41]] }),
+    )
+    expect(month && keyNumberOf(month)).toMatchObject({ value: 997191.41, column: 'mrr' })
+    expect(month && keyNumberOf(month)?.labels).toEqual([formatMonth('2026-10-01')])
+    const day = answerTableOf(lookup({ columns: ['day', 'orders'], rows: [['2026-10-14', 31]] }))
+    expect(day && keyNumberOf(day)?.labels).toEqual([
+      formatAbsolute('2026-10-14', { dateOnly: true }),
+    ])
+    const odd = answerTableOf(lookup({ columns: ['month', 'mrr'], rows: [['2026-13-01', 5]] }))
+    expect(odd && keyNumberOf(odd)?.labels).toEqual(['2026-13-01'])
+    const partial = answerTableOf(
+      lookup({ columns: ['month', 'mrr'], rows: [['2026-10-01', 5]], truncated: true }),
+    )
+    expect(partial && keyNumberOf(partial)).toBeNull()
+    const partialCell = answerTableOf(lookup({ columns: ['n'], rows: [[7]], truncated: true }))
+    expect(partialCell && keyNumberOf(partialCell)).toMatchObject({ value: 7 })
+    const two = answerTableOf(lookup({ columns: ['new', 'churned'], rows: [[12, 3]] }))
+    expect(two && keyNumberOf(two)).toBeNull()
+    const year = answerTableOf(lookup({ columns: ['year', 'deals'], rows: [[2026, 40]] }))
+    expect(year && keyNumberOf(year)).toMatchObject({ value: 40, labels: ['2026'] })
   })
 
   it('skips a table the answer already wrote out', () => {
@@ -54,6 +78,33 @@ describe('answer tables', () => {
       true,
     )
     expect(table && writtenOut(table, 'CZ leads with 1204 sessions.')).toBe(false)
+    const fence = (viewRows: object[]) =>
+      `CZ leads.\n\n\`\`\`agnes-view\n${JSON.stringify({
+        blocks: [
+          {
+            type: 'table',
+            columns: [{ key: 'country' }, { key: 'sessions', kind: 'number' }],
+            rows: viewRows,
+          },
+        ],
+      })}\n\`\`\``
+    const both = [
+      { country: 'CZ', sessions: 1204 },
+      { country: 'DE, AT', sessions: 998 },
+    ]
+    expect(table && writtenOut(table, fence(both))).toBe(true)
+    expect(table && writtenOut(table, fence(both.slice(0, 1)))).toBe(false)
+    const grouped = `CZ leads.\n\n\`\`\`agnes-view\n${JSON.stringify({
+      blocks: [
+        {
+          type: 'table',
+          columns: [{ key: 'country' }, { key: 'sessions' }],
+          rows: both.slice(0, 1),
+        },
+        { type: 'table', columns: [{ key: 'country' }, { key: 'sessions' }], rows: both.slice(1) },
+      ],
+    })}\n\`\`\``
+    expect(table && writtenOut(table, grouped)).toBe(true)
   })
 
   it('copies as columns and downloads as CSV with raw numbers', () => {
@@ -69,6 +120,12 @@ describe('answer tables', () => {
     expect(both.get('s1')?.map((extra) => extra.kind)).toEqual(['table'])
     const alone = answerExtras([{ key: 's1', parts: [count] }], 'There are 1,204.')
     expect(alone.get('s1')?.[0]).toMatchObject({ kind: 'number', value: 1204 })
+    const record = lookup(
+      { columns: ['month', 'mrr'], rows: [['2026-10', 5]] },
+      { tool_use_id: 'm' },
+    )
+    const recordWithBreakdown = answerExtras([{ key: 's1', parts: [record, breakdown] }], '')
+    expect(recordWithBreakdown.get('s1')?.map((extra) => extra.kind)).toEqual(['table', 'table'])
   })
 
   it('says when the lookup returned only its first rows', () => {
@@ -110,5 +167,55 @@ describe('spreadsheet exports', () => {
       'name,delta\n"\'=HYPERLINK(""x"")",-5\n\'@SUM(A1),-3.5\ntiny,-1e-7',
     )
     expect(tableTsv(table).split('\n')[1]).toBe('\'=HYPERLINK("x")\t-5')
+  })
+
+  it('draws no figure for a restricted result that is empty or all zero, and offers its package once', () => {
+    const row_scope = {
+      policied_tables: ['orders'],
+      restricted_tables: [
+        {
+          table: 'orders',
+          restricted_by: 'policy',
+          state: 'no_access',
+          request_access_packages: [{ slug: 'finance', name: 'Finance', url: 'https://x/p' }],
+        },
+      ],
+    }
+    const zero = lookup({ columns: ['n'], rows: [[0]], row_scope })
+    expect(answerTableOf(zero)).toBeNull()
+    expect(answerTableOf(lookup({ columns: ['n'], rows: [[7]], row_scope }))).not.toBeNull()
+    expect(queryAccessOffersOf(zero)).toEqual([
+      { slug: 'finance', name: 'Finance', tables: ['orders'] },
+    ])
+    expect(queryAccessOffersOf(lookup({ columns: ['n'], rows: [[0]] }))).toEqual([])
+  })
+
+  it('offers one card per package with the union of restricted tables not covered by an explicit card', () => {
+    const scope = (table: string) => ({
+      restricted_tables: [
+        { table, request_access_packages: [{ slug: 'finance', name: 'Finance' }] },
+      ],
+    })
+    const query = (id: string, table: string) =>
+      lookup({ columns: ['n'], rows: [[0]], row_scope: scope(table) }, { tool_use_id: id })
+    const offer = lookup(
+      {
+        status: 'shown',
+        package_access_card: {
+          kind: 'request_access',
+          destination: 'url',
+          package: { slug: 'finance', name: 'Finance', url: 'https://x/p' },
+          tables: [{ id: 'orders', name: 'orders', state: 'no_access' }],
+        },
+      },
+      { tool: 'mcp__agnes-foundation__package_access_offer', tool_use_id: 'o1' },
+    )
+    expect(allQueryAccessOffers([query('a', 'orders'), query('b', 'refunds')])).toMatchObject([
+      { offer: { slug: 'finance', tables: ['orders', 'refunds'] } },
+    ])
+    expect(
+      allQueryAccessOffers([query('a', 'orders'), query('b', 'refunds'), offer]),
+    ).toMatchObject([{ offer: { slug: 'finance', tables: ['refunds'] } }])
+    expect(allQueryAccessOffers([query('a', 'orders'), offer])).toEqual([])
   })
 })

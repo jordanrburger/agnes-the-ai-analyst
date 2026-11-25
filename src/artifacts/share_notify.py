@@ -17,7 +17,6 @@ plain, as ``watch_delivery`` already does for its own messages.
 
 from __future__ import annotations
 
-import html
 import logging
 
 from src.artifacts.grants import GrantDiff
@@ -34,7 +33,8 @@ def _reader_url(artifact: dict) -> str | None:
     from src.artifacts.service import service
 
     try:
-        return service().reader_urls(artifact).get("url")
+        urls = service().reader_urls(artifact)
+        return urls.get("share_url") or urls.get("url")
     except Exception:
         logger.warning("share-notify: could not build a reader url for %s", artifact.get("id"), exc_info=True)
         return None
@@ -49,15 +49,65 @@ def _email_subject(sharer_name: str, title: str) -> str:
     return f"{sharer_name} shared “{title}” with you"
 
 
-def _email_html(sharer_name: str, title: str, role: str, url: str | None) -> str:
-    safe_name = html.escape(sharer_name)
-    safe_title = html.escape(title)
-    safe_role = html.escape(role)
-    body = f"<p>{safe_name} shared “{safe_title}” with you as <strong>{safe_role}</strong>.</p>"
-    if url:
-        safe_url = html.escape(url)
-        body += f'<p><a href="{safe_url}">{safe_url}</a></p>'
-    return body
+_ROLE_PHRASES = {
+    "Reader": "You can read it",
+    "Commenter": "You can read and comment",
+    "Editor": "You can edit it",
+}
+
+
+def _app_url(artifact: dict) -> str:
+    from src.artifacts.access_request_notify import notify_base_url
+
+    return f"{notify_base_url()}/artifacts/{artifact['id']}"
+
+
+def _head_summary(artifact: dict) -> str | None:
+    if artifact.get("summary"):
+        return artifact["summary"]
+    head = artifact.get("head_version")
+    if not head:
+        return None
+    from src.repositories import artifacts_repo
+
+    try:
+        version = artifacts_repo().get_version(artifact["id"], int(head))
+    except Exception:
+        return None
+    return (version or {}).get("summary")
+
+
+def _as_recipient_sees(artifact: dict, user: dict) -> dict:
+    from app.artifacts.access import effective_level
+    from app.auth.elevation import admin_reach, run_unnarrowed
+    from src.artifacts.code_review import as_seen_at
+
+    def seen() -> dict:
+        viewer = {**user, "is_admin": admin_reach(user)}
+        return as_seen_at(artifact, effective_level(viewer, artifact))
+
+    try:
+        return run_unnarrowed(seen)
+    except Exception:
+        logger.warning("share-notify: could not resolve the version %s sees", user.get("id"), exc_info=True)
+        return artifact
+
+
+def _email_body(artifact: dict, sharer_name: str, title: str, role: str) -> tuple[str, str]:
+    from app.auth.email_templates import Card, compose_email
+
+    role_phrase = _ROLE_PHRASES.get(role, f"Your role is {role}")
+    summary = " ".join(str(_head_summary(artifact) or "").split())
+    return compose_email(
+        kind="Shared with you",
+        preheader=f"{role_phrase}.",
+        heading=_email_subject(sharer_name, title),
+        blocks=[
+            Card(title=title, kind="Artifact", snippet=summary[:300], meta=f"{role_phrase} · Shared by {sharer_name}")
+        ],
+        cta=("Open artifact", _app_url(artifact)),
+        why=f"You're getting this because {sharer_name} shared an artifact with you.",
+    )
 
 
 def send_user_email(user: dict, subject: str, text: str, html_body: str) -> bool:
@@ -138,13 +188,9 @@ def send_user_chat(user_id: str, text: str, *, unfurl: bool = True, slack_text: 
     return "not_linked" if _chat_linked(user_id) is False else "failed"
 
 
-def _send_email(user: dict, *, sharer_name: str, title: str, role: str, url: str | None) -> None:
-    send_user_email(
-        user,
-        _email_subject(sharer_name, title),
-        _plain_text(sharer_name, title, role, url),
-        _email_html(sharer_name, title, role, url),
-    )
+def _send_email(user: dict, *, artifact: dict, sharer_name: str, title: str, role: str) -> None:
+    text, html_body = _email_body(_as_recipient_sees(artifact, user), sharer_name, title, role)
+    send_user_email(user, _email_subject(sharer_name, title), text, html_body)
 
 
 def _send_chat(user_id: str, text: str) -> None:
@@ -207,7 +253,11 @@ def _notify_one(
     if not agent_owned:
         _publish(user_id, artifact, prepared["payload"])
     _send_email(
-        prepared["user"], sharer_name=prepared["sharer_name"], title=prepared["title"], role=prepared["role"], url=url
+        prepared["user"],
+        artifact=artifact,
+        sharer_name=prepared["sharer_name"],
+        title=prepared["title"],
+        role=prepared["role"],
     )
     if not agent_owned:
         _send_chat(user_id, prepared["text"])

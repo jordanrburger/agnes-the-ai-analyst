@@ -5,7 +5,11 @@ import type { ApiClient } from '../../api/client'
 import { currentIdentity } from '../../api/identityChange'
 import { prepareArtifactSettings } from '../../pageData'
 
-export function usePrepareArtifacts(api: ApiClient, enabled: boolean) {
+export function usePrepareArtifacts(
+  api: ApiClient,
+  enabled: boolean,
+  spaceReaderEnabled?: boolean,
+) {
   const router = useRouter()
   const queryClient = useQueryClient()
   useEffect(() => {
@@ -22,18 +26,15 @@ export function usePrepareArtifacts(api: ApiClient, enabled: boolean) {
       const route = router.routesById['/artifacts/']
       if (!route) return
       void router.loadRouteChunk(route)?.catch(() => {})
-      void Promise.all([
-        import('../artifacts-filters/firstPage'),
-        prepareArtifactSettings(api, identity),
-      ])
-        .then(([{ prepareArtifactsFirstPage }, page]) => {
-          if (active && page.artifacts)
-            return prepareArtifactsFirstPage(
-              queryClient,
-              api,
-              identity,
-              page.artifacts.space_reader_enabled === true,
-            )
+      const settings = prepareArtifactSettings(api, identity)
+      void import('../artifacts-filters/firstPage')
+        .then(async ({ prepareArtifactsFirstPage }) => {
+          const artifacts =
+            spaceReaderEnabled === undefined ? (await settings).artifacts : undefined
+          const spaceReader =
+            spaceReaderEnabled ?? (artifacts && artifacts.space_reader_enabled === true)
+          if (active && spaceReader !== undefined)
+            return prepareArtifactsFirstPage(queryClient, api, identity, spaceReader)
         })
         .catch(() => {})
     }
@@ -54,5 +55,5 @@ export function usePrepareArtifacts(api: ApiClient, enabled: boolean) {
       cancelAnimationFrame(frame)
       cancel()
     }
-  }, [api, enabled, queryClient, router])
+  }, [api, enabled, queryClient, router, spaceReaderEnabled])
 }

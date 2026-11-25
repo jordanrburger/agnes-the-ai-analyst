@@ -16,7 +16,7 @@ This page covers the shared machinery. Each feature page carries its own builder
 
 | Feature page | What its builder half covers | Where to start in code |
 |---|---|---|
-| [Chat with Agnes → How it works](/features/ask-agnes#how) | one chat turn end to end, the broker, shared chats (co-drive) and their access intersection, a REST example | `app/chat/manager.py`, `app/api/chat.py` |
+| [Chat with Agnes → How it works](/features/ask-agnes#how) | one chat turn end to end, the broker, a REST example | `app/chat/manager.py`, `app/api/chat.py` |
 | [Company data and access → How it works](/features/company-data#how) | the extract.duckdb contract, query modes, per-engine cost guards, server-only tables and filtered snapshots | `src/orchestrator.py`, `src/remote_engines.py`, `app/api/query.py` |
 | [Metrics and business definitions → How it works](/features/metrics#how) | semantic-layer projections, query validation and its advisory warnings, source adapters | `src/semantic/`, `src/semantic/adapters/`, `src/semantic_validation.py` |
 | [Company knowledge → How it works](/features/company-knowledge#how) | the two memory stores, the two corporate-memory generations, memory mining, document collections, knowledge-graph extraction, SharePoint | `src/corporate_memory/`, `app/api/collections.py`, `app/api/graph.py`, `app/api/memory_mining.py`, `connectors/sharepoint/` |
@@ -431,10 +431,9 @@ Events: `RUN_STARTED`, `TEXT_MESSAGE_CONTENT` (delta), `TEXT_MESSAGE_END`, `TOOL
 
 - **Groups and grants** (`docs/RBAC.md`): `user_groups` (system groups `Admin` — short-circuits every check — and `Everyone`), `user_group_members(user_id, group_id, source)` (source separates admin-added from IdP-synced members), `resource_grants(group, resource_type, resource_id)`. No hierarchy, no negative grants; access is the union over groups. Table visibility flows through data packages. Add a resource type by extending the `ResourceType` enum and registering a `ResourceTypeSpec` in `app/resource_types.py` — no migration.
 - **Access policies** (**Admin turns on**, `access_policies.enabled`; `src/access_policy.py`): one SQL SELECT per table that never leaves the server (`remote` or `server_only`), substituted on every server-side read, with `$user_email`, `$user_id`, `$user_groups` bound to the caller.
-- **Who sees what** — one model, five cases:
+- **Who sees what** — one model, four cases:
   - **Your own access.** The union of what your groups are granted: people → groups → grants. Artifacts can additionally be shared with named people (`artifact_user_grants`).
   - **An agent** (`AgentPrincipal`). Owner's current explicit grants ∩ the agent's scope, so it works within its owner's access and may be narrowed further. Never the Admin short-circuit, even when the owner is an admin. One exception: an item a *different* admin grants to the agent directly (`agent_scope.granted_by` ≠ owner) is the agent's own authority and may exceed what the owner holds. When the owner shares the agent (a `ResourceType.AGENT` grant), colleagues run it with the agent's owner-derived authority, while row-level access policies bind to the person actually asking (`caller_user_id` / `caller_email`), so each person sees their own rows. A delegated child session runs as the original caller.
-  - **A shared chat** (`SessionPrincipal`, co-drive). The intersection of all live participants' grants (`chat_session_participants` with `left_at IS NULL`), never any one person's full set.
   - **A data app.** Owner mode (the default, "sharing is publication"): the container queries with the owner's token, so viewers see what the owner's access allows. Viewer mode (`data_identity = 'viewer'`, `DataAppViewerPrincipal`): owner ∩ viewer, row-level policies bind to the viewer, and no internal-table carve-out.
   - **Admin powers over agents.** Owners configure; an admin can read any agent, delete it and revoke its tokens (section 6).
 

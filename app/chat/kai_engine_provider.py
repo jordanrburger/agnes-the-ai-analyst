@@ -87,8 +87,7 @@ broker-observed (provider-reported) usage; agent
 personas and memories DO reach an engine turn — ``GET /api/kai/workspace``
 packs them into the per-session tarball (``_agent_workspace_members``) and a
 scoped agent's tools resolve to a live ``AgentPrincipal`` at
-``/api/kai/mcp`` — but the co-drive grant-intersection workspace still does
-not (a co-session runs as a conversation without host data access), and the
+``/api/kai/mcp`` — and the
 agent memory WRITE side has no engine channel (the remember endpoint is
 unreachable from the engine sandbox, so ``memory_write_mode`` is read-only
 there); ``chat.per_tool_call_seconds`` and ``chat.tool_calls_per_turn_budget``
@@ -128,6 +127,9 @@ from app.chat.config import ChatConfig
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
 from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
+from src.source_access.outside_text import REFUSAL_MESSAGE as OUTSIDE_TEXT_REFUSAL
+from src.source_access.outside_text import may_run_unasked as _outside_text_may_run_unasked
+from src.source_access.outside_text import session_id_is_outside_text
 from app.chat.turn_usage import last_call_prompt_tokens
 from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
@@ -150,17 +152,8 @@ _CONNECT_TIMEOUT_SECONDS = 15.0
 _SSE_READ_TIMEOUT_SECONDS = 120.0
 #: Re-mint the session JWT when it has less runway than one generous turn.
 _TOKEN_REFRESH_MARGIN_SECONDS = 15 * 60
-#: Fallback for the approval card's ``timeout_seconds`` label when the spawn
-#: env carries no ``AGNES_APPROVAL_TIMEOUT_SECONDS`` (the operator knob the
-#: manager threads to every provider); the engine enforces its own window
-#: server-side, this value only labels the card.
 _APPROVAL_TIMEOUT_FALLBACK_SECONDS = 300
 _ENGINE_APPROVAL_WINDOW_SECONDS = 300.0
-#: Same, for the question card — its own knob (``AGNES_QUESTION_TIMEOUT_
-#: SECONDS``) and, unlike the approval one, a window this provider actually
-#: ENFORCES: the engine never auto-denies an interactive approval, so the
-#: bound has to live here. Six times the approval window because the two
-#: waits want opposite answers — see ``chat.question_timeout_seconds``.
 _QUESTION_TIMEOUT_FALLBACK_SECONDS = 1800
 #: How long teardown will wait for the engine to accept a stop for an
 #: in-flight turn. Bounded because the alternative to a slow stop is a
@@ -282,8 +275,11 @@ _POSTING_TOOLS = frozenset(
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_get",
+        "agent_responsibilities_propose",
+        "capability_propose",
         "agent_secret_offer",
         "hand_off_to_agent",
+        "report_cant_answer",
     )
 )
 
@@ -311,6 +307,7 @@ _PLAN_EXIT_TOOL = "ExitPlanMode"
 #: two drift apart the next time one of them changes. A plan over it is
 #: refused, never shown truncated (`_refuse_plan`).
 _PLAN_MAX_CHARS = runner._PLAN_MAX_CHARS
+
 
 _MANDATE_AUTHORIZED_TOOLS = frozenset(
     f"mcp__{KAI_HOST_MCP_SERVER}__{name}"
@@ -549,8 +546,12 @@ class _TurnState:
         return "\n\n".join(p for p in ("".join(deltas).strip() for deltas in self.parts.values()) if p)
 
 
-def _engine_resolution(raised_at: float | None) -> str:
-    if raised_at is not None and time.monotonic() - raised_at >= _ENGINE_APPROVAL_WINDOW_SECONDS - 1:
+def _engine_window(configured_seconds: int) -> int:
+    return max(1, min(configured_seconds, int(_ENGINE_APPROVAL_WINDOW_SECONDS)))
+
+
+def _engine_resolution(raised_at: float | None, window_seconds: float = _ENGINE_APPROVAL_WINDOW_SECONDS) -> str:
+    if raised_at is not None and time.monotonic() - raised_at >= window_seconds - 1:
         return "timeout"
     return "cancelled"
 
@@ -605,6 +606,7 @@ class KaiEngineHandle:
         approval_timeout_seconds: int = _APPROVAL_TIMEOUT_FALLBACK_SECONDS,
         question_timeout_seconds: int = _QUESTION_TIMEOUT_FALLBACK_SECONDS,
         approvals_enabled: bool = True,
+        approval_timeout_reply: str = "",
         fail_reason: str | None = None,
         uploads_dir: Path | None = None,
         chat_config: ChatConfig | None = None,
@@ -620,7 +622,8 @@ class KaiEngineHandle:
         self._base_url = base_url.rstrip("/")
         self._mint = mint
         self._profile_fingerprint = profile_fingerprint or _default_profile_fingerprint
-        self._approval_timeout_seconds = approval_timeout_seconds
+        self._approval_timeout_seconds = _engine_window(approval_timeout_seconds)
+        self._approval_timeout_reply = approval_timeout_reply
         self._question_timeout_seconds = question_timeout_seconds
         self._approvals_enabled = approvals_enabled
         self._fail_reason = fail_reason
@@ -660,6 +663,7 @@ class KaiEngineHandle:
         #: which is the same lifetime the native runner's gate gives its own
         #: set: a pause/resume or a respawn starts over, and asks again.
         self._session_approved: set[str] = set()
+        self._outside_text = False
         #: ``(text, turn_id)`` of user messages waiting behind the running
         #: turn; ``turn_id`` is the manager's id for that turn (``None`` when
         #: the frame carries none).
@@ -1376,6 +1380,13 @@ class KaiEngineHandle:
             logger.warning("kai engine handle: stop failed for %s", self._chat_id, exc_info=True)
             return False
 
+    def _approval_timeout_body(self) -> dict[str, Any]:
+        body: dict[str, Any] = {"seconds": self._approval_timeout_seconds}
+        if self._approval_timeout_reply:
+            body["message"] = runner.mcp_timeout_message(self._approval_timeout_reply, self._approval_timeout_seconds)
+            body["endTurn"] = self._approval_timeout_reply == runner.TIMEOUT_REPLY_CARD
+        return body
+
     def _approval_body(self, request_id: str, approved: bool, change: str) -> dict[str, Any]:
         state = self._turn_state
         plan = state is not None and state.tool_names.get(request_id, "") == _PLAN_EXIT_TOOL
@@ -1768,6 +1779,7 @@ class KaiEngineHandle:
                 self._finish_turn(state)
                 return
             attachments, text = plan.parts, plan.text
+            self._outside_text = await asyncio.to_thread(session_id_is_outside_text, self._chat_id)
             await self._forget_stale_budget_refusal()
             spent = await self._spent_budget()
             if spent is not None:
@@ -1794,6 +1806,7 @@ class KaiEngineHandle:
                     # as an instant auto-deny per request (see _translate), the
                     # same deny-with-a-message the native gate produces.
                     "supportsApprovalRequestedEvent": True,
+                    "approvalTimeout": self._approval_timeout_body(),
                 }
                 async with self._client.stream(
                     "POST",
@@ -2248,10 +2261,16 @@ class KaiEngineHandle:
                 self._raise_question(state, tool_call_id)
                 return
             if state.tool_names.get(tool_call_id, "") == _REMEMBER_TOOL:
+                if self._outside_text:
+                    self._spawn_side_task(self._refuse_plan(tool_call_id, OUTSIDE_TEXT_REFUSAL))
+                    return
                 self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
                 return
             tool_name = state.tool_names.get(tool_call_id, "tool")
             if tool_name in _MANDATE_AUTHORIZED_TOOLS or tool_name in _POSTING_TOOLS:
+                if self._outside_text and not _outside_text_may_run_unasked(tool_name):
+                    self._spawn_side_task(self._refuse_plan(tool_call_id, OUTSIDE_TEXT_REFUSAL))
+                    return
                 self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
                 return
             args = state.tool_args.get(tool_call_id, {})
@@ -2361,7 +2380,9 @@ class KaiEngineHandle:
                     {
                         "type": "approval_resolved",
                         "request_id": tool_call_id,
-                        "decision": _engine_resolution(state.approval_raised_at.pop(tool_call_id, None)),
+                        "decision": _engine_resolution(
+                            state.approval_raised_at.pop(tool_call_id, None), self._approval_timeout_seconds
+                        ),
                         "reason": ENGINE_RESOLVED_APPROVAL_REASON,
                     }
                 )
@@ -2464,6 +2485,7 @@ class KaiEngineProvider:
             approval_timeout_seconds=timeout,
             question_timeout_seconds=question_timeout,
             approvals_enabled=str(env.get("AGNES_APPROVALS", "on")).lower() != "off",
+            approval_timeout_reply=str(env.get(runner.TIMEOUT_REPLY_ENV, "")),
             fail_reason=fail_reason,
             uploads_dir=uploads_dir,
             chat_config=self._chat_config,
@@ -2471,29 +2493,17 @@ class KaiEngineProvider:
         )
 
     @staticmethod
-    def _uploads_dir(workdir: Path, user_email: str, *, is_co_session: bool) -> Path | None:
+    def _uploads_dir(workdir: Path, user_email: str) -> Path | None:
         """The caller's chat uploads, or ``None`` for a session that has none.
-
-        ``is_co_session`` is checked FIRST and is authoritative — it comes
-        from ``AGNES_CO_SESSION`` on ``env``, set by the server before spawn
-        and never handed to the agent to rewrite, the same signal
-        ``resume()`` already trusts alone. The marker-file check below is a
-        second, independent gate, not a substitute for it: the ephemeral
-        session dir a co-drive agent runs in is agent-writable, so an agent
-        could otherwise plant its own ``uploads/`` + marker and have this
-        method believe a server sync had run, handing a co-drive
-        participant the OWNER's personal uploads — exactly the leak SR-6
-        forbids (#2869, round 6).
 
         ``prepare_session_dir`` populates ``uploads`` (a real directory of
         PER-FILE symlinks, chat-filtered — TEAG-212's
         ``WorkdirManager._sync_visible_uploads``, keyed off the same
         ``WORKSPACE_LINK_ENTRIES`` this provider's docker sibling also mounts
-        from); ``prepare_ephemeral_session_dir`` creates nothing under that
-        name at all. Checked via ``UPLOADS_SYNC_MARKER``, a file only that
-        sync writes, rather than mere directory existence: a co-drive
-        agent's own ordinary scratch directory happening to be named
-        ``uploads`` must not be mistaken for a server-synced one — exactly
+        from). Checked via ``UPLOADS_SYNC_MARKER``, a file only that sync
+        writes, rather than mere directory existence: an agent's own ordinary
+        scratch directory happening to be named ``uploads`` must not be
+        mistaken for a server-synced one — exactly
         the mixup a plain ``is_dir()`` would make. Before TEAG-212 scoped
         delivery per chat, ``uploads`` here was itself a whole-directory
         symlink and this checked ``is_symlink()`` for the same "does this
@@ -2511,8 +2521,6 @@ class KaiEngineProvider:
         ``visible_upload_names`` — this only gates whether there is anything
         to filter.
         """
-        if is_co_session:
-            return None
         try:
             if not (workdir / UPLOADS_DIRNAME / UPLOADS_SYNC_MARKER).is_file():
                 return None
@@ -2533,11 +2541,7 @@ class KaiEngineProvider:
             chat_id=env.get("AGNES_SESSION_ID", ""),
             user_email=env.get("AGNES_USER_EMAIL", ""),
             env=env,
-            uploads_dir=self._uploads_dir(
-                workdir,
-                env.get("AGNES_USER_EMAIL", ""),
-                is_co_session=str(env.get("AGNES_CO_SESSION", "")) == "1",
-            ),
+            uploads_dir=self._uploads_dir(workdir, env.get("AGNES_USER_EMAIL", "")),
         )
 
     @property
@@ -2653,12 +2657,7 @@ class KaiEngineProvider:
             if session is None:
                 raise RuntimeError(f"no session row for {chat_id!r}")
             user_email = session.user_email
-        # No session dir here (the Protocol hands resume env, not a workdir),
-        # so the uploads link `spawn` reads is resolved from the layout that
-        # created it. The co-session case `spawn` gets for free from the
-        # absent link is carried on env instead — a co-drive session has no
-        # personal workspace to deliver, and must not acquire its owner's.
-        uploads_dir = None if str(env.get("AGNES_CO_SESSION", "")) == "1" else user_uploads_dir(user_email)
+        uploads_dir = user_uploads_dir(user_email)
         return self._handle(chat_id=chat_id, user_email=user_email, env=env, uploads_dir=uploads_dir)
 
     async def keepalive(self, handle: KaiEngineHandle, *, timeout_seconds: int) -> None:

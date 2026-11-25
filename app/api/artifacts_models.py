@@ -83,6 +83,10 @@ class ArtifactReaderUrls(_Out):
     meta_url: str | None = None
     versions_url: str | None = None
     review_url: str | None = None
+    share_url: str | None = Field(
+        default=None,
+        description="Readable link `<main host>/a/<four words>`; null before the first published version.",
+    )
 
 
 class ArtifactOut(ArtifactReaderUrls):
@@ -189,12 +193,20 @@ class ArtifactHeadSummary(_Out):
 
 
 class ArtifactCover(_Out):
-    cover_source: Literal["author", "extracted", "generated"] = Field(
-        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated."
+    cover_source: Literal["author", "extracted", "rendered", "generated"] = Field(
+        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, a screenshot Agnes took, or generated."
     )
     cover_url: str = Field(
         description="Main-host path of the cover image; the h query parameter changes whenever the image does."
     )
+
+
+class ArtifactThumb(_Out):
+    """Small WebP delivery copies of the artifact's stored cover, fetched in bundles from ``GET /api/artifacts/thumbs``."""
+
+    widths: list[int] = Field(description="Widths in pixels that have a delivery copy, largest first.")
+    sha: dict[str, str] = Field(description="The sha256 of each width's WebP, keyed by the width as a string.")
+    placeholder: str = Field(description="A tiny blurred WebP as a data URL, shown until the bundle arrives.")
 
 
 class OwnershipTransferPerson(_Out):
@@ -282,6 +294,10 @@ class ArtifactViewerContext(_Out):
     is_admin: bool
     owner_name: str | None = None
     ask_url: str | None = Field(default=None, description="Ask Agnes on this artifact, when the caller may start one.")
+    agnes_panel: bool = Field(
+        default=False,
+        description="The caller gets the Agnes panel on this artifact: managers to ask and edit, readers to ask.",
+    )
     may_start_chat: bool = Field(description="The caller may open a chat, e.g. to incorporate a comment.")
     last_read: ArtifactLastRead | None = Field(
         default=None, description="The version the caller last opened and when, while readership is on."
@@ -394,13 +410,18 @@ class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
         default=None, description="Only with include=settings: what the settings sheet needs at the caller's level."
     )
 
-    cover_source: Literal["author", "extracted", "generated"] | None = Field(
+    cover_source: Literal["author", "extracted", "rendered", "generated"] | None = Field(
         default=None,
-        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, a screenshot Agnes took, or generated.",
     )
     cover_url: str | None = Field(
         default=None,
         description="Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
+    )
+    offline_copies: bool | None = Field(
+        default=None,
+        description="Only in GET /api/artifacts/{id}: whether this instance lets the iPhone app save artifacts to "
+        "read without a connection.",
     )
     ownership_transfer: OwnershipTransfer | None = Field(
         default=None,
@@ -424,6 +445,18 @@ class ArtifactSpaceRef(_Out):
     title: str
 
 
+class ArtifactSpacePreviewItem(_Out):
+    """One of the first members of a space the caller can read, as its card in the list draws it."""
+
+    id: str
+    title: str
+    thumb: ArtifactThumb | None = Field(
+        default=None,
+        description="Delivery copies of the member's stored cover the caller may see; null without one or while "
+        "the artifact_static_previews switch is off.",
+    )
+
+
 class ArtifactBestSection(_Out):
     """The section of the current document, or of one of its Pages, that best matches a semantic search."""
 
@@ -436,6 +469,36 @@ class ArtifactBestSection(_Out):
         description="The Page the section belongs to, for a link to /artifacts/{id}/pages/{page_id}; null for the home document.",
     )
     page_title: str | None = Field(default=None, description="Title of that Page; null for the home document.")
+    section_id: str | None = Field(
+        default=None,
+        description=(
+            "Section address: the id to pass to GET /api/artifacts/{id}/pages/{page}/sections/{section_id} "
+            "(page 'home' for the home document) together with `version` = `revision`. Null when "
+            "`address_unavailable` gives the reason. A locator for that revision, not a permission."
+        ),
+    )
+    revision: int | None = Field(
+        default=None, description="The revision of the home document or Page that section_id belongs to."
+    )
+    section_sha256: str | None = Field(
+        default=None,
+        description=(
+            "SHA-256 of the whole section (with its subsections) at that revision; pass it as expected_sha256 "
+            "to replace the section (Markdown sources only)."
+        ),
+    )
+    address_unavailable: (
+        Literal["no_markdown", "too_many_sections", "not_a_section", "no_source_access", "stale", "unavailable"] | None
+    ) = Field(
+        default=None,
+        description=(
+            "Why the section address is null: no_markdown (no retained Markdown source), too_many_sections "
+            "(over the instance's section limit), not_a_section (the match is the decision log or a Page "
+            "description), no_source_access (you may read the result but not its retained source), stale "
+            "(the index is behind the current revision; reindexing is queued), unavailable (Pages and "
+            "sections are switched off). Null when the address is set."
+        ),
+    )
 
 
 class ArtifactListItem(ArtifactDetail):
@@ -448,6 +511,7 @@ class ArtifactListItem(ArtifactDetail):
     space_member_count: int | None = None
     space_locked_count: int | None = None
     space_preview: list[str] | None = None
+    space_preview_items: list[ArtifactSpacePreviewItem] | None = None
     spaces: list[ArtifactSpaceRef] | None = None
     via_group_ids: list[str] | None = None
     open_comments: int | None = None
@@ -500,6 +564,27 @@ class ArtifactListItem(ArtifactDetail):
     capabilities: ArtifactCapabilities | None = Field(
         default=None, description="What the caller may do with this row, so a client never has to guess."
     )
+    thumb: ArtifactThumb | None = Field(
+        default=None,
+        description="Delivery copies of the stored cover the caller may see; null without one or while "
+        "the artifact_static_previews switch is off.",
+    )
+
+
+class ArtifactSearchStats(_Out):
+    dimensions: int = Field(description="Numbers in the vector the search turned the query into.")
+    candidates: int = Field(description="Results the meaning and word ranking found together, before paging.")
+    reread: int | None = Field(
+        default=None, description="Results the re-ranking model reordered; absent when it did not run."
+    )
+    vectors_compared: int | None = Field(
+        default=None,
+        description=(
+            "Section vectors of the whole instance the query was compared with, rounded down to two significant "
+            "digits; absent below 100 vectors and when the instance ranks in its database and does not compare them all."
+        ),
+    )
+    compare_ms: float | None = Field(default=None, description="Time that comparison took, with vectors_compared.")
 
 
 class ArtifactListResponse(_Out):
@@ -522,6 +607,10 @@ class ArtifactListResponse(_Out):
             "it is not configured, failed or ran out of time and the results keep the order of the meaning and word "
             "ranking combined."
         ),
+    )
+    search_stats: ArtifactSearchStats | None = Field(
+        default=None,
+        description="Only with search_mode semantic: what this search did, for showing it to the reader.",
     )
     partial: bool | None = Field(
         default=None,
@@ -621,6 +710,12 @@ class ArtifactByShareResponse(_Out):
     status: str | None = None
     head_version: int | None = None
     url: str | None = None
+    share_url: str | None = Field(
+        default=None, description="Readable link on the main host; null before the first published version."
+    )
+    origin_checked: bool | None = Field(
+        default=None, description="True when the request's `origin` matched this instance's public URL."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -719,6 +814,50 @@ class ArtifactSummarySuggestion(_Out):
     suggestion_token: str
 
 
+class ArtifactReadAloudVoice(_Out):
+    id: str
+    name: str
+    gender: str
+    default: bool
+
+
+class ArtifactReadAloudLanguage(_Out):
+    code: str
+    label: str
+    voices: list[ArtifactReadAloudVoice] = Field(default_factory=list)
+
+
+class ArtifactReadAloudMark(_Out):
+    part: int = Field(description="The audio part this sentence is in.")
+    at: float = Field(description="Where in that part the sentence starts, as a share of its length from 0 to 1.")
+    text: str = Field(description="The sentence as it stands in the document, before it is turned into speech.")
+    block: bool = Field(description="The sentence starts a paragraph, heading, list item or table row.")
+
+
+class ArtifactReadAloudPlan(_Out):
+    version: int
+    language: str = Field(description="The language the document is read in: the voice's language.")
+    detected_language: str
+    voice: str | None = Field(default=None, description="The voice reading it; null until its language is detected.")
+    languages: list[ArtifactReadAloudLanguage]
+    status: Literal["preparing", "ready", "failed"] = Field(
+        description="`preparing` while the background job is still making parts; `ready` when every part is made."
+    )
+    chunks: int = Field(description="How many audio parts the document is read in; fetch them in order from 0.")
+    texts: list[str] = Field(
+        default_factory=list,
+        description="The words each part says, after brackets, symbols and abbreviations are turned into speech.",
+    )
+    ready: list[bool] = Field(default_factory=list, description="For each part, whether its audio is made.")
+    truncated: bool = Field(
+        default=False, description="The document is longer than read aloud reads; the parts stop before its end."
+    )
+    marks: list[ArtifactReadAloudMark] = Field(
+        default_factory=list,
+        description="Where each sentence starts in the audio, in reading order, so a reader can start from any of them.",
+    )
+
+
 class ArtifactEmbedCodesResponse(_Out):
     codes: dict[str, str] = Field(description="version number -> one-time code")
     expires_in: int
@@ -755,6 +894,11 @@ class ArtifactDataRefusal(_Out):
     source: str | None = None
     source_id: str | None = Field(default=None, description="The source to connect, when it is a valid id.")
     refreshed_at: str | None = None
+
+
+class ArtifactDataMissingColumn(_Out):
+    query: str | None = None
+    column: str = Field(description="`<input>.<column>` of a certified query's MCP input, absent from every row.")
 
 
 class ArtifactDataAttempt(_Out):
@@ -806,6 +950,7 @@ class ArtifactDataStatus(_Out):
     stale: bool = False
     last_error: ArtifactDataError | None = None
     refusals: list[ArtifactDataRefusal] = []
+    missing_columns: list[ArtifactDataMissingColumn] = []
     last_attempt: ArtifactDataAttempt | None = None
     refresh: ArtifactDataRefreshState | None = None
 
@@ -989,6 +1134,18 @@ class DeliveryTestResult(_Out):
 # ---------------------------------------------------------------------------
 # live data, code review
 # ---------------------------------------------------------------------------
+class ArtifactCertifiedLock(_Out):
+    query_name: str
+    certified_query_slug: str
+    certification_id: str
+    certified_at: str
+    locked_at: str
+    locked_by_email: str | None = None
+    behind: bool = Field(description="A newer certification or a changed definition exists.")
+    revoked: bool = Field(description="The locked certification was revoked, so the entry shows no rows.")
+    in_use: bool = Field(description="The current version has an entry of that name over this certified query.")
+
+
 class ArtifactDataSettings(_Out):
     data_mode: str
     data_identity_user_id: str | None = None
@@ -996,6 +1153,10 @@ class ArtifactDataSettings(_Out):
     remote_allowed: bool
     public_snapshot_allowed: bool
     share_generation: int
+    certified_locks: list[ArtifactCertifiedLock] = Field(
+        default_factory=list,
+        description="Version locks of certified query entries, unused ones included.",
+    )
 
 
 class ArtifactDataQuery(_Out):
@@ -1009,6 +1170,18 @@ class ArtifactDataQuery(_Out):
     last_error: str | None = None
     last_attempt_at: str | None = None
     sql: str | None = Field(default=None, description="Editors only.")
+    certified_query: str | None = Field(
+        default=None, description="Editors only: the certified query this entry runs, by slug."
+    )
+    locked: bool | None = Field(
+        default=None, description="Editors only: the certified entry is kept on one version of its query."
+    )
+    behind: bool | None = Field(
+        default=None, description="Editors only: a newer version of the query is certified or its definition changed."
+    )
+    revoked: bool | None = Field(
+        default=None, description="Editors only: the locked version was revoked, so the entry shows no rows."
+    )
     parameters: list[dict[str, Any]] | None = Field(
         default=None,
         description=(
@@ -1026,6 +1199,10 @@ class ArtifactDataQuery(_Out):
     )
     stale: bool | None = Field(default=None, description="True when an earlier result is shown after a failed run.")
     run_date: str | None = Field(default=None, description="The UTC date the fetch arguments were resolved for.")
+    missing_columns: dict[str, list[str]] | None = Field(
+        default=None,
+        description="Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
+    )
     refusal: dict[str, Any] | None = Field(
         default=None,
         description="Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | "
@@ -1057,6 +1234,16 @@ class ArtifactVerification(_Out):
     certified_by_email: str | None = None
     check_health: str | None = None
     last_check_at: str | None = None
+    locked: bool | None = Field(
+        default=None, description="A certified entry its author keeps on one version of the query."
+    )
+    behind: bool | None = Field(
+        default=None, description="The locked version is older than the newest certification or definition."
+    )
+    missing_columns: dict[str, list[str]] | None = Field(
+        default=None,
+        description="Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
+    )
     data_as_of: str | None = None
     expires_at: str | None = None
     checked_at: str
@@ -1336,6 +1523,10 @@ class ArtifactCommentThread(_Imported):
     replies: list[ArtifactCommentReply] | None = None
     mentions: list[ArtifactCommentMention] | None = None
     mine: bool | None = None
+    anchor_stale: bool | None = Field(
+        default=None,
+        description="Passage threads only: true when the quoted text is no longer found exactly once in the version readers see.",
+    )
     artifact_title: str | None = None
     url: str | None = None
 
@@ -1408,12 +1599,18 @@ class WatchSurfaces(_Out):
     agnes: bool
     telegram: bool
     slack: bool
+    google_chat: bool | None = Field(default=None, description="Present only while Google Chat is on for the instance.")
 
 
 class WatchSurfaceStatus(_Out):
     agnes: str
     telegram: str
     slack: str
+    google_chat: str | None = Field(
+        default=None,
+        description="ready, not_linked, not_reachable or not_configured; "
+        "present only while Google Chat is on for the instance.",
+    )
 
 
 class WatchChannelsResponse(_Out):
@@ -1640,6 +1837,196 @@ class ArtifactLinksResponse(_Out):
     referenced_by: list[ArtifactLinkItem]
 
 
+class ArtifactNearbyOpen(_Out):
+    tool: Literal["artifact_page_section_read", "artifact_page_read", "artifact_read"] = Field(
+        description="The read tool that opens the matched place: the exact Page section when its id is known, "
+        "otherwise the Page or the home document, where the snippet says what to look for."
+    )
+    artifact_id: str
+    page_id: str | None = None
+    section_id: str | None = None
+
+
+class ArtifactNearbyPair(_Out):
+    source_heading: str = Field(description="Heading path of the matched section of the source; empty without one.")
+    source_page_id: str | None = Field(
+        default=None, description="The source section's Page; null for the home document."
+    )
+    heading: str = Field(description="Heading path of the matched section of the result; empty without one.")
+    page_id: str | None = Field(default=None, description="The result section's Page; null for the home document.")
+    snippet: str = Field(description="The start of the result section as plain text, at most 240 characters.")
+    open: ArtifactNearbyOpen
+
+
+class ArtifactNearbyTopPair(_Out):
+    source_heading: str = Field(description="Last part of the source section's heading path; empty without one.")
+    heading: str = Field(description="Last part of the result section's heading path; empty without one.")
+
+
+class ArtifactNearbyExplanation(_Out):
+    coverage_pct: int = Field(
+        description="The score as a whole percentage, 0 to 100; at section level the section similarity."
+    )
+    top_pair: ArtifactNearbyTopPair | None = Field(default=None, description="The strongest matched pair.")
+    shared_terms: list[str] = Field(
+        description="Up to 6 lower-case words or two-word phrases found in both sides of the matched pairs, "
+        "excluding stopwords, numbers and words of the titles and headings, most frequent first; may be empty."
+    )
+    sentence: str = Field(description="One English sentence built from the three fields above.")
+
+
+class ArtifactNearbyItem(_Out):
+    artifact_id: str
+    title: str
+    page_id: str | None = Field(default=None, description="The Page compared, at Page and section level.")
+    page_title: str | None = None
+    score: float = Field(
+        description="Share of the source covered by the result, 0 to 1, weighted by section length. "
+        "Directional, and not a probability of a duplicate."
+    )
+    matched: int = Field(description="How many source sections found a close section in the result.")
+    already_linked: bool = Field(description="A reference or related link already joins the two artifacts.")
+    pairs: list[ArtifactNearbyPair]
+    explanation: ArtifactNearbyExplanation = Field(
+        description="Why the result is close, computed from the matched sections without calling a model."
+    )
+
+
+class ArtifactNearbySource(_Out):
+    artifact_id: str
+    page_id: str | None = None
+    heading: str | None = None
+
+
+class ArtifactNearbyIndex(_Out):
+    status: Literal["ok", "not_configured", "pending", "model_changed", "not_indexable", "deadline", "unavailable"]
+    reason: str | None = None
+    partial: bool = Field(
+        description="Some artifacts you may read were left out because their index is stale or built "
+        "with another model."
+    )
+
+
+class ArtifactNearbyResponse(_Out):
+    level: Literal["artifact", "page", "section"]
+    source: ArtifactNearbySource
+    index: ArtifactNearbyIndex
+    data: list[ArtifactNearbyItem]
+    has_more: bool
+    next_cursor: str | None = None
+
+
+class ArtifactReviewOwner(_Out):
+    id: str
+    name: str | None = None
+    active: bool = Field(description="False when the owner's account is deactivated.")
+
+
+class ArtifactReviewSpace(_Out):
+    id: str
+    title: str
+
+
+class ArtifactReviewOpens(_Out):
+    total: int
+    unique: int
+
+
+class ArtifactReviewSameTitle(_Out):
+    count: int = Field(description="Other artifacts you may read with the same title, ignoring case and spaces.")
+    ids: list[str] = Field(description="Up to 5 of their ids.")
+    truncated: bool
+
+
+class ArtifactReviewRow(_Out):
+    id: str
+    title: str
+    origin: str
+    owner: ArtifactReviewOwner
+    spaces: list[ArtifactReviewSpace] = Field(description="The Spaces it is in that you may read.")
+    original_updated_at: datetime | None = Field(
+        default=None, description="The source system's last change, for an imported artifact."
+    )
+    last_edit_in_agnes: datetime | None = Field(
+        default=None,
+        description="The last change made in Agnes: for an imported artifact null until someone publishes here; "
+        "otherwise the latest of the home document and its Pages.",
+    )
+    effective_updated_at: datetime | None = None
+    age_bucket: Literal["under_90_days", "90_to_365_days", "1_to_3_years", "over_3_years", "unknown"]
+    inbound_references: int = Field(
+        description="References found in the home documents of other artifacts you may read. Pages are not "
+        "scanned, so zero does not prove that nothing links here."
+    )
+    related_links: int = Field(description="Related links to or from other artifacts you may read.")
+    opens_180d: ArtifactReviewOpens | None = Field(
+        default=None, description="Opens in the last 180 days; null where you may not see the artifact's readership."
+    )
+    same_title: ArtifactReviewSameTitle
+    can_trash: bool = Field(description="You may move it to the trash.")
+
+
+class ArtifactReviewSpaceCount(_Out):
+    id: str
+    title: str
+    count: int
+
+
+class ArtifactReviewSummary(_Out):
+    total: int
+    by_origin: dict[str, int]
+    owner_active: int
+    owner_inactive: int
+    by_age: dict[str, int]
+    zero_inbound_references: int
+    with_same_title: int
+    by_space: list[ArtifactReviewSpaceCount] = Field(description="The 20 Spaces you may read holding most rows.")
+
+
+class ArtifactReviewResponse(_Out):
+    data: list[ArtifactReviewRow]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+    next_cursor: str | None = Field(default=None, description="Pass back as cursor for the next page; null at the end.")
+    sort: Literal["oldest", "newest", "inbound", "opens", "title"]
+    summary: ArtifactReviewSummary
+
+
+class ArtifactReviewTrashRequest(BaseModel):
+    """``ids`` (1-100, unique) to move to the trash; ``dry_run`` reports what would happen and changes nothing."""
+
+    ids: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(min_length=1, max_length=100)
+    dry_run: bool = False
+
+
+class ArtifactReviewLinkedFrom(_Out):
+    id: str
+    title: str
+    kind: Literal["reference", "related"]
+
+
+class ArtifactReviewTrashItem(_Out):
+    id: str
+    result: Literal["trashed", "would_trash", "already_trashed", "forbidden", "not_found", "error"]
+    code: str | None = None
+    retryable: bool | None = None
+    linked_from: list[ArtifactReviewLinkedFrom] | None = Field(
+        default=None, description="Dry run only: up to 10 artifacts you may read that link to it."
+    )
+    linked_from_truncated: bool | None = None
+    linked_from_error: bool | None = Field(
+        default=None, description="Dry run only: true when the links could not be read; linked_from is then null."
+    )
+
+
+class ArtifactReviewTrashResponse(_Out):
+    dry_run: bool
+    data: list[ArtifactReviewTrashItem]
+    counts: dict[str, int]
+
+
 class ArtifactRelatedCreated(_Out):
     id: str
     title: str
@@ -1708,14 +2095,30 @@ class ArtifactKnowledgeArtifact(_Out):
 
 class ArtifactKnowledgeHeading(_Out):
     level: int
-    text: str
-    offset: int = Field(description="Character offset where the heading starts in the text artifact_read returns.")
+    text: str = Field(description="The heading as plain text, without Markdown markup.")
+    offset: int = Field(
+        description="Character offset (not bytes) where the heading starts in the Markdown source of the revision, "
+        "the text artifact_read returns."
+    )
+    id: str | None = Field(
+        default=None,
+        description="The section id for the page section tools; present only when the caller may read the source.",
+    )
+    parent_id: str | None = Field(
+        default=None, description="The id of the enclosing section; present together with id."
+    )
 
 
 class ArtifactKnowledgeOutline(_Out):
     version: int | None = None
+    revision: int | None = Field(default=None, description="The revision the headings and offsets belong to.")
     representation: str | None = None
     total_chars: int
+    status: Literal["ok", "no_source", "too_many", "unavailable"] | None = Field(
+        default=None,
+        description="ok when headings come from the revision's section map; no_source when the revision keeps no "
+        "Markdown source; too_many when it has more sections than the instance lists; unavailable otherwise.",
+    )
     error: str | None = None
     headings: list[ArtifactKnowledgeHeading]
 

@@ -1,7 +1,7 @@
 ------------------------------ MODULE SessionFlow ------------------------------
 EXTENDS Naturals
 
-CONSTANTS CoDriveEscalates, OwnerReadsTranscript, MemoryCarries, Private, DelegationGuard
+CONSTANTS ForeignDriveEscalates, OwnerReadsTranscript, MemoryCarries, Private, DelegationGuard
 
 Users == {"s", "p"}
 Allowed == [u \in Users |-> u = "s"]
@@ -29,16 +29,8 @@ Drive(u) ==
   /\ ~(private /\ u # "s")
   /\ pending' = u
   /\ drovers' = drovers \cup {u}
-  /\ origin' = IF u # "s" /\ CoDriveEscalates THEN "refused" ELSE origin
+  /\ origin' = IF u # "s" /\ ForeignDriveEscalates THEN "refused" ELSE origin
   /\ UNCHANGED <<inflight, transcript, memory, private, foreignRead, leak>>
-  /\ UNCHANGED childVars
-
-Join(u) ==
-  /\ u # "s"
-  /\ ~private
-  /\ drovers' = drovers \cup {u}
-  /\ origin' = IF Private THEN "refused" ELSE origin
-  /\ UNCHANGED <<pending, inflight, transcript, memory, private, foreignRead, leak>>
   /\ UNCHANGED childVars
 
 StartRead ==
@@ -121,7 +113,7 @@ ReadForeignParent ==
   /\ UNCHANGED <<origin, pending, inflight, transcript, memory, private, drovers, foreignRead, childVars>>
 
 Next ==
-  \/ \E u \in Users : Drive(u) \/ Join(u) \/ ReadTranscript(u) \/ NextRun(u) \/ Delegate(u) \/ ReadChild(u)
+  \/ \E u \in Users : Drive(u) \/ ReadTranscript(u) \/ NextRun(u) \/ Delegate(u) \/ ReadChild(u)
   \/ StartRead \/ FinishRead \/ Remember \/ ChildRead \/ Answer \/ ReadForeignParent
 
 Spec == Init /\ [][Next]_vars

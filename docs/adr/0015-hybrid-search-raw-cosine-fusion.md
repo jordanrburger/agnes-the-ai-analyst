@@ -112,8 +112,7 @@ first 10 passages, which is what an agent gets with the default `k=10`):
 
 The fusion above is unchanged. Search still returned `k` results for any query
 that shared one word with the text, and the combined search rescaled every
-source to 0..1, so the weakest hit read 0.0 and the strongest 1.0. Behind the
-`knowledge_search_relevance_floor` switch, a passage is kept only when its
+source to 0..1, so the weakest hit read 0.0 and the strongest 1.0. A passage is kept only when its
 content-word lexical score is at least `knowledge.retrieval.min_lexical` (0.3)
 or its raw cosine is at least `knowledge.retrieval.min_cosine` (0.58), the
 combined search returns each hit's own score, and question words do not count

@@ -457,6 +457,10 @@ export function adminDataSourcesApi(api: ApiClient) {
       const n = (v: unknown) => (typeof v === 'number' ? v : null)
       return { facts: n(raw?.facts), edges: n(raw?.edges) }
     },
+    spServerCredentials: async (): Promise<{ certificateEnvs: string[] }> => {
+      const raw = await unwrap(api.GET('/api/admin/sharepoint/server-credentials'))
+      return { certificateEnvs: raw?.certificate_envs ?? [] }
+    },
     spCertificate: async (id: string): Promise<{ ok: boolean; reason: string | null }> => {
       const raw = (await unwrap(
         api.GET('/api/admin/sharepoint/connections/{connection_id}/certificate', {

@@ -12,6 +12,8 @@ import {
   Trash2,
   BarChart3,
   Bell,
+  Bot,
+  Code,
   Coins,
   Database,
   FileText,
@@ -25,6 +27,7 @@ import {
   Timer,
   Users,
 } from '@keboola/design/icons'
+import { CopyFromLiveNote } from '../data-app-code/CopyFromLiveDialog'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
@@ -52,6 +55,8 @@ import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { CompactDropZone } from './CompactDropZone'
 import { DeploymentsSection } from './deployments'
 import { JobsSection } from './jobs'
+import { PushAccessSection } from './pushAccess'
+import { CodeSection } from '../data-app-code/CodeSection'
 import {
   FILES_CACHE_CUSTOM,
   FILES_CACHE_OPTIONS,
@@ -67,6 +72,7 @@ import { LabelsSection } from './LabelsSection'
 import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
+import { AgentAccessBlock } from './AgentAccess'
 import { GRANTS_WORDS, IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
@@ -77,7 +83,6 @@ import {
   FILES_QUERY_KEY,
 } from './keys'
 import {
-  queryCostEnabledOf,
   type DataAppDetail,
   type DataAppFile,
   type DataAppPatchResult,
@@ -134,13 +139,28 @@ function formatIdleTimeout(seconds: number): string {
   return pluralize(minutes, 'minute')
 }
 
-const IDLE_TIMEOUT_OPTIONS: SelectOption[] = [
-  ...IDLE_TIMEOUT_PRESETS.map((seconds) => ({
-    value: String(seconds),
-    label: formatIdleTimeout(seconds),
-  })),
-  { value: IDLE_TIMEOUT_CUSTOM, label: 'Custom…' },
-]
+const ADMIN_ONLY = 'Only an admin can set it'
+
+function idleTimeoutOptions(ownerMaxSeconds: number | null, current: number): SelectOption[] {
+  return [
+    ...IDLE_TIMEOUT_PRESETS.map((seconds) => ({
+      value: String(seconds),
+      label: formatIdleTimeout(seconds),
+      unavailable:
+        ownerMaxSeconds !== null && seconds > ownerMaxSeconds && seconds !== current
+          ? ADMIN_ONLY
+          : null,
+    })),
+    { value: IDLE_TIMEOUT_CUSTOM, label: 'Custom…' },
+  ]
+}
+
+function sleepModeOptions(pauseLocked: boolean): SelectOption[] {
+  return SLEEP_MODE_OPTIONS.map((option) => ({
+    ...option,
+    unavailable: pauseLocked && option.value === 'pause' ? ADMIN_ONLY : null,
+  }))
+}
 
 function idleTimeoutChoice(seconds: number): string {
   return IDLE_TIMEOUT_PRESETS.includes(seconds) ? String(seconds) : IDLE_TIMEOUT_CUSTOM
@@ -219,7 +239,10 @@ interface SectionsContext {
   canBindServiceAccount: boolean
   form: FormSections
   canChat: boolean
+  agentAccess: boolean
   openShare?: () => void
+  codeOpen?: boolean | null
+  onCodeOpenChange?: (open: boolean) => void
 }
 
 interface AccessRow {
@@ -325,7 +348,7 @@ function IdentitySection({
           : identityNoteOwner(app.owner_email)}
     </p>
   )
-  if (!canEdit || (app.service_account && !isAdmin)) return note
+  if (!canEdit || (app.service_account && !isAdmin)) return <>{note}</>
   return (
     <>
       {note}
@@ -460,6 +483,7 @@ function IdentityForm({
           id: 'identity',
           title: 'Data identity',
           disableSubmitUntilDirty: true,
+          inlineSubmit: true,
           intro,
           fields: [
             {
@@ -486,7 +510,7 @@ function IdentityForm({
                   <>
                     {copy.long}
                     {!viewer && app.visibility !== 'private' && (
-                      <strong style={{ display: 'block' }}>{OWNER_SHARED_WARNING}</strong>
+                      <strong className="tw:block">{OWNER_SHARED_WARNING}</strong>
                     )}
                   </>
                 )
@@ -579,9 +603,9 @@ function LogsSection({
     ? 'Failed to load logs: ' + errMessage(logs.error)
     : logs.data.logs || '(no logs yet)'
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className="tw:flex tw:flex-col tw:gap-2.5">
       {!failed && logs.data.logs && (
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="tw:flex tw:gap-2">
           <ClipboardButton text={logs.data.logs} tooltip="Copied" variant="secondary" size="small">
             Copy logs
           </ClipboardButton>
@@ -665,6 +689,13 @@ function SettingsSection({
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const currentIdleSeconds = app.idle_timeout_s ?? IDLE_TIMEOUT_DEFAULT
+  const limits = isAdmin ? null : (app.sleep_limits ?? null)
+  const ownerMaxSeconds = limits ? limits.max_idle_timeout_s : null
+  const customMaxMinutes =
+    ownerMaxSeconds === null
+      ? IDLE_TIMEOUT_MAX_MINUTES
+      : Math.max(Math.floor(ownerMaxSeconds / 60), Math.round(currentIdleSeconds / 60))
+  const pauseLocked = !!limits && !limits.owner_pause_allowed && app.sleep_mode !== 'pause'
 
   return (
     <>
@@ -686,7 +717,7 @@ function SettingsSection({
               name: 'idle_timeout_choice',
               label: 'Put the app to sleep after',
               required: true,
-              options: IDLE_TIMEOUT_OPTIONS,
+              options: idleTimeoutOptions(ownerMaxSeconds, currentIdleSeconds),
               help: 'How long the app can go without a visit before it is put to sleep to save resources. It starts again on the next visit, which takes a moment.',
             },
             {
@@ -695,8 +726,11 @@ function SettingsSection({
               label: 'Custom time (minutes)',
               required: true,
               min: 1,
-              max: IDLE_TIMEOUT_MAX_MINUTES,
-              help: 'Between 1 minute and 48 hours (2880 minutes).',
+              max: customMaxMinutes,
+              help:
+                ownerMaxSeconds === null
+                  ? 'Between 1 minute and 48 hours (2880 minutes).'
+                  : `Up to ${pluralize(Math.floor(ownerMaxSeconds / 60), 'minute')}; the time the app has now stays until you change it. An admin can set a longer time.`,
               visibleWhen: (values) => values.idle_timeout_choice === IDLE_TIMEOUT_CUSTOM,
             },
             {
@@ -704,7 +738,7 @@ function SettingsSection({
               name: 'sleep_mode',
               label: 'Sleep mode',
               required: true,
-              options: SLEEP_MODE_OPTIONS,
+              options: sleepModeOptions(pauseLocked),
               help: SLEEP_MODE_HELP,
             },
             {
@@ -866,6 +900,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
+      <CopyFromLiveNote api={api} app={app} />
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         Both reach the app as environment variables after its next deploy. A variable is stored in
         clear and visible to the owner and admins; a secret is encrypted and never shown again.
@@ -1203,7 +1238,7 @@ interface AsideContext {
 
 function Block({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <div className="tw:flex tw:flex-col tw:gap-1.5">
       <span
         style={{
           fontSize: 11,
@@ -1269,7 +1304,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
     { label: 'Updated', value: <Timestamp value={app.updated_at} /> },
   )
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div className="tw:flex tw:flex-col tw:gap-3">
       <Block title="Who can open it" icon={<Users aria-hidden size={14} />}>
         <strong style={{ fontSize: 14 }}>{reachText(app, ctx.instanceName)}</strong>
         {ctx.canManage && ctx.openShare && (
@@ -1405,6 +1440,50 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       ),
     })
   }
+  if (
+    app.kind === 'hosted' &&
+    ctx.agentAccess &&
+    ctx.canManage &&
+    app.my_role !== 'collaborator' &&
+    !app.is_draft
+  ) {
+    sections.push({
+      id: 'agents',
+      icon: <Bot aria-hidden size={16} />,
+      title: 'Agents',
+      meta: 'Which agents can read this app',
+      collapsible: 'closed',
+      body: <AgentAccessBlock api={ctx.api} slug={app.slug} isAdmin={ctx.isAdmin} />,
+    })
+  }
+  if (app.kind === 'hosted') {
+    const codeAtFirst =
+      !app.deployed_sha ||
+      Boolean(new URLSearchParams(window.location.search).get('file')) ||
+      window.location.hash === '#code'
+    const codeOpen = ctx.codeOpen ?? codeAtFirst
+    sections.push({
+      id: 'code',
+      icon: <Code aria-hidden size={16} />,
+      title: 'Code',
+      meta: 'Browse the app’s files and what changed in the draft',
+      collapsible: codeAtFirst ? 'open' : 'closed',
+      open: ctx.onCodeOpenChange ? codeOpen : undefined,
+      onOpenChange: ctx.onCodeOpenChange,
+      body: (
+        <CodeSection
+          api={ctx.api}
+          app={app}
+          active={codeOpen}
+          below={
+            ctx.canManage && !app.is_draft && app.repo_mode === 'internal' ? (
+              <PushAccessSection api={ctx.api} app={app} />
+            ) : undefined
+          }
+        />
+      ),
+    })
+  }
   if (ctx.canManage && app.kind === 'hosted') {
     sections.push({
       id: 'settings',
@@ -1414,16 +1493,14 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       collapsible: 'closed',
       body: <SettingsSection api={ctx.api} app={app} isAdmin={ctx.isAdmin} form={ctx.form} />,
     })
-    if (!app.is_draft) {
-      sections.push({
-        id: 'environment',
-        icon: <KeyRound aria-hidden size={16} />,
-        title: 'Variables & secrets',
-        meta: 'Values the app reads; secrets are encrypted and write-only',
-        collapsible: 'closed',
-        body: <EnvironmentSection api={ctx.api} app={app} />,
-      })
-    }
+    sections.push({
+      id: 'environment',
+      icon: <KeyRound aria-hidden size={16} />,
+      title: 'Variables & secrets',
+      meta: 'Values the app reads; secrets are encrypted and write-only',
+      collapsible: 'closed',
+      body: <EnvironmentSection api={ctx.api} app={app} />,
+    })
     sections.push({
       id: 'deployments',
       icon: <History aria-hidden size={16} />,
@@ -1469,16 +1546,14 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
         collapsible: 'closed',
         body: <UsageSection api={ctx.api} app={app} form={ctx.form} />,
       })
-      if (queryCostEnabledOf(app)) {
-        sections.push({
-          id: 'query-cost',
-          icon: <Coins aria-hidden size={16} />,
-          title: 'Query cost',
-          meta: 'Queries the app ran, data scanned and who was using it',
-          collapsible: 'closed',
-          body: <QueryCostSection api={ctx.api} app={app} />,
-        })
-      }
+      sections.push({
+        id: 'query-cost',
+        icon: <Coins aria-hidden size={16} />,
+        title: 'Query cost',
+        meta: 'Queries the app ran, data scanned and who was using it',
+        collapsible: 'closed',
+        body: <QueryCostSection api={ctx.api} app={app} />,
+      })
     }
     if (app.alerts_available) {
       sections.push({

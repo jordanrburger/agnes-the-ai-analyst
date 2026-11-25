@@ -70,7 +70,8 @@ async function loadArtifactSettings(api: ApiClient): Promise<PageFields> {
 export const PAGE_LOADERS: Record<string, PageLoader> = {
   settings: {
     fields: ['settings'],
-    applies: (b, pathname) => b.user.id !== null && pathname.startsWith('/settings/'),
+    applies: (b, pathname) =>
+      b.user.id !== null && (pathname.startsWith('/settings/') || pathname === '/computers'),
     load: async (api) => ({ settings: await data(api.GET('/api/page-data/settings')) }),
   },
   memory_review: {
@@ -97,11 +98,11 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
       'chat_stream_block_sealing',
       'chat_merge_follow_ups',
       'chat_quick_choices',
-      'chat_approval_ask_again',
       'chat_question_offers',
       'chat_message_max_chars',
     ],
-    applies: (_b, _pathname, entry) => entry?.guard === 'chat',
+    applies: (_b, pathname, entry) =>
+      entry?.guard === 'chat' || pathname.replace(/\/$/, '') === '/agents',
     load: async (api) => {
       const chat = await data(api.GET('/api/page-data/chat'))
       if (!chat) return {}
@@ -116,7 +117,6 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
         chat_stream_block_sealing: chat.stream_block_sealing,
         chat_merge_follow_ups: chat.merge_follow_ups,
         chat_quick_choices: chat.quick_choices,
-        chat_approval_ask_again: chat.approval_ask_again,
         chat_question_offers: chat.question_offers,
         chat_message_max_chars: chat.message_max_chars,
       }

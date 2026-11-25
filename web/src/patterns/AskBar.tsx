@@ -14,6 +14,7 @@ export interface AskSuggestion {
   href?: string
   reason?: string
   tone?: AskSuggestionTone
+  ariaLabel?: string
 }
 
 export interface AskBarProps {
@@ -107,37 +108,74 @@ export function AskBar({
         attachments={attachments}
         onRemoveAttachment={onRemoveAttachment}
       />
-      {suggestionsLoading > 0 && (
-        <div className="ask-bar__prompts" aria-busy="true" aria-label="Loading suggestions">
-          {Array.from({ length: suggestionsLoading }, (_, i) => (
+      <AskPrompts
+        suggestions={suggestions}
+        loading={suggestionsLoading}
+        disabled={asking}
+        onPick={(suggestion) => onSend(suggestion.label)}
+      />
+    </div>
+  )
+}
+
+export function AskPrompts({
+  suggestions,
+  loading = 0,
+  disabled = false,
+  label = 'Suggestions',
+  onPick,
+}: {
+  suggestions: AskSuggestion[]
+  loading?: number
+  disabled?: boolean
+  label?: string
+  onPick: (suggestion: AskSuggestion) => void
+}) {
+  if (loading > 0)
+    return (
+      <div className="ask-prompts">
+        <div
+          className="ask-bar__prompts"
+          aria-busy="true"
+          aria-label={`Loading ${label.toLowerCase()}`}
+        >
+          {Array.from({ length: loading }, (_, i) => (
             <span key={i} className="ask-prompt" data-skeleton="">
               <Skeleton className="ask-prompt__skeleton-line" />
               <Skeleton className="ask-prompt__skeleton-reason" />
             </span>
           ))}
         </div>
-      )}
-      {suggestionsLoading === 0 && suggestions.length > 0 && (
-        <div className="ask-bar__prompts" role="group" aria-label="Suggestions">
-          {suggestions.map((s) =>
-            s.href ? (
-              <AppLink key={s.id} href={s.href} className="ask-prompt">
-                <PromptBody suggestion={s} />
-              </AppLink>
-            ) : (
-              <button
-                key={s.id}
-                type="button"
-                className="ask-prompt"
-                disabled={asking}
-                onClick={() => onSend(s.label)}
-              >
-                <PromptBody suggestion={s} />
-              </button>
-            ),
-          )}
-        </div>
-      )}
+      </div>
+    )
+  if (suggestions.length === 0) return null
+  return (
+    <div className="ask-prompts">
+      <div
+        className="ask-bar__prompts"
+        role="group"
+        aria-label={label}
+        data-count={Math.min(suggestions.length, 3)}
+      >
+        {suggestions.map((s) =>
+          s.href ? (
+            <AppLink key={s.id} href={s.href} className="ask-prompt">
+              <PromptBody suggestion={s} />
+            </AppLink>
+          ) : (
+            <button
+              key={s.id}
+              type="button"
+              className="ask-prompt"
+              disabled={disabled}
+              aria-label={s.ariaLabel}
+              onClick={() => onPick(s)}
+            >
+              <PromptBody suggestion={s} />
+            </button>
+          ),
+        )}
+      </div>
     </div>
   )
 }

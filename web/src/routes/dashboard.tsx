@@ -8,6 +8,7 @@ import { DayLead, HomeBlocks, daySignals, useHomeSummary } from '../features/das
 import { DEFAULT_LAYOUT, useHomeLayout, type HomeLayout } from '../features/dashboard/homeLayout'
 import { firstName, greeting } from '../features/dashboard/model'
 import { MonitoringHome } from '../features/dashboard/MonitoringHome'
+import { readRememberedPlace, returnPlace } from '../features/artifacts-filters/rememberedPlace'
 import { usePrepareArtifacts } from '../features/dashboard/prepareArtifacts'
 import { routeEntryFor } from '../bootstrap'
 import { featureGate } from '../routeGate'
@@ -22,6 +23,8 @@ export const Route = createFileRoute('/dashboard')({
     monitoring_set: typeof search.monitoring_set === 'string' ? search.monitoring_set : undefined,
     monitoring_finding:
       typeof search.monitoring_finding === 'string' ? search.monitoring_finding : undefined,
+    monitoring_number:
+      typeof search.monitoring_number === 'string' ? search.monitoring_number : undefined,
     monitoring_cursor:
       typeof search.monitoring_cursor === 'string' ? search.monitoring_cursor : undefined,
   }),
@@ -34,6 +37,11 @@ function DashboardRoute() {
   const { api, bootstrap, embedded } = Route.useRouteContext()
   const features = bootstrap.home ?? ALL_FEATURES
   const artifacts = routeEntryFor(bootstrap, '/artifacts')
+  const opensElsewhere =
+    returnPlace(readRememberedPlace(bootstrap.user.id ? String(bootstrap.user.id) : null), {
+      isAdmin: bootstrap.user.is_admin,
+      recentlyOpened: bootstrap.switches?.artifact_recently_opened === true,
+    }) !== null
   usePrepareArtifacts(
     api,
     Boolean(
@@ -41,10 +49,12 @@ function DashboardRoute() {
       !embedded &&
       !bootstrap.framed &&
       features.artifacts &&
+      !opensElsewhere &&
       artifacts?.spa &&
       !leavesShell(bootstrap.routes, bootstrap.route, '/artifacts', false) &&
       featureGate(bootstrap, artifacts, '/artifacts').state === 'open',
     ),
+    bootstrap.switches?.artifact_space_reader,
   )
   const guidedAdd = !!bootstrap.home?.guided_add
   const client = useMemo(
@@ -116,9 +126,7 @@ function DashboardRoute() {
           <CustomizeLink onClick={() => setArranging(true)} />
         )
       }
-      lead={
-        <DayLead client={client} home={home} layout={layout} userId={bootstrap.user.id ?? ''} />
-      }
+      lead={<DayLead client={client} home={home} layout={layout} />}
       hero={
         bootstrap.user.can_chat !== false ? (
           <Composer
@@ -136,10 +144,13 @@ function DashboardRoute() {
         api={api}
         enabled={!!bootstrap.home?.monitored_indicators}
         onAsk={onTrack}
+        brand={brand}
+        viewerId={bootstrap.user.id ? String(bootstrap.user.id) : undefined}
         query={{
           numbers: search.monitoring_numbers,
           finding: search.monitoring_finding,
           set: search.monitoring_set,
+          number: search.monitoring_number,
           cursor: search.monitoring_cursor,
         }}
         onQuery={(patch) =>
@@ -149,6 +160,7 @@ function DashboardRoute() {
               ...(Object.hasOwn(patch, 'numbers') ? { monitoring_numbers: patch.numbers } : {}),
               ...(Object.hasOwn(patch, 'set') ? { monitoring_set: patch.set } : {}),
               ...(Object.hasOwn(patch, 'finding') ? { monitoring_finding: patch.finding } : {}),
+              ...(Object.hasOwn(patch, 'number') ? { monitoring_number: patch.number } : {}),
               ...(Object.hasOwn(patch, 'cursor') ? { monitoring_cursor: patch.cursor } : {}),
             }),
             replace: true,
@@ -164,7 +176,6 @@ function DashboardRoute() {
           askHref={askHref}
           editing={arranging}
           onLayout={change}
-          userId={bootstrap.user.id ?? ''}
           brand={brand}
           onTrack={onTrack}
           onAsk={

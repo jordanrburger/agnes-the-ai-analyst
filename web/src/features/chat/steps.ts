@@ -36,6 +36,14 @@ export const stepVariant = (part: ToolPart, live: boolean): StepVariant => {
   return live ? 'processing' : 'dismissed'
 }
 
+const runDuration = (parts: readonly ToolPart[]): string => {
+  const starts = parts.flatMap((part) => (part.startedAt ? [part.startedAt] : []))
+  const ends = parts.flatMap((part) => (part.endedAt ? [part.endedAt] : []))
+  if (starts.length === 0 || ends.length !== parts.length) return ''
+  const took = Math.max(...ends) - Math.min(...starts)
+  return took >= 1000 ? seconds(took) : ''
+}
+
 const elapsedOf = (part: ToolPart, now: number) =>
   part.startedAt ? (part.endedAt ?? now) - part.startedAt : 0
 
@@ -96,7 +104,8 @@ export const runHeader = (
     }
   }
   const last = live && parts.length > 1 ? parts.at(-1) : undefined
-  if (last) return { label: `${partLabels(last).past} · ${parts.length} steps so far`, problem: '' }
+  if (last)
+    return { label: `${partLabels(last).present} · ${parts.length} steps so far`, problem: '' }
   const only = parts.length === 1 ? parts[0] : undefined
   if (only) {
     const past = partLabels(only).past
@@ -109,8 +118,9 @@ export const runHeader = (
     }
   }
   const outcome = runOutcome(parts, live, recovered)
+  const took = runDuration(parts)
   return {
-    label: [`${parts.length} steps`, ...outcome.rest].join(' · '),
+    label: [`${parts.length} steps`, ...outcome.rest, ...(took ? [took] : [])].join(' · '),
     problem: outcome.problem,
   }
 }
@@ -208,6 +218,7 @@ export const stepRowGroups = (parts: readonly ToolPart[], live: boolean): StepRo
 export const repeatMeta = (count: number) => (count > 1 ? pluralize(count, 'time') : '')
 
 const GENERIC_STEP = 'Ran a command'
+const GENERIC_RUNNING = 'Running a command'
 const SUMMARY_GROUPS = 2
 
 const isGenericStep = (part: ToolPart) => stepLabels(part.tool, part.args).past === GENERIC_STEP
@@ -251,7 +262,8 @@ export const progressLine = (
   const active = live ? parts.filter((p) => p.state === 'input-available').at(-1) : undefined
   if (!active) return stepsSummary(parts, recovered)
   if (active.approval === 'waiting') return WAITING_FOR_OK
-  const present = isGenericStep(active) ? 'Working' : partLabels(active).present
+  const running = partLabels(active).present
+  const present = running === GENERIC_RUNNING ? 'Working' : running
   const since = elapsedOf(active, now)
   return since >= SLOW_MS ? `${present}… · ${seconds(since)}` : `${present}…`
 }

@@ -52,6 +52,7 @@ NOT_ON_MCP = {
         for field in PLACE_FIELDS
     },
     "computer": "from chat the computer is chosen with agent_settings_update, a Settings Change with Undo",
+    "responsibilities": "an agent's Responsibilities are proposed from chat with agent_settings_update, a Settings Change",
 }
 
 NOT_ON_CLI = {
@@ -63,6 +64,7 @@ NOT_ON_CLI = {
         for field in PLACE_FIELDS
     },
     "computer": "agnes agent computer assign",
+    "responsibilities": "set from the agent page or from chat as a Settings Change; agnes directory reads them",
 }
 
 NOT_SETTABLE = {"update": {"slug"}, "create": set()}
@@ -119,6 +121,7 @@ CHAT_ONLY = {
     "lifecycle": "duplicate, save as template and delete",
     "template_name": "names the template `lifecycle: save_as_template` saves",
     "template_description": "describes the template `lifecycle: save_as_template` saves",
+    "capabilities": "POST /api/directory/me/capabilities; chat proposes them and the owner applies the Settings Change",
 }
 
 NOT_IN_CHAT = {
@@ -143,7 +146,7 @@ def test_chat_settings_take_the_same_fields_as_the_agent_update():
     rest = set(UpdateAgentRequest.model_fields)
     assert chat - rest - set(CHAT_ONLY) == set(), "chat sends a field the agent update does not accept"
     assert rest - chat - set(NOT_IN_CHAT) == set(), "an agent field has no chat parameter and no recorded reason"
-    assert set(AGENT_FIELDS) | set(PLACE_FIELDS) == chat & rest - set(SETTINGS), (
+    assert set(AGENT_FIELDS) | set(PLACE_FIELDS) | {"responsibilities"} == chat & rest - set(SETTINGS), (
         "chat applies a field outside the agent update path or the agent's place"
     )
     assert _mcp_fields("agent_settings_update") == chat, "the MCP tool and the REST patch drifted"
@@ -196,6 +199,7 @@ NOT_A_SETTING = {
     "POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs": "starts one run of a routine",
     "PUT /api/v1/agents/{agent_id}/avatar": "the agents list, not the builder",
     "DELETE /api/v1/agents/{agent_id}/avatar": "the agents list, not the builder",
+    "PUT /api/v1/agents/{agent_id}/listing": "the reader's own agents list, not a setting of the agent",
     "PATCH /api/v1/agent-templates/{template_id}": "edits a template, not an agent",
     "POST /api/v1/agent-templates/{template_id}/update-from-agent": "edits a template, not an agent",
     "DELETE /api/v1/agent-templates/{template_id}": "edits a template, not an agent",

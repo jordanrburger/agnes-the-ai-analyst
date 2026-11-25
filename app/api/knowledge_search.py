@@ -212,7 +212,7 @@ def _accessible_plugins(user) -> list[dict[str, Any]]:
     instance-wide "does not exist" for every user-facing surface, grants
     notwithstanding.
 
-    A restricted principal (co-session or agent-session) gets its live
+    A restricted principal (agent-session) gets its live
     intersection, never its owner's set, like every other source here.
     """
     from src.marketplace_filter import plugin_hidden_on_this_instance
@@ -232,7 +232,7 @@ def _accessible_plugins(user) -> list[dict[str, Any]]:
         user_id = user.get("id")
         if not user_id:
             return []
-        if admin_reach(user_id, rolling_out=True):
+        if admin_reach(user_id):
             return _live(marketplace_plugins_repo().list_all())
         granted = set(resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.MARKETPLACE_PLUGIN.value))
         if not granted:
@@ -666,8 +666,8 @@ def _caller_can_read_digest(user, digest_id: str) -> bool:
     ``require_resource_access(ResourceType.KNOWLEDGE_DIGEST, ...)`` gates the
     content endpoint below with, exposed as a plain boolean so the manifest
     builder can filter a whole list without raising per row. Admin
-    short-circuits via ``can_access``; ``SessionPrincipal`` co-session
-    callers route through ``can_access_session`` instead — the
+    short-circuits via ``can_access``; restricted principals
+    route through ``can_access_session`` instead — the
     ``_accessible_corpus_ids`` idiom (``app/api/collections.py``).
     """
     if isinstance(user, PRINCIPAL_TYPES):

@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0608_directory_identity_sync",
+    "0609_directory_source_kinds"
+  ],
+  "stamp": "0610_artifact_thumbs"
+}

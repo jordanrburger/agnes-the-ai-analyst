@@ -42,6 +42,7 @@ def _transport(
     merged: dict | None = None,
     settings: list[dict] | None = None,
     omitted: tuple[str, ...] = (),
+    retired: tuple[str, ...] = (),
 ) -> httpx.MockTransport:
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -67,7 +68,9 @@ def _transport(
                 },
             )
         if path == "/api/admin/server-config/overlay":
-            return httpx.Response(200, json={"sections": overlay, "omitted_keys": list(omitted)})
+            return httpx.Response(
+                200, json={"sections": overlay, "omitted_keys": list(omitted), "retired_keys": list(retired)}
+            )
         if path == "/api/admin/groups":
             return httpx.Response(200, json=[])
         if path == "/api/admin/server-config/settings":
@@ -128,6 +131,32 @@ def test_compare_ignores_keys_unknown_on_either_release(tmp_path):
     baseline = _capture(tmp_path, "base", older, build_tag="v0")
     assert json.loads(baseline.read_text())["profile"]["unknown_on_release"] == ["features.future_thing"]
     assert fp.main(["compare", str(candidate), str(baseline)]) == fp.EXIT_EQUAL
+
+
+def test_compare_skips_the_instance_slug_and_keys_the_candidate_retired(tmp_path, capsys):
+    def capture(name: str, slug: str, chat: dict, retired: tuple[str, ...] = ()) -> Path:
+        overlay = {**SYNCED, "chat": {"llm": {"provider": "vertex"}, **chat}, "instance": {"slug": slug}}
+        profile = tmp_path / "profile.yaml"
+        profile.write_text(PROFILE + "fingerprint_sections:\n  - instance\n")
+        out = tmp_path / f"{name}.json"
+        transport = _transport(overlay, flags=("news", "future"), retired=retired)
+        assert fp.main(["--out", str(out), "--profile", str(profile)], environ=ENV, transport=transport) == 0
+        return out
+
+    candidate = capture("cand", "rc-qa", {}, retired=("chat.bootstrap_marketplace",))
+    baseline = capture("base", "qa-baseline", {"bootstrap_marketplace": True})
+    assert fp.main(["compare", str(candidate), str(baseline)]) == fp.EXIT_EQUAL
+    drifted = capture("drift", "qa-baseline", {"bootstrap_marketplace": True, "max_session_tokens": 5})
+    assert fp.main(["compare", str(candidate), str(drifted)]) == fp.EXIT_DIFFERENT
+    assert capsys.readouterr().out.strip() == "differs: config.chat.max_session_tokens"
+    retired_on_baseline = capture("old", "qa-baseline", {}, retired=("chat.bootstrap_marketplace",))
+    assert fp.main(["compare", str(baseline), str(retired_on_baseline)]) == fp.EXIT_DIFFERENT
+    for name, slug in (("legacy_a", "a1"), ("legacy_b", "b2")):
+        legacy = json.loads(candidate.read_text())
+        legacy["leaves"]["instance.slug"] = slug
+        legacy["settings"]["instance.slug"] = {"value": slug, "configured": True}
+        (tmp_path / f"{name}.json").write_text(json.dumps(legacy))
+    assert fp.main(["compare", str(tmp_path / "legacy_a.json"), str(tmp_path / "legacy_b.json")]) == fp.EXIT_EQUAL
 
 
 def test_compare_sees_a_pinned_switch_that_differs_and_skips_defaults_and_unknown_ones(tmp_path, capsys):

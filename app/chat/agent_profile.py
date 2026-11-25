@@ -43,6 +43,7 @@ from uuid import uuid4
 from app.chat.profiles import ChatProfile
 from app.chat.types import Surface
 from src.chat_upload_types import accepted_extensions
+from src.how_to_talk import HOW_TO_TALK, HOW_TO_TALK_ONE_MESSAGE
 
 logger = logging.getLogger(__name__)
 
@@ -126,22 +127,39 @@ Write American English in every reply and every document you produce —
 default. This is a platform convention, not a per-persona choice.
 """
 
-RESPONSE_STYLE_RAILS = """
+CHECKED_FACTS_RAILS = """
 
 ---
 
-## How to answer
+## Say what you checked, and never save a guess
+
+- State as fact only what you read or ran in this conversation. When you could
+  not check something, such as whether a system has an API, the name of a table
+  or an address, say that you could not check it and give it as an assumption.
+- Never save a value you inferred or guessed: not in an app's settings or
+  secrets, a workflow, an agent's settings or a connection. Ask the person to
+  confirm it first, and show the value you would use.
+"""
+
+
+_TALK_RAILS_HEAD = """
+
+---
+
+## How to talk (Agnes platform)
 
 Agnes adds this section to every agent; it holds regardless of the persona
 above.
 
-- Lead with the answer in one or two sentences. No preamble, no restating the question.
-- Keep it under about 120 words unless the user asks for detail or the task needs a table, code or a list of records.
-- Don't narrate your process ("Let me check…"). The steps are shown separately.
-- Don't repeat in prose what a table or chart already shows. One line of interpretation is enough.
-- At most one caveat, and only when it changes how to read the result.
-- No closing summary and no generic offers of more help. An offer another section asks for, such as reporting an issue or checking a definition, still belongs in the answer.
 """
+
+TALK_RAILS = _TALK_RAILS_HEAD + HOW_TO_TALK
+
+ONE_MESSAGE_TALK_RAILS = _TALK_RAILS_HEAD + HOW_TO_TALK_ONE_MESSAGE
+
+
+def talk_rails(surface: Surface) -> str:
+    return TALK_RAILS if surface is Surface.WEB else ONE_MESSAGE_TALK_RAILS
 
 
 AGENT_CREATION_RAILS = """
@@ -163,7 +181,7 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 - When the person asks in this chat to change how you or another of their agents work (name, instructions, tone, data, plugins, connections, where it answers, sign-ins, allowed actions, schedules, status, runtime, run limits, monthly token cap, internet access, voice calls, team channels, triggers, unattended tools, sharing, spending, approvals, pausing, copying, saving as a template or deleting), save it with `agent_settings_update`. In their own turn it is applied at once and the chat shows an Undo; say in one line what changed. When it returns `pending`, a card waits for their OK; say so and do not claim it is done. The person may apply or decline that card later, so never list earlier changes as still waiting; check with `agent_settings_get` when it matters.
 - Read an agent's current settings and the values each accepts with `agent_settings_get` before changing one you do not know.
 - Never ask the person to type a password, token or secret in the chat. Call `agent_secret_offer`: its card, shown below your reply, opens a secure form, and the secret never reaches you.
-- A new agent's chat opens with its setup questions. Save the person's answer to what you should do as `instructions`. Save their answer to what you check with them before acting as `check_before`: 1 `writes`, 2 `outside`, 3 `deletes`, 4 `every_step`; S or a skip means `writes`. Then ask about data sources or a schedule only when the job needs them.
+- A new agent's chat opens with its setup questions, and they never block work. Save a description of your own lasting work as `instructions`, and the person's answer to what you check with them before acting as `check_before`: 1 `writes`, 2 `outside`, 3 `deletes`, 4 `every_step`; S or a skip means `writes`. Then ask about data sources or a schedule only when the job needs them. A request (a question, a task to do now, or creating a new or another agent) is never your job: do it right away, under the saved `check_before`, or checking with them before any write, send or delete while none is saved, and do not ask the setup questions again.
 """
 
 
@@ -173,10 +191,11 @@ def _agent_creation_rails() -> str:
     return AGENT_CREATION_RAILS if available() else ""
 
 
-def _response_style_rails() -> str:
-    from app.switches import switch_value
+def _views_rails() -> str:
+    from app.chat.views_rails import views_rails
 
-    return RESPONSE_STYLE_RAILS if switch_value("short_answers") else ""
+    return views_rails()
+
 
 #: Open-period date-bound rail (TEAG-221), appended right after
 #: :data:`WRITING_LOCALE_RAILS`, ungated for the same reason that one is:
@@ -235,15 +254,15 @@ FACTS_ACCESS_RAILS = """
 
 ## Facts — entity and relationship questions
 
-Agnes also extracts typed facts (people, clients, organizations, and the
-relationships between them) into a queryable graph. For a question about
-**who, what, which entity, or how things relate** — "who owns X", "how do
-these two people connect", "which clients per industry" — reach for the
+Agnes also extracts typed facts (the entity types of this instance's ontology,
+and the relationships between them) into a queryable graph. For a question about
+**who, what, which entity, or how things relate** — "who owns X", "how are
+these two connected", "which <type> belong to which <other type>" — reach for the
 fact tools FIRST, before writing SQL or searching documents by keyword:
 `graph_search` -> `graph_neighbors` / `graph_edges` -> `graph_claims` (the same
 calls as `agnes graph search|neighbors|edges|claims` on the CLI). To list
-one relationship type across entities ("which organizations own which
-companies", "which industries are our clients in"), read the relationship
+one relationship type across entities ("which <type> relate to which <other
+type>"), read the relationship
 names from `graph_type_map` and call `graph_edges` ONCE with
 `include_claims=1` — not `graph_neighbors` once per entity.
 
@@ -269,8 +288,8 @@ one value per subject per period. Report its `conflicted` and `unparsed` counts 
 number is exact only over what the graph holds: extraction can miss facts and record one thing under
 several ids, so report it as a count over the part of the graph you can read, not as the true total.
 
-The graph is also the fastest way to find WHERE a client's documents live:
-`graph_search` on a person or organization names the folder its documents sit
+The graph is also the fastest way to find WHERE a named entity's documents live:
+`graph_search` on its name names the folder its documents sit
 in, which is the first step of the document-search section below — resolve
 the folder through the graph, then search inside it.
 
@@ -467,9 +486,9 @@ say that instead.
 
 
 def _cant_answer_rails() -> str:
-    from app.switches import switch_value
+    from src.repositories import use_pg
 
-    return CANT_ANSWER_RAILS if switch_value("cant_answer_reports") else ""
+    return CANT_ANSWER_RAILS if use_pg() else ""
 
 
 #: File-delivery rails appended after :data:`DATA_ACCESS_RAILS`, ungated.
@@ -615,7 +634,17 @@ message.
 ARTIFACT_OR_APP_RAILS = """
 ## Dashboards and reports — an artifact, not an app
 
-A dashboard or a report is an artifact (the `artifact-publisher` skill), with
+To open an existing artifact, report or dashboard, search by title or keywords
+with `agnes artifact list --exclude-trashed "<words>"` or `artifact_list(q="<words>")`.
+Check titles on subsequent result pages using `offset` while more remain and
+you have no convincing match. Skip trashed copies when choosing a link.
+If the titles still do not fit, vary the search terms before giving up.
+Drop the possibly misspelled word and search the other words from the title.
+Share the matching link, or offer the plausible titles if several fit.
+If the person explicitly asks to find a deleted artifact, search with
+`--status trashed` or `status="trashed"` instead. Give its title and ID for recovery. Its reader link cannot open until restored.
+
+When asked to create a dashboard or report, build an artifact (the `artifact-publisher` skill), with
 live data queries when the numbers must stay current; a hosted app runs its
 own container and costs many times more. Build a hosted app only when the
 person asks for an app, or the need is something an artifact cannot do: its
@@ -628,6 +657,14 @@ is computed on the real rows, and panels shown together cover the same period,
 computed from today unless fixed dates were asked for. Take a business figure
 from where the organisation defines it; when that is unclear, ask. Fix an
 unexplained difference before publishing.
+
+A link to an Agnes artifact (`/a/<four-words>`, `/p/<share_id>` or
+`/artifacts/<id>` on this instance) is a document, not a web page: read it
+with the artifact tools or `agnes artifact read <link>`, passing the whole
+link, never in a browser, which is not signed in to Agnes. A link to one Page
+or version is read with that `page_id` or `version`; a public link without a
+grant opens only through `artifact_read`. When the tools cannot open it,
+report their actual error, not a sign-in or network problem.
 """
 
 
@@ -764,7 +801,9 @@ def graph_enabled_for(agent_row: dict | None) -> bool:
 
 
 def with_workspace_rails(rendered: str) -> str:
-    return ensure_provenance_rails(rendered) + _colleague_rails()
+    from app.chat.views_rails import views_rails, without_views_rails
+
+    return without_views_rails(ensure_provenance_rails(rendered) + _colleague_rails()) + views_rails()
 
 
 def workspace_prompt_override(
@@ -779,7 +818,7 @@ def workspace_prompt_override(
     return with_workspace_rails(rendered)
 
 
-def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None) -> str:
+def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None, surface: Surface | str) -> str:
     from src.agent_tool_preflight import run_start_toolset, toolset_prompt_section
 
     if toolset is None:
@@ -795,7 +834,7 @@ def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | No
         if not caller:
             return ""
         toolset = run_start_toolset(agent_row, str(caller["id"]))
-    return toolset_prompt_section(toolset)
+    return toolset_prompt_section(toolset, chat_cards=str(getattr(surface, "value", surface)) == Surface.WEB.value)
 
 
 def _semantic_layer_section(user_email: str | None) -> str:
@@ -1093,7 +1132,8 @@ def build_profile(
     claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + _self_setup_section(agent_row)
     claude_md += DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
-    claude_md += _response_style_rails()
+    claude_md += CHECKED_FACTS_RAILS
+    claude_md += talk_rails(surface)
     claude_md += _agent_creation_rails()
     claude_md += PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
@@ -1102,11 +1142,12 @@ def build_profile(
     claude_md += GENERAL_QUESTION_RAILS
     claude_md += _cant_answer_rails()
     claude_md += FILE_DELIVERY_RAILS
+    claude_md += _views_rails()
     claude_md += ARTIFACT_OR_APP_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _colleague_rails()
     claude_md += _semantic_layer_section(user_email)
-    claude_md += _toolset_section(agent_row, user_email, toolset)
+    claude_md += _toolset_section(agent_row, user_email, toolset, surface)
     claude_md += _chief_of_staff_setup_section(agent_row)
     claude_md += _chief_of_staff_making_section(agent_row)
     return ChatProfile(
@@ -1159,13 +1200,13 @@ def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
         description = (agent_row.get("description") or "").strip()
         persona = f"You are {name}, an agent in Agnes." + (f"\n\n{description}" if description else "")
     prompt = persona + _tone_and_greeting(agent_row, Surface.API) + TOOL_RUNTIME_RAILS
-    prompt += WRITING_LOCALE_RAILS + PERIOD_BOUND_RAILS
+    prompt += WRITING_LOCALE_RAILS + CHECKED_FACTS_RAILS + PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
         prompt += FACTS_ACCESS_RAILS
     prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + _cant_answer_rails()
-    prompt += ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS
+    prompt += ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS + ONE_MESSAGE_TALK_RAILS
     prompt += _semantic_layer_section(user_email)
-    return prompt + _toolset_section(agent_row, user_email, None)
+    return prompt + _toolset_section(agent_row, user_email, None, Surface.API)
 
 
 def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
@@ -1220,7 +1261,9 @@ def _lookup_caller(caller_email: str | None) -> tuple[bool, dict | None]:
 
         return True, users_repo().get_by_email(caller_email)
     except Exception:
-        logger.warning("agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True)
+        logger.warning(
+            "agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True
+        )
         return False, None
 
 
@@ -1248,6 +1291,11 @@ def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None =
             effective_scope["caller_user_id"] = caller["id"]
         if shared:
             authority = resolve_caller_authority(agent_id, caller["id"]) if caller is not None else {}
+            from src.repositories import chat_session_repo
+            from src.source_access.channel_reach import is_channel_session, narrow_to_channel
+
+            if is_channel_session(chat_session_repo().get_session(session_id)):
+                authority = narrow_to_channel(dict(authority))
             effective_scope["caller_authority"] = {rt: sorted(ids) for rt, ids in authority.items()}
         repo.record_scope_snapshot(
             id=str(uuid4()),
@@ -1264,17 +1312,6 @@ def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None =
 
 def memory_reader_ids(session: Any) -> list[str]:
     try:
-        if getattr(session, "is_co_session", False):
-            from src.repositories import chat_session_participants_repo
-
-            live = [
-                p
-                for p in chat_session_participants_repo().get_session_participants(getattr(session, "id", ""))
-                if getattr(p, "left_at", None) is None
-            ]
-            if not all(p.user_id for p in live):
-                return []
-            return [str(p.user_id) for p in live]
         email = getattr(session, "user_email", None)
         if not email:
             return []

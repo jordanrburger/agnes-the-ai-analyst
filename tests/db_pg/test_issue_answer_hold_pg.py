@@ -46,7 +46,7 @@ def env(seeded_app_both, monkeypatch):
     monkeypatch.setattr(sender, "_post", _no_wire)
     monkeypatch.setattr(sender, "post_file", _file)
     real = switches.switch_value
-    flags = {"issue_triage": True, "issue_connectors": True, "issue_answer_first": True}
+    flags = {"issue_triage": True}
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     picks = Picks()
     monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *_a, **_kw: picks)
@@ -203,7 +203,7 @@ def test_the_sweep_routes_a_hold_whose_timeout_job_was_lost(env):
     assert _rows("SELECT 1 FROM jobs WHERE idempotency_key = :k", k=f"issue-answer-route:{issue_id}")
 
 
-@pytest.mark.parametrize("case", ["sensitive", "no_connector", "switch_off", "restricted"])
+@pytest.mark.parametrize("case", ["sensitive", "no_connector", "restricted"])
 def test_no_hold_starts_and_the_report_routes_at_triage(env, case):
     client, admin = env["client"], env["admin"]
     token = env["analyst_token"]
@@ -216,8 +216,6 @@ def test_no_hold_starts_and_the_report_routes_at_triage(env, case):
         body = {"answers_first": False}
         r = client.patch(f"/api/admin/issue-connectors/{env['connector']['id']}", json=body, headers=admin)
         assert r.status_code == 200, r.text
-    elif case == "switch_off":
-        env["flags"]["issue_answer_first"] = False
     else:
         token, page_url = env["admin_token"], "https://agnes.example.com/admin/sessions/s1"
     issue_id = file_report(client, token, page_url=page_url)["id"]
@@ -252,17 +250,13 @@ def test_a_reassign_while_held_ends_the_hold_and_routes_once(env):
     assert _rows("SELECT 1 FROM jobs WHERE idempotency_key = :k", k=f"issue-answer-route:{issue_id}") == []
 
 
-def test_a_second_answer_first_connector_and_the_switch_off_are_refused(env):
+def test_a_second_answer_first_connector_is_refused(env):
     client, admin = env["client"], env["admin"]
     other = client.post("/api/admin/issue-connectors", json={"name": "Second bot"}, headers=admin).json()["connector"]
     path = f"/api/admin/issue-connectors/{other['id']}"
 
     taken = client.patch(path, json={"answers_first": True}, headers=admin)
     assert taken.status_code == 409 and taken.json()["detail"]["error"] == "answers_first_taken", taken.text
-    env["flags"]["issue_answer_first"] = False
-    off = client.patch(path, json={"answer_timeout_minutes": 30}, headers=admin)
-    assert off.status_code == 409 and off.json()["detail"]["error"] == "answer_first_off", off.text
-    env["flags"]["issue_answer_first"] = True
     assert client.patch(path, json={"answer_timeout_minutes": 121}, headers=admin).status_code == 422
     me = env["fake"]._call("get", "/me").json()
     assert (me["answers_first"], me["answer_timeout_minutes"]) == (True, 15)
@@ -379,7 +373,7 @@ def test_the_answer_reaches_the_support_tracker_as_a_staff_comment_once_routed(e
     assert (answer["author_kind"], answer["author_display_name"]) == ("admin", "Answer bot")
 
 
-def test_answers_are_refused_late_from_another_connector_and_with_the_switch_off(env):
+def test_answers_are_refused_late_and_from_another_connector(env):
     client, admin, fake = env["client"], env["admin"], env["fake"]
     created = client.post("/api/admin/issue-connectors", json={"name": "Help desk"}, headers=admin)
     desk = FakeConnector(client, created.json()["token"]["token"])
@@ -407,10 +401,6 @@ def test_answers_are_refused_late_from_another_connector_and_with_the_switch_off
     assert late.status_code == 409, late.text
     assert (late.json()["detail"]["error"], late.json()["detail"]["outcome"]) == ("not_held", "timed_out")
     assert answer_hold(late_id)["verdict"] is None
-
-    env["flags"]["issue_answer_first"] = False
-    off = _answer(fake, report_id=late_id, verdict="escalate")
-    assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
 
 
 def _solved(env, issue_id: str) -> None:
@@ -471,10 +461,6 @@ def test_on_agnes_surfaces_a_thanks_resolves_any_other_reply_routes_and_escalate
     again = client.post(f"/api/issues/{asked}/escalate", headers=analyst)
     assert again.status_code == 409 and again.json()["detail"]["outcome"] == "reporter_asked", again.text
     assert client.post(f"/api/issues/{asked}/escalate", headers=env["admin"]).status_code == 404
-
-    env["flags"]["issue_answer_first"] = False
-    assert client.get(f"/api/issues/{thanked}", headers=analyst).json()["answer_hold"] is None
-    assert client.post(f"/api/issues/{asked}/escalate", headers=analyst).status_code == 404
 
 
 @pytest.mark.parametrize("verdict", ["resolved", "escalate", "none", None])
@@ -601,3 +587,116 @@ def test_resolve_after_counts_seven_working_days(answered, resolves):
     from src.issue_answer_hold import resolve_after
 
     assert resolve_after(answered) == resolves
+
+
+def _followup(fake: FakeConnector, **body) -> object:
+    return fake._call("post", "/followups", json=body)
+
+
+def test_a_followup_is_stored_like_the_answer_restarts_the_wait_and_is_not_echoed(env):
+    client, fake = env["client"], env["fake"]
+    path = f"/api/admin/issue-connectors/{env['connector']['id']}"
+    assert client.patch(path, json={"match_email_domains": ["test.com"]}, headers=env["admin"]).status_code == 200
+    thread = fake.file({**ANA, "email": "analyst@test.com"}, "Charts are blank")
+    issue_id = thread.report_id
+    run_triage(issue_id)
+    answer = {"thread_ref": thread.thread_ref, "message_id": "A1", "body": "Refresh the table.", "verdict": "solved"}
+    assert _answer(fake, **answer).status_code == 200
+    backdate_hold(issue_id, "resolve_after")
+    fake.poll()
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_comments SET automated = false WHERE issue_id = :i"), {"i": issue_id})
+    notified = _notified("analyst1", "issue_support_reply", issue_id)
+
+    body = {"thread_ref": thread.thread_ref, "message_id": "F1", "body": "Then reopen the chart."}
+    r = _followup(fake, **body)
+    assert r.status_code == 201, r.text
+    added = r.json()
+    hold = answer_hold(issue_id)
+    assert (hold["state"], repo().get(issue_id)["status"]) == ("solved", "awaiting_customer")
+    assert hold["resolve_after"] - datetime.now(UTC) > timedelta(days=8)
+    comments = client.get(f"/api/issues/{issue_id}", headers=auth(env["analyst_token"])).json()["comments"]
+    assert [(c["automated"], c["author_kind"], c["author_display_name"]) for c in comments] == [
+        (True, "admin", "Answer bot")
+    ] * 2
+    assert comments[1]["id"] == added["comment_id"]
+    assert fake.poll() == [] and fake.links()["data"][0]["pending_comments"] == []
+    assert _notified("analyst1", "issue_support_reply", issue_id) == notified + 1
+
+    replay = _followup(fake, **body)
+    assert replay.status_code == 200 and replay.json() == {**added, "replayed": True}, replay.text
+    for taken in ({**body, "body": "Something else."}, {**body, "message_id": "A1", "body": "Refresh the table."}):
+        refused = _followup(fake, **taken)
+        assert refused.status_code == 409 and refused.json()["detail"]["error"] == "message_id_taken", refused.text
+    assert len(client.get(f"/api/issues/{issue_id}", headers=env["admin"]).json()["comments"]) == 2
+
+
+def test_a_followup_needs_an_answer_from_this_connector_and_changes_no_other_hold(env):
+    from src.db_pg import get_engine
+    from src.repositories.issue_triage_pg import insert_move
+
+    client, admin, fake = env["client"], env["admin"], env["fake"]
+    created = client.post("/api/admin/issue-connectors", json={"name": "Help desk"}, headers=admin)
+    desk = FakeConnector(client, created.json()["token"]["token"])
+    thread = desk.file(ANA, "Export is empty")
+    issue_id = thread.report_id
+    run_triage(issue_id)
+    body = {"report_id": issue_id, "message_id": "F1", "body": "Also check the filter."}
+
+    assert _followup(fake, **body).json()["detail"]["error"] == "not_answered"
+    assert _followup(fake, **{**body, "report_id": "isr_missing"}).status_code == 404
+    answered = _answer(fake, report_id=issue_id, message_id="A1", body="Widen the range.", verdict="escalate")
+    assert answered.status_code == 200, answered.text
+    refused = _followup(desk, thread_ref=thread.thread_ref, message_id="D1", body="Hi")
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "not_answered", refused.text
+    before = answer_hold(issue_id)
+    added = _followup(fake, **body)
+    assert added.status_code == 201, added.text
+    assert answer_hold(issue_id) == before and repo().get(issue_id)["status"] == "open"
+    comments = [e["data"] for e in desk.poll() if e["type"] == "comment.created"]
+    assert [(c["body"], c["automated"]) for c in comments][-1] == ("Also check the filter.", True)
+
+    silent = fake.file(ANA, "No answer coming")
+    run_triage(silent.report_id)
+    assert _answer(fake, thread_ref=silent.thread_ref, verdict="escalate").status_code == 200
+    refused = _followup(fake, thread_ref=silent.thread_ref, message_id="F2", body="Hi")
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "not_answered", refused.text
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_reports SET external_replies_closed = true WHERE id = :i"), {"i": issue_id})
+    closed = _followup(fake, **{**body, "message_id": "F3"})
+    assert closed.status_code == 409 and closed.json()["detail"]["error"] == "replies_closed", closed.text
+    with get_engine().begin() as conn:
+        move_id = insert_move(
+            conn,
+            issue_id,
+            move="duplicate",
+            from_responder_id=None,
+            to_id="data",
+            to_kind="group",
+            confidence=None,
+            reason=None,
+            actor_id=None,
+            related_issue_id=silent.report_id,
+        )
+        conn.execute(
+            sa.text("INSERT INTO issue_duplicates (issue_id, original_id, move_id) VALUES (:i, :o, :m)"),
+            {"i": issue_id, "o": silent.report_id, "m": move_id},
+        )
+    duplicate = _followup(fake, **{**body, "message_id": "F4"})
+    assert duplicate.status_code == 409 and duplicate.json()["detail"]["error"] == "marked_duplicate", duplicate.text
+
+
+def test_followups_count_against_the_connectors_comment_cap(env):
+    client, fake = env["client"], env["fake"]
+    path = f"/api/admin/issue-connectors/{env['connector']['id']}"
+    assert client.patch(path, json={"comment_cap_per_min": 1}, headers=env["admin"]).status_code == 200
+    issue_id = fake.file(ANA, "Login loops").report_id
+    run_triage(issue_id)
+    assert (
+        _answer(fake, report_id=issue_id, message_id="A1", body="Clear cookies.", verdict="solved").status_code == 200
+    )
+    capped = _followup(fake, report_id=issue_id, message_id="F1", body="Then sign in again.")
+    assert capped.status_code == 429 and capped.json()["detail"]["error"] == "rate_limited", capped.text

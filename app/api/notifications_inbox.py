@@ -40,6 +40,7 @@ class NotificationItem(BaseModel):
     resolution: str | None = None
     resolved_by_you: bool = False
     needs_you: bool = False
+    deadline: datetime | None = None
 
 
 class NotificationList(BaseModel):
@@ -51,6 +52,8 @@ class UnreadCount(BaseModel):
     count: int
     needs_you: int = 0
     needs_you_new: int = 0
+    needs_you_badge: int = 0
+    needs_you_new_as_of: int | None = None
     updates_unread: int = 0
     agents_need_you: int | None = None
     admin_signals: int | None = None
@@ -120,14 +123,66 @@ def _url(row: dict[str, Any]) -> str | None:
     return row.get("url")
 
 
-def _item(row: dict[str, Any], caller_id: str) -> NotificationItem:
+def _number_name(indicator: dict[str, Any], owner_id: str | None, user: dict) -> str:
+    from app.api.home_pins import _view
+    from src.repositories import home_pins_repo
+
+    pin_id = (indicator.get("source") or {}).get("_home_pin_id")
+    if pin_id and owner_id:
+        pin = next((row for row in home_pins_repo().list_for_user(owner_id) if row["id"] == pin_id), None)
+        described = ((_view(user, pin).query_description if pin else None) or "").strip()
+        if described and len(described) <= 40:
+            return described
+    words = " ".join(re.sub(r"[_-]+", " ", indicator.get("name") or "").split())
+    return words[:1].upper() + words[1:] if words else "A number"
+
+
+def _monitoring_text(row: dict[str, Any], user: dict, evaluations: dict[str, dict]) -> tuple[str, str] | None:
+    if row.get("target_type") != "monitoring_finding" or not row.get("target_id"):
+        return None
+    from app.services.monitoring import _finding
+    from src.monitoring.schemas import MonitoringRefused
+    from src.repositories import monitoring_repo, users_repo
+
+    try:
+        finding = _finding(str(row["target_id"]), user, evaluations)
+    except (HTTPException, MonitoringRefused):
+        return None
+    repo = monitoring_repo()
+    indicator = repo.get_indicator(finding["indicator_id"]) or {}
+    checked = repo.get_set(finding["set_id"]) or {}
+    body = finding["headline"].strip().rstrip(".")
+    if checked.get("scope") == "shared":
+        body += f" · From {checked['name']}"
+        if checked.get("owner_user_id") != user["id"]:
+            owner = users_repo().get_by_id(checked["owner_user_id"]) or {}
+            owner_name = (owner.get("name") or "").strip() or (owner.get("email") or "").split("@")[0]
+            if owner_name:
+                body += f" · {owner_name}"
+    name = _number_name(indicator, checked.get("owner_user_id"), user)
+    return f"{name} {'needed' if row.get('resolved_at') else 'needs'} attention", body
+
+
+def _item(
+    row: dict[str, Any],
+    caller_id: str,
+    user: dict | None = None,
+    evaluations: dict[str, dict] | None = None,
+    *,
+    withhold_refused: bool = False,
+) -> NotificationItem:
     resolution, by_you = _own_resolution(row, caller_id)
     url = _url(row)
+    projected: tuple[str, str | None] | None = (
+        _monitoring_text(row, user, {} if evaluations is None else evaluations) if user else None
+    )
+    if projected is None and withhold_refused and row.get("target_type") == "monitoring_finding":
+        projected = (f"A number {'needed' if row.get('resolved_at') else 'needs'} attention", None)
     return NotificationItem(
         id=row["id"],
         kind=row["kind"],
-        title=_title(row),
-        body=row.get("body"),
+        title=projected[0] if projected else _title(row),
+        body=projected[1] if projected else row.get("body"),
         url=url,
         frame_url=frame_url_for(url),
         reason=inbox_reason(row["kind"]),
@@ -139,6 +194,7 @@ def _item(row: dict[str, Any], caller_id: str) -> NotificationItem:
         resolution=resolution,
         resolved_by_you=by_you,
         needs_you=needs_you(row),
+        deadline=row.get("expires_at"),
     )
 
 
@@ -177,7 +233,8 @@ def list_notifications(
     )
     last = rows[-1] if len(rows) == limit else None
     next_cursor = _encode_cursor(last["resolved_at"] or last["created_at"], last["id"]) if last else None
-    return NotificationList(items=[_item(r, user["id"]) for r in rows], next_cursor=next_cursor)
+    evaluations: dict[str, dict] = {}
+    return NotificationList(items=[_item(r, user["id"], user, evaluations) for r in rows], next_cursor=next_cursor)
 
 
 def _needs_you_extras_on(request: Request) -> bool:
@@ -199,12 +256,14 @@ def unread_count(request: Request, user: dict = Depends(_caller), repo: Any = De
     """What the bell shows.
 
     ``count`` is every unread, unhandled notification. ``needs_you`` is how
-    many items still wait on you, read or not, and ``needs_you_new`` how many
-    of those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread
-    items that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,
+    many things still wait on you, read or not, an admin queue's roll-up row counting as its whole backlog,
+    and ``needs_you_new`` how many items arrived or came back since you last called ``POST /seen``, such a row
+    counting as one. ``needs_you_badge`` is ``needs_you_new`` without the roll-up rows, for an app icon.
+    ``updates_unread`` counts unread items that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,
     ``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to
     ``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,
-    so this poll never runs them itself.
+    so this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in
+    epoch milliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an older count.
     """
     counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
     extras = _needs_you_extras_on(request)
@@ -212,10 +271,28 @@ def unread_count(request: Request, user: dict = Depends(_caller), repo: Any = De
         count=counts["unread"],
         needs_you=counts["needs_you"],
         needs_you_new=counts["needs_you_new"],
+        needs_you_badge=counts["needs_you_badge"],
+        needs_you_new_as_of=counts["needs_you_new_as_of"],
         updates_unread=counts["updates_unread"],
         agents_need_you=agent_attention_count(user["id"]) if extras else None,
         admin_signals=_cached_admin_signals(user) if extras else None,
     )
+
+
+@router.get("/{notification_id}", response_model=NotificationItem)
+def get_notification(
+    notification_id: str, user: dict = Depends(_caller), repo: Any = Depends(_repo)
+) -> NotificationItem:
+    """One of your notifications, as the list shows it.
+
+    For a client that opens a push notification. ``deadline`` is when the request stops accepting an answer, when it
+    has one. An id that is not yours, or an item your inbox does not show (deleted, expired, not shown yet), answers
+    ``404``.
+    """
+    row = repo.get_for_user(user["id"], notification_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="notification_not_found")
+    return _item(row, user["id"], user, {}, withhold_refused=True)
 
 
 @router.post("/seen", status_code=204, response_class=Response)

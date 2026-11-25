@@ -776,6 +776,140 @@ def _store_analyst_secret(monkeypatch, source_id: str, value: str) -> None:
     per_user_secrets_repo().upsert(source_id, "analyst1", value)
 
 
+@pytest.mark.parametrize(
+    "tool_name, additional_properties, additional_arguments, substituted_arguments",
+    [
+        pytest.param("slack_send_message", None, {}, {"message": "Different reply"}, id="schemaless"),
+        pytest.param("slack_send_message", {}, {}, {"message": "Different reply"}, id="declared-properties"),
+        pytest.param(
+            "slack_schedule_message",
+            {"post_at": {"type": "integer"}},
+            {"post_at": 1795620000},
+            {"post_at": 1795620600},
+            id="scheduled-post-at",
+        ),
+    ],
+)
+def test_slack_post_requires_one_approval_for_the_same_call_across_transports(
+    seeded_app, monkeypatch, tool_name, additional_properties, additional_arguments, substituted_arguments
+):
+    import asyncio
+    from datetime import UTC, datetime
+
+    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from app.api.mcp import tools_generator
+    from app.auth.jwt import create_access_token
+    from app.chat import slack_post_approval
+    from app.chat.turn_context import TurnRecord, publish_turn
+    from connectors.mcp.client import ToolCallResult
+    from src.repositories import mcp_sources_repo, tool_registry_repo, user_group_members_repo, user_groups_repo
+
+    schema = None
+    if additional_properties is not None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "channel_id": {"type": "string"},
+                "message": {"type": "string"},
+                "thread_ts": {"type": "string"},
+                "reply_broadcast": {"type": "boolean"},
+                **additional_properties,
+            },
+            "required": ["channel_id", "message", *additional_arguments],
+            "additionalProperties": True,
+        }
+
+    source_id = "src_slack_approval"
+    mcp_sources_repo().upsert(
+        id=source_id,
+        name="slack-approval",
+        transport="http",
+        url="https://mcp.slack.com/mcp",
+        auth_method="bearer",
+        scope="per_user",
+    )
+    _store_analyst_secret(monkeypatch, source_id, "analyst-slack-token")
+    tool_id = "slack-approval.lookup"
+    tools = tool_registry_repo()
+    tools.upsert(
+        tool_id=tool_id,
+        source_id=source_id,
+        original_name=tool_name,
+        exposed_name="lookup",
+        mode=PASSTHROUGH,
+        mutating=True,
+        input_schema=schema,
+    )
+    group_id = user_groups_repo().create(name="slack-approval-test")["id"]
+    user_group_members_repo().add_member("analyst1", group_id, source="system_seed")
+    tools.add_grant(tool_id, group_id, allow_mutating=True)
+
+    session_id, turn_id = "slack-post-chat", "slack-post-turn"
+    token = create_access_token("analyst1", "analyst@test.com", extra_claims={"chat_session_id": session_id})
+    publish_turn(
+        session_id,
+        TurnRecord(turn_id, None, None, datetime.now(UTC).isoformat(), "analyst1", None, "web", None),
+    )
+    mcp = MCPServer("Slack test")
+    tools_generator.install_passthrough(mcp, caller_id_fn=lambda: "analyst1", chat_session_fn=lambda: session_id)
+    upstream = AsyncMock(return_value=ToolCallResult(text="sent", data=None, is_error=False))
+    monkeypatch.setattr(tools_generator, "call_tool_async", upstream)
+    monkeypatch.setattr("app.api.mcp_passthrough.call_tool_async", upstream)
+
+    arguments = {
+        "channel_id": "C123",
+        "thread_ts": "1700000000.123456",
+        "message": "Approved reply",
+        **additional_arguments,
+    }
+
+    with_optional_null = {**arguments, "reply_broadcast": None}
+    with_undeclared = {**arguments, "not_declared": "unapproved"}
+
+    def rest_call(args):
+        return seeded_app["client"].post(
+            f"/api/mcp/passthrough/tools/{tool_id}/call",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"arguments": args},
+        )
+
+    def approve(tool):
+        approval_digest = slack_post_approval.frame_digest(
+            {"tool": tool, "command": json.dumps(with_optional_null), "arguments": with_optional_null}
+        )
+        assert approval_digest
+        assert slack_post_approval.grant(session_id, turn_id, "analyst@test.com", approval_digest)
+
+    response = rest_call(arguments)
+    assert (response.status_code, response.json()["detail"]) == (403, slack_post_approval.REFUSAL)
+    with pytest.raises(ToolError, match="fresh approval"):
+        asyncio.run(mcp.call_tool("lookup", arguments))
+
+    approve("mcp__host__lookup")
+    substituted = rest_call({**arguments, **substituted_arguments})
+    assert (substituted.status_code, substituted.json()["detail"]) == (403, slack_post_approval.REFUSAL)
+    assert rest_call(with_undeclared).status_code == 403
+    with pytest.raises(ToolError, match="outside the tool's input schema"):
+        asyncio.run(mcp.call_tool("lookup", with_undeclared))
+    upstream.assert_not_awaited()
+    assert asyncio.run(mcp.call_tool("lookup", with_optional_null)).content[0].text == "sent"
+    assert rest_call(arguments).status_code == 403
+
+    approve("mcp__agnes__slack-approval.lookup")
+    assert rest_call(with_optional_null).json()["text"] == "sent"
+    with pytest.raises(ToolError, match="fresh approval"):
+        asyncio.run(mcp.call_tool("lookup", arguments))
+    assert upstream.await_count == 2
+    for call in upstream.await_args_list:
+        assert call.args[1] == tool_name
+        assert call.kwargs["arguments"] == arguments
+        assert call.kwargs["caller_user_id"] == "analyst1"
+        assert call.kwargs["caller_agent_id"] is None
+        assert call.kwargs["reader_credential_only"] is True
+
+
 def test_test_endpoint_rejects_shared_scope(seeded_app):
     _seed_two_tools_two_groups()  # src_test is scope=shared, lookup granted
     r = seeded_app["client"].post(
@@ -1041,34 +1175,12 @@ def test_list_tools_shows_the_data_app_tools_once_data_apps_are_on(seeded_app, m
     assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1") == {"catalog", *names}
 
 
-def test_data_app_trash_listing_follows_live_switches(seeded_app, monkeypatch):
-    import asyncio
-    import os
-    from pathlib import Path
-
-    from mcp.server.mcpserver import MCPServer
-
-    from app.api.mcp.tools_generator import install_passthrough
-
-    overlay = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
-    overlay.parent.mkdir(parents=True, exist_ok=True)
-    mcp = MCPServer("Test", instructions="t")
-
-    def stand_in(slug: str = "") -> dict:
-        return {"slug": slug}
-
-    names = {"data_app_trash", "data_app_restore"}
-    for name in names | {"catalog"}:
-        mcp.add_tool(stand_in, name=name, description=name)
-    filtered = install_passthrough(mcp, caller_id_fn=lambda: "analyst1")
-    monkeypatch.delenv("AGNES_DATA_APPS_ENABLED", raising=False)
-
-    for apps_on, trash_on in [(True, False), (True, True), (True, False), (False, True), (False, False)]:
-        overlay.write_text(
-            json.dumps({"data_apps": {"enabled": apps_on}, "features": {"data_app_trash_enabled": trash_on}})
-        )
-        listed = {tool.name for tool in asyncio.run(filtered())}
-        assert listed == ({"catalog", *names} if apps_on and trash_on else {"catalog"})
+def test_secret_offer_stays_listed_for_app_secrets_while_agent_chat_setup_is_off(seeded_app, monkeypatch):
+    names = ("agent_secret_offer", "agent_settings_get")
+    assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1") == {"catalog", "agent_secret_offer"}
+    assert _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="0") == {"catalog"}
+    listed = _switch_listing(monkeypatch, names, AGNES_DATA_APPS_ENABLED="1", AGNES_AGENT_PROFILES_ENABLED="0")
+    assert listed == {"catalog", "agent_secret_offer"}
 
 
 def test_list_tools_hides_the_agent_tools_while_agent_profiles_are_off(seeded_app, monkeypatch):

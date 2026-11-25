@@ -68,6 +68,7 @@ export interface PanelStep {
   label: string
   body: ReactNode
   validate?: () => PanelStepCheck
+  clearsError?: (message: string) => boolean
   submitLabel?: string
   busyLabel?: string
   alternative?: PanelStepAlternative
@@ -263,7 +264,7 @@ export function PanelSteps({
         skipped={skipped}
       />
       {shown ? (
-        shown.body
+        <div className="tw:flex tw:flex-col tw:gap-4 tw:pt-4">{shown.body}</div>
       ) : (
         <form
           id={formId}
@@ -280,7 +281,7 @@ export function PanelSteps({
           }}
         >
           {step?.body}
-          {error && <StateView state="failed" message={error} />}
+          {error && !step?.clearsError?.(error) && <StateView state="failed" message={error} />}
         </form>
       )}
     </SidePanel>

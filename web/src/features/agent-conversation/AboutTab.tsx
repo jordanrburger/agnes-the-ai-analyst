@@ -1,3 +1,4 @@
+import { retryWhileServerIsAway } from '../../api/queryClient'
 import { useQuery } from '@tanstack/react-query'
 import { Button, ButtonInline } from '@keboola/design'
 import { AppLink, ReadMore } from '../../patterns'
@@ -12,6 +13,8 @@ import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/mod
 import type { ScheduleRow } from '../agent-schedules/types'
 import { cadenceWords } from '../agent-schedules/cadence'
 import { conversationApi } from './api'
+import { agentReachQuery } from '../agents-list/agentQueries'
+import { PlaceAbout, peopleAvailable } from '../agent-panel/PlaceAbout'
 
 export const PRIVATE_CONVERSATIONS = 'Conversations stay private to each person.'
 
@@ -107,14 +110,13 @@ export function AboutTab({
   const recipient = isRecipient(agent)
   const owner = agent.ownership.owner_name || 'its owner'
   const reach = useQuery<AgentReach>({
-    queryKey: ['agent-reach', agent.id],
-    queryFn: () => client.reach(agent.id),
-    retry: false,
+    ...agentReachQuery(agent.id, () => client.reach(agent.id)),
+    retry: retryWhileServerIsAway,
   })
   const instructions = useQuery({
     queryKey: ['agent-instructions', agent.id],
     queryFn: () => conversationApi.instructions(agent.id),
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
   const canShare = !recipient && agent.mine && agent.ownership.kind === 'mine' && !agent.is_default
   const shared = (agent.sharing?.groups ?? []).filter(Boolean)
@@ -122,7 +124,7 @@ export function AboutTab({
     queryKey: ['agent-admin-added', agent.id, shared.join('\n')],
     queryFn: () => client.adminAddedGroups(agent.id),
     enabled: canShare && shared.length > 0,
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
   const areas = reach.data?.areas ?? []
   const everywhere = areas.length > 0 && areas.every((a) => a.open_ended)
@@ -191,6 +193,12 @@ export function AboutTab({
           </LedgerRow>
         )}
       </Ledger>
+      {peopleAvailable() && !agent.is_default ? (
+        <PlaceAbout
+          agentId={agent.id}
+          canEdit={!recipient && agent.mine && agent.ownership.kind === 'mine'}
+        />
+      ) : null}
       {sharedAtAll || canEdit ? (
         <div className="agent-panel-about__end">
           {sharedAtAll ? <p className="agent-panel__quiet">{PRIVATE_CONVERSATIONS}</p> : null}

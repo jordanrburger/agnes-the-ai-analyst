@@ -113,6 +113,7 @@ def test_an_off_list_value_is_kept_and_counted_per_attribute(monkeypatch):
 
     assert gate_report.render(report) == {
         "facts_dropped_off_ontology": 0,
+        "facts_ids_canonicalised": 0,
         "facts_off_vocabulary": {"ticket.priority": 2},
     }
     assert [n["attrs"]["priority"] for n in result.nodes] == ["Critical", '["high", "blocker"]']
@@ -125,4 +126,4 @@ def test_switch_off_counts_nothing_and_reports_no_new_key():
         SimpleNamespace(nodes=[{"id": "ticket:t1", "type": "ticket", "attrs": {"priority": "x"}}], edges=[]),
         _models,
     )
-    assert gate_report.render(report) == {"facts_dropped_off_ontology": 0}
+    assert gate_report.render(report) == {"facts_dropped_off_ontology": 0, "facts_ids_canonicalised": 0}

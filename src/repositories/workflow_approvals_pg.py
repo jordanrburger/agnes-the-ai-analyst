@@ -179,7 +179,9 @@ class WorkflowApprovalsPgRepository:
     def sync_notices(
         self, approval_id: str, recipients: list[str], notice: dict[str, Any], now: datetime, departed_resolution: str
     ) -> list[str] | None:
+        from src.push.inbox_signal import CLOSED, PENDING, request_drain_on_commit
         from src.repositories import notifications_inbox_repo
+        from src.repositories.notifications_inbox_pg import push_on_reopen
 
         inbox = notifications_inbox_repo()
         with self._engine.begin() as conn:
@@ -203,13 +205,15 @@ class WorkflowApprovalsPgRepository:
             reopened = conn.execute(
                 sa.text(
                     "UPDATE notifications SET resolved_at = NULL, resolution = NULL, resolved_by = NULL, "
-                    "read_at = NULL, created_at = now() "
+                    f"read_at = NULL, created_at = now(), {push_on_reopen()} "
                     "WHERE user_id = ANY(CAST(:keep AS text[])) AND event_key = :ek AND resolved_at IS NOT NULL "
                     "AND resolution = CAST(:res AS text) RETURNING user_id"
                 ),
                 {"keep": recipients, "ek": notice["event_key"], "res": departed_resolution},
             ).scalars()
             added += [str(user) for user in reopened]
+            request_drain_on_commit(conn, PENDING)
+            request_drain_on_commit(conn, CLOSED)
             conn.execute(
                 sa.text(
                     "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) "
@@ -257,6 +261,8 @@ class WorkflowApprovalsPgRepository:
         in_txn: Callable[[Connection, dict[str, Any]], None] | None = None,
         reason: str | None = None,
         code: str | None = None,
+        idempotency_key: str | None = None,
+        idempotency_fingerprint: str | None = None,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             root = conn.execute(
@@ -322,7 +328,8 @@ class WorkflowApprovalsPgRepository:
                     sa.text(
                         "UPDATE workflow_approvals SET state = :state, decided_by_user_id = :by, decided_via = :via, "
                         "approver_agent_run_id = :agent_run, decided_at = :now, decision_reason = :reason, "
-                        "decision_code = :code WHERE id = :id RETURNING *"
+                        "decision_code = :code, idempotency_key = :ikey, idempotency_fingerprint = :ifp "
+                        "WHERE id = :id RETURNING *"
                     ),
                     {
                         "id": approval_id,
@@ -333,6 +340,8 @@ class WorkflowApprovalsPgRepository:
                         "now": now,
                         "reason": reason,
                         "code": code,
+                        "ikey": idempotency_key,
+                        "ifp": idempotency_fingerprint if idempotency_key else None,
                     },
                 )
                 .mappings()

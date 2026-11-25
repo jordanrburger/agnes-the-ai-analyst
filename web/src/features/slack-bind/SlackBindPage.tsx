@@ -41,7 +41,7 @@ export function SlackBindPage({ brand, email, code, bind }: SlackBindPageProps) 
     setState(await bind(code))
   }
 
-  return <div>{body()}</div>
+  return <div className="confirm-screen">{body()}</div>
 
   function body() {
     switch (state) {

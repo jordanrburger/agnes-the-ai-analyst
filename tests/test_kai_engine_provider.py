@@ -675,117 +675,6 @@ def test_nothing_is_called_undeliverable_without_evidence(tmp_path, monkeypatch)
     asyncio.run(_run())
 
 
-def test_a_co_session_delivers_no_uploads(tmp_path, monkeypatch):
-    """``prepare_ephemeral_session_dir`` links no workspace entries, so a
-    co-drive session dir has no ``uploads`` symlink — and the owner's files
-    must not start arriving in a session several people drive."""
-
-    async def _run():
-        engine = FakeEngine()
-        engine.turns = [{"pre": [{"type": "finish"}]}, {"pre": [{"type": "finish"}]}]
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "users" / "u@x" / "workspace" / "uploads").mkdir(parents=True)
-        (tmp_path / "users" / "u@x" / "workspace" / "uploads" / "owned.txt").write_bytes(b"the owner's file")
-        ephemeral = tmp_path / "co"
-        ephemeral.mkdir()
-        # A plain directory of the same name is the agent's own scratch, not
-        # the user's inbox — it must not be mistaken for the link.
-        (ephemeral / "uploads").mkdir()
-        (ephemeral / "uploads" / "scratch.txt").write_bytes(b"agent wrote this")
-
-        handle = await provider.spawn(
-            workdir=ephemeral,
-            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
-            argv=[],
-        )
-        await _send(handle, {"type": "user_msg", "text": "hi"})
-        await _drain_until_done(handle)
-        await _send(handle, {"type": "user_msg", "text": "again"})
-        await _drain_until_done(handle)
-        await handle.kill()
-
-        assert all(_file_parts(r["body"]) == [] for r in engine.chat_requests)
-
-    asyncio.run(_run())
-
-
-def test_a_forged_sync_marker_does_not_unlock_uploads_in_a_co_session(tmp_path, monkeypatch):
-    """The ephemeral session dir is agent-writable — a co-drive agent could
-    plant its own ``uploads/`` directory AND ``UPLOADS_SYNC_MARKER`` inside
-    it, which the marker check alone would then read as a legitimate server
-    sync. ``AGNES_CO_SESSION`` on env is checked first and is authoritative
-    — the server sets it before spawn, the agent cannot rewrite it — so this
-    forgery must still resolve to no uploads at all (#2869, round 6, SR-6)."""
-
-    async def _run():
-        engine = FakeEngine()
-        engine.turns = [{"pre": [{"type": "finish"}]}]
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "users" / "u@x" / "workspace" / "uploads").mkdir(parents=True)
-        (tmp_path / "users" / "u@x" / "workspace" / "uploads" / "owned.txt").write_bytes(b"the owner's file")
-        ephemeral = tmp_path / "co"
-        ephemeral.mkdir()
-        # The forgery: an agent-planted directory carrying the exact marker
-        # only the server's own sync is supposed to write.
-        (ephemeral / "uploads").mkdir()
-        (ephemeral / "uploads" / UPLOADS_SYNC_MARKER).touch()
-
-        handle = await provider.spawn(
-            workdir=ephemeral,
-            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x", "AGNES_CO_SESSION": "1"},
-            argv=[],
-        )
-        await _send(handle, {"type": "user_msg", "text": "hi"})
-        await _drain_until_done(handle)
-        await handle.kill()
-
-        assert _file_parts(engine.chat_requests[0]["body"]) == []
-
-    asyncio.run(_run())
-
-
-def test_resume_carries_the_co_session_flag_rather_than_guessing(tmp_path, monkeypatch):
-    """``resume`` gets env, not a session dir, so the absent symlink cannot
-    answer for it — resolving uploads from ``user_email`` alone would hand a
-    co-session its OWNER's files."""
-
-    async def _run():
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=FakeEngine())
-        chat_id = str(uuid.uuid4())
-        base = {"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"}
-
-        solo = await provider.resume(sandbox_id=f"kai-engine:{chat_id}", runner_pid=1, env=base)
-        co = await provider.resume(
-            sandbox_id=f"kai-engine:{chat_id}", runner_pid=1, env={**base, "AGNES_CO_SESSION": "1"}
-        )
-        try:
-            from app.chat.workdir import user_uploads_dir
-
-            assert solo._uploads_dir == user_uploads_dir("u@x")
-            assert co._uploads_dir is None
-        finally:
-            await solo.kill()
-            await co.kill()
-
-    asyncio.run(_run())
-
-
-def test_manager_resume_env_states_whether_the_session_is_co_driven():
-    """The provider cannot ask the row on every resume; the manager, which
-    already holds the session, says so on env."""
-    from app.chat.manager import ChatManager
-
-    mgr = ChatManager.__new__(ChatManager)
-    mgr._config = SimpleNamespace(approval_timeout_seconds=1, question_timeout_seconds=2, approvals_enabled=True)
-    solo = SimpleNamespace(id="s", user_email="u@x", is_co_session=False)
-    co = SimpleNamespace(id="s", user_email="u@x", is_co_session=True)
-
-    assert mgr._provider_resume_env(solo)["AGNES_CO_SESSION"] == ""
-    assert mgr._provider_resume_env(co)["AGNES_CO_SESSION"] == "1"
-
-
 # ---------------------------------------------------------------------------
 # SSE → frame translation
 # ---------------------------------------------------------------------------
@@ -1907,7 +1796,7 @@ def test_resume_takes_owner_from_env_with_repo_fallback(monkeypatch):
         assert handle.sandbox_id == f"kai-engine:{chat_id}"
         assert handle._user_email == "owner@x"
         assert handle._approvals_enabled is False
-        assert handle._approval_timeout_seconds == 900
+        assert handle._approval_timeout_seconds == 300
         await handle.kill()
         fake_repo.get_session.assert_not_called()
         # Fallback: an env-less caller recovers the owner through the factory.
@@ -2242,7 +2131,7 @@ def test_approvals_kill_switch_auto_denies():
     asyncio.run(_run())
 
 
-def test_approval_card_timeout_label_follows_operator_config():
+def test_approval_card_timeout_label_is_the_window_the_engine_enforces():
     async def _run():
         engine = FakeEngine()
         engine.turns = [
@@ -2269,7 +2158,7 @@ def test_approval_card_timeout_label_follows_operator_config():
         frames = await _drain_until_done(handle)
         await handle.kill()
         card = next(f for f in frames if f["type"] == "approval_request")
-        assert card["timeout_seconds"] == 900
+        assert card["timeout_seconds"] == 300
 
     asyncio.run(_run())
 
@@ -6686,3 +6575,42 @@ def test_image_data_in_a_tool_output_never_reaches_a_frame_even_with_images_off(
         assert image not in json.dumps(frames)
 
     asyncio.run(_run())
+
+
+def _approval_for(tool_name, outside, monkeypatch):
+    import app.chat.kai_engine_provider as provider_mod
+
+    monkeypatch.setattr(provider_mod, "session_id_is_outside_text", lambda chat_id: outside)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": _remember_turn(tool_name)}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        env = {"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"}
+        handle = await provider.spawn(workdir=Path("/tmp"), env=env, argv=[])
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _drain_until_done(handle)
+        await _until(lambda: engine.approvals)
+        await _read_trailing(handle)
+        await handle.kill()
+        return engine.approvals[0]["approved"]
+
+    return asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "mcp__host__remember",
+        "mcp__host__apify_call_actor",
+        "mcp__host__wallet_paid_fetch",
+        "mcp__host__my_schedule_set",
+    ],
+)
+def test_an_outside_text_session_is_refused_what_it_may_not_run_unasked(tool, monkeypatch):
+    assert _approval_for(tool, True, monkeypatch) is False
+    assert _approval_for(tool, False, monkeypatch) is True
+
+
+def test_an_outside_text_session_still_reports(monkeypatch):
+    assert _approval_for("mcp__host__post_to_conversation", True, monkeypatch) is True

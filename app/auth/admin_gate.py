@@ -14,6 +14,10 @@ def close_for_request(subject_user_id: str) -> Token:
     return _closed_subject.set(subject_user_id)
 
 
+def open_for_request() -> Token:
+    return _closed_subject.set(None)
+
+
 def reset_for_request(token: Token) -> None:
     _closed_subject.reset(token)
 
@@ -53,3 +57,80 @@ def run_with_gate_state(closed_subject_user_id: Optional[str], fn: Callable[...,
         return fn(*args, **kwargs)
 
     return context.run(isolated)
+
+
+CHAT_ADMIN_READS_SWITCH = "chat_admin_reads"
+CHAT_ADMIN_READ_METHODS = frozenset({"GET", "HEAD"})
+CHAT_WITHOUT_ADMIN_RIGHTS = (
+    "You are an admin, but this chat acts without your admin rights for this request. "
+    "Make the change yourself in the web app, or with the agnes CLI signed in as you outside the chat."
+)
+
+
+def closed_subject() -> Optional[str]:
+    return _closed_subject.get()
+
+
+def person_is_admin(user_id: Optional[str]) -> bool:
+    if not user_id:
+        return False
+    from app.auth.access import is_user_admin
+
+    return bool(run_with_gate_state(None, is_user_admin, str(user_id)))
+
+
+def chat_admin_reads_open(payload: Optional[dict], method: str) -> bool:
+    from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+
+    if (method or "").upper() not in CHAT_ADMIN_READ_METHODS:
+        return False
+    if not payload or payload.get(ADMIN_GATE_CLOSED_CLAIM) is not True:
+        return False
+    if payload.get("scope") != "chat" or payload.get("typ") not in (None, "session"):
+        return False
+    session_id = payload.get("chat_session_id")
+    user_id = payload.get("sub")
+    if not session_id or not user_id:
+        return False
+    from app.switches import switch_value
+
+    if not switch_value(CHAT_ADMIN_READS_SWITCH) or not switch_value("chat_broker_admin_reads"):
+        return False
+    from src.request_memo import memoized
+
+    return memoized(
+        ("chat_admin_reads_open", str(session_id), str(user_id)),
+        lambda: is_own_web_chat(str(session_id), str(user_id)),
+    )
+
+
+def is_own_web_chat(session_id: str, user_id: str) -> bool:
+    from app.chat.types import Surface
+    from src.agent_action_policy import is_action_mode_session, is_workflow_step_session
+    from src.repositories import chat_session_repo, users_repo
+
+    session = chat_session_repo().get_session(session_id)
+    if session is None or bool(getattr(session, "is_co_session", False)):
+        return False
+    if getattr(session, "channel_thread_id", None) or getattr(session, "delegated_from", None):
+        return False
+    if (getattr(session, "delegation_depth", None) or 0) > 0:
+        return False
+    if is_action_mode_session(session) or is_workflow_step_session(session):
+        return False
+    surface = getattr(session, "surface", None)
+    if getattr(surface, "value", surface) != Surface.WEB.value:
+        return False
+    owner = users_repo().get_by_email(session.user_email)
+    if owner is None or str(owner.get("id")) != user_id or not bool(owner.get("active", True)):
+        return False
+    agent_id = getattr(session, "agent_id", None)
+    if not agent_id:
+        return True
+    from src.agent_scope_intersection import agent_is_passthrough
+    from src.repositories import agents_repo
+
+    agent = agents_repo().get_by_id(agent_id)
+    if agent is None or agent.get("deleted_at") is not None:
+        return False
+    return agent_is_passthrough(agent) and str(agent.get("owner_user_id")) == user_id

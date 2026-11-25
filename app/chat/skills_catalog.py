@@ -5,10 +5,8 @@ what is actually invokable in a given user's chat sandbox. Two independent
 sources feed it:
 
   - **bundled** — skills shipped in the chat sandbox's bundled workspace
-    template. ``app/chat/workdir.py``'s ``WorkdirManager`` copies this same
-    ``<bundled_template_dir>/.claude/skills`` tree into every session
-    (``prepare_ephemeral_session_dir``) / the whole template
-    (``initialize_default_workspace``, used by ``ensure_user_workdir``) —
+    template. ``app/chat/workdir.py``'s ``WorkdirManager`` copies the whole
+    template (``initialize_default_workspace``, used by ``ensure_user_workdir``) —
     this module reads the identical directory so the catalog matches what
     actually lands on disk.
   - **marketplace** — the caller's RBAC-filtered marketplace/store plugin
@@ -110,7 +108,7 @@ def list_bundled_skills(bundled_template_dir: Path) -> list[dict]:
     ``bundled_template_dir`` is the template root (e.g.
     ``app/initial_workspace_default``); this looks under its
     ``.claude/skills/<name>/SKILL.md`` — the same layout
-    ``WorkdirManager.prepare_ephemeral_session_dir`` copies from. A missing
+    the workspace template uses. A missing
     ``.claude/skills`` directory is normal (nothing bundled yet), not an
     error — returns an empty list.
     """

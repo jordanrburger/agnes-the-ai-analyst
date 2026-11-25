@@ -376,3 +376,68 @@ def test_operator_area_lists_its_own_groups_before_moved_ones_in_menu_order(seed
     assert groups[: len(groups) - len(moved)] == [g for g in groups if g not in area_names]
     assert moved == sorted(moved, key=area_names.index)
 
+
+def test_people_group_lists_offer_each_group_by_its_exact_name(seeded_app):
+    from src.repositories import user_groups_repo
+
+    groups = user_groups_repo()
+    group = groups.create(name="Payroll Leads W12", description="Mixed case", created_by="test")
+    try:
+        rows = _settings(seeded_app)
+        for key in ("people.unlisted_groups", "people.hidden_groups"):
+            labels = rows[key]["option_labels"] or {}
+            assert labels.get("Payroll Leads W12", [None])[0] == "Payroll Leads W12", key
+            assert "payroll leads w12" not in labels, key
+    finally:
+        groups.delete(group["id"])
+
+
+def test_people_group_lists_recognise_a_stored_group_id(seeded_app):
+    from app.api.server_config_settings import _with_stored_group_ids
+    from src.repositories import user_groups_repo
+
+    groups = user_groups_repo()
+    group = groups.create(name="Payroll Leads W12b", description="By id", created_by="test")
+    try:
+        labels = _with_stored_group_ids({"Other": ["Other", ""]}, [group["id"], "nope"])
+        assert labels[group["id"]][0] == "Payroll Leads W12b"
+        assert "nope" not in labels
+    finally:
+        groups.delete(group["id"])
+
+
+def test_directory_sync_settings_are_shown_with_the_people_switch():
+    for key in ("directory.sync.enabled", "directory.sync.departure_grace_days", "directory.sources"):
+        assert only_when(key) == {"key": "features.people", "values": [True]}
+
+
+def test_apps_per_person_is_saved_from_admin_and_bounded(seeded_app):
+    client = seeded_app["client"]
+    auth = _auth(seeded_app)
+    sections = {"data_apps": {"max_apps_per_user": 20}}
+    response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
+    assert response.status_code == 200, response.text
+    assert response.json()["restart_required"] is False
+    assert _settings(seeded_app)["data_apps.max_apps_per_user"]["value"] == 20
+    from app.api.data_apps import _effective_config
+
+    assert _effective_config()["max_apps_per_user"] == 20
+    sections = {"data_apps": {"max_apps_per_user": 0}}
+    response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
+    assert response.status_code == 422
+
+
+def test_owner_sleep_limits_are_saved_from_admin_and_bounded(seeded_app):
+    client = seeded_app["client"]
+    auth = _auth(seeded_app)
+    sections = {"data_apps": {"max_idle_timeout_s": 7200}, "features": {"data_app_owner_pause": False}}
+    response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
+    assert response.status_code == 200, response.text
+    assert response.json()["restart_required"] is False
+    settings = _settings(seeded_app)
+    assert settings["data_apps.max_idle_timeout_s"]["value"] == 7200
+    assert settings["features.data_app_owner_pause"]["value"] is False
+    for bad in (59, 172801):
+        sections = {"data_apps": {"max_idle_timeout_s": bad}}
+        response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
+        assert response.status_code == 422, bad

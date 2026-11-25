@@ -46,9 +46,8 @@ import { useFoldedGroups } from './useFoldedGroups'
 import { SplitView } from '../../patterns/SplitView'
 import { InlineAnswer } from '../../patterns'
 import { agentFix } from '../agent-fixes/model'
-import { AgentsTodayLine } from '../agent-fixes/AgentsToday'
 import { holdRailBadgeRefresh, syncRailBadge } from './railBadge'
-import { LeadResolve, NotificationResolve } from './ResolveActions'
+import { LeadResolve, NotificationResolve, RequestNotice } from './ResolveActions'
 import { decidedOnlyHere, inlineKind, useInboxResolve } from './useInboxResolve'
 import { PHONE_QUERY, SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
@@ -516,10 +515,6 @@ export function InboxPage({
   const lead: InboxLeadGroup[] = LEAD_GROUPS.map(({ key, label, kind }) => ({
     key,
     label,
-    summary:
-      inboxNext && kind === 'agent' ? (
-        <AgentsTodayLine api={api} agents={needs.summary.agents} schedules={schedules} />
-      ) : undefined,
     rows: leadItems
       .filter((item) => item.kind === kind && !resolvedGone.has(`lead:${item.id}`))
       .map((item) => ({
@@ -828,7 +823,7 @@ export function InboxPage({
         leaving={resolve.leaving}
         rowAction={(item) =>
           (inboxNext || decidedOnlyHere(item)) && tab === 'needs_you' && inlineKind(item) ? (
-            <NotificationResolve item={item} resolve={resolve} />
+            <NotificationResolve api={api} item={item} resolve={resolve} />
           ) : undefined
         }
         rowBelow={(item) =>
@@ -840,6 +835,12 @@ export function InboxPage({
                 onSend={(text) => resolve.answer(item, text)}
                 onCancel={() => resolve.setAnswering(null)}
               />
+            </div>
+          ) : (inboxNext || decidedOnlyHere(item)) &&
+            tab === 'needs_you' &&
+            inlineKind(item) === 'access' ? (
+            <div className="tw:ml-14 tw:pr-3 tw:pb-1">
+              <RequestNotice api={api} item={item} />
             </div>
           ) : null
         }
@@ -936,6 +937,7 @@ export function InboxPage({
       onClose={close}
       onOpenPage={(item, href) => openPage.mutate({ item, href })}
       onMarkRead={markReadNow}
+      onRemove={remove}
       onLeave={onLeave}
       onChanged={refreshNotifications}
     />

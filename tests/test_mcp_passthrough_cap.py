@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from app import instance_config, switches
+from app import instance_config
 from src import mcp_tooling
 
 
@@ -32,18 +32,12 @@ def test_text_with_nothing_list_shaped_is_cut_within_the_limit(capped):
     assert "shortened from 5,000 to 2,000" in text
 
 
-def test_a_small_result_and_a_disabled_cap_leave_the_result_untouched(monkeypatch):
+def test_a_small_result_is_left_untouched(monkeypatch):
     monkeypatch.setattr(mcp_tooling, "passthrough_max_chars", lambda: 2000)
     assert mcp_tooling.cap_passthrough_result("ok", {"a": 1}, tool_name="t") == ("ok", {"a": 1})
-    monkeypatch.undo()
-    monkeypatch.setattr(switches, "switch_value", lambda name: False)
-    assert mcp_tooling.passthrough_max_chars() == 0
-    huge = "z" * 500_000
-    assert mcp_tooling.cap_passthrough_result(huge, None, tool_name="t") == (huge, None)
 
 
 def test_a_configured_limit_below_the_minimum_is_raised(monkeypatch):
-    monkeypatch.setattr(switches, "switch_value", lambda name: True)
     for configured in (1, 0, -5):
         monkeypatch.setattr(instance_config, "get_value", lambda *keys, default=None, v=configured: v)
         assert mcp_tooling.passthrough_max_chars() == mcp_tooling.MIN_PASSTHROUGH_MAX_CHARS

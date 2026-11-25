@@ -27,6 +27,9 @@ const say = (brand: string) => ({
   conversationCap:
     'You already have the maximum number of conversations running. ' +
     'Wait for one to finish, or delete it, then try again.',
+  conversationCapUndelivered:
+    `${brand} didn't get this message: you already have as many conversations running as you can at once. ` +
+    'Once one of them finishes, or you stop it, ask again.',
   monthlyBudget:
     'This agent has used up its monthly token budget, so it cannot answer until the next month. ' +
     "The agent's owner can raise the monthly token cap in the agent's boundaries settings.",
@@ -50,7 +53,7 @@ const say = (brand: string) => ({
     'Any background tasks it had started were stopped. Continue picks up where it left off.',
   undeliveredSubmit: `Your last message did not reach ${brand}. It is marked as not sent — use Resend to try again, or Discard it.`,
   undeliveredSubmitPersisted: `Your message was saved, but ${brand} did not receive it. Send it again if you still want an answer.`,
-  noAnswerStopWithAction: `No answer provided, so ${brand} stopped here. Reply with your answer, or pick up from this point.`,
+  noAnswerStopWithAction: `You didn't answer in time, so ${brand} stopped here. Reply with your answer, or pick up from this point.`,
   contextExhausted:
     `This conversation has grown too long for the AI model to read, so ${brand} could not answer. ` +
     'Start a new chat to keep going. If you attached or pasted a lot of text, attach less or upload it as a file.',
@@ -59,12 +62,14 @@ const say = (brand: string) => ({
 })
 
 export const SESSION_READ_ONLY_COPY =
-  "This conversation's plugins have changed. Its history and saved files remain readable; start a new conversation to keep working."
+  "This conversation can't continue because its plugins could not be matched to your current plugin access. Its history and saved files remain readable; start a new conversation to keep working."
 
 const READ_ONLY_COPY: Readonly<Record<string, string>> = {
   session_plugins_changed: SESSION_READ_ONLY_COPY,
   session_awaiting_import:
     'This conversation was started before chat on this instance was upgraded, and its files have not been moved over yet. Its history stays readable; start a new conversation to keep working.',
+  computers_disabled:
+    'Computers are turned off on this instance, so this conversation, which ran on a computer, cannot continue. Its history stays readable; start a new conversation to keep working.',
 }
 
 export const readOnlyCopy = (kind: string | null | undefined): string =>
@@ -112,7 +117,7 @@ export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
 }
 
 const NOT_RETRYABLE =
-  /human_input_timeout|turn_paused|delivery_failed|context_exhausted|message_too_long|message_empty|agent_access|companion_access|session_plugins_changed|session_awaiting_import|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
+  /human_input_timeout|turn_paused|delivery_failed|context_exhausted|message_too_long|message_empty|agent_access|companion_access|session_plugins_changed|session_awaiting_import|computers_disabled|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
 
 export const RESTARTING_NOTICE_ID = 'restarting'
 
@@ -150,8 +155,8 @@ export const chatErrorCopy = (
   const unknownCmd = /unknown command:\s*(\/?[\w:.-]+)/i.exec(both)
   if (unknownCmd) {
     return (
-      `There is no ${unknownCmd[1]} command in this chat. Check the spelling, and that the skill is in your Library and added to your stack — ` +
-      'a chat already open will not see one saved since it started, so start a new chat after adding it.'
+      `There is no ${unknownCmd[1]} command in this chat. Check the spelling, and that the skill is in your Library and turned on for you — ` +
+      'a chat already open will not see one saved since it started, so start a new chat after turning it on.'
     )
   }
   if (/^server_restarting$/i.test(k)) return words.restarting
@@ -161,7 +166,7 @@ export const chatErrorCopy = (
     if (opts.canResume) return words.noAnswerStopWithAction
     return (
       msg ||
-      `No answer provided, so ${brand} stopped here. Reply and it will pick up from this point.`
+      `You didn't answer in time, so ${brand} stopped here. Reply and it will pick up from this point.`
     )
   }
   if (/delivery_failed/i.test(k)) {
@@ -170,6 +175,7 @@ export const chatErrorCopy = (
   if (/^artifact/i.test(k) && msg) return msg
   if (/^agent_(paused|owner_deactivated)$/i.test(k) && msg) return msg
   if (/^job_session_busy$/i.test(k) && msg) return msg
+  if (/^computer_start_failed$/i.test(k) && msg) return msg
   if (/^context_clear_refused$/i.test(k) && msg) return msg
   if (/^context_exhausted$/i.test(k)) return words.contextExhausted
   if (/^message_(too_long|empty)$/i.test(k)) return msg || words.messageTooLong
@@ -179,7 +185,8 @@ export const chatErrorCopy = (
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
     return `${brand} needs a chat engine to answer, and none is configured on this instance yet. An admin sets that up — your message was not lost.`
   }
-  if (/concurrency_cap/i.test(both)) return words.conversationCap
+  if (/concurrency_cap/i.test(both))
+    return opts.persisted ? words.conversationCapUndelivered : words.conversationCap
   if (/max_session_tokens/i.test(both)) {
     return (
       "This conversation has reached its token budget, so it can't take another turn. " +

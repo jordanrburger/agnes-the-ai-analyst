@@ -45,7 +45,7 @@ def _lent_definition(*, approver: bool = True, step_agent: bool = False) -> dict
         raw["bindings"]["cos"] = {"agent": "chief", "owner": "$bindings.lender"}
         for name, body in iter_steps(raw["do"]):
             if name == "notify":
-                body["approval"] = "agent($bindings.cos)"
+                body["approval"] = ["agent($bindings.cos)", "person($bindings.lead)"]
     if step_agent:
         raw["bindings"]["analyst"] = {"agent": "analyst", "owner": "$bindings.lender"}
         for name, body in iter_steps(raw["do"]):
