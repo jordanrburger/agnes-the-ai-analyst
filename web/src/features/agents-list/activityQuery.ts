@@ -33,6 +33,7 @@ export const prepareOpenedAgent = (queryClient: QueryClient, api: ApiClient, can
   if (!open || HELD_BY_OTHER_PARAMS.some((key) => params.has(key))) return
   if (params.get('view') === 'templates') return
   const history = import('../chat/historyCache')
+  history.catch(() => undefined)
   void queryClient
     .query({
       queryKey: ACTIVITY_KEY,
