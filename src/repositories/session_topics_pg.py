@@ -272,7 +272,9 @@ class SessionTopicsPgRepository:
                 .values(status="failed", error=error[:2000], completed_at=completed_at)
             )
 
-    def rows_needing_assignment(self, run_id: str, embedding_version: int) -> list[dict[str, Any]]:
+    def rows_needing_assignment(
+        self, run_id: str, embedding_version: int, embedding_model: str
+    ) -> list[dict[str, Any]]:
         """Embeddings with no assignment for this run, or one older than them.
 
         ``assigned_at < embedded_at`` is the whole point: a re-extracted
@@ -293,6 +295,7 @@ class SessionTopicsPgRepository:
                 )
             )
             .where(e.embedding_version == embedding_version)
+            .where(e.embedding_model == embedding_model)
             .where(a.run_id.is_(None) | (a.assigned_at < e.embedded_at))
             .order_by(e.source, e.thread_id)
         )

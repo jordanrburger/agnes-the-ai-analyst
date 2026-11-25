@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.agent_place_pg import ORPHAN_PREDICATE, ORPHAN_SOURCE
+from src.repositories.cant_answer_reports_pg import SESSION_ANALYSIS_SURFACE
 from src.repositories.certification_requests_pg import OPEN_PREDICATE as OPEN_CERTIFICATION_REQUEST
 from src.repositories.improvement_proposals_pg import OPEN_STATUSES
 from src.repositories.issue_triage_pg import answer_held_sql
@@ -26,6 +27,13 @@ def _actor_id(column: str) -> str:
 
 
 _OPEN_PROPOSAL_STATUSES = "(" + ", ".join(f"'{status}'" for status in OPEN_STATUSES) + ")"
+
+
+_DATA_REQUEST_REPORT = "r.destination_kind = 'data_request' AND r.destination_id = p.id"
+_DATA_REQUEST_ASKED = (
+    f"(SELECT count(*) FILTER (WHERE r.surface <> '{SESSION_ANALYSIS_SURFACE}') > 0 OR count(*) >= 2 OR count(*) = 0 "
+    f"FROM cant_answer_reports r WHERE {_DATA_REQUEST_REPORT})"
+)
 
 
 _OWNER_FINDING = (
@@ -151,8 +159,12 @@ _QUEUES: dict[str, _Queue] = {
         source="improvement_proposals p",
         item_id="p.id",
         since="COALESCE(p.created_at, 'epoch'::timestamptz)",
-        waiting=f"p.target_kind = 'data_request' AND p.status IN {_OPEN_PROPOSAL_STATUSES}",
+        waiting=f"p.target_kind = 'data_request' AND p.status IN {_OPEN_PROPOSAL_STATUSES} AND {_DATA_REQUEST_ASKED}",
         display="p.subject AS what, p.support_distinct_users AS people, "
+        f"(SELECT count(*) FROM cant_answer_reports r WHERE {_DATA_REQUEST_REPORT} "
+        f"AND r.surface = '{SESSION_ANALYSIS_SURFACE}') AS found, "
+        f"(SELECT count(DISTINCT r.user_id) FROM cant_answer_reports r WHERE {_DATA_REQUEST_REPORT} "
+        f"AND r.surface <> '{SESSION_ANALYSIS_SURFACE}') AS asked, "
         "(SELECT h FROM cant_answer_reports r CROSS JOIN LATERAL jsonb_array_elements(r.sources) h "
         "WHERE r.destination_kind = 'data_request' AND r.destination_id = p.id AND h ->> 'kind' = 'user_hint' "
         "ORDER BY r.created_at, r.id LIMIT 1) AS source_hint",

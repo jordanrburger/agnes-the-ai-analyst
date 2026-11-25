@@ -278,7 +278,7 @@ def _is_super_admin_in_mode(user_id: str) -> bool:
 def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
     from app.auth.elevation import admin_reach
 
-    return isinstance(user, dict) and admin_reach(user, conn, rolling_out=True)
+    return isinstance(user, dict) and admin_reach(user, conn)
 
 
 def unrestricted_admin_reaches(user, owner_id: Optional[str], conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
@@ -438,6 +438,29 @@ def can_access(
     return _group_grant_reaches(user_id, group_ids, resource_type, resource_id, conn, access_level=access_level)
 
 
+def _memoized_has_grant(
+    group_ids: set[str],
+    resource_type: str,
+    resource_id: str,
+    *,
+    include_everyone: bool,
+    access_level: Optional[str] = None,
+) -> bool:
+    from src.repositories import resource_grants_repo
+    from src.request_memo import memoized_read
+
+    return memoized_read(
+        ("has_grant", frozenset(group_ids), resource_type, resource_id, include_everyone, access_level),
+        lambda: resource_grants_repo().has_grant(
+            list(group_ids),
+            resource_type,
+            resource_id,
+            include_everyone=include_everyone,
+            access_level=access_level,
+        ),
+    )
+
+
 def _group_grant_reaches(
     user_id: str,
     group_ids: set[str],
@@ -447,7 +470,7 @@ def _group_grant_reaches(
     *,
     access_level: Optional[str] = None,
 ) -> bool:
-    from src.repositories import use_pg, resource_grants_repo
+    from src.repositories import use_pg
 
     include_everyone = _reaches_everyone_scope(user_id, conn=conn)
     if conn is not None and not use_pg():
@@ -460,12 +483,8 @@ def _group_grant_reaches(
             include_everyone=include_everyone,
             access_level=access_level,
         )
-    return resource_grants_repo().has_grant(
-        list(group_ids),
-        resource_type,
-        resource_id,
-        include_everyone=include_everyone,
-        access_level=access_level,
+    return _memoized_has_grant(
+        group_ids, resource_type, resource_id, include_everyone=include_everyone, access_level=access_level
     )
 
 
@@ -624,7 +643,7 @@ def has_explicit_grant(
     # group model could not express and the reason the scope exists. The
     # repositories answer an empty list correctly; short-circuiting here
     # would deny access the grants say exists.
-    from src.repositories import use_pg, resource_grants_repo
+    from src.repositories import use_pg
 
     include_everyone = _reaches_everyone_scope(user_id, conn=conn)
     if conn is not None and not use_pg():
@@ -636,12 +655,7 @@ def has_explicit_grant(
             resource_id,
             include_everyone=include_everyone,
         )
-    return resource_grants_repo().has_grant(
-        list(group_ids),
-        resource_type,
-        resource_id,
-        include_everyone=include_everyone,
-    )
+    return _memoized_has_grant(group_ids, resource_type, resource_id, include_everyone=include_everyone)
 
 
 def can_access_session(
@@ -698,6 +712,14 @@ def is_admin_session(user) -> bool:
     return not elevation_paused()
 
 
+def _chat_admin_refusal_detail(user) -> str:
+    from app.auth.admin_gate import CHAT_WITHOUT_ADMIN_RIGHTS, person_is_admin
+
+    if isinstance(user, dict) and user.get("admin_gate_closed") and person_is_admin(user.get("id")):
+        return f"Admin access required. {CHAT_WITHOUT_ADMIN_RIGHTS}"
+    return "Admin access required"
+
+
 def require_admin(
     user=Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -722,7 +744,7 @@ def require_admin(
     if isinstance(user, PRINCIPAL_TYPES) or (isinstance(user, dict) and user.get("admin_gate_closed")):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin access required",
+            detail=_chat_admin_refusal_detail(user),
         )
     if not is_user_admin(user["id"], conn):
         raise HTTPException(
@@ -795,8 +817,8 @@ FULL_SURFACE_ADMIN_MESSAGE = (
     "This endpoint requires an admin credential with the full "
     "('all') data-read surface — a surface='stack' PAT (the "
     "`agnes init` default) is filtered like an analyst here. "
-    "Use a browser session, a regular PAT, or "
-    "`agnes init --as-admin`."
+    "Run `agnes auth elevate` for a short full-surface sign-in, "
+    "or use a browser session or a regular PAT."
 )
 
 
@@ -935,6 +957,12 @@ def wallet_can_manage_notices(user) -> bool:
     return any(has_resource_access(user, ResourceType.WALLET, rid) for rid in WALLET_NOTICE_MANAGE_IDS)
 
 
+def _any_wallet_exists(repo) -> bool:
+    from src.request_memo import memoized_read
+
+    return memoized_read(("any_wallet_exists",), repo.any_wallet_exists)
+
+
 def wallet_page_visible(user: dict | None) -> bool:
     from app.switches import switch_value
     from src.repositories import RequiresPostgresBackend, wallet_repo
@@ -949,7 +977,7 @@ def wallet_page_visible(user: dict | None) -> bool:
         return False
     if switch_value("wallet"):
         return True
-    return repo.any_wallet_exists()
+    return _any_wallet_exists(repo)
 
 
 def wallet_settings_visible(user: dict | None) -> bool:
@@ -964,7 +992,7 @@ def wallet_settings_visible(user: dict | None) -> bool:
         repo = wallet_repo()
     except RequiresPostgresBackend:
         return False
-    if not (switch_value("wallet") or repo.any_wallet_exists()):
+    if not (switch_value("wallet") or _any_wallet_exists(repo)):
         return False
     return repo.get_allowance(user["id"]) is not None or repo.has_addressed_notice(user["id"])
 
@@ -1028,8 +1056,16 @@ def access_denied_detail(resource_type: ResourceType, resource_id: str) -> str:
     # whose id differs from its type name still gets it. (Devin Review on
     # #1263.)
     id_format = (getattr(spec, "id_format", "") or "").strip()
-    if id_format and "<" not in id_format and resource_id in {part.strip() for part in id_format.split("|")}:
-        label = getattr(spec, "display_name", None) or resource_type.value
+    whole_feature = bool(id_format) and "<" not in id_format
+    label = getattr(spec, "display_name", None) or resource_type.value
+    if whole_feature and resource_id not in {part.strip() for part in id_format.split("|")}:
+        whole_feature = False
+    from app.auth.admin_gate import CHAT_WITHOUT_ADMIN_RIGHTS, closed_subject, person_is_admin
+
+    if person_is_admin(closed_subject()):
+        target = label if whole_feature else f"{resource_type.value} {resource_id!r}"
+        return f"Access denied to {target}. {CHAT_WITHOUT_ADMIN_RIGHTS}"
+    if whole_feature:
         return f"Access denied to {label} — it is not enabled for your account."
     return f"Access denied to {resource_type.value} {resource_id!r}"
 

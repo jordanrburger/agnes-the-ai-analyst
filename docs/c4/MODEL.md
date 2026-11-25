@@ -41,6 +41,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `llmGateway` LLM gateway — Sends chat's model calls with the gateway's own key
   - → `geminiLive` Gemini Live API — Realtime voice sessions
   - → `huggingFaceHub` Hugging Face Hub — Downloads model weights not baked into the image
+  - → `voiceModel` Read-aloud voice model — Downloads the read-aloud voice model once
   - → `objectStore` Object store — Mirrors parquet behind signed URLs; stores artifact blobs
   - → `marketplaceRepos` Marketplace git repositories — Clones registered marketplaces nightly
   - → `gitHosts` Git hosts — Clones semantic models and the workspace template; agents' git
@@ -830,6 +831,7 @@ Per connection and table BigQuery enforcement: service reads with the connection
   - → `apiPolicies` Table access policies — Policy-substituted sample, scan, profile and effective schema [in-process]
   - → `apiSourceAccess` BigQuery enforcement modes — BigQuery enforcement mode, passthrough refusals and statement admission [in-process]
   - → `wkProfiler` Data profiler — Re-profiles a table on demand [in-process]
+  - → `wkDeliveries` Outbound deliveries — Certifying a query again queues the owner notices in the certify transaction [job queue]
   - → `apiMcpSources` MCP sources — Certify and the daily certified query check fetch a query's MCP inputs as its owner through the reader-only passthrough service and the fetch engine [in-process]
 - Used by:
   - ← `apiQuery` Query API — Per-user scan quota and the BigQuery dry-run byte estimate [in-process]
@@ -1301,6 +1303,7 @@ Registration, introspection and grants of upstream MCP servers, member access, p
 
 - Uses:
   - → `apiMcpConnector` Universal MCP connector — Introspects and calls upstream tools [in-process]
+  - → `coordination` Coordination backend — Consumes a one-time Slack posting permit for the approved chat call [in-process or Redis]
   - → `apiMcp` MCP server — Registers passthrough tools [in-process]
   - → `apiConfig` Runtime configuration, switches and secrets — Per-user source secrets and OAuth tokens [in-process]
   - → `appState` App state — mcp_sources, tool_registry, tool grants and source status [SQL]
@@ -1366,8 +1369,10 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
   - → `coordination` Coordination backend — Stores single-use render grants [in-process or Redis]
   - → `appsRunner` apps-runner — Takes one artifact preview screenshot at a time and asks for a recycle after a problem [HTTP]
 - Used by:
+  - ← `apiReadAloud` Read aloud — Gets the visible text of a version from one render in the isolated browser, opened with a single-use read-aloud grant [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does [in-process]
+  - ← `apiArtifactsReader` Artifacts reader host — Redeems an identity-less read-aloud grant for one live version; read-aloud-bound asset tokens hold only until the grant's deadline [in-process]
   - ← `apiArtifactsService` Artifacts service — Queues a preview after a live publish or head pin, and cancels previews and deletes Agnes screenshots when a password, viewer data or purge is saved [in-process]
 
 ##### Artifacts API — `apiArtifacts`
@@ -1383,6 +1388,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Queues an admin-triggered GC [job queue]
   - → `otlpCollector` OTLP collector — Usage telemetry test send [HTTPS]
   - → `apiSearchModelClient` Search model client — Embeds a search query and re-ranks the best artifacts the caller may read [in-process]
+  - → `apiReadAloud` Read aloud — Plans a version read aloud and serves its audio parts [in-process]
   - → `apiSheetEngine` Sheet engine — Creates, imports, edits, reads and renders Sheet workbooks in a limited child process per operation [subprocess]
   - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - → `apiArtifactsBlobStore` Artifacts blob store — Uploads design-system bundle versions; probes the store [in-process]
@@ -1441,6 +1447,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
 - Uses:
   - → `apiRender` Render service — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
   - → `apiRender` Render service — Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does [in-process]
+  - → `apiRender` Render service — Redeems an identity-less read-aloud grant for one live version; read-aloud-bound asset tokens hold only until the grant's deadline [in-process]
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Serves live data and queues a refresh [in-process]
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access [in-process]
@@ -1511,7 +1518,7 @@ Direct-grant diffs, the audience rule that keeps a service-account-backed artifa
 
 *Component · Python, DuckDB*
 
-Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. An authorization failure drops the previous rows.
+Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows.
 
 - Uses:
   - → `apiQuery` Query API — run_catalog_query with RBAC, policies and engine caps [in-process]
@@ -1576,6 +1583,18 @@ The spreadsheet engine of Sheets (IronCalc, the same version as the browser edit
 - Used by:
   - ← `apiArtifacts` Artifacts API — Creates, imports, edits, reads and renders Sheet workbooks in a limited child process per operation [subprocess]
 
+##### Read aloud — `apiReadAloud`
+
+*Component · Python*
+
+The artifact viewer's play button behind artifact_read_aloud: reports how a version is read (language, voice, which audio parts are ready), queues the artifact-read-aloud-render job on publish and for a reading with no audio yet, and serves each finished MP3 part from DATA_DIR/read_aloud/audio. The job reads the text a reader sees (the version opened once in the render service's isolated browser with scripts on, or its HTML when the render service is absent or fails), turns it into speakable parts and has the voice engine speak them.
+
+- Uses:
+  - → `worker` role: worker — Queues the read-aloud render job for a published version [job queue]
+  - → `apiRender` Render service — Gets the visible text of a version from one render in the isolated browser, opened with a single-use read-aloud grant [in-process]
+- Used by:
+  - ← `apiArtifacts` Artifacts API — Plans a version read aloud and serves its audio parts [in-process]
+
 ##### Content systems — `apiContentSystems`
 
 *Component · Python*
@@ -1598,7 +1617,7 @@ Versioned writing systems (purpose, method, sections, voice and style rules) shi
 
 *Component · FastAPI*
 
-/api/stack subscribe and unsubscribe, /api/my-stack, data-package CRUD, recipes, /api/library, owner sharing of Library items and cover-image uploads. Library rows come only from app/library_model.py, so surfaces cannot disagree.
+/api/stack subscribe and unsubscribe, /api/my-stack, data-package CRUD, a reader's package access requests (url or signed webhook destination, request state, the operator's decision), recipes, /api/library, owner sharing of Library items and cover-image uploads. Library rows come only from app/library_model.py, so surfaces cannot disagree.
 
 - Uses:
   - → `apiLibraryModels` Library read models — Library rows and stack membership [in-process]
@@ -1608,6 +1627,7 @@ Versioned writing systems (purpose, method, sections, voice and style rules) shi
   - → `apiMarketplaceServer` Aggregated marketplace server — Granted plugins for /api/my-stack; invalidates the served marketplace cache [in-process]
   - → `apiMarketplaceApi` Marketplace and Store API — Library add and remove install Store items and curated plugins [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
+  - → `webhookReceivers` Webhook receivers — HMAC-signed access request POST to the operator's webhook, IP pinned after a public-address check [HTTPS]
 - Used by:
   - ← `apiBuilders` Builder assistants — Clamps proposed example questions to the package API's limits [in-process]
   - ← `cliStack` Stack, library and marketplace commands — /api/stack, /api/library, /api/my-stack and the share targets (agnes groups list) [HTTPS]
@@ -2069,7 +2089,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Retries undelivered support reports and comments [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — In-app notification of a message the agent decided to send, or the standard mention or share notice when no agent message covered it [in-process]
   - ← `wkWorkflowWatcher` Workflow watcher — One in-app notification per person and batch [in-process]
-  - ← `wkDeliveries` Outbound deliveries — In-app notifications for mentions, expiry and agent results [in-process]
+  - ← `wkDeliveries` Outbound deliveries — In-app notifications for mentions, expiry, agent results and certified queries certified again [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — Mirrors the issue reports it files for recurring tool failures [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Notifies the author of a review verdict [in-process]
 
@@ -2294,7 +2314,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `gwSlackBot` Slack bot — Streams a Teams-started turn back through TeamsSinkBridge, built from the reply origin on a forwarded message [in-process]
   - → `apiBroker` Secret broker — Checks the token budget; mints kai-agent engine session tokens [in-process]
   - → `appState` App state — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs, unseen agent-post cursors and one chat_card_facts row per card a person could answer [SQL]
-  - → `coordination` Coordination backend — Per-user session status pub/sub; push presence for the person's open chat [in-process or Redis]
+  - → `coordination` Coordination backend — Per-user session status pub/sub, push presence for the person's open chat, and grants of one-time Slack posting permits [in-process or Redis]
   - → `apiNotify` Notifications and operator mirrors — Queues a push notification when an answer completes or an approval or question is left unanswered, and a retract when that card closes; lists an open card in its sender's Needs you and closes it with the card [in-process]
   - → `anthropic` Anthropic API — Auto-title, called directly and not through the broker [HTTPS]
   - → `llmGateway` LLM gateway — Auto-title when chat runs on a gateway [HTTPS]
@@ -2602,10 +2622,13 @@ Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, 
   - → `analytics` Analytics plane — Rebuilds master views under the rebuild mutex [DuckDB]
   - → `coordination` Coordination backend — Singleton leases for some job kinds; publishes notify:{user} [in-process or Redis]
   - → `stateDisk` Instance data disk — Marketplace clones, packaged knowledge, collected sessions [File]
-  - → `appsRunner` apps-runner — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots [HTTP]
+  - → `appsRunner` apps-runner — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots; renders a version once for the text read aloud [HTTP]
+  - → `readAloudEngine` Read-aloud voice engine — Starts one per read-aloud render job; sends each part's text, gets WAV [subprocess, HTTP on 127.0.0.1]
+  - → `voiceModel` Read-aloud voice model — Downloads the read-aloud voice model once [HTTPS]
 - Used by:
   - ← `api` role: api — Queues jobs [job queue]
   - ← `gateway` role: gateway — Queues agent_response and agent_run jobs [job queue]
+  - ← `apiReadAloud` Read aloud — Queues the read-aloud render job for a published version [job queue]
 
 #### Job runtime
 
@@ -2638,13 +2661,13 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiTelemetry` Metrics, logging and debug panels — Claim, failure, duration and running-job metrics [in-process]
   - → `coordination` Coordination backend — Per-job leases such as artifacts-refresh [in-process or Redis]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, agent-schedule-result-post, support-sync, support-pull, issue-triage and its sweep, voice and wallet jobs [in-process]
-  - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry, agent-job-deliveries, workflow-event-deliveries and service-problem-posts jobs [in-process]
+  - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry, agent-job-deliveries, workflow-event-deliveries, certified-query-recertified and service-problem-posts jobs [in-process]
   - → `wkPush` Push delivery — push-deliver and push-inbox-drain jobs [in-process]
   - → `wkProductEventsJobs` Product-event jobs — product-events flush, prune and backfill jobs [in-process]
   - → `wkOpsExport` Ops export job — ops-export jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
   - → `wkWorkflowWatcher` Workflow watcher — workflow-sweep counts failures, workflow-watch explains and notifies [in-process]
-  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
+  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-data-requests, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiDataAppTables` Data app tables write-back — data-app-tables-rebuild runs the owed view rebuild [in-process]
@@ -2741,7 +2764,7 @@ Per-owner watching of workflow runs behind the agent_workflows switch: the engin
 
 *Component · Python, HTTPS*
 
-One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, the workflow-event-deliveries outbox that sends a workflow owner's signed run events (started, waiting, finished; ids, states and counts only) to the one HTTPS address the owner set, queued in the same transaction as the run change, with the same backoff and an auto-disable after repeated failures, the service-problem-posts outbox that retries an admin alert post to the instance alert webhook with the same backoff until it is delivered, dead or no longer open, artifact watch digests and relays to Slack, Telegram, Google Chat and webhook channels, mention delivery and expiry reminders (to Telegram, else Slack, else Google Chat). A user-supplied URL leaves the instance only through this transport.
+One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, the workflow-event-deliveries outbox that sends a workflow owner's signed run events (started, waiting, finished; ids, states and counts only) to the one HTTPS address the owner set, queued in the same transaction as the run change, with the same backoff and an auto-disable after repeated failures, the service-problem-posts outbox that retries an admin alert post to the instance alert webhook with the same backoff until it is delivered, dead or no longer open, artifact watch digests and relays to Slack, Telegram, Google Chat and webhook channels, the notice and webhook deliveries to owners of artifacts that use a certified query that was certified again, mention delivery and expiry reminders (to Telegram, else Slack, else Google Chat). A user-supplied URL leaves the instance only through this transport.
 
 - Uses:
   - → `webhookReceivers` Webhook receivers — HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check [HTTPS]
@@ -2749,18 +2772,19 @@ One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every s
   - → `telegram` Telegram — Artifact watch digests [HTTPS]
   - → `googleChat` Google Chat — Artifact watch answers, and expiry reminders and notices as direct messages when Telegram and Slack do not reach the person [HTTPS]
   - → `smtpRelay` SMTP relay — Mention and expiry emails [SMTP]
-  - → `apiNotify` Notifications and operator mirrors — In-app notifications for mentions, expiry and agent results [in-process]
+  - → `apiNotify` Notifications and operator mirrors — In-app notifications for mentions, expiry, agent results and certified queries certified again [in-process]
   - → `appState` App state — Delivery outbox, watch channels and agent webhooks [SQL]
   - → `coordination` Coordination backend — Content-free background-result notice on the current owner's chat status channel after canonical commit [in-process or Redis]
   - → `gwAgentRuns` Agent runs — Starts an agent run for an agent watch channel [in-process]
   - → `apiArtifactsSharing` Artifacts sharing — Watch merge rules and share_notify email and chat sends [in-process]
 - Used by:
+  - ← `apiCatalog` Catalog and table metadata API — Certifying a query again queues the owner notices in the certify transaction [job queue]
   - ← `apiArtifactsService` Artifacts service — Owner change webhooks [job queue]
   - ← `apiArtifactsSharing` Artifacts sharing — Watch digests and relays [job queue]
   - ← `apiArtifactsSharing` Artifacts sharing — Sends grant and access-request notices to linked Telegram or Slack; delivers a watch channel's test [in-process]
   - ← `gwAgentRuns` Agent runs — Immediately queues eligible committed background-result delivery; the periodic sweep remains recovery [job queue]
   - ← `gwAgentRuns` Agent runs — Writes webhook and relay deliveries to the outbox when a job ends [job queue]
-  - ← `wkRuntime` Job runtime — Webhook, artifact watch, mention, expiry, agent-job-deliveries, workflow-event-deliveries and service-problem-posts jobs [in-process]
+  - ← `wkRuntime` Job runtime — Webhook, artifact watch, mention, expiry, agent-job-deliveries, workflow-event-deliveries, certified-query-recertified and service-problem-posts jobs [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — Slack and Telegram sends of high-importance messages [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Pinned-IP transport for the telemetry export [in-process]
 
@@ -3199,7 +3223,7 @@ The corporate-memory-check job: drafts one or two questions, each with the claim
 
 *Component · Python, LLM*
 
-Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, session-topic-findings, skill-draft, conversation-export, client-session projection, the one-job background re-projection of every telemetry session at the lowest light-lane priority, and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals. session-topic-findings records Topic Findings (low success, recurring missing knowledge, repeated teaching) per active Conversation Topic and Category from node health, with no LLM call; a finding changes nothing by itself. skill-draft decides for each open low-success Topic Finding on a Topic whether its failures are procedural, by rule or with one structured LLM call that fences the sampled facets as untrusted, and when they are drafts a skill proposal (target_kind skill) for admin review, never applied automatically. route-compare replays a sample of stored facet answers on another model for a super admin and reports the agreement, the disagreeing records and the cost, with its calls recorded as shadow_compare, and never changes a stored row. session-sensitivity-rate rates conversations for sensitivity with the built-in provider or an organization-hosted sensitivity provider over HTTPS.
+Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, session-data-requests, session-topic-findings, skill-draft, conversation-export, client-session projection, the one-job background re-projection of every telemetry session at the lowest light-lane priority, and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals. session-data-requests adds person-started conversations stopped by missing data, with no failure signature and no Can't-Answer Report of their own, to the instance's Data Requests with only the facet label and summary, with no LLM call. session-topic-findings records Topic Findings (low success, recurring missing knowledge, repeated teaching) per active Conversation Topic and Category from node health, with no LLM call; a finding changes nothing by itself. skill-draft decides for each open low-success Topic Finding on a Topic whether its failures are procedural, by rule or with one structured LLM call that fences the sampled facets as untrusted, and when they are drafts a skill proposal (target_kind skill) for admin review, never applied automatically. route-compare replays a sample of stored facet answers on another model for a super admin and reports the agreement, the disagreeing records and the cost, with its calls recorded as shadow_compare, and never changes a stored row. session-sensitivity-rate rates conversations for sensitivity with the built-in provider or an organization-hosted sensitivity provider over HTTPS.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Facet extraction, Conversation Topic naming, skill drafting and route comparison [in-process]
@@ -3214,7 +3238,7 @@ Conversation facet extraction (deterministic facets, one structured LLM call wit
   - ← `apiSessionTelemetry` Session telemetry and search — Queues client-session-projection [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues private-session-batch-purge [job queue]
   - ← `apiSessionPipeline` Session pipeline — Facet decisions shared with the chat driver [in-process]
-  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
+  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-data-requests, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Conversation records and knowledge-signal references [in-process]
 
 ##### Session collector — `wkSessionCollector`
@@ -3301,7 +3325,7 @@ knowledge-repository-index: after every change of a person's repository HEAD (a 
 
 *Component · Python*
 
-Artifacts background work: draining the two-phase blob-deletion outbox, expiring reserved uploads and reconciling the bucket under one instance-wide lease; LLM summaries and the code review that viewer-mode live data waits on; usage telemetry export; artifact-visits-close, which every minute closes silent visits and queues their engagement webhooks; artifact-thumbs-fill, which writes the WebP card thumbnails of stored covers that have none yet; the search index job, which with better search on also splits each live head and the head of each live, non-trashed Page into heading sections and stores their embeddings, replacing an artifact's sections only when its generation is newer. GC never decides a key is safe to delete, and a head version without a passing review never hands reader rows to author JavaScript., and after a sweep marks as template text every section with a near-identical copy in a configured number of other artifacts, which Nearby artifacts ignores
+Artifacts background work: draining the two-phase blob-deletion outbox, expiring reserved uploads and reconciling the bucket under one instance-wide lease; LLM summaries and the code review that viewer-mode live data waits on; usage telemetry export; artifact-visits-close, which every minute closes silent visits and queues their engagement webhooks; artifact-thumbs-fill, which writes the WebP card thumbnails of stored covers that have none yet; artifact-read-aloud-render (heavy lane), which prepares the read-aloud audio of a published version with the read-aloud voice engine; the search index job, which with better search on also splits each live head and the head of each live, non-trashed Page into heading sections and stores their embeddings, replacing an artifact's sections only when its generation is newer. GC never decides a key is safe to delete, and a head version without a passing review never hands reader rows to author JavaScript., and after a sweep marks as template text every section with a near-identical copy in a configured number of other artifacts, which Nearby artifacts ignores
 
 - Uses:
   - → `apiArtifactsBlobStore` Artifacts blob store — Deletes and lists artifact objects [in-process]
@@ -3424,7 +3448,7 @@ The only container with the Docker socket mounted (host-side tooling such as the
 - Used by:
   - ← `api` role: api — Data-app container control [HTTP]
   - ← `gateway` role: gateway — Creates the docker sandbox; stdin and frame stream [HTTP]
-  - ← `worker` role: worker — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots [HTTP]
+  - ← `worker` role: worker — Starts, polls, stops and removes App job containers; checks the preview service and takes queued artifact preview screenshots; renders a version once for the text read aloud [HTTP]
   - ← `kaiAgent` kai-agent engine — E2B-compatible sandbox gateway when sandboxes run locally [HTTP]
   - ← `nativeRuntimeHost` Native runtime host operations — Recreates the pinned runner as part of the selected host topology [Docker socket]
   - ← `apiRender` Render service — Builds the render image and runs one render job [HTTP]
@@ -3457,7 +3481,7 @@ A second instance of the egress-proxy image on the data-apps network: any public
 
 *Container · Docker, Chromium*
 
-One disposable container per render job from the Agnes image, which carries Chromium and Playwright, so nothing is built or pulled at render time. Sits alone on an internal network created for the job, with a read-only root, no capabilities, no mounts, CPU, memory, PID and tmpfs limits from render.browser\_\* and a hard lifetime; every navigation, redirect and subresource goes through the job's render egress proxy. Prints screenshots and load findings and exits.
+One disposable container per render job from the Agnes image, which carries Chromium and Playwright, so nothing is built or pulled at render time. Sits alone on an internal network created for the job, with a read-only root, no capabilities, no mounts, CPU, memory, PID and tmpfs limits from render.browser\_\* and a hard lifetime; every navigation, redirect and subresource goes through the job's render egress proxy. Prints screenshots and load findings, or for read aloud the page's visible text blocks, and exits.
 
 - Uses:
   - → `renderEgressProxy` Render egress proxy — Every navigation, redirect and subresource [HTTP proxy, CONNECT]
@@ -3604,6 +3628,15 @@ Short-lived Python child process, one per artifact live-data run over MCP fetche
 - Used by:
   - ← `apiArtifactsLiveData` Artifacts live data — Starts it per run over MCP fetches; typed rows and queries in on stdin, results out on stdout [subprocess, stdio]
 
+### Read-aloud voice engine — `readAloudEngine`
+
+*Container · C++, ggml*
+
+zonos3-server, a C++ binary built into the image from Zyphra's ZONOS3 (MIT code, Apache-2.0 model weights): one child process per artifact-read-aloud-render job, at most one per instance (a file lock in DATA_DIR), started by the worker at low CPU priority, listening on 127.0.0.1 only. It loads the ZONOS3-Mini model from DATA_DIR/read_aloud/models, takes each part's text with the voice's reference codes over HTTP, returns WAV, and is stopped when the job ends.
+
+- Used by:
+  - ← `worker` role: worker — Starts one per read-aloud render job; sends each part's text, gets WAV [subprocess, HTTP on 127.0.0.1]
+
 ### Sheet engine worker — `sheetEngineWorker`
 
 *Container · Python, IronCalc*
@@ -3665,6 +3698,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract. A default i
   - ← `apiCollectionsIngest` Collections ingestion — Per-collection ingest lease [in-process or Redis]
   - ← `apiStandingInstructions` Standing instructions — Capture context of the executing turn [in-process or Redis]
   - ← `apiBroker` Secret broker — Per-turn usage counters and the monthly budget cache [in-process or Redis]
+  - ← `apiMcpSources` MCP sources — Consumes a one-time Slack posting permit for the approved chat call [in-process or Redis]
   - ← `apiArtifacts` Artifacts API — One-time reader embed and editor preview codes and per-user rate windows [in-process or Redis]
   - ← `apiRender` Render service — Stores single-use render grants [in-process or Redis]
   - ← `apiArtifactsReader` Artifacts reader host — Reader-session end markers, view-as epochs and the spending of embed, preview and live-cursor ticket codes [in-process or Redis]
@@ -3682,7 +3716,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract. A default i
   - ← `apiSharepointAccess` SharePoint read scope — Clears every replica's readable-ACL-Set cache on sp-readability-invalidate [in-process or Redis]
   - ← `gwChatApi` Chat API — Join tickets; replay and inbound streams [in-process or Redis]
   - ← `gwAgentSessions` Agent sessions API — Per-session turn lease [in-process or Redis]
-  - ← `gwChatManager` ChatManager — Per-user session status pub/sub; push presence for the person's open chat [in-process or Redis]
+  - ← `gwChatManager` ChatManager — Per-user session status pub/sub, push presence for the person's open chat, and grants of one-time Slack posting permits [in-process or Redis]
   - ← `gwRouting` Routing lease — Acquires, renews, reads and releases the chat:{id} lease [in-process or Redis]
   - ← `gwReplay` Replay and inbound streams — chat-out:{id} and chat-in:{id} streams [in-process or Redis]
   - ← `gwNotifications` Notifications WebSocket — Subscribes to notify:{user} [in-process or Redis]
@@ -4351,6 +4385,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Gravatar** — `gravatar`: secure.gravatar.com: avatar images the browser requests for listed people on the admin People and Adoption pages and in a share request's member list, keyed by a SHA-256 hash of each person's email. Linked to: `agnes`, `spaAdminData`.
 - **Embed providers** — `embedProviders`: YouTube (www.youtube-nocookie.com), Vimeo (player.vimeo.com), Loom (www.loom.com), Figma (embed.figma.com, www.figma.com) and Google Sheets and Docs (docs.google.com): players and documents the reader's browser frames for links an author marks as embeds, only with the artifact_embeds switch on. Linked to: `agnes`.
 - **Hugging Face Hub** — `huggingFaceHub`: Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image. Linked to: `agnes`.
+- **Read-aloud voice model** — `voiceModel`: ZONOS3-Mini on Hugging Face at a pinned revision (or an internal mirror set in artifacts.read_aloud.model_url): two checksum-verified model files, about 1.1 GB, fetched once the first time audio is prepared. Linked to: `agnes`, `worker`.
 - **Python package index** — `packageIndex`: PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools. Linked to: `agnes`, `apiMcpConnector`, `cli`, `cliConverge`, `workstation`.
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.
 - **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`, `wkProductJobs`.
@@ -4362,7 +4397,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **SMTP relay** — `smtpRelay`: Magic links, invites and mention, expiry and grant emails. Linked to: `agnes`, `apiArtifactsReader`, `apiArtifactsSharing`, `apiAuthProviders`, `apiWalletPayments`, `apiWorkflows`, `wkDeliveries`.
 - **Public web sites** — `publicWeb`: Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies, the pages a workflow agent step's web_fetch tool reads from the hosts the step lists, and the sites an agent's browser opens in its Computer, signed in with the Computer's own profile. Linked to: `agnes`, `apiWorkflows`, `computer`, `stepEgressProxy`.
 - **Reply mailbox** — `replyMailbox`: The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only. Linked to: `agnes`, `apiWorkflows`.
-- **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `wkDeliveries`, `wkSessionAnalysis`.
+- **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `apiStackApi`, `wkDeliveries`, `wkSessionAnalysis`.
 - **Support tracker** — `supportTracker`: External issue tracker that receives mirrored problem reports and pushes status changes back. Linked to: `agnes`, `apiIssues`, `apiNotify`, `wkProductJobs`.
 - **Issue Connector** — `issueConnector`: A program an admin registers that carries issue reports between the instance and a chat or ticketing tool, calling the connector API with its own scoped token. Linked to: `agnes`, `apiIssues`.
 - **OTLP collector** — `otlpCollector`: Admin-configured endpoint for LLM traces and artifact usage logs. Linked to: `agnes`, `apiArtifacts`, `apiBroker`, `apiLlmObservability`, `apiUsage`, `wkArtifactsJobs`.
@@ -4371,6 +4406,6 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **x402 merchants and discovery** — `x402Network`: Merchants selling access over x402 payment headers, and the discovery catalog. Linked to: `agnes`, `apiWalletAccess`, `apiWalletPayments`, `wkProductJobs`.
 - **E2B** — `e2b`: Remote microVM sandboxes the kai-agent engine can run turns in. Linked to: `agnes`, `kaiAgent`.
 - **Client application** — `clientApp`: Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer. Linked to: `agnes`, `apiAgentsApi`, `apiWorkflows`, `caddy`, `gwAgentSessions`.
-- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. A network-free notification service extension applies each alert's badge count to a SQLite badge store in the App Group container it shares with the app (counts per push binding, no tokens), so the icon badge stays current while the app is closed. Linked to: `analyst`, `apns`, `caddy`.
+- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. A network-free notification service extension applies each alert's badge count to a SQLite badge store in the App Group container it shares with the app (counts per push binding, no tokens), so the icon badge stays current while the app is closed. Saves artifacts with their Pages on the phone, per server and person, and shows them without a connection in a reader that can send nothing out. Linked to: `analyst`, `apns`, `caddy`.
 - **Identity-aware edge proxy** — `edgeIdentityProxy`: A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it. Linked to: `apiMcp`, `mcpClients`.
 - **MCP client** — `mcpClients`: An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT. Linked to: `agnes`, `apiMcp`, `caddy`, `edgeIdentityProxy`.

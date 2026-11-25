@@ -129,6 +129,26 @@ TABLES = {
         ],
         "primaryKey": ["instance", "day", "action"],
     },
+    "fast_path_daily": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "day",
+            "source",
+            "language",
+            "turns_scored",
+            "turns_flagged",
+            "conversations_scored",
+            "conversations_flagged",
+            "conversations_with_learning",
+            "caught",
+            "early_analyses",
+            "early_analyses_with_learning",
+            "cost_micro_usd",
+            "median_seconds_to_analysis",
+        ],
+        "primaryKey": ["instance", "day", "source", "language"],
+    },
     "change_events_daily": {
         "columns": ["instance", "captured_at", "day", "change_kind", "actor_class", "n", "distinct_actors"],
         "primaryKey": ["instance", "day", "change_kind", "actor_class"],
@@ -439,7 +459,7 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
 
     env.storage.import_status["actions_daily"] = 400
     result = runner.tick(force=True)
-    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 8
+    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 9
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "failing" and status["consecutive_failures"] == 1

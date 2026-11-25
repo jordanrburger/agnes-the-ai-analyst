@@ -69,7 +69,13 @@ def show(
         typer.echo(f'Lives in: {place or "?"}{used_by}  "{hint["quote"]}"')
     for report in data["request_reports"]:
         tables = f"  tables: {', '.join(report['table_ids'])}" if report["table_ids"] else ""
-        typer.echo(f"- {report.get('reporter') or report['user_id']} via {report['surface']}: {report['question']}{tables}")
+        who = report.get("reporter") or report.get("user_id")
+        if report.get("found_by_session_analysis"):
+            typer.echo(f"- Found by session analysis{f' ({who})' if who else ''}: {report['question']}{tables}")
+        else:
+            typer.echo(f"- {who} via {report['surface']}: {report['question']}{tables}")
+        if report.get("conversation_url"):
+            typer.echo(f"  conversation: {report['conversation_url']}")
         if report["detail"]:
             typer.echo(f"  {report['detail']}")
 

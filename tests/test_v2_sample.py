@@ -81,15 +81,6 @@ def _bq(billing="billing-proj", data="data-proj"):
     return BqAccess(BqProjects(billing=billing, data=data))
 
 
-def _remote_surfaces_on(monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: True if name == "access_policy_remote_surfaces" else real(name)
-    )
-
-
 class TestSampleEndpoint:
     def test_returns_n_rows_for_bq_table(self, db_at_tmp, monkeypatch):
         from app.api import v2_sample
@@ -772,30 +763,8 @@ class TestRemoteRowLiveSample:
         # The real failure is reported, not swallowed behind the reassurance.
         assert "live sample" in detail
 
-    def test_policied_remote_row_fails_closed_for_a_filtered_caller(self, db_at_tmp, monkeypatch):
-        """Same Task-13 ratchet as the BQ live branch: policy rewrite is not
-        wired into this surface, so a caller the policy would filter must
-        never see the raw live rows."""
-        monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
-        from app.api import v2_sample
-
-        monkeypatch.setattr("app.api.v2_sample.can_access_table", lambda user, tid, conn: True)
-        conn = db_at_tmp.get_system_db()
-        try:
-            _ensure_admin1(conn)
-            self._register_remote(conn, "sf_policied", with_policy=True)
-            self._create_analytics_view("sf_policied", "SELECT 'secret' AS s")
-            non_admin = {"id": "viewer1", "email": "viewer@x.com"}
-            with pytest.raises(HTTPException) as exc_info:
-                v2_sample.build_sample(conn, non_admin, "sf_policied", n=2, bq=_bq())
-        finally:
-            conn.close()
-        assert exc_info.value.status_code == 500
-        assert exc_info.value.detail == {"reason": "policy_error", "table": "sf_policied"}
-
     def test_switch_on_previews_a_policied_remote_row_through_its_policy(self, db_at_tmp, monkeypatch):
         monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
-        _remote_surfaces_on(monkeypatch)
         from app.api import v2_sample
         from src.repositories.table_registry import TableRegistryRepository
 
@@ -961,30 +930,6 @@ class TestSampleAccessPolicyBqBranch:
         )
         repo.set_access_policy(table_id, sql=f"SELECT * FROM {table_id}", note="test", updated_by="admin")
 
-    def test_non_admin_fails_closed_instead_of_leaking_the_raw_bq_rows(self, db_at_tmp, monkeypatch):
-        monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
-        from app.api import v2_sample
-
-        leaked = [{"secret_col": "leaked-row"}]
-        monkeypatch.setattr(v2_sample, "_fetch_bq_sample", lambda *a, **kw: leaked)
-        # can_access_table's real stack-gate needs a data-package grant this
-        # test has no reason to set up — the policy-guard behavior under
-        # test fires AFTER that check, so stub it exactly like
-        # test_rbac_check_runs_before_cache above does.
-        monkeypatch.setattr("app.api.v2_sample.can_access_table", lambda user, tid, conn: True)
-
-        conn = db_at_tmp.get_system_db()
-        try:
-            _ensure_admin1(conn)
-            self._register_policied_bq_table(conn, "bq_policied")
-            non_admin = {"id": "viewer1", "email": "viewer@x.com"}
-            with pytest.raises(HTTPException) as exc_info:
-                v2_sample.build_sample(conn, non_admin, "bq_policied", n=2, bq=_bq())
-        finally:
-            conn.close()
-        assert exc_info.value.status_code == 500
-        assert exc_info.value.detail == {"reason": "policy_error", "table": "bq_policied"}
-
     def test_admin_bypass_is_unaffected(self, db_at_tmp, monkeypatch):
         """Admin/no-policy unchanged (§12) — the guard checks
         `policied_relation`'s own admin bypass, not a bare
@@ -1010,7 +955,6 @@ class TestSampleAccessPolicyBqBranch:
         import pyarrow as pa
 
         monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
-        _remote_surfaces_on(monkeypatch)
         from app.api import v2_sample
 
         monkeypatch.setattr(v2_sample, "_fetch_bq_sample", lambda *a, **kw: pytest.fail("raw push-down ran"))
@@ -1045,7 +989,6 @@ class TestSampleAccessPolicyBqBranch:
         from app.api.v2_quota import KIND_CONCURRENT, KIND_DAILY_BYTES, QuotaExceededError
 
         monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
-        _remote_surfaces_on(monkeypatch)
         monkeypatch.setattr("app.api.v2_sample.can_access_table", lambda user, tid, conn: True)
         raised = {}
 

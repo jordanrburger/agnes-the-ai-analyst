@@ -116,14 +116,12 @@ prompt's size, without touching a stack or a provider. `truncated_replies` and `
 and manifest name the documents whose facts ran past extraction's output cap.
 
 **Long tables.** A lock's `extraction_table_parts` (`max_rows`, `max_chars`) has the build split a long markdown table
-through the product's own `with_table_parts`, one call per part, whatever the `extraction_facts_table_parts` switch says
-in the harness process. The manifest records the limits, `documents_in_parts` and `table_parts`, and `sample-extraction`
+through the product's own `with_table_parts`, one call per part. The manifest records the limits, `documents_in_parts` and `table_parts`, and `sample-extraction`
 refuses a pinned build split at other limits. A lock without the key never splits.
 
 **Id spellings.** A lock's `extraction_canonical_id_prefix: true` has the build rewrite a node id whose prefix spells its
 type with other separators or case (`product-category:` for `product_category`) through the product's own
-`canonicalise_id_prefixes`, before the off-ontology check, whatever the `extraction_facts_canonical_id_prefix` switch
-says in the harness process. The checkpoint key and the manifest record it, with `ids_canonicalised` beside
+`canonicalise_id_prefixes`, before the off-ontology check. The checkpoint key and the manifest record it, with `ids_canonicalised` beside
 `off_ontology_dropped`. `sample-extraction` and the coverage second pass follow the pinned build's manifest, so they
 keep what the build kept. A lock without the key keeps today's checkpoints and drops such nodes.
 

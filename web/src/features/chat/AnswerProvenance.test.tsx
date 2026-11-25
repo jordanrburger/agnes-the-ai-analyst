@@ -65,6 +65,41 @@ describe('AnswerProvenance in the new look', () => {
     )
   })
 
+  it('folds the answer card basis into the one line and its list', async () => {
+    const user = userEvent.setup()
+    render(
+      <TooltipProvider>
+        <AnswerProvenance
+          message={{
+            ...messageWith([{ kind: 'table', ref: 'orders', verified: true }]),
+            sources: {
+              declared: true,
+              claims: [{ kind: 'table', ref: 'orders', verified: true }],
+              card: {
+                label: 'Revenue',
+                value: '1.42M EUR',
+                change: null,
+                period: 'October 2026',
+                compare: 'September 2026',
+                filters: [{ text: 'paid orders only', origin: 'judgment' }],
+                headline: null,
+                data_as_of: null,
+              },
+            },
+          }}
+          citations={{ onOpen: vi.fn() }}
+        />
+      </TooltipProvider>,
+    )
+    expect(line()).toHaveTextContent(/judgment/)
+    await user.click(line())
+    const groups = within(await screen.findByRole('dialog', { name: 'Sources' }))
+    expect(groups.getByRole('region', { name: 'Based on' })).toHaveTextContent('September 2026')
+    expect(groups.getByRole('region', { name: 'Assumptions' })).toHaveTextContent(
+      'paid orders only',
+    )
+  })
+
   it('opens a source in the side panel and closes the list', async () => {
     const user = userEvent.setup()
     const onOpen = renderProvenance()

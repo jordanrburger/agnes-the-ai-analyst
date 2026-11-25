@@ -53,6 +53,7 @@ from connectors.internal.access import (
     is_internal_table,
     is_switch_gated,
 )
+from app.services.restricted_tables import policy_restricted_tables
 from src.access_policy import (
     PolicyError,
     PolicyIdentityUnresolvable,
@@ -820,6 +821,18 @@ def _enforce_non_admin_sql_rbac(
                 raise HTTPException(status_code=403, detail=INTERNAL_EXTRACT_TABLE_MESSAGE)
 
     _extra_deny("extract_metadata", sql_lower, extract_metadata)
+
+
+def _refuse_large_keboola_remote_scan(sql: str, allowed, analytics) -> None:
+    from app.keboola_remote_scan import scan_refusal
+
+    try:
+        default_catalog = str(analytics.execute("SELECT current_database()").fetchone()[0]).lower()
+    except Exception:  # noqa: BLE001
+        default_catalog = "analytics"
+    detail = scan_refusal(sql, table_registry_repo().list_by_source("keboola"), allowed, default_catalog)
+    if detail is not None:
+        raise HTTPException(status_code=400, detail=detail)
 
 
 def _default_remote_query_cap_bytes() -> int:
@@ -2668,6 +2681,7 @@ def run_catalog_query(
     # Track whether this query touched BQ-remote tables (set below in _bq_guardrail_inputs).
     # Used for audit action selection (query.remote vs query.local) and bytes_scanned.
     _dry_run_set: list = []
+    _bq_referenced: list = []
     # Databricks counterparts of `_dry_run_set`: the plan (None unless this
     # statement runs on a warehouse) and the result bytes it reported. Bound
     # here so the response/audit tail below sees them on every path, including
@@ -2762,7 +2776,6 @@ def run_catalog_query(
                 _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
 
         # ---- #160 BQ remote-row guardrail + RBAC patch -------------------
-        _bq_referenced: list = []
         dry_run_set, name_lookups, blocked_bq_path = (
             ([], [], None)
             if _dbx_plan is not None
@@ -2804,6 +2817,8 @@ def run_catalog_query(
         )
         if blocked_kbc_path is not None:
             _extra_deny("kbc_paths", sql_lower, functools.partial(_raise_forbidden, blocked_kbc_path))
+
+        _refuse_large_keboola_remote_scan(request.sql, allowed, analytics)
 
         # Issue #160 §4.3.3 — concurrent-slot guard MUST wrap the actual
         # `analytics.execute(request.sql)` call (which is what triggers the
@@ -3087,7 +3102,9 @@ def run_catalog_query(
             truncated=truncated,
             bytes_scanned=_bytes_scanned,
             bytes_scanned_basis=_bytes_scanned_basis,
-            row_scope=row_scope_payload(policied_table_ids),
+            row_scope=row_scope_payload(
+                policied_table_ids, restricted=policy_restricted_tables(policied_table_ids, user, conn)
+            ),
         )
         # Soft-enforce semantic check (consumption loop): the statement ran
         # and the rows are already in `response`, so nothing below can change
@@ -3150,6 +3167,12 @@ def run_catalog_query(
             logger.exception("audit_log write failed for %s; continuing", _action)
         return QueryResult.of(response, _t0)
     except SourceAccessRefusal as refusal:
+        if refusal.reason == "protected_in_source":
+            from app.services.restricted_tables import annotate_source_refusal
+
+            annotate_source_refusal(
+                refusal, user, [str(r['id']) for r in _bigquery_rows_in(_bq_referenced)], conn
+            )
         _first_table = _first_table_from_sql(request.sql)
         _resource = (f"table:{_first_table}" if _first_table else "adhoc")[:256]
         try:
@@ -3533,11 +3556,11 @@ def _allowed_tables_for_gates(user, conn):
     allowed = get_accessible_tables(user, conn)
     if allowed is not None or not isinstance(user, dict):
         return allowed
-    from app.auth.elevation import admin_bypass_paused
+    from app.auth.elevation import elevation_paused
     from src.rbac import _hidden_derived_ids
 
     user_id = user.get("id") or ""
-    if not user_id or not admin_bypass_paused(user_id):
+    if not user_id or not elevation_paused(user_id):
         return allowed
     rows = table_registry_repo().list_all()
     hidden = _hidden_derived_ids(user_id, rows)

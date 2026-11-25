@@ -64,7 +64,7 @@ import logging
 import re
 from typing import Any
 
-from src.artifacts.queries import MAX_SQL_CHARS
+from src.artifacts.queries import MAX_SQL_CHARS, lock_choices_of
 
 logger = logging.getLogger(__name__)
 
@@ -444,6 +444,11 @@ def _change(built: Any, head_row: dict | None) -> dict | None:
     }
 
 
+UNLOCK_WARNING = (
+    "Numbers of an earlier version disappear until the newest certified version has run, and stay hidden while the "
+    "query is not certified or metric governance is off. Agnes cannot lock back to an earlier version."
+)
+
 #: The fields of a query that are published with it — every one
 #: ``src.artifacts.queries._shape`` keeps. All of them are compared: a
 #: version that changes only a row limit or a description changes what the
@@ -479,6 +484,17 @@ def _bundle_queries(doc: Any, *, trusted: bool = False) -> tuple[list[dict] | No
         return None, []
     invalid = [{"name": f.get("name"), "error": str(f.get("error"))} for f in findings]
     return [q.as_dict() for q in manifest.queries], invalid
+
+
+def version_lock_facts(choices: dict[str, bool]) -> tuple[list[dict[str, str]], list[str]]:
+    locked = [name for name, value in choices.items() if value]
+    unlocked = [name for name, value in choices.items() if not value]
+    facts = []
+    if locked:
+        facts.append({"label": "Keeps at its current certified version", "value": ", ".join(locked)})
+    if unlocked:
+        facts.append({"label": "Follows the newest certified version", "value": ", ".join(unlocked)})
+    return facts, [UNLOCK_WARNING] if unlocked else []
 
 
 def _query_change(before: dict, after: dict) -> dict | None:
@@ -791,6 +807,7 @@ def _version_dry_run(
         content_system_viewer=viewer,
         writing_style_ref=payload.get("writing_style"),
         media=asset_refs.media_lookup(artifact_id),
+        artifact_id=artifact_id,
     )
     return (checked if isinstance(checked, dict) else None), list(dict.fromkeys(out))
 
@@ -1191,6 +1208,9 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
                 submitted, inherited_from = inherited, base_number
             preview["refusals"] = list(dict.fromkeys(preview["refusals"] + inherited_refusals))
         preview["live_data"] = _live_data(submitted, invalid, head_row, readable, inherited_from)
+        lock_facts, lock_warnings = version_lock_facts(lock_choices_of(args.get("queries")))
+        if lock_facts:
+            preview["facts"], preview["warnings"] = lock_facts, lock_warnings
         preview["actions"] = _actions_preview(args.get("actions"))
         preview["design_system"], design_refusals = _design_system(
             args,

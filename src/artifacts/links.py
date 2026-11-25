@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from collections.abc import Collection, Iterator, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -36,6 +37,7 @@ SWEEP_BATCH = 100
 SWEEP_BATCHES_PER_RUN = 10
 INDEX_EMBED_TIMEOUT_S = 60.0
 SECTION_SWEEP_BUDGET_S = 120.0
+SWEEP_CONTINUATION_KEY = "artifacts-index-sweep"
 MAX_PAGE_TEXT_CHARS = 400_000
 MAX_PAGE_SECTIONS = 200
 PAGE_READ_CHUNK_BYTES = 1 << 16
@@ -540,11 +542,12 @@ def _write_sections(
     from src.repositories.artifact_search_sections_pg import SectionRow
 
     sections = [*home, *pages]
-    vectors = (
-        embed(config, [s.text for s in sections], timeout_s=max(config.timeout_ms / 1000, INDEX_EMBED_TIMEOUT_S))
-        if sections
-        else []
-    )
+    known = _sections_repo().vectors_by_text(artifact_id, config.fingerprint) if sections else {}
+    missing = list(dict.fromkeys(s.text for s in sections if s.text not in known))
+    if missing:
+        fresh = embed(config, missing, timeout_s=max(config.timeout_ms / 1000, INDEX_EMBED_TIMEOUT_S))
+        known = {**known, **dict(zip(missing, fresh, strict=True))}
+    vectors = [known[s.text] for s in sections]
     rows = [
         SectionRow(
             page_id=s.page_id,
@@ -600,6 +603,24 @@ def _sweep_sections(svc: Any, config: EmbeddingsConfig) -> tuple[int, int]:
     return done, errors
 
 
+def _sweep_rest(config: EmbeddingsConfig | None, busy_seconds: float) -> float:
+    if config is None or not config.builtin:
+        return 0.0
+    from src.ingest.embeddings import background_rest_seconds
+
+    return background_rest_seconds(busy_seconds)
+
+
+def _resting() -> bool:
+    from src.repositories import jobs_repo
+
+    now = datetime.now(UTC)
+    return any(
+        job.get("run_after") and job["run_after"] > now
+        for job in jobs_repo().list_by_idempotency_prefix(SWEEP_CONTINUATION_KEY + "_", statuses=["queued"])
+    )
+
+
 def run_index_job(payload: dict) -> dict:
     from src.artifacts.service import service
 
@@ -614,6 +635,9 @@ def run_index_job(payload: dict) -> dict:
         if status == "indexed" and semantic_indexing() is not None:
             enqueue_index()
         return {"status": status}
+    if _resting():
+        return {"status": "resting"}
+    started = time.monotonic()
     attempted: set[str] = set()
     errors = 0
     indexed = 0
@@ -644,7 +668,7 @@ def run_index_job(payload: dict) -> dict:
     elif exhausted:
         return {"status": "swept", "artifacts": len(attempted), "errors": errors}
     if indexed:
-        enqueue_index(continuation=True)
+        enqueue_index(continuation=True, rest_seconds=_sweep_rest(semantic_indexing(), time.monotonic() - started))
     return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": bool(indexed)}
 
 
@@ -664,7 +688,9 @@ def enqueue_page_index(artifact_id: str) -> None:
         enqueue_index(artifact_id)
 
 
-def enqueue_index(artifact_id: str | None = None, *, continuation: bool = False, strict: bool = False) -> None:
+def enqueue_index(
+    artifact_id: str | None = None, *, continuation: bool = False, strict: bool = False, rest_seconds: float = 0.0
+) -> None:
     try:
         from src.artifacts.ids import prefixed
         from src.repositories import jobs_repo
@@ -672,11 +698,16 @@ def enqueue_index(artifact_id: str | None = None, *, continuation: bool = False,
         if artifact_id:
             key = f"artifacts-index:{artifact_id}"
         elif continuation:
-            key = prefixed("artifacts-index-sweep")
+            key = prefixed(SWEEP_CONTINUATION_KEY)
         else:
             key = "artifacts-index:sweep"
         payload = {"artifact_id": artifact_id} if artifact_id else {}
-        jobs_repo().enqueue("artifacts-index", payload, idempotency_key=key)
+        jobs_repo().enqueue(
+            "artifacts-index",
+            payload,
+            idempotency_key=key,
+            run_after=datetime.now(UTC) + timedelta(seconds=rest_seconds) if rest_seconds > 0 else None,
+        )
     except Exception:
         if strict:
             raise

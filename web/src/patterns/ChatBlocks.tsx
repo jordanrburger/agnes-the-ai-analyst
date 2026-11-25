@@ -788,7 +788,13 @@ export interface ChatViewColumn {
   key: string
   label: string
   numeric?: boolean
+  nowrap?: boolean
 }
+
+const cellClass = (column: ChatViewColumn | undefined) =>
+  [column?.numeric && 'chat-data__num', column?.nowrap && 'chat-view-table__nowrap']
+    .filter(Boolean)
+    .join(' ') || undefined
 
 export interface ChatViewSort {
   key: string
@@ -872,7 +878,7 @@ export function ChatViewTable({
               {rows.map((row) => (
                 <tr key={row.key}>
                   {row.cells.map((cell, at) => (
-                    <td key={at} className={columns[at]?.numeric ? 'chat-data__num' : undefined}>
+                    <td key={at} className={cellClass(columns[at])}>
                       {cell}
                     </td>
                   ))}

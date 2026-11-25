@@ -158,12 +158,6 @@ def _entry_digest(entry: Any) -> int:
     return hash(json.dumps(entry))
 
 
-def _ledger_rows_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("extraction_facts_ledger_rows"))
-
-
 def get(kind: str, connection_id: str) -> Optional[Dict[str, Any]]:
     """This connection's raw stored payload for ``kind`` (``"crawl"`` /
     ``"facts"`` / ``"crawl:<state_key>"`` — a per-delta-unit shard row,
@@ -177,7 +171,7 @@ def get(kind: str, connection_id: str) -> Optional[Dict[str, Any]]:
         return _read_file(kind, connection_id)
 
     repo = _pg_repo()
-    if kind == "facts" and _facts_docs_repo().ensure_row_mode(connection_id, convert=_ledger_rows_enabled()):
+    if kind == "facts" and _facts_docs_repo().ensure_row_mode(connection_id, convert=True):
         docs = _facts_docs_repo().get_all(connection_id)
         blob = repo.get(connection_id, kind) or {}
         blob.pop("docs_in_rows", None)
@@ -266,7 +260,7 @@ def put(kind: str, connection_id: str, payload: Dict[str, Any]) -> None:
     if not use_pg():
         _write_file(kind, connection_id, payload)
         return
-    if kind == "facts" and (_ledger_rows_enabled() or _facts_docs_repo().is_row_mode(connection_id)):
+    if kind == "facts":
         _put_facts_rows(connection_id, payload)
         return
     _pg_repo().put(connection_id, kind, payload)
@@ -564,7 +558,7 @@ def merge_docs(kind: str, connection_id: str, *, set_entries: Dict[str, Any], re
         _write_file(kind, connection_id, current)
         return
     if kind == "facts" and _facts_docs_repo().merge(
-        connection_id, set_entries=set_entries, removed=removed_list, convert=_ledger_rows_enabled()
+        connection_id, set_entries=set_entries, removed=removed_list, convert=True
     ):
         return
     if (

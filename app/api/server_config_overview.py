@@ -1450,14 +1450,23 @@ def _computers_area(chat_cfg: Any) -> AreaStatus:
             summary="On, but conversations run in computers only when the chat engine is docker",
         )
     from src.computers.runner_client import runner_client
+    from src.computers.service import image_published
     from src.repositories import computers_repo
 
     try:
-        runner_client().probe()
+        probe = runner_client().probe()
     except Exception:
         return AreaStatus(
             status="warn",
             summary="On. The server is still setting computers up; the first one takes about half an hour",
+        )
+    if not image_published(probe):
+        return AreaStatus(
+            status="warn",
+            summary="On, but the host has no computer image for this version yet. A computer whose machine still "
+            "exists starts as usual; one that needs a new machine (a new computer, a Reset, or one with no machine "
+            "yet) cannot start until the host has built the image in the background "
+            "(log: /var/log/agnes-computer-image.log)",
         )
     try:
         rows = computers_repo().list_all()

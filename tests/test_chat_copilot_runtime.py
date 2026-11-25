@@ -246,7 +246,7 @@ async def test_copilot_native_delegation_and_wallet_tools_reuse_the_claude_gate_
     )
     assert json.loads(answer.text_result_for_llm)["answer"] == "42"
     assert observed[1][:2] == ("POST", "http://127.0.0.1:8765/agnes-api/api/v1/agents/helper/delegate")
-    assert json.loads(observed[1][2]) == {"message": "What is the answer?"}
+    assert json.loads(observed[1][2]) == {"message": "What is the answer?", "agent": "helper"}
 
 
 @pytest.mark.anyio
@@ -3168,7 +3168,7 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
             return Session(options)
 
         async def resume_session(self, session_id, *, continue_pending_work, **options):
-            assert continue_pending_work is False
+            assert continue_pending_work is True
             if session_id not in persisted:
                 raise RuntimeError("Failed to load session events: Session not found: " + session_id)
             opened.append(("resume", options))
@@ -3525,7 +3525,7 @@ async def test_copilot_warm_live_revalidation_consumes_control_before_second_sen
 
         async def resume_session(self, session_id, *, continue_pending_work, **options):
             assert session_id == identity
-            assert continue_pending_work is False
+            assert continue_pending_work is True
             value = Session(options)
             opened.append(value)
             return value

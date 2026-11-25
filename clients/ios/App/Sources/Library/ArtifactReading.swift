@@ -125,6 +125,7 @@ struct ReaderPolicy: Equatable {
     }
     guard request.userActivated else { return .cancel }
     if onHost, let shareID, let link = ArtifactLink.classify(url, origin: origin), link.ref == .share(shareID) {
+      if link.comment != nil { return .openArtifact(link) }
       return .showPage(link.pageID, fragment: link.fragment, version: link.version)
     }
     return otherArtifact(url) ?? (ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel)
@@ -244,9 +245,23 @@ enum SearchSnippet {
   }
 }
 
+struct ArtifactOpenings: Equatable {
+  private var counted: String?
+
+  mutating func counts(_ artifactID: String?) -> Bool {
+    guard let artifactID, artifactID != counted else { return false }
+    counted = artifactID
+    return true
+  }
+}
+
 enum RelativeStamp {
   static func text(_ iso: String?, now: Date = Date(), calendar: Calendar = .current) -> String? {
     guard let iso, let date = parse(iso) else { return nil }
+    return text(date: date, now: now, calendar: calendar)
+  }
+
+  static func text(date: Date, now: Date = Date(), calendar: Calendar = .current) -> String? {
     let seconds = now.timeIntervalSince(date)
     if seconds < 60 { return PhoneText.justNow }
     if seconds < 3600 { return PhoneText.minutesAgo(Int(seconds / 60)) }

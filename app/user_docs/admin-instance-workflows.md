@@ -118,7 +118,11 @@ and it runs as {{ brand }}, so nobody lends it a connection.
    save, so **New service workflow** can create the workflow first; readiness then
    refuses to activate it until the param is set. Everything is checked again
    right before each start, so a deploy that renamed a param pauses the workflow
-   instead of starting the job without it. In the diagram
+   instead of starting the job without it. Saving also warns when no deployed app
+   declares the job you named, and readiness stays red while the app is not
+   deployed and running, so a stopped app is caught before you activate rather
+   than on the first run. A test run only simulates the job, so it works while the
+   app is stopped. In the diagram
    editor the step's panel shows one field per param of the job you pick.
 
 3. Create it, grant its job and activate it:
@@ -131,8 +135,8 @@ and it runs as {{ brand }}, so nobody lends it a connection.
 
 These commands need a credential with the full data-read surface. The token
 `agnes auth login` stores is narrower and is filtered like an analyst's, so with
-it {{ brand }} says so instead of showing the workflow; use `agnes init --as-admin`
-or a personal access token you create on your profile page. `validate --instance`
+it {{ brand }} says so instead of showing the workflow; run `agnes auth elevate` first,
+or use a personal access token you create on your profile page. `validate --instance`
 warns when `budget.usd` is missing, because readiness refuses to activate a
 workflow without it.
 

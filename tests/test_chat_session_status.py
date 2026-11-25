@@ -121,7 +121,7 @@ def test_session_counts_toward_cap_foreign_session_reads_the_status_snapshot():
 def test_build_status_shape_and_outcome_only_when_idle():
     live = _Live(in_flight=True, turn_id="t-1", chat_id="chat-a")
     payload = build_status(live, outcome="completed")
-    assert set(payload) == {"chat_id", "state", "outcome", "turn_id", "at"}
+    assert set(payload) == {"chat_id", "state", "outcome", "turn_id", "parked", "at"}
     assert payload["chat_id"] == "chat-a"
     assert payload["state"] == "running"
     # Outcome is meaningless while a turn is live — dropped, never echoed.

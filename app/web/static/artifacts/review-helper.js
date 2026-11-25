@@ -44,6 +44,9 @@
   var MAX_COPY = 100000;
   var CTX = 32;
   var ATTR = "data-pub-tid";
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var SVG_TEXT = { text: true, tspan: true, textPath: true, a: true };
+  var MARKS = "mark[" + ATTR + "],tspan[" + ATTR + "]";
   var RUN_TAG = "pub-run";
   var runs = [];
   var SCROLL_THROTTLE_MS = 200;
@@ -53,7 +56,12 @@
   style.textContent = ":root{--pub-hl:250,204,21;--pub-ink:18,20,42;--pub-paper:255,255,255;--pub-shade:0,0,0;" +
     "--pub-radius:999px;--pub-hl-edge:212,114,6;--pub-edit:37,99,235}" +
     "[data-pub-chip] button:focus-visible{outline:2px solid rgb(var(--pub-ink))!important;" +
-    "outline-offset:2px!important}" + (VIEWER ?
+    "outline-offset:2px!important}" +
+    "tspan[" + ATTR + "]{display:inline!important;visibility:inherit!important;font:inherit!important;fill:inherit!important;cursor:pointer;paint-order:stroke;" +
+    "stroke:rgba(var(--pub-hl),.45);stroke-width:.4em;stroke-linejoin:round}" +
+    "tspan[" + ATTR + "]:hover,tspan[" + ATTR + "]:focus-visible{stroke:rgba(var(--pub-hl),.65);outline:none}" +
+    "tspan[" + ATTR + "].pub-active,tspan[" + ATTR + "].pub-revealed{stroke:rgba(var(--pub-hl),.85)}" +
+    ".pub-focus tspan[" + ATTR + "]:not(.pub-active):not(.pub-revealed):not(:hover){stroke:rgba(var(--pub-hl),.2)}" + (VIEWER ?
     "mark[" + ATTR + "]{background:rgba(var(--pub-hl),.28);color:inherit;" +
     "border-radius:2px;cursor:pointer;transition:background .2s}" +
     "mark[" + ATTR + "]:hover,mark[" + ATTR + "]:focus-visible{background:rgba(var(--pub-hl),.5);outline:none}" +
@@ -169,7 +177,23 @@
 
      This is the preferred path: a quote captured from a real browser selection
      is a slice of the very string searched here, so it always lands exactly. */
-  function locateExact(text, spec) {
+  function inMeta(parts, start, end) {
+    var low = 0;
+    var high = parts.length;
+    while (low < high) {
+      var middle = (low + high) >> 1;
+      if (parts[middle].end <= start) { low = middle + 1; } else { high = middle; }
+    }
+    var hit = false;
+    for (var i = low; i < parts.length && parts[i].start < end; i++) {
+      var holder = parts[i].node.parentNode;
+      if (!inSvg(holder) || svgTextHolder(holder)) { return false; }
+      hit = true;
+    }
+    return hit;
+  }
+
+  function locateExact(text, spec, parts) {
     var exact = String(spec.exact || "");
     if (!exact) { return -1; }
     var best = -1;
@@ -182,7 +206,7 @@
       var after = text.slice(at + exact.length, at + exact.length + CTX);
       var score = overlap(before, String(spec.prefix || ""), true) +
         overlap(after, String(spec.suffix || ""), false);
-      if (score > bestScore) { bestScore = score; best = at; }
+      if (score > bestScore && !inMeta(parts, at, at + exact.length)) { bestScore = score; best = at; }
       from = at + 1;
     }
     return best;
@@ -234,7 +258,7 @@
      winning normalized span mapped back to raw offsets. Returns null when the
      quote is empty once trimmed, when it is longer than we ever anchor, or
      when nothing matches — never a guess. */
-  function locateNormalized(text, spec) {
+  function locateNormalized(text, spec, parts) {
     var needle = collapseText(spec.exact).replace(/^ +/, "").replace(/ +$/, "");
     if (!needle || needle.length > MAX_EXACT) { return null; }
     var flat = collapseFlat(text);
@@ -250,7 +274,10 @@
       var before = hay.slice(Math.max(0, at - CTX), at);
       var after = hay.slice(at + needle.length, at + needle.length + CTX);
       var score = overlap(before, prefix, true) + overlap(after, suffix, false);
-      if (score > bestScore) { bestScore = score; best = at; }
+      if (score > bestScore && !inMeta(parts, flat.starts[at], flat.ends[at + needle.length - 1])) {
+        bestScore = score;
+        best = at;
+      }
       from = at + 1;
     }
     if (best < 0) { return null; }
@@ -264,13 +291,13 @@
   /* The raw [start, end) span of the best occurrence of spec.exact, or null.
      An exact match always wins, at the same offset it has always had; the
      whitespace-tolerant pass only runs when the exact scan finds nothing. */
-  function locate(text, spec) {
+  function locate(text, spec, parts) {
     var exact = String(spec.exact || "");
     if (!exact) { return null; }
-    var at = locateExact(text, spec);
+    var at = locateExact(text, spec, parts);
     if (at >= 0) { return { start: at, end: at + exact.length }; }
     try {
-      return locateNormalized(text, spec);
+      return locateNormalized(text, spec, parts);
     } catch (err) {
       return null;
     }
@@ -305,7 +332,7 @@
   }
 
   function clearMarks() {
-    unwrapAll(document.querySelectorAll("mark[" + ATTR + "]"));
+    unwrapAll(document.querySelectorAll(MARKS));
     unwrapAll(runs.splice(0));
   }
 
@@ -335,8 +362,20 @@
     }
   }
 
-  function newMark(tid, first) {
-    var mark = document.createElement("mark");
+  function inSvg(node) {
+    return !!node && node.namespaceURI === SVG_NS && node.localName !== "foreignObject";
+  }
+
+  function svgTextHolder(node) {
+    for (var el = node; inSvg(el); el = el.parentNode) {
+      if (!SVG_TEXT[el.localName]) { return false; }
+      if (el.localName === "text") { return true; }
+    }
+    return false;
+  }
+
+  function newMark(tid, first, svg) {
+    var mark = svg ? document.createElementNS(SVG_NS, "tspan") : document.createElement("mark");
     mark.setAttribute(ATTR, tid);
     if (VIEWER && first) {
       mark.setAttribute("tabindex", "0");
@@ -361,14 +400,16 @@
     for (var j = 0; j < pieces.length; j++) {
       var piece = pieces[j];
       if (!String(piece.node.nodeValue || "").slice(piece.from, piece.to).replace(/\s+/g, "")) { continue; }
+      var svg = inSvg(piece.node.parentNode);
+      if (svg && !svgTextHolder(piece.node.parentNode)) { continue; }
       try {
         var target = piece.node;
         if (piece.from > 0) { target = target.splitText(piece.from); }
         if (piece.to - piece.from < target.nodeValue.length) { target.splitText(piece.to - piece.from); }
-        var mark = newMark(tid, made === 0);
+        var mark = newMark(tid, made === 0, svg);
         target.parentNode.insertBefore(mark, target);
         mark.appendChild(target);
-        keepInFlow(mark);
+        if (!svg) { keepInFlow(mark); }
         made += 1;
       } catch (err) {
         continue;
@@ -401,7 +442,7 @@
       var spec = list[i];
       if (!spec || !spec.tid || !spec.exact) { continue; }
       var flat = flatten();
-      var span = locate(flat.text, spec);
+      var span = locate(flat.text, spec, flat.parts);
       if (!span || span.end <= span.start) { continue; }
       if (wrap(flat, span.start, span.end, String(spec.tid))) {
         done.push(String(spec.tid));
@@ -424,7 +465,7 @@
   }
 
   function marksOf(tid) {
-    var all = document.querySelectorAll("mark[" + ATTR + "]");
+    var all = document.querySelectorAll(MARKS);
     var hits = [];
     for (var i = 0; i < all.length; i++) {
       if (all[i].getAttribute(ATTR) === tid) { hits.push(all[i]); }
@@ -566,7 +607,7 @@
   function shownOrder() {
     var own = {};
     var twin = {};
-    var marks = document.querySelectorAll("mark[" + ATTR + "]");
+    var marks = document.querySelectorAll(MARKS);
     for (var j = 0; j < marks.length; j++) {
       var tid = marks[j].getAttribute(ATTR);
       var bucket = marks[j].hasAttribute(TWIN_ATTR) ? twin : own;
@@ -619,7 +660,7 @@
       var relevant = false;
       for (var i = 0; i < records.length; i++) {
         var target = records[i].target;
-        if (target.nodeName === "MARK" && target.hasAttribute(ATTR)) { continue; }
+        if (target.matches && target.matches(MARKS)) { continue; }
         if (target === document.documentElement || target.hasAttribute("lang") ||
             (target.querySelector && target.querySelector("[lang]"))) { relevant = true; break; }
       }
@@ -628,6 +669,62 @@
     }).observe(document.documentElement, {
       attributes: true, subtree: true, attributeFilter: ["lang", "class", "hidden", "style"]
     });
+  }
+
+  var LINE_TAGS = { br: true, hr: true, img: true };
+  function moved(el) {
+    if (el.hasAttribute("x") || el.hasAttribute("y")) { return true; }
+    var dy = String(el.getAttribute("dy") || "").trim();
+    return !!dy && (/[\s,]/.test(dy) || parseFloat(dy) !== 0);
+  }
+
+  function breaksText(el, leaving) {
+    var name = String(el.localName || "");
+    if (inSvg(el)) {
+      if (name === "tspan") { return !leaving && moved(el); }
+      return name !== "a" && name !== "textPath";
+    }
+    var display = "";
+    try { display = String(window.getComputedStyle(el).display || ""); } catch (err) { return false; }
+    if (display === "none") { return false; }
+    if (LINE_TAGS[name]) { return true; }
+    return !!display && display !== "inline" && display !== "contents";
+  }
+
+  function brokenBetween(before, after) {
+    for (var up = before.parentNode; up && up.nodeType === 1 && !up.contains(after); up = up.parentNode) {
+      if (breaksText(up, true)) { return true; }
+    }
+    var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_ELEMENT, null);
+    walker.currentNode = before;
+    var el;
+    while ((el = walker.nextNode())) {
+      if (!(el.compareDocumentPosition(after) & 4)) { return false; }
+      if (breaksText(el, false)) { return true; }
+    }
+    return false;
+  }
+
+  function joined(flat, offset, forward) {
+    var parts = flat.parts;
+    var at = -1;
+    for (var i = 0; i < parts.length; i++) {
+      if (forward ? (offset > parts[i].start && offset <= parts[i].end) : (offset >= parts[i].start && offset < parts[i].end)) {
+        at = i;
+        break;
+      }
+    }
+    if (at < 0) { return 0; }
+    var reach = forward ? parts[at].end - offset : offset - parts[at].start;
+    while (reach < CTX) {
+      var next = forward ? at + 1 : at - 1;
+      if (!parts[next]) { break; }
+      var apart = forward ? brokenBetween(parts[at].node, parts[next].node) : brokenBetween(parts[next].node, parts[at].node);
+      if (apart) { break; }
+      reach += parts[next].end - parts[next].start;
+      at = next;
+    }
+    return Math.min(reach, CTX);
   }
 
   function readQuote() {
@@ -678,6 +775,7 @@
     }
     return onPage({
       type: "pub-select", exact: exact, prefix: prefix, suffix: suffix,
+      before: start >= 0 ? joined(flat, start, false) : 0, after: start >= 0 ? joined(flat, end, true) : 0,
       text: String(selection.toString()).slice(0, MAX_COPY)
     });
   }
@@ -696,9 +794,10 @@
   var editing = null;
   var readOnly = false;
   var mayUndo = false;
+  var mayListen = false;
 
   function chipWanted() {
-    return mayComment || mayLink || !!askLabel || quickKeys.length > 0;
+    return mayComment || mayLink || mayListen || !!askLabel || quickKeys.length > 0;
   }
 
   function quickList(value) {
@@ -763,7 +862,7 @@
       item.style.textAlign = "left";
       return chipAction(item, function () {
         hideChip();
-        post(onPage({ type: "pub-ask", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, quick: key }));
+        post(onPage({ type: "pub-ask", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, before: quote.before, after: quote.after, quick: key }));
       });
     });
     items.forEach(function (item) { menu.appendChild(item); });
@@ -820,7 +919,7 @@
     if (!rect || (!rect.width && !rect.height)) { return; }
     var fragment = mayLink ? passageFragment() : "";
     var editAt = selectedRun(selection);
-    if (!mayComment && !fragment && !askLabel && !quickKeys.length && !editAt) { return; }
+    if (!mayComment && !fragment && !mayListen && !askLabel && !quickKeys.length && !editAt) { return; }
     var bar = document.createElement("span");
     bar.setAttribute("data-pub-chip", "");
     bar.setAttribute("data-agnes-chrome", "");
@@ -840,7 +939,7 @@
       if (askLabel) {
         group.appendChild(chipAction(chipButton(askLabel, askLabel), function () {
           hideChip();
-          post(onPage({ type: "pub-ask", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
+          post(onPage({ type: "pub-ask", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, before: quote.before, after: quote.after }));
         }));
       }
       if (quickKeys.length) { group.appendChild(quickMenu(quote, opensUp)); }
@@ -849,7 +948,13 @@
     if (mayComment) {
       bar.appendChild(chipAction(chipButton("Comment", "Comment on the selected text"), function () {
         hideChip();
-        post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
+        post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, before: quote.before, after: quote.after }));
+      }));
+    }
+    if (mayListen) {
+      bar.appendChild(chipAction(chipButton("Read from here", "Read aloud from the selected text"), function () {
+        hideChip();
+        post(onPage({ type: "pub-read-from", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, before: quote.before, after: quote.after }));
       }));
     }
     if (fragment) {
@@ -1047,6 +1152,7 @@
       editHint = data.editHint === true;
       readOnly = VIEWER && data.readonly === true;
       mayUndo = VIEWER && data.undo === true;
+      mayListen = VIEWER && data.listen === true;
       setHeld(VIEWER && data.held === true);
       if (!mayEdit && editing && !editing.pending) { revertEdit(""); }
       if (!editable()) { clearHover(); }
@@ -1072,7 +1178,7 @@
   var activeTid = "";
   function markActive(tid) {
     activeTid = tid;
-    var marks = document.querySelectorAll("mark[" + ATTR + "]");
+    var marks = document.querySelectorAll(MARKS);
     var found = false;
     for (var i = 0; i < marks.length; i++) {
       var on = !!tid && marks[i].getAttribute(ATTR) === tid;
@@ -1093,7 +1199,7 @@
     }, true);
   }
 
-  function bestTies(hay, needle, prefix, suffix) {
+  function bestTies(hay, needle, prefix, suffix, hidden) {
     var best = -1;
     var ties = 0;
     var from = 0;
@@ -1102,18 +1208,25 @@
       if (at < 0) { break; }
       var score = overlap(hay.slice(Math.max(0, at - CTX), at), prefix, true) +
         overlap(hay.slice(at + needle.length, at + needle.length + CTX), suffix, false);
-      if (score > best) { best = score; ties = 1; } else if (score === best) { ties += 1; }
+      if (!hidden(at, at + needle.length)) {
+        if (score > best) { best = score; ties = 1; } else if (score === best) { ties += 1; }
+      }
       from = at + 1;
     }
     return ties;
   }
 
-  function tiedBest(text, spec) {
-    var raw = bestTies(text, spec.exact, String(spec.prefix || ""), String(spec.suffix || ""));
+  function tiedBest(flat, spec) {
+    var raw = bestTies(flat.text, spec.exact, String(spec.prefix || ""), String(spec.suffix || ""), function (from, to) {
+      return inMeta(flat.parts, from, to);
+    });
     if (raw > 0) { return raw > 1; }
     var needle = collapseText(spec.exact).replace(/^ +/, "").replace(/ +$/, "");
     if (!needle) { return false; }
-    return bestTies(collapseFlat(text).text, needle, collapseText(spec.prefix), collapseText(spec.suffix)) > 1;
+    var packed = collapseFlat(flat.text);
+    return bestTies(packed.text, needle, collapseText(spec.prefix), collapseText(spec.suffix), function (from, to) {
+      return inMeta(flat.parts, packed.starts[from], packed.ends[to - 1]);
+    }) > 1;
   }
 
   function preselectPassage(data) {
@@ -1125,9 +1238,9 @@
     var range = null;
     if (spec.exact.replace(/\s+/g, "")) {
       var flat = flatten();
-      var span = locate(flat.text, spec);
+      var span = locate(flat.text, spec, flat.parts);
       range = span && span.end > span.start ? rangeFor(flat, span.start, span.end) : null;
-      if (range && tiedBest(flat.text, spec)) {
+      if (range && tiedBest(flat, spec)) {
         post({ type: "pub-preselect-ambiguous" });
         return;
       }
@@ -1242,7 +1355,7 @@
 
   var revealTimer = null;
   function reveal(tid) {
-    var marks = document.querySelectorAll("mark[" + ATTR + "]");
+    var marks = document.querySelectorAll(MARKS);
     var hits = [];
     for (var i = 0; i < marks.length; i++) {
       marks[i].classList.remove("pub-revealed");
@@ -1981,11 +2094,13 @@
     if (!exact) { return null; }
     var flat = flatten();
     var at = offsetOf(flat, node, start + lead);
-    if (at < 0) { return { exact: exact, prefix: "", suffix: "" }; }
+    if (at < 0) { return { exact: exact, prefix: "", suffix: "", before: 0, after: 0 }; }
     return {
       exact: exact,
       prefix: flat.text.slice(Math.max(0, at - CTX), at),
-      suffix: flat.text.slice(at + exact.length, at + exact.length + CTX)
+      suffix: flat.text.slice(at + exact.length, at + exact.length + CTX),
+      before: joined(flat, at, false),
+      after: joined(flat, at + exact.length, true)
     };
   }
 
@@ -1995,7 +2110,7 @@
     var quote = mayComment ? quoteAround(node, offset) : null;
     var actions = quote ? [{ label: "Comment", run: function () {
       hidePop();
-      post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
+      post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, before: quote.before, after: quote.after }));
     } }] : [];
     showPop("reader", rect, quote ? "You can view and comment. Only editors change this page." :
       "Only editors change this page.", actions, "View only", READER_NOTE_MS, false);
@@ -2004,7 +2119,7 @@
 
   function changeAt(target) {
     var el = target && target.nodeType === 1 && target.closest ? target.closest(DIFF_MARKS) : null;
-    if (!el || closestEl(el, "mark[" + ATTR + "]") || linkOf(el)) { return null; }
+    if (!el || closestEl(el, MARKS) || linkOf(el)) { return null; }
     return el;
   }
 
@@ -2166,7 +2281,7 @@
 
   function caretFor(event, x, y) {
     var target = event.target;
-    if (!target || target.nodeType !== 1 || closestEl(target, "mark[" + ATTR + "]")) { return null; }
+    if (!target || target.nodeType !== 1 || closestEl(target, MARKS)) { return null; }
     var caret = caretAt(x, y);
     if (!caret || !caret.node || caret.node.nodeType !== 3 || !within(caret.node) || !target.contains(caret.node)) { return null; }
     return caret;

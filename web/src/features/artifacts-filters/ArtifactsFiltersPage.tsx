@@ -96,7 +96,12 @@ import {
 import { AppPreview } from './AppPreview'
 import { dataAppsApi } from '../data-apps-index/api'
 import { dataAppDetailApi } from '../data-app-detail/api'
-import { NewAppDialog, type NewAppKind } from '../data-apps-index/NewAppDialog'
+import {
+  LINK_APP_HINT,
+  NEW_APP_HINT,
+  NewAppDialog,
+  type NewAppKind,
+} from '../data-apps-index/NewAppDialog'
 import {
   APP,
   KIND_HINTS,
@@ -186,6 +191,7 @@ import {
   type FiltersSearch,
   type Place,
 } from './state'
+import { ALL_ARTIFACTS_HREF } from './rememberedPlace'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const NARROW_QUERY = '(max-width: 760px)'
@@ -383,8 +389,13 @@ export function ArtifactsFiltersPage({
   const place = placeOf(search)
   const isRecent = place === 'recent' && recentlyOpened
   const recentApi = useMemo(() => recentArtifactsApi(client), [client])
-  const recent = useRecentlyOpened(recentApi, isRecent, search.q ?? '', (next) =>
-    patch({ q: next || undefined }, { replace: true }),
+  const recent = useRecentlyOpened(
+    recentApi,
+    isRecent,
+    search.q ?? '',
+    (next) => patch({ q: next || undefined }, { replace: true }),
+    me,
+    narrow,
   )
   const selectedTags = tagsOf(search)
   const [baseDisplay, setBaseDisplay] = useDisplay(place)
@@ -1860,7 +1871,9 @@ export function ArtifactsFiltersPage({
       activePlace={place}
       activeViewId={activeView?.id ?? null}
       views={savedViews.views}
-      hrefFor={(target) => searchHref(placeSearch(target))}
+      hrefFor={(target) =>
+        target === 'all' ? ALL_ARTIFACTS_HREF : searchHref(placeSearch(target))
+      }
       viewHref={(view) => searchHref({ ...view.search, v: view.id })}
       onPlace={openPlace}
       onView={(view) => leaveDraft(() => openView(view))}
@@ -2393,12 +2406,12 @@ export function ArtifactsFiltersPage({
                   {
                     label: 'New app',
                     onClick: () => setCreatingApp('hosted' as const),
-                    hint: KIND_HINTS[APP],
+                    hint: NEW_APP_HINT,
                   },
                   {
                     label: 'Link an app',
                     onClick: () => setCreatingApp('linked' as const),
-                    hint: 'Adds an app hosted somewhere else, so people find it here.',
+                    hint: LINK_APP_HINT,
                   },
                 ]
               : []),

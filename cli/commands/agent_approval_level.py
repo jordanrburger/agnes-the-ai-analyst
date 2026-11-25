@@ -53,6 +53,10 @@ def _echo(body: dict, as_json: bool) -> None:
         typer.echo(f"For this agent: {own}. Applies now: {LEVEL_TEXT[body['effective']]}.")
     else:
         typer.echo(f"Your default: {LEVEL_TEXT[body['level']]}.")
+        if body.get("effective") and body["effective"] != body["level"]:
+            typer.echo(f"Applies now: {LEVEL_TEXT[body['effective']]}.")
+    if body.get("limit"):
+        typer.echo(f"Your admin allows at most: {LEVEL_TEXT[body['limit']]}.")
     typer.echo("source: server")
 
 
