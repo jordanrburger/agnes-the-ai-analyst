@@ -44,10 +44,7 @@ This workspace is connected to {{ server.public_url or "your Agnes instance" }}.
 {% endif %}
 
 ## Rules
-{% if ontology.terms %}- **This instance's vocabulary, from its ontology: {{ ontology.terms | join("; ") }}.**
-  A thing can go by any of these names in documents and questions. A document search
-  already adds the other names of a term you name; `glossary_search` resolves a name
-  you meet to its term and lists the others.
+{% if ontology.terms %}- **Vocabulary of this instance's ontology (a thing may go by any of these names): {{ ontology.terms | join("; ") }}.** `glossary_search` resolves a name to its term.
 {% endif %}{% if not has_cli %}- **There is no `agnes` command in this sandbox.** Everything below that shows
   `agnes <something>` describes the CLI an analyst has on their laptop — here the
   same surface is reachable as tools of the same name, and running the CLI through

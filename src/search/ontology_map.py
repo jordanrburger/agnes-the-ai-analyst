@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -143,29 +143,27 @@ def expansions(query: str, terms: Iterable[Term]) -> list[str]:
     return out[:MAX_EXPANSIONS]
 
 
-def visible_terms(principal: Any, conn: Any) -> list[Term]:
+def _when_on(compute: Callable[[], list]) -> list:
     from app.switches import switch_value
 
     if not switch_value(SWITCH):
         return []
     try:
-        rows, _ = _ontology_state()
-        return readable_terms(rows, principal, conn)
+        return compute()
     except Exception:
-        logger.warning("ontology query map: terms unavailable for the prompt", exc_info=True)
+        logger.warning("ontology query map: terms unavailable, going on without them", exc_info=True)
         return []
+
+
+def visible_terms(principal: Any, conn: Any) -> list[Term]:
+    return _when_on(lambda: readable_terms(_ontology_state()[0], principal, conn))
 
 
 def active_expansions(query: str, scope: Any) -> list[str]:
-    from app.switches import switch_value
-
-    if not switch_value(SWITCH):
-        return []
-    try:
+    def compute() -> list[str]:
         rows, all_terms = _ontology_state()
         if not expansions(query, all_terms):
             return []
         return expansions(query, readable_terms(rows, scope.principal, scope.conn))
-    except Exception:
-        logger.warning("ontology query map: terms unavailable, searching without them", exc_info=True)
-        return []
+
+    return _when_on(compute)
