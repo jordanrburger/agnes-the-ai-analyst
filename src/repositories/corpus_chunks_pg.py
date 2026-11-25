@@ -262,21 +262,27 @@ class CorpusChunksPgRepository:
         docstring for the full contract (keyset pagination via
         ``after_id``, the memory-bound rationale, TCRD-296 synthesis C.15).
         """
-        where = "corpus_id = :corpus_id"
+        where = "c.corpus_id = :corpus_id"
         params: dict[str, Any] = {"corpus_id": corpus_id, "limit": limit}
         if outside_sharepoint_only:
-            where += " AND file_id IN (SELECT id FROM corpus_files WHERE corpus_id = :corpus_id AND sp_origin <> 'sharepoint')"
+            where += " AND c.file_id IN (SELECT id FROM corpus_files WHERE corpus_id = :corpus_id AND sp_origin <> 'sharepoint')"
         if after_id is not None:
-            where += " AND id > :after_id"
+            where += " AND c.id > :after_id"
             params["after_id"] = after_id
+        model = vector_model_key()
+        vector, join = "c.embedding", ""
+        if model is not None:
+            vector = "COALESCE(v.embedding, CASE WHEN cardinality(c.embedding) = :dim THEN c.embedding END)"
+            join = " LEFT JOIN corpus_chunk_vectors v ON v.chunk_id = c.id AND v.model = :model"
+            params.update({"model": model, "dim": BUILTIN_MODELS[model][1]})
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT id, corpus_id, file_id, ordinal, text, embedding, "
-                        "       section_path, page, bbox, metadata, created_at "
-                        f"FROM corpus_chunks WHERE {where} "
-                        "ORDER BY id LIMIT :limit"
+                        "SELECT c.id, c.corpus_id, c.file_id, c.ordinal, c.text, "
+                        f"{vector} AS embedding, c.section_path, c.page, c.bbox, c.metadata, c.created_at "
+                        f"FROM corpus_chunks c{join} WHERE {where} "
+                        "ORDER BY c.id LIMIT :limit"
                     ),
                     params,
                 )

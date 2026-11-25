@@ -33,14 +33,14 @@ def world(pg_engine_at_head, monkeypatch):
     emb.reset_serving_cache()
 
 
-def _chunk(engine, chunk_id, vector):
+def _chunk(engine, chunk_id, vector, text="some text"):
     with engine.begin() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO corpus_chunks (id, corpus_id, file_id, ordinal, text, embedding) "
-                "VALUES (:id, 'c1', 'f1', 0, 'some text', :v)"
+                "VALUES (:id, 'c1', 'f1', 0, :text, :v)"
             ),
-            {"id": chunk_id, "v": vector},
+            {"id": chunk_id, "v": vector, "text": text},
         )
 
 
@@ -138,3 +138,27 @@ def test_the_transition_runs_only_when_ready_and_without_an_endpoint(monkeypatch
     if not enabled:
         assert emb.serving_model_key() == "bge-m3"
         assert emb.vector_model_key() is None
+
+
+def _axis(size, index):
+    return [1.0 if i == index else 0.0 for i in range(size)]
+
+
+def test_a_collection_search_ranks_with_the_serving_model_before_and_after_the_flip(world, monkeypatch):
+    from src.ingest import retrieval
+
+    _chunk(world, "ck1", _axis(384, 0), text="quarterly revenue report")
+    _chunk(world, "ck2", _axis(384, 1), text="quarterly revenue report")
+    chunks, _ = _repos()
+    queries = {"bge-small": _axis(384, 1), "bge-m3": _axis(1024, 0)}
+    monkeypatch.setattr(retrieval, "embed_query", lambda text: queries[emb.serving_model_key()])
+    scope = collection_scope(["c1"])
+
+    before = retrieval.search(scope, "quarterly revenue report", k=2)
+
+    chunks.set_missing_embeddings({"ck1": _axis(1024, 0), "ck2": _axis(1024, 1)}, model="bge-m3")
+    assert emb.promote_if_complete() is True
+    after = retrieval.search(scope, "quarterly revenue report", k=2)
+
+    assert [r["chunk_id"] for r in before][0] == "ck2"
+    assert [r["chunk_id"] for r in after][0] == "ck1"
