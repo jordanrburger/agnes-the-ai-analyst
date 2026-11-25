@@ -69,6 +69,17 @@ class MCPUserOAuthTokenPgRepository:
             )
         return bool(result.rowcount)
 
+    def mark_expired(self, source_id: str, user_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE mcp_user_oauth_tokens SET expires_at = :now "
+                    "WHERE source_id = :source_id AND user_id = :user_id AND rejected_at IS NULL"
+                ),
+                {"source_id": source_id, "user_id": user_id, "now": datetime.now(timezone.utc)},
+            )
+        return bool(result.rowcount)
+
     def get(self, source_id: str, user_id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = (

@@ -1106,6 +1106,9 @@ def _personal_credential(source: Dict[str, Any], caller_user_id: Optional[str], 
     return origin == "none" and (per_user or (source.get("auth_method") or "").lower() == "oauth")
 
 
+_REJECT_AFTER_FRESH_TOKEN = timedelta(minutes=2)
+
+
 def _reject_stored_oauth_sign_in(
     source: Dict[str, Any], caller_user_id: Optional[str], caller_agent_id: Optional[str]
 ) -> None:
@@ -1117,7 +1120,18 @@ def _reject_stored_oauth_sign_in(
             return
         from src.repositories import mcp_user_oauth_tokens_repo
 
-        mcp_user_oauth_tokens_repo().mark_rejected(source_id, caller_user_id)
+        repo = mcp_user_oauth_tokens_repo()
+        row = repo.get(source_id, caller_user_id)
+        if row is None:
+            return
+        written = row.get("updated_at")
+        if written is not None and written.tzinfo is None:
+            written = written.replace(tzinfo=timezone.utc)
+        settled = written is None or datetime.now(timezone.utc) - written > _REJECT_AFTER_FRESH_TOKEN
+        if row.get("refresh_token") and settled:
+            repo.mark_expired(source_id, caller_user_id)
+        else:
+            repo.mark_rejected(source_id, caller_user_id)
     except Exception:  # noqa: BLE001
         logger.warning("could not record the rejected sign-in for source=%s", source_id, exc_info=True)
 

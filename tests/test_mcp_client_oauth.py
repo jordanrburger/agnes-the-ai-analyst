@@ -622,3 +622,34 @@ def test_the_clamp_does_not_delay_refresh_for_normal_lifetimes():
     assert mcp_client._needs_refresh(fresh) is False
     # A row with no updated_at to learn a lifetime from keeps the fixed skew.
     assert mcp_client._needs_refresh({"expires_at": now + timedelta(seconds=30)}) is True
+
+
+@pytest.mark.parametrize(
+    ("refresh_token", "age", "expected"),
+    [
+        ("r1", timedelta(hours=1), "expired"),
+        ("r1", timedelta(seconds=10), "rejected"),
+        (None, timedelta(hours=1), "rejected"),
+    ],
+)
+def test_a_401_refreshes_a_stale_token_and_rejects_only_a_fresh_or_unrefreshable_one(
+    monkeypatch, refresh_token, age, expected
+):
+    marked: list[str] = []
+
+    class Repo:
+        def get(self, source_id, user_id):
+            return {"refresh_token": refresh_token, "updated_at": datetime.now(timezone.utc) - age}
+
+        def mark_expired(self, source_id, user_id):
+            marked.append("expired")
+            return True
+
+        def mark_rejected(self, source_id, user_id):
+            marked.append("rejected")
+            return True
+
+    monkeypatch.setattr(mcp_client, "credential_origin", lambda *a, **k: "user")
+    monkeypatch.setattr("src.repositories.mcp_user_oauth_tokens_repo", lambda: Repo())
+    mcp_client._reject_stored_oauth_sign_in({"id": "s1", "auth_method": "oauth"}, "u1", None)
+    assert marked == [expected]

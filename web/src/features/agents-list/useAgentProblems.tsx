@@ -90,6 +90,7 @@ export function useAgentProblems({
   const [hiddenStuck, setHiddenStuck] = useState<ReadonlySet<string>>(() => new Set())
   const dismissStuck = useMutation({
     mutationFn: (runId: string) => scheduleClient.acknowledgeRun(slug, runId),
+    meta: { success: { inPlace: true } },
     onSuccess: () => onSchedulesChanged(),
     onError: (e: Error, runId) => {
       setHiddenStuck((prev) => {
