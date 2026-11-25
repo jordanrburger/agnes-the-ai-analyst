@@ -205,18 +205,22 @@ BigQuery checks permissions against Google identities, not Entra ones:
 
 - **A Google OAuth client** (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`)
   with the redirect URI `https://<agnes-host>/api/source-credentials/callback`
-  and the `cloud-platform.read-only` scope. It does not have to be a login
-  method: leave `google` out of `auth.providers` (for example
-  `[sso, password]`) and the login page keeps only the Entra button.
+  and the scopes `openid`, `email` and `cloud-platform.read-only`. It does not
+  have to be a login method: leave `google` out of `auth.providers` (for
+  example `[sso, password]`) and the login page offers Entra and the password
+  form, with no Google button.
 - **A Google identity for every person who queries**, with a verified email
   equal to their Agnes email. The connect step refuses any other account with
-  `identity_mismatch`. For a company on Microsoft 365 the usual shape is
-  Cloud Identity users in the Google organization that owns the BigQuery
-  project, federated with Entra, so the Google consent step reuses the
-  Microsoft sign-in and asks for no second password.
+  `identity_mismatch`. With an Internal consent screen they must be users of
+  the Google organization that owns the OAuth client's Cloud project. For a
+  company on Microsoft 365 the usual shape is Cloud Identity users there,
+  federated with Entra, so the Google consent step reuses the Microsoft
+  sign-in and asks for no second password. Their BigQuery IAM is granted
+  separately, on the data and billing projects.
 
-Right after an Entra sign-in Agnes sends the person to Google's consent
-screen once to connect. The full checklist, including the IAM roles every
+After an Entra sign-in, Agnes sends a person with no active BigQuery
+connection to Google's consent screen while some table reads as
+passthrough; someone who declines is asked again at a later sign-in. The full checklist, including the IAM roles every
 person needs, is in
 [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials)
 and [`source-permissions.md`](source-permissions.md#turning-passthrough-on).

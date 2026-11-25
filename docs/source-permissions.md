@@ -150,23 +150,30 @@ Prerequisites:
    client and no new secret. On the client, add the redirect URI
    `https://<your-host>/api/source-credentials/callback` (built from the
    instance's public URL, which must be set) and, on a Google
-   Workspace domain, mark the app **Trusted** so session control does not
-   revoke the refresh tokens. An instance whose people sign in through
-   Entra or another single sign-on can keep Google off the login page by
-   leaving `google` out of `auth.providers`; the connect step does not depend
-   on it. Details:
+   Workspace domain, mark the app **Trusted** and exempt it from Google
+   Cloud session control, so reauthentication does not end the refresh
+   tokens. An instance whose people sign in through Entra or another single
+   sign-on can keep Google off the login page by leaving `google` out of
+   `auth.providers`; the connect step does not depend on it. Details:
    [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
 3. **Every person who will query has a Google identity with the same email
    address as their Agnes account.** The connect step accepts only a Google
-   account whose verified email matches the Agnes account's email (case
-   aside), and refuses any other with `identity_mismatch`. This holds however
+   account whose verified email matches the Agnes account's email (an ASCII
+   part before the `@` is compared without case, any other exactly), and
+   refuses any other with `identity_mismatch`. **Connect** on
+   [My connections](/settings/connections) shows that refusal; the connect
+   offered right after sign-in records it in the audit log and continues to
+   the page the person was going to, still unconnected. This holds however
    the person signs in to Agnes: signing in through Entra or Microsoft 365
    does not replace the Google identity, because BigQuery checks permissions
-   against Google identities. The identity can be a Google Workspace or Cloud
-   Identity user in the organization that owns the Cloud project, or a Google
-   account created for the work address. A company on Microsoft 365 usually
-   uses Cloud Identity federated with Entra, so its people pass Google's
-   sign-in through Microsoft without a second password.
+   against Google identities. With an **Internal** consent screen the
+   identity must be a Google Workspace or Cloud Identity user in the
+   organization that owns the OAuth client's Cloud project; an **External**
+   client also accepts other Google accounts, such as one created for the
+   work address. A company on Microsoft 365 usually uses Cloud Identity
+   federated with Entra, so its people pass Google's sign-in through
+   Microsoft without a second password. BigQuery access itself is the IAM in
+   the next item, granted wherever the data and billing projects are.
 4. **Every person who will query has, in Google Cloud:** `roles/bigquery.jobUser`
    and `roles/serviceusage.serviceUsageConsumer` on the billing project Agnes
    uses (`data_source.bigquery.billing_project`, or `project` when unset), which
