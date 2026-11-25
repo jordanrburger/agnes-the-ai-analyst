@@ -612,15 +612,15 @@ function TableView({ block, ctx, frame }: { block: TableBlock; ctx: Ctx; frame?:
           actions={
             <>
               {frame?.switcher}
-              {frame
-                ? frame.expand
-                : !empty && (
-                    <ExpandButton
-                      title={block.title ?? ctx.view.title ?? 'Table'}
-                      ctx={ctx}
-                      render={(inner) => <TableView block={block} ctx={inner} />}
-                    />
-                  )}
+              {empty ? null : frame ? (
+                frame.expand
+              ) : (
+                <ExpandButton
+                  title={block.title ?? ctx.view.title ?? 'Table'}
+                  ctx={ctx}
+                  render={(inner) => <TableView block={block} ctx={inner} />}
+                />
+              )}
               {!empty && (
                 <>
                   <Tooltip tooltip="Copy rows" placement="top" triggerAsChild>

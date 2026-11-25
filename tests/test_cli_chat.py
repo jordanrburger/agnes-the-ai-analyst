@@ -647,6 +647,20 @@ class TestNextActionsTrailer:
         assert "agnes-view" not in result.output
         assert '"blocks"' not in result.output
 
+    def test_a_view_with_a_code_snippet_in_its_text_prints_whole(self):
+        body = json.dumps({"blocks": [{"type": "text", "text": "Run:\n```\nagnes pull\n```"}]})
+        answer = f"Steps.\n\n```agnes-view\n{body}\n```\n\nDone."
+        events = [
+            {"type": "RUN_STARTED"},
+            {"type": "TEXT_MESSAGE_CONTENT", "delta": answer},
+            {"type": "TEXT_MESSAGE_END", "content": answer},
+            {"type": "RUN_FINISHED"},
+        ]
+        result = self._run_once(events)
+        assert "agnes pull" in result.output
+        assert "Done." in result.output
+        assert '"blocks"' not in result.output
+
     def test_an_unterminated_opener_is_not_a_block_and_is_shown(self):
         """Same rule as every other implementation of this fence: stripping
         an unterminated opener would eat a truncated answer's tail."""

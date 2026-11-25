@@ -402,6 +402,7 @@ const isLeaf = (type: unknown): type is LeafType =>
 
 interface Walk {
   dropped: number
+  empty: number
   count: number
   ids: Set<string>
 }
@@ -457,7 +458,6 @@ const EMPTY_WHEN: Record<string, string> = {
   timeline: 'items',
   steps: 'items',
   progress: 'items',
-  list: 'items',
   metrics: 'items',
 }
 
@@ -477,7 +477,10 @@ const blocksOf = (raws: unknown[], depth: number, walk: Walk, prefix: string): V
       walk.dropped += 1
       return
     }
-    if (isEmptyResult(raw)) return
+    if (isEmptyResult(raw)) {
+      walk.empty += 1
+      return
+    }
     const type = isRecord(raw) ? raw.type : undefined
     let block: ViewBlock | null = null
     if (type === 'tabs' && depth < MAX_DEPTH) {
@@ -517,8 +520,12 @@ export const parseView = (source: string): ParsedView | null => {
   }
   const shell = viewShell.safeParse(json)
   if (!shell.success) return null
-  const walk: Walk = { dropped: 0, count: 0, ids: new Set() }
-  const blocks = blocksOf(shell.data.blocks, 0, walk, '')
+  const walk: Walk = { dropped: 0, empty: 0, count: 0, ids: new Set() }
+  const found = blocksOf(shell.data.blocks, 0, walk, '')
+  const blocks: ViewBlock[] =
+    found.length === 0 && walk.empty > 0 && walk.dropped === 0
+      ? [{ type: 'note', tone: 'info', text: 'Nothing to show for this.' }]
+      : found
   if (blocks.length === 0) return null
   return {
     view: {

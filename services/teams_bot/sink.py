@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from app.chat import session_file_delivery
-from app.chat.answer_views import has_view
+from app.chat.answer_views import shows_figures
 from app.chat.reply_cards import (
     Chart,
     Code,
@@ -445,7 +445,7 @@ class TeamsSinkBridge:
                 data.get("sources"),
                 chooser=self._brand,
                 web_base=self._web_base,
-                with_metric=not has_view(raw),
+                with_metric=not shows_figures(raw),
             )
             if cards.wants_card(card) and await self._send_cards(card, raw):
                 return

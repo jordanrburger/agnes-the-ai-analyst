@@ -74,6 +74,16 @@ describe('answer tables', () => {
       true,
     )
     expect(table && writtenOut(table, 'CZ leads with 1204 sessions.')).toBe(false)
+    const view = JSON.stringify({
+      blocks: [
+        {
+          type: 'table',
+          columns: [{ key: 'country' }, { key: 'sessions', kind: 'number' }],
+          rows: [{ country: 'CZ', sessions: 1204 }],
+        },
+      ],
+    })
+    expect(table && writtenOut(table, `CZ leads.\n\n\`\`\`agnes-view\n${view}\n\`\`\``)).toBe(true)
   })
 
   it('copies as columns and downloads as CSV with raw numbers', () => {

@@ -132,7 +132,8 @@ describe('ChatViewBlock', () => {
         },
       ]),
     )
-    expect(screen.getByText('No rows to show.')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Orders' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /expand/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Copy rows' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Download CSV' })).not.toBeInTheDocument()

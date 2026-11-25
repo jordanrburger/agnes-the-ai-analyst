@@ -1,8 +1,8 @@
 import json
 from pathlib import Path
 
-from app.chat.answer_views import has_view, view_markdown, views_to_markdown
-from app.chat.reply_cards import Chart, Fields, Heading, Table, build_reply_card
+from app.chat.answer_views import has_view, shows_figures, view_markdown, views_to_markdown
+from app.chat.reply_cards import Chart, Fields, Heading, Note, Table, build_reply_card
 
 WORKSPACE_CLAUDE_MD = Path("app/initial_workspace_default/CLAUDE.md")
 
@@ -60,6 +60,12 @@ def test_a_view_becomes_native_card_elements_for_slack_and_teams():
     chart = next(e for e in card.elements if isinstance(e, Chart))
     assert {s.name for s in chart.series} == {"CZ", "DE"}
     assert "agnes-view" not in repr(card.elements)
+    assert shows_figures(f"Lead.\n\n{_fence(KPI)}")
+    assert not shows_figures(f"Lead.\n\n{_fence({'blocks': [{'type': 'checklist', 'items': [{'label': 'Send'}]}]})}")
+    method = build_reply_card(
+        f"October was strong.\n\n{_fence(KPI)}\n\n```sources\ntable: orders\nassumption: paid orders only | origin: user\n```"
+    )
+    assert any(isinstance(e, Note) and "paid orders only" in e.text for e in method.elements)
     assert has_view(f"Lead.\n\n{_fence(KPI)}")
     assert not has_view("Mentions agnes-view in prose only.")
     assert not has_view('Lead.\n\n```agnes-view\n{"blocks": "not a list"\n```')
@@ -88,6 +94,9 @@ def test_terminal_text_leaves_charts_and_their_empty_tabs_out():
     assert "flint" not in terminal
     assert "Trend" not in terminal
     assert "**Rows**" in terminal
+    alone = view_markdown(json.dumps({"blocks": [KPI["blocks"][2]]}), charts=False)
+    assert "flint" not in alone
+    assert "| month |" in alone
 
 
 def test_compare_checklist_and_schedule_read_as_text():

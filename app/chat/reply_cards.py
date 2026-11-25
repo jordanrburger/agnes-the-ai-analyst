@@ -9,8 +9,14 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import quote
 
-from app.chat.answer_views import views_to_markdown
-from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
+from app.chat.answer_views import has_view, views_to_markdown
+from app.chat.sources import (
+    extract_block,
+    parse_claims,
+    strip_block,
+    strip_next_actions_block,
+    strip_run_report_block,
+)
 from src.next_actions import extract_next_actions
 
 ChartKind = Literal["bar", "line", "area", "pie"]
@@ -142,7 +148,12 @@ def answer_after_tools(content: str, final_segment: str) -> str:
 
 def build_reply_card(content: str, *, with_prompts: bool = True) -> ReplyCard:
     prompts = tuple(PromptButton(label=p) for p in extract_next_actions(content or "")) if with_prompts else ()
-    return ReplyCard(elements=tuple(parse_elements(visible_reply(content))), prompts=prompts)
+    elements = parse_elements(visible_reply(content))
+    if has_view(content or ""):
+        assumed = [c.ref for c in parse_claims(extract_block(content) or "") if c.kind == "assumption"]
+        if assumed:
+            elements.append(Note(text="Assumptions: " + "; ".join(assumed)))
+    return ReplyCard(elements=tuple(elements), prompts=prompts)
 
 
 def parse_elements(markdown: str) -> list[Element]:

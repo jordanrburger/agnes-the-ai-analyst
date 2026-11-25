@@ -97,6 +97,25 @@ def _chart(block: dict[str, Any]) -> list[str]:
     return ["```flint", json.dumps(spec, ensure_ascii=False), "```"]
 
 
+def _chart_rows(block: dict[str, Any]) -> list[str]:
+    x = _text(block.get("x"), 64)
+    split = _text(block.get("split"), 64)
+    keys = [key for key in (x, split, *_strings(block.get("series"))) if key]
+    title = _text(block.get("title"), 120)
+    rows = [[_text(row.get(key)) for key in keys] for row in _records(block.get("data"))]
+    table = _table(keys, rows)
+    return ([f"**{title}**", ""] if title and table else []) + table
+
+
+def _has_table(blocks: Any) -> bool:
+    return any(
+        _text(block.get("type")) == "table"
+        or any(_has_table(tab.get("blocks")) for tab in _records(block.get("tabs")))
+        or _has_table(block.get("blocks"))
+        for block in _records(blocks)
+    )
+
+
 def _data_table(block: dict[str, Any]) -> list[str]:
     columns = [c for c in _records(block.get("columns")) if _text(c.get("key"))]
     keys = [_text(c.get("key"), 64) for c in columns]
@@ -210,25 +229,26 @@ def _note(block: dict[str, Any]) -> list[str]:
     return [f"> {text}"] if text else []
 
 
-def _blocks(raws: Any, depth: int, charts: bool) -> list[str]:
+def _blocks(raws: Any, depth: int, charts: bool, skip_charts: bool = False) -> list[str]:
     out: list[str] = []
     for block in _records(raws)[:24]:
         kind = _text(block.get("type"))
         lines: list[str]
-        if kind in ("tabs",) and depth < MAX_DEPTH:
+        if kind == "tabs" and depth < MAX_DEPTH:
             lines = []
+            tabled = not charts and _has_table(block.get("tabs"))
             for tab in _records(block.get("tabs")):
-                inner = _blocks(tab.get("blocks"), depth + 1, charts)
+                inner = _blocks(tab.get("blocks"), depth + 1, charts, tabled)
                 if inner:
                     lines += [f"**{_text(tab.get('label'), 40)}**", "", *inner]
         elif kind == "section" and depth < MAX_DEPTH:
             lines = [f"**{_text(block.get('title'), 120)}**", "", *_blocks(block.get("blocks"), depth + 1, charts)]
         elif kind == "text":
             lines = [str(block.get("text") or "")[:4000]]
+        elif kind == "chart" and not charts:
+            lines = [] if skip_charts else _chart_rows(block)
         else:
-            render: Callable[[dict[str, Any]], list[str]] | None = (
-                _RENDERERS.get(kind) if charts or kind != "chart" else None
-            )
+            render: Callable[[dict[str, Any]], list[str]] | None = _RENDERERS.get(kind)
             lines = render(block) if render else []
         if any(line.strip() for line in lines):
             out += [*lines, ""]
@@ -266,6 +286,30 @@ def view_markdown(body: str, *, charts: bool = True) -> str:
     if rendered:
         return rendered
     return _text(view.get("summary"), 600)
+
+
+def _shows_figures(blocks: Any) -> bool:
+    return any(
+        _text(block.get("type")) == "metrics"
+        or any(_shows_figures(tab.get("blocks")) for tab in _records(block.get("tabs")))
+        or _shows_figures(block.get("blocks"))
+        for block in _records(blocks)
+    )
+
+
+def shows_figures(content: str) -> bool:
+    if VIEW_LANGUAGE not in (content or ""):
+        return False
+    for match in _FENCE_RE.finditer(content):
+        if not view_markdown(match.group("body")):
+            continue
+        try:
+            view = json.loads(match.group("body"))
+        except ValueError:
+            continue
+        if isinstance(view, dict) and _shows_figures(view.get("blocks")):
+            return True
+    return False
 
 
 def has_view(content: str) -> bool:

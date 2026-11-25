@@ -71,7 +71,7 @@ import { stripTrailerFences } from './trailerFences'
 import { heldKey, liveStatus, textingStyleOn, updateKeys } from './textingStyle'
 import { TextBubble } from './TextBubble'
 import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
-import { hasView } from './genui/fence'
+import { viewShowsFigures } from './genui/fence'
 
 const COLLAPSE_AFTER_PX = 2500
 const OLDER_COLLAPSE_AFTER_PX = 1200
@@ -241,7 +241,7 @@ export const AssistantMessage = ({
   const claims = live ? [] : (message.sources?.claims ?? [])
   const apps = next && !live ? dataAppsOf(message.parts) : []
   const card = cardOf(message)
-  const viewed = card !== null && hasView(messageText(message.parts))
+  const viewed = card !== null && viewShowsFigures(messageText(message.parts))
   const cardSegment = card
     ? segments.reduce((last, segment, index) => (segment.kind === 'text' ? index : last), -1)
     : -1

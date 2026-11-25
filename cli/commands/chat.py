@@ -569,6 +569,13 @@ def _dim(text: str) -> str:
 # same "an unterminated opener is not a block" rule.
 _NEXT_ACTIONS_OPEN_RE = re.compile(r"```(next_actions|run_report|agnes-view)[ \t]*\r?\n", re.IGNORECASE)
 _NEXT_ACTIONS_CLOSE = "```"
+_NEXT_ACTIONS_CLOSE_RE = re.compile(r"^```[ \t]*\r?$", re.MULTILINE)
+
+
+def _close_at(text: str, start: int) -> int:
+    found = _NEXT_ACTIONS_CLOSE_RE.search(text, start)
+    return found.start() if found else -1
+
 
 #: How much buffer tail is worth holding while it could still grow into the
 #: opener (see ``_possible_opener_start``): the opener itself plus slack for
@@ -584,24 +591,19 @@ REPL_HISTORY_MAX = 20
 
 
 def _block_text(match: re.Match[str], body: str) -> str:
-    """What a complete block prints as: an interactive view becomes its text
-    form without charts (a terminal cannot draw them; the view's table carries
-    the same rows), a trailer prints nothing."""
     if match.group(1).lower() != "agnes-view":
         return ""
     return view_markdown(body.rstrip("\r\n"), charts=False)
 
 
 def _strip_next_actions(text: str) -> str:
-    """``text`` without its complete ```next_actions blocks and with each
-    complete interactive view as text (final content)."""
     out = text
     start = 0
     while True:
         m = _NEXT_ACTIONS_OPEN_RE.search(out, start)
         if not m:
             return out.rstrip()
-        close = out.find(_NEXT_ACTIONS_CLOSE, m.end())
+        close = _close_at(out, m.end())
         if close == -1:
             return out.rstrip()
         replacement = _block_text(m, out[m.end() : close])
@@ -668,7 +670,7 @@ class _NextActionsStreamGate:
         while True:
             m = _NEXT_ACTIONS_OPEN_RE.search(buf)
             if m:
-                close = buf.find(_NEXT_ACTIONS_CLOSE, m.end())
+                close = _close_at(buf, m.end())
                 if close != -1:
                     # Complete trailer: release what precedes it, drop the
                     # block, keep scanning (another block may follow).

@@ -3,6 +3,8 @@ import type { Segment } from './segments'
 import { documentsOf, type FoundDocument } from './foundDocuments'
 import { plainToolName, readableName, stepLabels } from './stepLabels'
 import type { JsonValue } from '../../api/chatFrames'
+import { splitViews } from './genui/fence'
+import { parseView, type ViewBlock } from './genui/schema'
 import { textTableOf } from './textTables'
 import { resultView, unwrapped, type ResultRow } from './toolText'
 import { formatAbsolute, formatMonth } from '../../patterns/timeFormat'
@@ -155,11 +157,35 @@ const firstValues = (table: AnswerTable) => {
     : []
 }
 
+const viewRows = (blocks: readonly ViewBlock[]): string[][] =>
+  blocks.flatMap((block): string[][] => {
+    if (block.type === 'tabs') return block.tabs.flatMap((tab) => viewRows(tab.blocks))
+    if (block.type === 'section') return viewRows(block.blocks)
+    if (block.type === 'table')
+      return [
+        block.columns.map((column) => column.label ?? column.key),
+        block.columns.map((column) => column.key),
+        ...block.rows.map((row) => block.columns.map((column) => String(row[column.key] ?? ''))),
+      ]
+    if (block.type === 'chart') {
+      const keys = [block.x, ...(block.split ? [block.split] : []), ...block.series]
+      return [keys, ...block.data.map((row) => keys.map((key) => String(row[key] ?? '')))]
+    }
+    return []
+  })
+
+const answerRows = (answer: string): string[][] => [
+  ...[...answer.matchAll(TABLE_ROW)].map((match) => (match[1] ?? '').split('|')),
+  ...splitViews(answer).flatMap((piece) =>
+    piece.kind === 'view' ? viewRows(parseView(piece.source)?.view.blocks ?? []) : [],
+  ),
+]
+
 export const writtenOut = (table: AnswerTable, answer: string) => {
   const heads = table.columns.slice(0, 3).map(words)
   const values = firstValues(table)
-  for (const match of answer.matchAll(TABLE_ROW)) {
-    const cells = (match[1] ?? '').split('|').map(words)
+  for (const row of answerRows(answer)) {
+    const cells = row.map(words)
     if (heads.every((head) => cells.includes(head))) return true
     const hits = values.filter((value) => cells.some((cell) => cell.includes(value))).length
     if (values.length >= 2 && hits >= Math.min(2, values.length)) return true

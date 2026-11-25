@@ -1676,6 +1676,57 @@ _VIEW_LAUNCH = {
 }
 
 
+_VX_RENEWALS = [
+    {
+        "account": f"{name} {suffix}",
+        "owner": ["Jana", "Tomas", "Petra", "Ondrej"][i % 4],
+        "region": ["CZ", "DE", "US", "PL", "AT"][i % 5],
+        "renews": f"2027-{(i % 6) + 1:02d}-{(i % 27) + 1:02d}",
+        "arr": 12000 + (i * 7919) % 140000,
+        "health": "At risk" if i % 4 == 1 and i < 56 else ("Watch" if i % 7 == 3 else "Healthy"),
+    }
+    for i, (name, suffix) in enumerate(
+        (n, sfx)
+        for sfx in ("Group", "Labs", "Retail", "Logistics")
+        for n in (
+            "Northwind",
+            "Bluebird",
+            "Cedar",
+            "Harbor",
+            "Juniper",
+            "Maple",
+            "Orbit",
+            "Pioneer",
+            "Quartz",
+            "Summit",
+            "Tidal",
+            "Vertex",
+            "Willow",
+            "Zenith",
+            "Alder",
+        )
+    )
+]
+
+_VX_ARR = sum(row["arr"] for row in _VX_RENEWALS)
+_VX_HEALTH = {
+    label: sum(1 for row in _VX_RENEWALS if row["health"] == label) for label in ("At risk", "Watch", "Healthy")
+}
+_VX_RENEWAL_METRICS = [
+    {"label": "Accounts", "value": len(_VX_RENEWALS)},
+    {"label": "ARR", "value": _VX_ARR, "unit": "EUR"},
+    {"label": "At risk", "value": _VX_HEALTH["At risk"], "change": "+3 vs last quarter"},
+    {"label": "Healthy", "value": _VX_HEALTH["Healthy"]},
+    {"label": "Watch", "value": _VX_HEALTH["Watch"]},
+    {"label": "Avg ARR", "value": round(_VX_ARR / len(_VX_RENEWALS)), "unit": "EUR", "basis": "calculated"},
+    {
+        "label": "Churn risk",
+        "value": sum(row["arr"] for row in _VX_RENEWALS if row["health"] == "At risk"),
+        "unit": "EUR",
+        "basis": "estimate",
+    },
+]
+
 _VIEW_SCENARIOS: dict[str, list[dict]] = {
     "viewweek": [
         _text(
@@ -1731,10 +1782,6 @@ _VIEW_SCENARIOS: dict[str, list[dict]] = {
         ),
         {"type": "finish"},
     ],
-    # Demo states for interactive views: every source kind and verdict, a view
-    # with no sources, invalid and partly invalid views, empty data, a large
-    # table, two views, a slow stream, an error after a view, and a view that
-    # follows query steps. Keys start with "vx" so no older key matches them.
     "vxsources": [
         _tool_call(
             "call_vs1",
@@ -1855,7 +1902,7 @@ _VIEW_SCENARIOS: dict[str, list[dict]] = {
         {"type": "finish"},
     ],
     "vxlarge": [
-        _text("60 accounts renew in the next two quarters, worth 3.1M EUR. 14 are at risk.\n\n"),
+        _text("60 accounts renew in the next two quarters, worth 4.66M EUR. 14 are at risk.\n\n"),
         *_view_fence(
             {
                 "title": "Renewals, next two quarters",
@@ -1863,16 +1910,7 @@ _VIEW_SCENARIOS: dict[str, list[dict]] = {
                 "blocks": [
                     {
                         "type": "metrics",
-                        "items": [
-                            {"label": "Accounts", "value": 60},
-                            {"label": "ARR", "value": 3100000, "unit": "EUR"},
-                            {"label": "At risk", "value": 14, "change": "+3 vs last quarter"},
-                            {"label": "Healthy", "value": 38},
-                            {"label": "Watch", "value": 8},
-                            {"label": "Avg ARR", "value": 51667, "unit": "EUR", "basis": "calculated"},
-                            {"label": "Churn risk", "value": "620K", "unit": "EUR", "basis": "estimate"},
-                            {"label": "Renewed early", "value": 5},
-                        ],
+                        "items": _VX_RENEWAL_METRICS,
                     },
                     {
                         "type": "control",
@@ -1899,39 +1937,7 @@ _VIEW_SCENARIOS: dict[str, list[dict]] = {
                             {"key": "arr", "label": "ARR (EUR)", "kind": "number"},
                             {"key": "health", "label": "Health", "kind": "status"},
                         ],
-                        "rows": [
-                            {
-                                "account": f"{name} {suffix}",
-                                "owner": ["Jana", "Tomas", "Petra", "Ondrej"][i % 4],
-                                "region": ["CZ", "DE", "US", "PL", "AT"][i % 5],
-                                "renews": f"2027-{(i % 6) + 1:02d}-{(i % 27) + 1:02d}",
-                                "arr": 12000 + (i * 7919) % 140000,
-                                "health": "At risk"
-                                if i % 4 == 1 and i < 56
-                                else ("Watch" if i % 7 == 3 else "Healthy"),
-                            }
-                            for i, (name, suffix) in enumerate(
-                                (n, sfx)
-                                for sfx in ("Group", "Labs", "Retail", "Logistics")
-                                for n in (
-                                    "Northwind",
-                                    "Bluebird",
-                                    "Cedar",
-                                    "Harbor",
-                                    "Juniper",
-                                    "Maple",
-                                    "Orbit",
-                                    "Pioneer",
-                                    "Quartz",
-                                    "Summit",
-                                    "Tidal",
-                                    "Vertex",
-                                    "Willow",
-                                    "Zenith",
-                                    "Alder",
-                                )
-                            )
-                        ],
+                        "rows": _VX_RENEWALS,
                     },
                 ],
             }

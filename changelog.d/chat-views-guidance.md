@@ -15,4 +15,8 @@
   is left out quietly instead of "2 parts of this view couldn't be shown", and an empty table drops its search,
   copy, download and expand controls.
 - **Dates, numbers and statuses in a view table stay on one line**, so rows keep an even height.
-- **`agnes chat` prints an interactive view as readable text** (headings, figures, tables) instead of raw JSON.
+- **A query's result table no longer repeats next to a view that already shows the same rows.**
+- **Slack and Teams list the answer's assumptions under a view**, so how its figures were worked out isn't lost.
+- **A view with only empty parts says there's nothing to show** instead of "couldn't be drawn", an empty list keeps
+  its own empty state, and a card's figure tile is only left out when the view shows figures itself.
+- **`agnes chat` prints an interactive view as readable text** (headings, figures, tables) instead of raw JSON, with a chart's numbers as a table and code in a view's text intact.
