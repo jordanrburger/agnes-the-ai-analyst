@@ -275,7 +275,7 @@ def _restricted_query_scenario(message: str) -> list[dict] | None:
     slug = _remember_token(message, "slug", "orders-pkg")
     value = int(_remember_token(message, "value", "0"))
     restricted = _remember_token(message, "restricted", "1") == "1"
-    row_scope = {
+    row_scope: dict[str, Any] = {
         "policied_tables": [table],
         "note": "rows are filtered by an access policy",
     }
