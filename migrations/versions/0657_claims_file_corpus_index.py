@@ -11,7 +11,7 @@ import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import context, op
+from alembic import op
 
 revision: str = "0657_claims_file_corpus_index"
 down_revision: str | Sequence[str] | None = "0656_fast_path_decisions"
@@ -28,8 +28,6 @@ _CONCURRENT_BUILD_SQL = f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {INDEX_NAME} O
 
 
 def deferred_indexes(bind: sa.Connection) -> set[str]:
-    if context.is_offline_mode():
-        return set()
     large = bind.execute(
         sa.text("SELECT EXISTS (SELECT 1 FROM claims OFFSET :n)"), {"n": _LARGE_TABLE_ROW_THRESHOLD}
     ).scalar()
@@ -37,7 +35,7 @@ def deferred_indexes(bind: sa.Connection) -> set[str]:
 
 
 def upgrade() -> None:
-    if INDEX_NAME not in deferred_indexes(op.get_bind()):
+    if op.get_context().as_sql or INDEX_NAME not in deferred_indexes(op.get_bind()):
         op.create_index(INDEX_NAME, "claims", ["corpus_file_id", "corpus_id"], if_not_exists=True)
         return
     logger.warning(

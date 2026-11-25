@@ -10,11 +10,14 @@ migration = importlib.import_module("migrations.versions.0657_claims_file_corpus
 def test_the_index_is_built_at_startup_only_on_a_small_claims_table(monkeypatch, caplog, large):
     built: list[str] = []
     bind = SimpleNamespace(execute=lambda *_a, **_k: SimpleNamespace(scalar=lambda: large))
-    monkeypatch.setattr(migration.context, "is_offline_mode", lambda: False)
     monkeypatch.setattr(
         migration,
         "op",
-        SimpleNamespace(get_bind=lambda: bind, create_index=lambda name, *_a, **_k: built.append(name)),
+        SimpleNamespace(
+            get_bind=lambda: bind,
+            get_context=lambda: SimpleNamespace(as_sql=False),
+            create_index=lambda name, *_a, **_k: built.append(name),
+        ),
     )
     with caplog.at_level("WARNING"):
         migration.upgrade()
