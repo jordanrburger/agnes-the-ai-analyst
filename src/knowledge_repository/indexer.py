@@ -339,7 +339,7 @@ def fill_target_vectors(user_id: str) -> int:
             break
         vectors = embed_builtin_texts([row["text"] for row in rows], target)
         if not vectors or len(vectors) != len(rows):
-            break
+            return stored
         stored += index.set_missing_embeddings(
             {row["id"]: v for row, v in zip(rows, vectors)}, reader=reader, model=target
         )

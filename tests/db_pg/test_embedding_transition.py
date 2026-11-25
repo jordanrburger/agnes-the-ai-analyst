@@ -218,7 +218,10 @@ def test_memory_queries_keep_the_stored_model_until_every_note_has_the_target_ve
     assert index.set_missing_embeddings({rows[0]["id"]: LARGE}, reader=indexer, model="bge-m3") == 1
     assert emb.promote_if_complete() is False
     assert _memory_vectors(index, owner) == [384, 384]
-    assert index.paths_with_other_embeddings(reader=indexer, dimension=384, model="bge-small") == []
+    assert index.paths_with_other_embeddings(reader=indexer, dimension=1024, model="bge-m3") == ["a.md"]
+    assert index.set_missing_embeddings({rows[0]["id"]: LARGE}, reader=indexer, model="bge-m3") == 0
+    with pytest.raises(ValueError):
+        index.set_missing_embeddings({rows[1]["id"]: SMALL}, reader=indexer, model="bge-m3")
 
     assert index.set_missing_embeddings({rows[1]["id"]: LARGE}, reader=indexer, model="bge-m3") == 1
     assert emb.promote_if_complete() is True
@@ -238,3 +241,36 @@ def test_the_index_job_fills_the_target_vectors_and_then_switches_the_model(memo
 
     assert emb.serving_model_key() == "bge-m3"
     assert _memory_vectors(index, owner) == [1024, 1024]
+
+
+def test_an_unavailable_embedder_stores_nothing_and_does_not_queue_a_busy_loop(memory, monkeypatch):
+    from src.knowledge_repository import indexer
+
+    queued = []
+    monkeypatch.setattr("src.ingest.embeddings.embed_builtin_texts", lambda texts, model_key=None: None)
+    monkeypatch.setattr(indexer, "enqueue", lambda *args, **kwargs: queued.append((args, kwargs)))
+
+    assert indexer.fill_target_vectors("u1") == 0
+
+    assert emb.serving_model_key() == "bge-small"
+    assert queued == []
+
+
+def test_a_long_fill_requeues_itself_after_a_rest_and_the_sweep_queues_owners_without_target_vectors(
+    memory, monkeypatch
+):
+    from src.knowledge_repository import indexer
+
+    queued = []
+    monkeypatch.setattr(indexer, "FILL_BATCH", 1)
+    monkeypatch.setattr(indexer, "FILL_SECONDS", 0.0)
+    monkeypatch.setattr(indexer, "enqueue", lambda *args, **kwargs: queued.append((args, kwargs)))
+    monkeypatch.setattr("src.knowledge_repository.settings.feature_enabled", lambda: True)
+
+    assert indexer.fill_target_vectors("u1") == 0
+    assert [kwargs["follow_up"] for _, kwargs in queued] == ["fill"]
+    assert queued[0][1]["run_after"] is not None
+
+    queued.clear()
+    assert indexer.run_relabel_sweep({})["queued"] == 1
+    assert [args[0] for args, _ in queued] == ["u1"]
