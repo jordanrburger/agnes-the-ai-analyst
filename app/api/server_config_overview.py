@@ -1463,9 +1463,10 @@ def _computers_area(chat_cfg: Any) -> AreaStatus:
     if not image_published(probe):
         return AreaStatus(
             status="warn",
-            summary="On, but the host has no computer image for this version yet, so a computer that needs a new "
-            "machine cannot start; sleeping computers still wake. The host builds the image in the background "
-            "and logs to /var/log/agnes-computer-image.log",
+            summary="On, but the host has no computer image for this version yet. A computer whose machine still "
+            "exists starts as usual; one that needs a new machine (a new computer, a Reset, or one with no machine "
+            "yet) cannot start until the host has built the image in the background "
+            "(log: /var/log/agnes-computer-image.log)",
         )
     try:
         rows = computers_repo().list_all()

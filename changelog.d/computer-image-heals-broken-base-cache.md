@@ -10,6 +10,7 @@
 
 ### Added
 - **The Computers line of the Admin → Instance settings overview says when the host has no
-  computer image for this version yet.** It warns that a computer that needs a new machine
-  cannot start until the background build publishes one (sleeping computers still wake),
-  instead of each computer only failing to come up.
+  computer image for this version yet.** It warns that a computer that needs a new machine (a
+  new computer, a Reset, or one with no machine yet) cannot start until the background build
+  publishes one, while a computer whose machine still exists starts as usual, instead of each
+  computer only failing to come up.
