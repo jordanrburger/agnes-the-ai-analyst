@@ -607,9 +607,9 @@ def test_a_collection_without_a_connection_counts_its_pending_documents_from_its
 
 
 def test_a_pass_over_a_collection_without_a_connection_extracts_an_upload_and_keeps_the_ledger(pg_env):
-    from connectors.sharepoint.facts_extraction import load_state
+    from connectors.sharepoint.facts_extraction import load_state, run_facts_extraction
     from src.db_pg import get_engine
-    from src.facts.collection_scope import collection_document_counts, ledger_key, run_collection_facts_extraction
+    from src.facts.collection_scope import collection_document_counts, ledger_key
     from src.repositories import corpus_file_sources_repo
 
     _seed_collection()
@@ -646,7 +646,7 @@ def test_a_pass_over_a_collection_without_a_connection_extracts_an_upload_and_ke
         "Northwind": fact(upload_sha[:16], "northwind", "rollout began in March"),
         "Contoso": fact(kept_sha[:16], "contoso", "audit ended in May"),
     }
-    first = run_collection_facts_extraction(CORPUS_A, extractor=StubExtractor(replies), transport="sync")
+    first = run_facts_extraction(ledger_key(CORPUS_A), extractor=StubExtractor(replies), transport="sync")
     assert first["docs_extracted"] == 2
 
     with get_engine().connect() as conn:
@@ -660,9 +660,91 @@ def test_a_pass_over_a_collection_without_a_connection_extracts_an_upload_and_ke
     assert collection_document_counts(CORPUS_A) == (0, 0)
 
     idle = StubExtractor([])
-    second = run_collection_facts_extraction(CORPUS_A, extractor=idle, transport="sync")
+    second = run_facts_extraction(ledger_key(CORPUS_A), extractor=idle, transport="sync")
     assert second["docs_extracted"] == 0
     assert idle.seen == []
+
+
+def _collection_fact(doc_id: str, name: str, quote: str) -> str:
+    node = {"id": f"engagement:{name}", "type": "engagement", "attrs": {}}
+    return _stream({**node, "evidence": [{"doc_id": doc_id, "quote": quote}]})
+
+
+def test_a_collection_key_drives_the_counts_the_job_queue_and_the_ledger_cleanup(pg_env):
+    from connectors.sharepoint.facts_extraction import (
+        enqueue_facts_extraction_passes,
+        facts_document_counts,
+        load_state,
+        run_facts_extraction,
+    )
+    from src.facts.collection_scope import drop_ledger, ledger_key
+
+    key = ledger_key(CORPUS_A)
+    _seed_collection()
+    _seed_ontology()
+    _seed_document(file_id="cf_1", doc_id="doc1", text="The Northwind rollout began in March.")
+    assert facts_document_counts(key) == (1, 0)
+
+    jobs = enqueue_facts_extraction_passes(key)
+    assert len(jobs) == 1
+    assert not jobs[0]["deduped"]
+
+    replies = {"Northwind": _collection_fact("doc1", "northwind", "rollout began in March")}
+    run_facts_extraction(key, extractor=StubExtractor(replies), transport="sync")
+    assert facts_document_counts(key) == (0, 0)
+    assert set(load_state(key)["docs"]) == {"cf_1"}
+
+    drop_ledger(CORPUS_A)
+    assert load_state(key)["docs"] == {}
+
+
+def test_a_full_listing_then_a_change_leaves_the_same_ledger_as_a_full_re_listing(pg_env):
+    from connectors.sharepoint.facts_extraction import load_state, run_facts_extraction
+    from src.db_pg import get_engine
+    from src.facts.collection_scope import ledger_key
+
+    first, second = "col_facts_a", "col_facts_b"
+    _seed_collection(first)
+    _seed_collection(second)
+    _seed_ontology()
+    alpha, beta, beta_changed = "Alpha began in March.", "Beta ended in May.", "Beta ended in June."
+    _seed_document(corpus_id=first, file_id="a1", doc_id="a1", text=alpha, sha256="sha-alpha")
+    _seed_document(corpus_id=first, file_id="a2", doc_id="a2", text=beta, sha256="sha-beta")
+
+    def run(corpus_id: str, replies: dict) -> dict:
+        return run_facts_extraction(ledger_key(corpus_id), extractor=StubExtractor(replies), transport="sync")
+
+    initial = run(
+        first,
+        {
+            "Alpha": _collection_fact("a1", "alpha", "began in March"),
+            "May": _collection_fact("a2", "beta", "ended in May"),
+        },
+    )
+    assert initial["docs_extracted"] == 2
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET sha256 = 'sha-beta-2' WHERE id = 'a2'"))
+        conn.execute(sa.text("UPDATE corpus_chunks SET text = :text WHERE file_id = 'a2'"), {"text": beta_changed})
+    changed = run(first, {"June": _collection_fact("a2", "beta", "ended in June")})
+    assert changed["docs_extracted"] == 1
+
+    _seed_document(corpus_id=second, file_id="b1", doc_id="b1", text=alpha, sha256="sha-alpha")
+    _seed_document(corpus_id=second, file_id="b2", doc_id="b2", text=beta_changed, sha256="sha-beta-2")
+    relisted = run(
+        second,
+        {
+            "Alpha": _collection_fact("b1", "alpha", "began in March"),
+            "June": _collection_fact("b2", "beta", "ended in June"),
+        },
+    )
+    assert relisted["docs_extracted"] == 2
+
+    def by_content(corpus_id: str) -> dict:
+        docs = load_state(ledger_key(corpus_id))["docs"].values()
+        return {entry["extracted_sha"]: entry["status"] for entry in docs}
+
+    assert by_content(first) == by_content(second) == {"sha-alpha": "done", "sha-beta-2": "done"}
 
 
 # ---------------------------------------------------------------------------

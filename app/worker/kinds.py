@@ -558,6 +558,10 @@ def _purge_released_content(payload: dict[str, Any], content: str) -> None:
     )
     if purged and payload.get("connection_id") and payload.get("state_keys"):
         _drop_drive_state(payload["connection_id"], payload["state_keys"])
+    if not sharepoint_only:
+        from src.facts.collection_scope import drop_ledger
+
+        drop_ledger(corpus_id)
 
 
 def _maybe_enqueue_distribution_mirror() -> None:
@@ -2353,13 +2357,16 @@ def _run_sharepoint_facts_extraction(payload: dict) -> dict:
     enqueued it" rationale as ``corpus-extraction`` above.
     """
     from app.instance_config import feature_enabled
+    from src.facts.collection_scope import collection_id_of
 
-    if not feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False):
+    connection_id = str(payload["connection_id"])
+    if collection_id_of(connection_id) is None and not feature_enabled(
+        "sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False
+    ):
         raise RuntimeError("sharepoint-facts-extraction: sharepoint.enabled is false — refusing to run")
 
     from connectors.sharepoint.facts_extraction import run_standalone_facts_extraction
 
-    connection_id = str(payload["connection_id"])
     doc_ids = payload.get("doc_ids")
     timeout_s = payload.get("timeout_s")
     partition_field = payload.get("partition") or {}

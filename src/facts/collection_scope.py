@@ -21,8 +21,11 @@ def resolve_scope(connection_id: str) -> Optional[Dict[str, Any]]:
     if collection_id is None:
         connection = source_connections_repo().get(connection_id)
         return connection if connection is not None and connection.get("source_type") == "sharepoint" else None
+    from src.repositories import corpus_file_sources_repo
+
     if file_corpora_repo().get(collection_id) is None:
         return None
+    corpus_file_sources_repo().anchor_documents(collection_id)
     return {
         "id": connection_id,
         "source_type": "collection",
@@ -42,9 +45,9 @@ def collection_document_counts(collection_id: str, *, doc_ids: Sequence[str] | N
     )
 
 
-def run_collection_facts_extraction(collection_id: str, **kwargs: Any) -> Dict[str, Any]:
-    from connectors.sharepoint.facts_extraction import run_facts_extraction
-    from src.repositories import corpus_file_sources_repo
+def drop_ledger(collection_id: str) -> None:
+    from src.repositories import sharepoint_facts_docs_repo, sharepoint_state_repo
 
-    corpus_file_sources_repo().anchor_documents(collection_id)
-    return run_facts_extraction(ledger_key(collection_id), **kwargs)
+    key = ledger_key(collection_id)
+    sharepoint_facts_docs_repo().delete(key)
+    sharepoint_state_repo().delete(key, "facts")
