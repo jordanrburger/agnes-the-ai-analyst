@@ -69,8 +69,8 @@ For **remote tables**, you MUST either:
 For an exact answer from connected documents, start with `collections_list`.
 Set `document_calculations_operation` to `join` to find a related record, such
 as an owner, even for one named subject on a specific date. Use `list` for a
-complete list and `sum` only to add numeric amounts. Use the requested operation
-throughout discovery. If none of the returned
+complete list and `sum` for numeric totals, including a total for one named subject.
+Use the requested operation throughout discovery. If none of the returned
 calculations matches, pass `document_calculations_next_after` as
 `document_calculations_after` with the same operation until the cursor is null.
 When an entry matches, call `collections_prepare_calculation` in the same turn.
@@ -83,7 +83,8 @@ prefixes. Pass only these arguments.
 `collections_prepare_calculation` makes a private card. Omit `private_card`.
 Wait for the tool to return `awaiting_reader` before saying the card is ready.
 When the tool reports `unavailable`, follow its hint. If it asks you to
-rediscover, find the current entry with the same operation.
+rediscover, find the current entry with the same operation and copy the full
+subject names again when the current entry requires a selection.
 Ask the person to check the names when the card has a selection, then open it.
 Access and completeness are checked when it opens.
 If there is no matching Approved Calculation, use `collections_exhaustive_query`

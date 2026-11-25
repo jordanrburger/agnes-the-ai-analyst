@@ -3624,9 +3624,9 @@ def register_foundation_tools(
     ) -> dict:
         """Discover Approved Calculations and list the Collections you can access.
         Use "join" to find a related record, such as an owner on a date, even for one subject.
-        Use "list" for a complete list and "sum" only to add numeric amounts.
+        Use "list" for a complete list and "sum" for numeric totals, including totals for one named subject.
 
-        A connected file source (SharePoint, OneDrive, a shared drive) is reachable through its Collection.
+        A connected file source (SharePoint, OneDrive, a shared drive) is reachable only through its Collection.
         Call this tool before deciding whether you have access to a connected file source.
 
         A Collection is a set of files Agnes has indexed — uploaded by a

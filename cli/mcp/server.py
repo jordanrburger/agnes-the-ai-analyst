@@ -275,7 +275,7 @@ def collections_list(
 ) -> dict:
     """Discover Approved Calculations and list the Collections you can access.
     Use "join" to find a related record, such as an owner on a date, even for one subject.
-    Use "list" for a complete list and "sum" only to add numeric amounts.
+    Use "list" for a complete list and "sum" for numeric totals, including totals for one named subject.
 
     Set ``document_calculations_operation`` to ``"join"``, ``"list"`` or ``"sum"`` as described above.
     With an operation this returns only matching approved calculations.
