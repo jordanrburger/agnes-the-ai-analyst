@@ -8,6 +8,7 @@ import type { Bootstrap } from '../../../bootstrap'
 import { routeLinkClick } from '../../../clientLinks'
 import { createAppRouter } from '../../../router'
 import { stringifySearch } from '../../../searchParams'
+import { SPLIT_QUERY } from '../../../patterns/useNarrow'
 
 const group = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -282,7 +283,7 @@ describe('/admin/access by group', () => {
   it('restores the managed view and a literal quoted search on mobile Back', async () => {
     const user = userEvent.setup()
     vi.stubGlobal('matchMedia', (media: string) => ({
-      matches: media === '(max-width: 1023px)',
+      matches: media === SPLIT_QUERY,
       media,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
