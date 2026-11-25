@@ -3363,15 +3363,6 @@ FIELDS: dict[str, _Field] = {
         "On by default. Turning it off takes effect on the next image without a restart.",
         "control": "toggle",
     },
-    "features.library_upload_scan_ocr": {
-        "label": "Read scanned PDFs uploaded to collections",
-        "area": "knowledge",
-        "group": "SharePoint & extraction",
-        "tier": "advanced",
-        "help": "Reads an uploaded PDF that has only page images with scan OCR, the same way a SharePoint crawl "
-        "reads it. Needs scan OCR turned on in instance.yaml, which costs money per page. Off, such a PDF is rejected.",
-        "control": "toggle",
-    },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents (deprecated)",
         "area": "knowledge",

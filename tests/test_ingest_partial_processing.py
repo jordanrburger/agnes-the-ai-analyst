@@ -168,22 +168,20 @@ def test_scanned_pdf_upload_is_rejected_with_the_real_cause(e2e_env, tmp_path, n
     assert "neither is available" not in reason
 
 
-def _enable_upload_scan_ocr() -> None:
+def _enable_scan_ocr() -> None:
     import os
 
     state = Path(os.environ["DATA_DIR"]) / "state"
     state.mkdir(parents=True, exist_ok=True)
-    (state / "instance.yaml").write_text(
-        "features:\n  library_upload_scan_ocr: true\nextraction:\n  scan_ocr:\n    enabled: true\n"
-    )
+    (state / "instance.yaml").write_text("extraction:\n  scan_ocr:\n    enabled: true\n")
 
 
-def test_scanned_pdf_upload_is_transcribed_when_upload_scan_ocr_is_on(e2e_env, tmp_path, monkeypatch, no_docling):
+def test_scanned_pdf_upload_is_transcribed_when_scan_ocr_is_on(e2e_env, tmp_path, monkeypatch, no_docling):
     from src.ingest import scan_ocr
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_chunks_repo
 
-    _enable_upload_scan_ocr()
+    _enable_scan_ocr()
     calls = []
     monkeypatch.setattr(
         scan_ocr,
@@ -203,7 +201,7 @@ def test_scanned_pdf_upload_with_failed_ocr_needs_review(e2e_env, tmp_path, monk
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_files_repo
 
-    _enable_upload_scan_ocr()
+    _enable_scan_ocr()
 
     def _fail(path, *, source_path=None):
         raise scan_ocr.ScanOcrUnavailable("every page failed")
