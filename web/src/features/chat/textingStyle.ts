@@ -16,9 +16,11 @@ export const updateKeys = (segments: readonly Segment[]): ReadonlySet<string> =>
     (last, segment, index) => (segment.kind === 'steps' ? index : last),
     -1,
   )
+  const firstDecision = segments.findIndex((segment) => segment.kind === 'decision')
+  const bound = firstDecision === -1 ? lastSteps : Math.min(lastSteps, firstDecision)
   return new Set(
     segments.flatMap((segment, index) =>
-      segment.kind === 'text' && index < lastSteps ? [segment.key] : [],
+      segment.kind === 'text' && index < bound ? [segment.key] : [],
     ),
   )
 }

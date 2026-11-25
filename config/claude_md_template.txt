@@ -79,7 +79,7 @@ This workspace is connected to {{ server.public_url or "your Agnes instance" }}.
   produce, regardless of your own default. This is a platform convention, not
   a per-answer choice.
 
-## How to talk <!-- agnes:how-to-talk -->
+## How to talk
 
 {{ how_to_talk }}
 

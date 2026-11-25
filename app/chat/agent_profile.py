@@ -43,7 +43,7 @@ from uuid import uuid4
 from app.chat.profiles import ChatProfile
 from app.chat.types import Surface
 from src.chat_upload_types import accepted_extensions
-from src.how_to_talk import HOW_TO_TALK
+from src.how_to_talk import HOW_TO_TALK, HOW_TO_TALK_ONE_MESSAGE
 
 logger = logging.getLogger(__name__)
 
@@ -142,8 +142,7 @@ CHECKED_FACTS_RAILS = """
 """
 
 
-TALK_RAILS = (
-    """
+_TALK_RAILS_HEAD = """
 
 ---
 
@@ -153,8 +152,14 @@ Agnes adds this section to every agent; it holds regardless of the persona
 above.
 
 """
-    + HOW_TO_TALK
-)
+
+TALK_RAILS = _TALK_RAILS_HEAD + HOW_TO_TALK
+
+ONE_MESSAGE_TALK_RAILS = _TALK_RAILS_HEAD + HOW_TO_TALK_ONE_MESSAGE
+
+
+def talk_rails(surface: Surface) -> str:
+    return TALK_RAILS if surface is Surface.WEB else ONE_MESSAGE_TALK_RAILS
 
 
 AGENT_CREATION_RAILS = """
@@ -1128,7 +1133,7 @@ def build_profile(
     claude_md += DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
     claude_md += CHECKED_FACTS_RAILS
-    claude_md += TALK_RAILS
+    claude_md += talk_rails(surface)
     claude_md += _agent_creation_rails()
     claude_md += PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
@@ -1199,7 +1204,7 @@ def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
     if graph_enabled_for(agent_row):
         prompt += FACTS_ACCESS_RAILS
     prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + _cant_answer_rails()
-    prompt += ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS
+    prompt += ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS + ONE_MESSAGE_TALK_RAILS
     prompt += _semantic_layer_section(user_email)
     return prompt + _toolset_section(agent_row, user_email, None, Surface.API)
 

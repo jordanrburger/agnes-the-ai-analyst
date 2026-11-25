@@ -46,7 +46,7 @@ from app.instance_config import (
     get_sync_interval,
 )
 from src.chat_icons import CHAT_INLINE_ICON_NAMES
-from src.how_to_talk import HOW_TO_TALK
+from src.how_to_talk import HOW_TO_TALK, HOW_TO_TALK_INTRO
 from src.prompt_render import make_prompt_env
 
 logger = logging.getLogger(__name__)
@@ -546,6 +546,8 @@ def build_claude_md_context(
         "cant_answer_reports": {"enabled": _cant_answer_reports_available()},
         "metric_governance": {"enabled": _metric_governance_enabled()},
         "how_to_talk": HOW_TO_TALK,
+        "short_answers": {"enabled": False},
+        "texting_style": {"enabled": False},
         "data_app_agent_access": {"enabled": _data_app_agent_access_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},
@@ -710,18 +712,18 @@ def _with_checked_facts_rule(rendered: str) -> str:
     return rendered.rstrip("\n") + "\n" + CHECKED_FACTS_RULE
 
 
-HOW_TO_TALK_MARKER = "<!-- agnes:how-to-talk -->"
+HOW_TO_TALK_HEADING = "## How to talk"
 
 HOW_TO_TALK_RULE = f"""
 ---
 
-## How to talk {HOW_TO_TALK_MARKER}
+{HOW_TO_TALK_HEADING}
 
 {HOW_TO_TALK}"""
 
 
 def _with_how_to_talk_rule(rendered: str) -> str:
-    if HOW_TO_TALK_MARKER in rendered and HOW_TO_TALK.splitlines()[0] in rendered:
+    if HOW_TO_TALK_HEADING in rendered and HOW_TO_TALK_INTRO in rendered:
         return rendered
     return rendered.rstrip("\n") + "\n" + HOW_TO_TALK_RULE
 
