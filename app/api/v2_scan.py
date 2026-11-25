@@ -245,15 +245,12 @@ def _build_policied_remote_sql(row: dict, req: ScanRequest, safe_where: str | No
     name = str(row.get("name") or req.table_id)
     if not validate_identifier(name, "policied remote scan"):
         raise ValueError(f"unsafe table name in registry: {name!r}")
-    on_databricks = _executes_on_databricks(row)
-    quote_column = _quote_order_by_databricks if on_databricks else quote_ident
-    quote_order = _quote_order_by_databricks if on_databricks else _quote_order_by_duckdb
-    select_sql = ", ".join(quote_column(c) for c in req.select) if req.select else "*"
+    select_sql = ", ".join(req.select) if req.select else "*"
     sql = f"SELECT {select_sql} FROM {name}"
     if safe_where:
         sql += f" WHERE {safe_where}"
     if req.order_by:
-        sql += f" ORDER BY {', '.join(quote_order(e) for e in req.order_by)}"
+        sql += f" ORDER BY {', '.join(e.strip() for e in req.order_by)}"
     if req.limit:
         sql += f" LIMIT {int(req.limit)}"
     return sql
