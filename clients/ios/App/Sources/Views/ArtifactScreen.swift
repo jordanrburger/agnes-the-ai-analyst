@@ -22,6 +22,7 @@ struct ArtifactScreen: View {
   @State private var fragment: String?
   @State private var attempt = 0
   @State private var opener = ArtifactLinkOpener()
+  @State private var handle = ReaderHandle()
   @State private var pinnedVersion: Int?
   @State private var homeIsIndex = false
   @State private var homeRead = false
@@ -94,7 +95,7 @@ struct ArtifactScreen: View {
         ListMessage(title: nil, message: OfflineText.locked(access), actionTitle: PhoneText.tryAgain) { attempt += 1 }
       } else if protected {
         ListMessage(title: nil, message: PhoneText.artifactProtected, actionTitle: PhoneText.openInSafari) {
-          if let link = currentReaderLink { UIApplication.shared.open(link) }
+          if let link = currentReaderLink { UIApplication.shared.open(BrowserLink.marked(link)) }
         }
       } else if opening.phase == .closed {
         ListMessage(
@@ -143,7 +144,18 @@ struct ArtifactScreen: View {
       if ServerText.isCalm(failure) { attempt += 1 }
       if let comments { Task { await comments.serverReturned() } }
     }
-    .onDisappear { stopPendingTaps() }
+    .onAppear {
+      handle.artifactID = route.id
+      handle.origin = offlineOrigin
+      handle.version = { pinnedVersion }
+      handle.land = land
+      handle.close = closeComments
+      app.links.appeared(handle)
+    }
+    .onDisappear {
+      app.links.disappeared(handle)
+      stopPendingTaps()
+    }
     .navigationTitle(info?.title ?? route.title)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -732,6 +744,19 @@ struct ArtifactScreen: View {
       attempt += 1
     } else {
       pageID = id
+    }
+  }
+
+  private func land(_ target: ArtifactRoute) {
+    stopPendingTaps()
+    linkedComment = target.comment
+    if target.pageID != pageID || target.fragment != nil {
+      switchTo(target.pageID, fragment: target.fragment, version: target.version)
+    } else if target.comment != nil, let comments {
+      Task {
+        await panel.waitForSheet()
+        await openLinkedComment(comments)
+      }
     }
   }
 

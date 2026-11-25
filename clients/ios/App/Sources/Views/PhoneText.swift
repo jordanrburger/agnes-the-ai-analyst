@@ -160,6 +160,32 @@ enum PhoneText {
   static let openInSafari = "Open in Safari"
   static let open = "Open"
   static func openDestination(_ destination: String) -> String { "Open \(destination)?" }
+  static let openInBrowser = "Open in Browser"
+  static let notNow = "Not now"
+
+  static func linkTitle(_ question: LinkQuestion) -> String {
+    switch question {
+    case .leave, .noAccount: "Open this artifact?"
+    case .choose: "Open with which server?"
+    case .signInAgain: "Sign in again?"
+    case .unreachable: "Not opened"
+    }
+  }
+
+  static func linkMessage(_ question: LinkQuestion) -> String {
+    switch question {
+    case .leave(let title): "\(title) replaces what is on screen. Anything you have not sent there may be lost."
+    case .choose: "More than one of your servers has this link."
+    case .noAccount: "No server you are signed in to in this app has this artifact. You can read it in the browser."
+    case .signInAgain(let origin, _): serverSessionEnded(ServerDisplay.host(origin))
+    case .unreachable(let message): message
+    }
+  }
+
+  private static func serverSessionEnded(_ host: String) -> String {
+    "Your sign-in to \(host) is no longer valid. Sign in again, or open the artifact in the browser."
+  }
+
   static let openingArtifact = "Opening the artifact"
   static let spaceIndexEmpty = "This Space has no artifacts you can open yet."
   static let spaceIndexLocked = "You do not have access"
