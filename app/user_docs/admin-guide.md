@@ -1733,7 +1733,10 @@ is off nothing is measured. It needs a Postgres-backed instance.
   every open gap can be dismissed, given a domain (**Set domain…**, or
   **Confirm suggested domains** for the selected gaps) or merged
   with the look-alike gaps it is marked **similar** to; a merge keeps one gap
-  with the people and conversations of all of them. The **Answers** column
+  with the people and conversations of all of them. With **Merge only source
+  gaps that are all alike** on, a group of similar gaps holds only gaps that
+  are each worded like every other one in it, so two unrelated gaps are never
+  marked similar because each looks like a third. The **Answers** column
   names the open questions the gap would answer. From the CLI: `agnes admin
   memory gaps list --status open|resolved|dismissed`, `domain <id> <domain>`,
   `confirm-domains <id>…` (also under `questions`),
