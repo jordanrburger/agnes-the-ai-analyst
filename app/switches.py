@@ -2249,7 +2249,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Suggests merging source gaps only when every gap in the group is worded like every other one, so a "
-            "chain of look-alike pairs no longer joins unrelated gaps into one large group (TEAG-2088). The same "
+            "chain of look-alike pairs no longer joins unrelated gaps into one large group. The same "
             "groups decide the domain a gap with none is given from its look-alikes. Takes effect only while "
             "`memory_curator_routing` is on. Open questions keep their merge suggestions as before. Postgres-only. "
             "Makes no LLM calls and writes nothing. Off: source gaps join any chain of look-alike pairs, as before."
