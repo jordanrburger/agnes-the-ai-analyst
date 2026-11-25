@@ -458,7 +458,7 @@ class DelegatedSharePointSource:
             modified_at=item.modified_at,
             image_count=prepared.image_count,
             source_sha256=digest,
-            workbook_evidence=prepared.workbook_evidence,
+            table_evidence=prepared.table_evidence,
         )
 
     def completed_checkpoint(self) -> tuple[str | None, Mapping[str, str]]:

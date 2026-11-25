@@ -350,9 +350,15 @@ For pilot Collections with a verified source inventory, use
 with your own account. It can list distinct values, sum amounts in one unit
 or join related records and cites the source lines and revisions.
 For supported connected XLSX workbooks, citations show the original worksheet
-and cells. Use the normalized header name to choose a unit column for a sum.
-Mixed units, unprocessed files, free-form prose or a change in access can
-produce an incomplete answer. A partial total is withheld in that case.
+and cells. Direct UTF-8 CSV files and supported plain HTML tables cite their
+source rows. Use the file name without `.csv` to select a CSV table, the
+heading to select an HTML table and normalized headers to select columns.
+For sums, use the normalized header name for the unit column.
+
+An exact answer needs evidence for the full set of documents you can read.
+Mixed units, unverified conversions, free-form prose or changes in access
+can make an answer incomplete. Agnes withholds partial totals. After an
+upgrade, an administrator can refresh the pilot source to rebuild the evidence.
 
 In a web conversation that you own and can keep private, ask Agnes to prepare
 a private document result. Select **Show private result** to check the sources

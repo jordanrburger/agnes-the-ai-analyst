@@ -85,7 +85,7 @@ def test_workbook_preserves_decimal_lexemes_text_ids_and_cell_locations(ordinary
     ]
     from src.ingest.exhaustive import EvidenceDocument, EvidenceSnapshot, ExhaustiveQuery, execute_exhaustive_query
 
-    doc = EvidenceDocument("workbook", "rev", "", workbook=evidence)
+    doc = EvidenceDocument("workbook", "rev", "", table_evidence=evidence)
     join = ExhaustiveQuery(
         "join",
         "faktury_2026",

@@ -8,6 +8,7 @@ from decimal import Decimal, localcontext
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
+    from src.ingest.table_evidence import FlatTableEvidence, TableEvidence
     from src.ingest.workbook_evidence import CellKind, WorkbookEvidence
 
 MAX_DOCUMENTS = 256
@@ -33,8 +34,9 @@ class EvidenceDocument:
     text: str
     indexed: bool = True
     source_url: str | None = None
-    workbook: WorkbookEvidence | None = None
+    table_evidence: TableEvidence | None = None
     filename: str | None = None
+    proof_required: bool = False
 
 
 @dataclass(frozen=True)
@@ -154,9 +156,19 @@ def _pipe_cells(line: str) -> list[str]:
 
 
 def _tables(doc: EvidenceDocument) -> Iterator[tuple[str, list[str], _Row | None]]:
-    if doc.workbook is not None:
-        yield from _workbook_tables(doc, doc.workbook)
-        return
+    evidence = doc.table_evidence
+    if evidence is None and doc.proof_required:
+        raise _Incomplete("unsupported_document")
+    if evidence is not None:
+        from src.ingest.table_evidence import FlatTableEvidence
+        from src.ingest.workbook_evidence import WorkbookEvidence
+
+        if isinstance(evidence, WorkbookEvidence):
+            yield from _workbook_tables(doc, evidence)
+            return
+        if isinstance(evidence, FlatTableEvidence):
+            yield from _flat_table(doc, evidence)
+            return
     lines = doc.text.replace("\r\n", "\n").split("\n")
     pos = 0
     found = False
@@ -198,7 +210,13 @@ def _tables(doc: EvidenceDocument) -> Iterator[tuple[str, list[str], _Row | None
             if len(cells) != len(header):
                 raise _Incomplete("invalid_evidence_table")
             citation = EvidenceCitation(
-                doc.file_id, doc.revision, pos, raw, source_url=doc.source_url, filename=doc.filename
+                doc.file_id,
+                doc.revision,
+                pos,
+                raw,
+                source_url=doc.source_url,
+                source_sha256=evidence.source_sha256 if evidence is not None else None,
+                filename=doc.filename,
             )
             yield table, header, _Row(dict(zip(header, cells, strict=True)), citation)
         else:
@@ -206,6 +224,24 @@ def _tables(doc: EvidenceDocument) -> Iterator[tuple[str, list[str], _Row | None
                 raise _Incomplete("invalid_evidence_table")
     if not found:
         raise _Incomplete("unsupported_document")
+
+
+def _flat_table(doc: EvidenceDocument, table: FlatTableEvidence) -> Iterator[tuple[str, list[str], _Row | None]]:
+    header = list(table.headers)
+    yield table.table, header, None
+    for row in table.rows:
+        if len(row.cells) != len(header) or len(row.quote) > MAX_CITATION_CHARS:
+            raise _Incomplete("invalid_evidence_table")
+        citation = EvidenceCitation(
+            doc.file_id,
+            doc.revision,
+            row.line,
+            row.quote,
+            source_url=doc.source_url,
+            source_sha256=table.source_sha256,
+            filename=doc.filename,
+        )
+        yield table.table, header, _Row(dict(zip(header, row.cells, strict=True)), citation)
 
 
 def _workbook_tables(doc: EvidenceDocument, workbook: WorkbookEvidence) -> Iterator[tuple[str, list[str], _Row | None]]:

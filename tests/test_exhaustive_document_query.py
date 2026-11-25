@@ -60,7 +60,7 @@ def test_equal_spreadsheet_rows_with_different_amount_types_are_incomplete():
         )
         sheet = WorkbookSheet(name="costs", title="Costs", headers=("key", "cost", "currency"), rows=(row,))
         evidence = WorkbookEvidence(source_sha256="a" * 64, status="ready", sheets=(sheet,))
-        return EvidenceDocument(file_id, "rev", "# Search text", workbook=evidence)
+        return EvidenceDocument(file_id, "rev", "# Search text", table_evidence=evidence)
 
     query = ExhaustiveQuery("sum", "costs", "key", "cost", "CZK", unit_field="currency")
     for first, second in (("number", "text"), ("text", "number")):
@@ -152,21 +152,35 @@ def test_failed_release_check_drops_results():
 
 
 def test_sum_from_a_source_html_table_through_shared_document_preparation(tmp_path):
-    from src.ingest.document_preparation import prepare_document
+    import hashlib
+
+    from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
 
     path = tmp_path / "invoices.html"
-    path.write_text(
-        "<h2>invoices</h2><table><tr><th>id</th><th>amount</th><th>amount_unit</th></tr>"
-        "<tr><td>1</td><td>0.10</td><td>USD</td></tr>"
-        "<tr><td>2</td><td>0.20</td><td>USD</td></tr></table>",
-        encoding="utf-8",
+    raw = (
+        "<h2>Faktury 2026</h2>\n<table>\n<tr><th>ID</th><th>Částka</th><th>Měna</th></tr>\n"
+        "<tr><td>0001</td><td>0.10</td><td>USD</td></tr>\n"
+        "<tr><td>0002</td><td>0.20</td><td>USD</td></tr>\n</table>\n"
     )
-    prepared = prepare_document(path, "text/html").markdown
-    query = ExhaustiveQuery("sum", "invoices", "id", "amount", unit="USD")
-    result = run(query, prepared)
+    path.write_text(raw, encoding="utf-8")
+    prepare = preparation_with_table_evidence(prepare_document)
+    prepared = prepare(path, "text/html")
+    query = ExhaustiveQuery("sum", "faktury_2026", "id", "castka", unit="USD", unit_field="mena")
+    doc = EvidenceDocument("f", "r", prepared.markdown, table_evidence=prepared.table_evidence, proof_required=True)
+    result = execute_exhaustive_query(query, EvidenceSnapshot("s", (doc,), True), lambda _: True)
     assert result.status == "complete" and result.total == "0.30"
-    assert len(result.items) == 2
+    assert [item.values for item in result.items] == [("0001", "0.10"), ("0002", "0.20")]
     for item in result.items:
         (citation,) = item.citations
-        assert prepared.splitlines()[citation.line - 1] == citation.quote
-    assert run(query, prepared + "\nCorrection: invoice 2 was void.").status == "incomplete"
+        assert raw.splitlines()[citation.line - 1] == citation.quote
+        assert citation.source_sha256 == hashlib.sha256(raw.encode()).hexdigest()
+
+
+def test_csv_with_an_ambiguous_record_keeps_search_text_without_coverage(tmp_path):
+    from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
+
+    path = tmp_path / "invoices.csv"
+    raw = 'ID,Amount,Currency\n00047,0.10,USD\n00048,"0.20,USD\nCorrection,voided,USD'
+    path.write_text(raw, encoding="utf-8")
+    prepared = preparation_with_table_evidence(prepare_document)(path, "text/csv")
+    assert prepared.markdown == raw and prepared.table_evidence is None

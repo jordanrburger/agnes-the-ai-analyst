@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from src.source_links import is_older_revision, safe_source_url, sync_source_url
 
 if TYPE_CHECKING:
-    from src.ingest.workbook_evidence import WorkbookEvidence
+    from src.ingest.table_evidence import TableEvidence
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ class IncomingDocument:
     modified_at: datetime | None = None
     image_count: int = 0
     source_sha256: str | None = None
-    workbook_evidence: WorkbookEvidence | None = None
+    table_evidence: TableEvidence | None = None
 
     @property
     def content_hash(self) -> str:

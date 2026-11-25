@@ -9,7 +9,8 @@ import pytest
 from openpyxl import Workbook
 
 from connectors.sharepoint import delegated_document_source as source
-from src.ingest.document_preparation import preparation_with_workbook_evidence, prepare_document
+from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
+from src.ingest.workbook_evidence import WorkbookEvidence
 
 _GRAPH = "https://graph.microsoft.com/v1.0"
 _SITE = "example.sharepoint.com"
@@ -119,7 +120,7 @@ def _source(
         folder_id="scope",
         reader_object_id=_READER,
         known_files=known_files or {},
-        prepare=preparation_with_workbook_evidence(prepare_document),
+        prepare=preparation_with_table_evidence(prepare_document),
         **limits,
     )
 
@@ -138,8 +139,8 @@ def test_delegated_walk_downloads_and_revalidates_every_discovered_revision(monk
         assert document.source_sha256 == hashlib.sha256(graph.payload).hexdigest()
         assert document.path == "Reports/Quarterly/Budget.xlsx"
         assert document.source_url == f"https://{_SITE}/sites/reports/documents/Budget.xlsx"
-        assert document.workbook_evidence is not None
-        assert document.workbook_evidence.sheets[0].rows[0].cells[0].value == "00047"
+        assert isinstance(document.table_evidence, WorkbookEvidence)
+        assert document.table_evidence.sheets[0].rows[0].cells[0].value == "00047"
 
         cached = _source(client, dict(inventory))
         assert list(cached.changes(None)) == []

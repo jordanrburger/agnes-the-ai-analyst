@@ -43,10 +43,11 @@ class _Entry:
     size: int
     storage_path: str
     source_url: str | None
-    workbook_sha256: str | None
-    workbook_bytes: int
+    evidence_sha256: str | None
+    evidence_bytes: int
     filename: str | None
     source_revision: tuple[str | None, ...]
+    proof_required: bool
 
 
 class _Unavailable(Exception):
@@ -59,9 +60,11 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
     from app.resource_types import ResourceType
     from src.audience_classes import text_withheld_collection_ids
     from src.db_pg import get_engine
+    from src.repositories import document_reader_access_repo
     from src.sharepoint_access.scope import merge_params, read_scope_for_request
 
     scope = read_scope_for_request(principal)
+    managed = set(ids) if managed_only else document_reader_access_repo().reserved_collection_ids().intersection(ids)
     for collection_id in ids:
         if isinstance(principal, PRINCIPAL_TYPES):
             allowed = can_access_session(cast(Principal, principal), ResourceType.COLLECTION.value, collection_id)
@@ -69,7 +72,7 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
             allowed = can_user_access_collection(principal, collection_id)
         if not allowed or not scope.can_read_corpus(collection_id):
             raise _Unavailable
-        if managed_only and not scope.managed_snapshot_complete(collection_id):
+        if collection_id in managed and not scope.managed_snapshot_complete(collection_id):
             raise _Unavailable
     if text_withheld_collection_ids(principal, ids):
         raise _Unavailable
@@ -106,6 +109,7 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
             r[9],
             r[10],
             tuple(r[11:]),
+            r[0] in managed,
         )
         for r in records
         if r[1] is not None
@@ -120,7 +124,7 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
             for entry in entries
         )
         or sum(entry.size for entry in entries) > MAX_SNAPSHOT_CHARS * 4
-        or sum(entry.workbook_bytes for entry in entries) > MAX_SNAPSHOT_CHARS
+        or sum(entry.evidence_bytes for entry in entries) > MAX_SNAPSHOT_CHARS
     ):
         raise _Unavailable
     return entries
@@ -142,22 +146,34 @@ def _read(entry: _Entry, scope: ReadScope | None) -> EvidenceDocument:
     text = data.decode("utf-8-sig")
     if len(text) > MAX_DOCUMENT_CHARS:
         raise _Unavailable
-    if not entry.workbook_sha256:
-        return EvidenceDocument(entry.file_id, entry.sha256, text, source_url=entry.source_url, filename=entry.filename)
-    from src.ingest.workbook_evidence import WorkbookEvidence
+    if not entry.evidence_sha256:
+        return EvidenceDocument(
+            entry.file_id,
+            entry.sha256,
+            text,
+            source_url=entry.source_url,
+            filename=entry.filename,
+            proof_required=entry.proof_required,
+        )
+    from src.ingest.table_evidence import TABLE_EVIDENCE_JSON
     from src.repositories import document_reader_access_repo
 
     if scope is None:
         raise _Unavailable
-    payload = document_reader_access_repo().workbook_evidence(scope, entry.file_id, entry.sha256, entry.workbook_sha256)
+    payload = document_reader_access_repo().workbook_evidence(scope, entry.file_id, entry.sha256, entry.evidence_sha256)
     if payload is None:
         raise _Unavailable
     encoded = payload.encode("utf-8")
-    if len(encoded) != entry.workbook_bytes or hashlib.sha256(encoded).hexdigest() != entry.workbook_sha256:
+    if len(encoded) != entry.evidence_bytes or hashlib.sha256(encoded).hexdigest() != entry.evidence_sha256:
         raise _Unavailable
-    workbook = WorkbookEvidence.model_validate_json(payload)
     return EvidenceDocument(
-        entry.file_id, entry.sha256, text, source_url=entry.source_url, workbook=workbook, filename=entry.filename
+        entry.file_id,
+        entry.sha256,
+        text,
+        source_url=entry.source_url,
+        table_evidence=TABLE_EVIDENCE_JSON.validate_json(payload),
+        filename=entry.filename,
+        proof_required=entry.proof_required,
     )
 
 
@@ -165,11 +181,11 @@ def _load(principal: Any, ids: tuple[str, ...], managed_only: bool) -> EvidenceS
     from src.sharepoint_access.scope import read_scope_for_request
 
     entries = _manifest(principal, ids, managed_only)
-    workbook_scope = read_scope_for_request(principal) if any(entry.workbook_sha256 for entry in entries) else None
+    evidence_scope = read_scope_for_request(principal) if any(entry.evidence_sha256 for entry in entries) else None
     documents = []
     chars = 0
     for entry in entries:
-        doc = _read(entry, workbook_scope)
+        doc = _read(entry, evidence_scope)
         chars += len(doc.text)
         if chars > MAX_SNAPSHOT_CHARS:
             raise _Unavailable

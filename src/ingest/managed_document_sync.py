@@ -20,7 +20,7 @@ from src.ingest.document_preparation import (
     DocumentPreparer,
     preparation_recipe,
     preparation_with_docling,
-    preparation_with_workbook_evidence,
+    preparation_with_table_evidence,
     prepare_document,
 )
 from src.ingest.document_source_config import (
@@ -166,9 +166,9 @@ def sharepoint_reader_binding(config: SharePointDocumentConfig, user_id: str, su
 
 def _prepare(profile: str) -> DocumentPreparer:
     if profile == "default":
-        return preparation_with_workbook_evidence(partial(prepare_document, page_ocr=lambda *_: {}))
+        return preparation_with_table_evidence(partial(prepare_document, page_ocr=lambda *_: {}))
     if profile in ("docling-cpu", "docling-cuda"):
-        return preparation_with_workbook_evidence(preparation_with_docling())
+        return preparation_with_table_evidence(preparation_with_docling())
     raise ManagedDocumentSyncError("Unknown document preparation profile")
 
 
@@ -287,7 +287,7 @@ def _documents(
     from src.net.ssrf_safe_client import build_client
 
     prepare = _prepare(config.preparation_profile)
-    profile = f"{preparation_recipe(config.preparation_profile)}:workbook-evidence-v1"
+    profile = f"{preparation_recipe(config.preparation_profile)}:table-evidence-v2"
     known = {stable_id: revision.fingerprint for stable_id, revision in progress.previous.reusable().items()}
     if isinstance(config, DriveConfig):
         from connectors.google_drive.document_source import GoogleDriveSource
@@ -383,7 +383,7 @@ def _sharepoint_documents(
                 reader_object_id=binding.subject,
                 known_files={key: revision.fingerprint for key, revision in progress.previous.reusable().items()},
                 prepare=_prepare(config.preparation_profile),
-                profile=f"{preparation_recipe(config.preparation_profile)}:workbook-evidence-v1",
+                profile=f"{preparation_recipe(config.preparation_profile)}:table-evidence-v2",
                 maximum_file_bytes=scope.maximum_file_bytes,
                 unsupported_extensions=scope.unsupported_extensions,
             ),
@@ -517,9 +517,9 @@ def run_document_reader_refresh(connection_id: str, user_id: str) -> dict[str, i
                     or current["processing_status"] != "indexed"
                 ):
                     raise ManagedDocumentSyncError("The prepared document revision was not indexed")
-                evidence = raw.workbook_evidence
-                if evidence is not None and raw.source_sha256 and evidence.source_sha256 != raw.source_sha256:
-                    raise ManagedDocumentSyncError("The workbook evidence does not match the supplied revision")
+                evidence = raw.table_evidence
+                if evidence is not None and evidence.source_sha256 != raw.source_sha256:
+                    raise ManagedDocumentSyncError("The table evidence does not match the supplied revision")
                 repo.set_workbook_evidence(
                     connection_id,
                     result.file_id,

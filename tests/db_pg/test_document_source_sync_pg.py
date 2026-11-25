@@ -742,6 +742,7 @@ def test_sharepoint_reader_proves_the_bound_tenant_before_rotating_or_publishing
 
     from app.api import admin_source_connections as admin
     from src.ingest import managed_document_sync as worker
+    from src.ingest.document_preparation import preparation_with_table_evidence, prepare_document
     from src.ingest.exhaustive import ExhaustiveQuery
     from src.ingest.exhaustive_snapshot import run_exhaustive_for_collections
     from src.sharepoint_access.scope import read_scope_for_request
@@ -934,6 +935,14 @@ def test_sharepoint_reader_proves_the_bound_tenant_before_rotating_or_publishing
     relation = ExhaustiveQuery(
         "join", "ledger", "invoice_id", "currency", join_table="currency_names", join_key="currency", join_field="name"
     )
+    for managed_only in (False, True):
+        legacy = run_exhaustive_for_collections(principal, [CORPUS_ID, reference], relation, managed_only=managed_only)
+        assert (legacy.status, legacy.reason, legacy.items) == ("incomplete", "unsupported_document", ())
+    path = tmp_path / "currency_names.md"
+    path.write_text(table, encoding="utf-8")
+    prepared = preparation_with_table_evidence(prepare_document)(path, "text/markdown")
+    assert prepared.table_evidence is not None
+    access.set_workbook_evidence("drive-reference", ref.file_id, ref_sha, prepared.table_evidence.model_dump_json())
     joined = run_exhaustive_for_collections(principal, [CORPUS_ID, reference], relation, managed_only=True)
     assert joined.status == "complete" and [item.values for item in joined.items] == [
         ("00047", "Czech koruna"),
@@ -950,7 +959,8 @@ def test_sharepoint_reader_proves_the_bound_tenant_before_rotating_or_publishing
     assert withheld_join.status == "incomplete" and withheld_join.items == ()
 
 
-def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation(repos, indexed, monkeypatch):
+@pytest.mark.parametrize("raw_csv", [False, True], ids=["native-sheet", "raw-csv"])
+def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation(repos, indexed, monkeypatch, raw_csv):
     import hashlib
     import io
     import json
@@ -984,14 +994,20 @@ def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation
             ("00048", 0.03, "CZK", "00007", 1),
         ],
     )
-    clients = workbook("Client list", [("Client ID", "Name", "Revision"), ("00007", "Synthetic Client", 1)])
+    csv_row = '00007,"Synthetic Client, Inc.",1'
+    clients = (
+        f"\ufeffClient ID,Name,Revision\r\n{csv_row}\r\n".encode()
+        if raw_csv
+        else workbook("Client list", [("Client ID", "Name", "Revision"), ("00007", "Synthetic Client", 1)])
+    )
 
     class Sheets(DriveFixture):
         def __init__(self):
             super().__init__()
             self.interrupt = False
             self.child = item("doc", "Invoices", native_sheet, parents=("source-root",))
-            self.refused = item("clients", "Clients", native_sheet, parents=("source-root",))
+            title, mime = ("Client list.csv", "text/csv") if raw_csv else ("Clients", native_sheet)
+            self.refused = item("clients", title, mime, parents=("source-root",))
 
         def __call__(self, request):
             path = request.url.path
@@ -1004,6 +1020,9 @@ def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation
                 body = invoices if path.endswith("/doc/export") else clients
                 return httpx.Response(self.export_status, content=body)
             if path.endswith("/files/clients"):
+                if request.url.params.get("alt") == "media":
+                    assert raw_csv
+                    return httpx.Response(200, content=clients)
                 return httpx.Response(200, json=self.refused)
             return super().__call__(request)
 
@@ -1074,8 +1093,16 @@ def test_managed_drive_workbooks_keep_exact_cells_through_refresh_and_revocation
     assert citation.sheet == "Faktury 2026" and citation.cells == ("A3", "B3", "C3", "D3", "E3")
     assert citation.source_sha256 == hashlib.sha256(invoices).hexdigest()
     joined = run_exhaustive_for_collections(reader, [CORPUS_ID], relation, managed_only=True)
-    assert joined.status == "complete" and joined.items[0].values == ("00047", "Synthetic Client")
-    assert [citation.sheet for citation in joined.items[0].citations] == ["Faktury 2026", "Client list"]
+    name = "Synthetic Client, Inc." if raw_csv else "Synthetic Client"
+    assert joined.status == "complete" and joined.items[0].values == ("00047", name)
+    left, right = joined.items[0].citations
+    assert left.sheet == "Faktury 2026"
+    assert (
+        right.sheet == (None if raw_csv else "Client list")
+        and right.source_sha256 == hashlib.sha256(clients).hexdigest()
+    )
+    if raw_csv:
+        assert (right.line, right.quote) == (2, csv_row)
 
     with get_engine().begin() as conn:
         conn.execute(sa.text("UPDATE document_reader_access SET evidence_verified_until = NULL WHERE user_id = 'u'"))

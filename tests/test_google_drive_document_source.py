@@ -1,6 +1,8 @@
+from io import BytesIO
 from types import SimpleNamespace
 
 import httpx
+import openpyxl
 import pytest
 
 from connectors.google_drive.document_source import DriveSyncError, GoogleDriveSource
@@ -9,6 +11,8 @@ from src.ingest.source_sync import sync_documents
 
 FOLDER = "application/vnd.google-apps.folder"
 GOOGLE_DOC = "application/vnd.google-apps.document"
+GOOGLE_SHEET = "application/vnd.google-apps.spreadsheet"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def item(item_id, name, mime, *, parents=(), version="1"):
@@ -32,6 +36,7 @@ class DriveFixture:
         self.incomplete_inventory = False
         self.root_status = 200
         self.export_status = 200
+        self.xlsx = None
         self.reader = "alice"
         self.root_listed = True
 
@@ -59,8 +64,14 @@ class DriveFixture:
                 return httpx.Response(200, json={"files": [children[0]], "nextPageToken": "files-2"})
             return httpx.Response(200, json={"files": children[1:]})
         if path.endswith("/doc/export"):
+            if self.child["mimeType"] == GOOGLE_SHEET:
+                assert request.url.params["mimeType"] == XLSX
+                return httpx.Response(self.export_status, content=self.xlsx)
             assert request.url.params["mimeType"] == "text/markdown"
             return httpx.Response(self.export_status, content=b"# Text\n\nSample")
+        if path.endswith("/doc") and request.url.params.get("alt") == "media":
+            assert self.child["mimeType"] == XLSX
+            return httpx.Response(self.export_status, content=self.xlsx)
         if path.endswith("/source-root") and self.root_status != 200:
             return httpx.Response(self.root_status)
         metadata = {"source-root": self.root, "doc": self.child}
@@ -115,6 +126,27 @@ def test_drive_indexes_native_document_and_reconciles_scoped_removal():
         assert sink.deleted == [doc.stable_id]
         assert current.next_cursor == "last"
         assert current.completed_checkpoint() == ("last", {})
+
+
+@pytest.mark.parametrize("mime", [GOOGLE_SHEET, XLSX])
+def test_drive_preserves_exact_evidence_only_for_original_xlsx(mime):
+    drive = DriveFixture()
+    name = "Invoices" if mime == GOOGLE_SHEET else "Invoices.xlsx"
+    drive.child = item("doc", name, mime, parents=("source-root",))
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "Invoices"
+    sheet.append(["Invoice", "Amount"])
+    sheet.append(["INV-1", 12])
+    buffer = BytesIO()
+    workbook.save(buffer)
+    drive.xlsx = buffer.getvalue()
+    sink = RecordingSink()
+    with httpx.Client(transport=httpx.MockTransport(drive)) as client:
+        assert sync_documents(make_source(client), "demo", sink=sink).added == 1
+    [document] = sink.saved
+    assert "INV-1" in document.markdown
+    assert (document.table_evidence is not None) is (mime == XLSX)
 
 
 def test_drive_does_not_turn_an_incomplete_inventory_into_deletions():

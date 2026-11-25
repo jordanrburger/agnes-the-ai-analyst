@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from scripts.eval.coverage.estimators import clopper_pearson_upper
 from scripts.eval.lock import LockMismatch, load_lock, verify_lock
 
-ARMS = ("A", "B", "C", "G")
+ARMS: tuple[Literal["A", "B", "C", "G"], ...] = ("A", "B", "C", "G")
 KINDS = {"passage", "list", "sum", "join", "refusal"}
 Text = Annotated[str, StringConstraints(min_length=1)]
 DecimalText = Annotated[str, StringConstraints(pattern=r"^-?[0-9]{1,24}(?:\.[0-9]{1,24})?$")]
@@ -257,6 +257,10 @@ def _observations(cases: list[Case], answers: list[Answer]) -> dict:
     }
 
 
+def _case_kind(case: Case) -> str:
+    return "refusal" if case.expected.status == "refused" else case.kind
+
+
 def evaluate(study: Study, runs: dict[str, Run], lock_sha256: str, candidate: str, margin: float) -> dict:
     corpus = {revision.key() for revision in study.corpus}
     if len({(collection, file) for collection, file, _ in corpus}) != len(study.corpus):
@@ -270,9 +274,10 @@ def evaluate(study: Study, runs: dict[str, Run], lock_sha256: str, candidate: st
     answers = {arm: _validate_run(arm, runs[arm], lock_sha256, study) for arm in ARMS}
     leaks, unobserved, unverified_complete = Counter[str](), Counter[str](), Counter[str]()
     classes: list[dict] = []
-    groups = sorted({(case.language, case.category) for case in study.cases})
-    for language, category in groups:
-        cases = [case for case in study.cases if (case.language, case.category) == (language, category)]
+    groups: dict[tuple[str, str, str], list[Case]] = {}
+    for case in study.cases:
+        groups.setdefault((case.language, case.category, _case_kind(case)), []).append(case)
+    for (language, category, kind), cases in sorted(groups.items()):
         scores: dict[str, list[bool]] = {}
         observations = {}
         for arm, arm_answers in answers.items():
@@ -292,18 +297,20 @@ def evaluate(study: Study, runs: dict[str, Run], lock_sha256: str, candidate: st
             {
                 "language": language,
                 "category": category,
+                "kind": kind,
                 "cases": len(cases),
                 "arms": observations,
                 "versus_graph": comparisons,
             }
         )
-    covered = {"refusal" if case.expected.status == "refused" else case.kind for case in study.cases}
+    covered = {_case_kind(case) for case in study.cases}
     missing = sorted(KINDS - covered)
     passed = (
         not missing
         and not any(leaks.values())
         and not any(unobserved.values())
         and not unverified_complete[candidate]
+        and not unverified_complete["G"]
         and all(group["versus_graph"][candidate]["verdict"] == "noninferior" for group in classes)
     )
     return {

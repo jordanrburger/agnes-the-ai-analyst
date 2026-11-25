@@ -154,7 +154,7 @@ from xml.etree import ElementTree
 from src.ingest.markitdown_import import import_markitdown
 
 if TYPE_CHECKING:
-    from src.ingest.workbook_evidence import WorkbookEvidence
+    from src.ingest.table_evidence import TableEvidence
 
 logger = logging.getLogger(__name__)
 
@@ -628,7 +628,7 @@ class ConvertResult:
     engine: str
     rescue: str = ""
     image_count: int = 0
-    workbook_evidence: WorkbookEvidence | None = None
+    table_evidence: TableEvidence | None = None
 
 
 def docling_capability() -> bool:

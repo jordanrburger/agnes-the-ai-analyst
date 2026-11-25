@@ -102,23 +102,36 @@ the contract end to end.
 
 Use `agnes collections exhaustive-query COL sum --table invoices --key invoice_id
 --field amount --unit USD` for complete tables across a reader's published
-pilot scope. A Markdown heading such as `## invoices` names a pipe table
-whose columns include `invoice_id`, `amount` and `amount_unit`. A sum
+pilot scope. In original Markdown, a heading such as `## invoices` names a
+pipe table whose columns include `invoice_id`, `amount` and `amount_unit`. A sum
 deduplicates records by key. When the source carries integer revisions, pass
 `--version-field` to select the highest one. `list` returns distinct field
 values. `join` uses the field as a foreign key into `--join-table` on
 `--join-key` and returns `--join-field`, citing both source rows.
 Use `--also COL2` to include another published pilot Collection.
 
-Managed XLSX exports and attachments keep a separate evidence projection
+Directly downloaded XLSX files and attachments keep a separate evidence projection
 of their original cells. A visible worksheet can provide one contiguous
 table. Query names use the normalized sheet and header names, so `Invoice
 Amount` is `invoice_amount`. Use `--unit-field currency` when `Currency`
 holds the unit. Workbook evidence cites the original sheet, cell addresses,
 and file digest. A workbook with formulas, a hidden area, merged cells,
 ambiguous names or an unsupported layout cannot produce a complete result.
-After an upgrade, existing managed documents can still be searched during
-the wait for the first verification with the new evidence format.
+Native Google Sheets are searchable through the XLSX export. Exact answers
+require a directly stored XLSX file whose source extent can be verified.
+
+Direct UTF-8 CSV files provide one table named after the file stem, with
+one complete record per source line. A directly downloaded HTML file can
+provide one explicitly headed table of plain, rectangular cells. Agnes
+checks the complete source structure. HTML with hidden content, attributes
+or other content outside the table requires a different evidence format.
+CSV and HTML use normalized names and cite the original row and source digest.
+
+Every visible document in the selected snapshot needs source coverage for
+an exact result. PDF and Office renderings and converted page bodies remain
+searchable. Their rendered tables alone cannot establish source coverage.
+After an upgrade, refresh managed sources to build the new evidence before
+running complete lists, totals or joins.
 
 The MCP tool `collections_exhaustive_query` and
 `POST /api/collections/{collection_id}/exhaustive-query` use the same reader
@@ -343,9 +356,12 @@ authorized source revisions and answer protocol. Lock independent answer
 labels before running the evaluation and specify the agreed tolerance for
 the selected graph-free variant. Run `python -m scripts.eval.search_pilot_parity
 --help` for the file contract. The scorer checks paired correctness and
-confidence bounds by question class. An observed unauthorized reference
-blocks the gate. Exact answers require complete record sets, exact sums or
-joined records with evidence from both sides.
+confidence bounds separately by language, question category and operation.
+Refusals form their own groups. An observed unauthorized reference
+blocks the gate. An exact answer without coverage also blocks the gate when
+reported by the reference Graph run or the selected candidate. Exact answers
+require complete record sets, exact sums or joined records with evidence
+from both sides.
 
 ### Replacing a managed Collection
 

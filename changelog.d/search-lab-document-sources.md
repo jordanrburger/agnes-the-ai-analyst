@@ -2,6 +2,7 @@
 - Document source pilots can connect Google Drive, Confluence Cloud and Domino to Collections, with each reader's access verified against their source account.
 - Pilot Collections can return cited lists, totals and joins from complete sets of authorized tables.
 - Supported connected XLSX workbooks retain exact cell values and cite the original sheet and cells.
+- Supported UTF-8 CSV files and plain HTML tables can supply exact source rows. Complete calculations require verified source coverage for every visible document.
 
 ### Changed
 - SharePoint can use a document preparation profile for an individual scope where the optional Docling runtime is installed.

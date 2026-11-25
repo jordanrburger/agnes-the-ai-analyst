@@ -56,13 +56,17 @@ def preparation_with_docling() -> DocumentPreparer:
     return prepare
 
 
-def preparation_with_workbook_evidence(preparer: DocumentPreparer) -> DocumentPreparer:
+def preparation_with_table_evidence(preparer: DocumentPreparer) -> DocumentPreparer:
     def prepare(path: Path, mime: str, *, source_path: str | None = None) -> ConvertResult:
-        converted = preparer(path, mime, source_path=source_path)
-        if path.suffix.lower() != ".xlsx":
-            return converted
+        from src.ingest.table_evidence import read_text_table_evidence
         from src.ingest.workbook_evidence import read_workbook_evidence
 
-        return replace(converted, workbook_evidence=read_workbook_evidence(path))
+        converted = preparer(path, mime, source_path=source_path)
+        evidence = (
+            read_workbook_evidence(path)
+            if path.suffix.lower() == ".xlsx"
+            else read_text_table_evidence(path, converted.markdown, source_path=source_path)
+        )
+        return replace(converted, table_evidence=evidence)
 
     return prepare

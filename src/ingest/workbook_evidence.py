@@ -90,10 +90,15 @@ def _integer(value: str | None) -> int:
     return int(value)
 
 
-def _name(value: str) -> str:
+def normalize_table_identifier(value: str) -> str | None:
     ascii_name = unicodedata.normalize("NFKD", value.casefold()).encode("ascii", "ignore").decode("ascii")
     name = re.sub(r"[^a-z0-9]+", "_", ascii_name).strip("_")
-    if not _NAME.fullmatch(name):
+    return name if _NAME.fullmatch(name) else None
+
+
+def _name(value: str) -> str:
+    name = normalize_table_identifier(value)
+    if name is None:
         raise _UnsupportedWorkbook
     return name
 
