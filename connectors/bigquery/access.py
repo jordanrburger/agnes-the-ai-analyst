@@ -79,6 +79,8 @@ class BqQueryTimeout(TimeoutError):
         super().__init__(f"The BigQuery job did not finish within {float(timeout_s or 0):.0f}s and was cancelled.")
 
 
+SERVICE_USAGE_ROLE = "roles/serviceusage.serviceUsageConsumer"
+
 _RESPONSE_TOO_LARGE_HINT = (
     "BigQuery refused to return the result inline; the query exceeded BQ's "
     "response size limit. Narrow the WHERE clause, aggregate further, "
@@ -177,9 +179,9 @@ def translate_bq_error(
                     "billing_project": projects.billing,
                     "data_project": projects.data,
                     "hint": (
-                        "Set data_source.bigquery.billing_project in instance.yaml to a project "
-                        "where the SA has serviceusage.services.use, or grant the SA that role "
-                        "on the data project."
+                        f"Grant the SA {SERVICE_USAGE_ROLE} on the billing "
+                        f"project {projects.billing}, or set billing_project to a project where "
+                        "the SA has serviceusage.services.use."
                     ),
                 },
             )
@@ -221,9 +223,9 @@ def translate_bq_error(
                     "billing_project": projects.billing,
                     "data_project": projects.data,
                     "hint": (
-                        "Set data_source.bigquery.billing_project in instance.yaml to a project "
-                        "where the SA has serviceusage.services.use, or grant the SA that role "
-                        "on the data project."
+                        f"Grant the SA {SERVICE_USAGE_ROLE} on the billing "
+                        f"project {projects.billing}, or set billing_project to a project where "
+                        "the SA has serviceusage.services.use."
                     ),
                 },
             )

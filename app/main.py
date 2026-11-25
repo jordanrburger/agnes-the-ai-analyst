@@ -814,6 +814,7 @@ from app.api.admin import router as admin_router
 from app.api.admin_adoption import router as admin_adoption_router
 from app.api.admin_agents import router as admin_agents_router
 from app.api.admin_ai_key import router as admin_ai_key_router
+from app.api.package_access_requests import router as package_access_requests_router
 from app.api.admin_sensitivity_provider_key import router as admin_sensitivity_provider_key_router
 from app.api.admin_analytics import router as admin_analytics_router
 from app.api.admin_artifact_data_approvals import router as admin_artifact_data_approvals_router
@@ -875,6 +876,7 @@ from app.api.admin_sessions import router as admin_sessions_router
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.admin_sharepoint_access import router as admin_sharepoint_access_router
 from app.api.admin_sharepoint_labels import router as admin_sharepoint_labels_router
+from app.api.admin_sharepoint_server_credentials import router as admin_sharepoint_server_credentials_router
 from app.api.sharepoint_sites import admin_router as sharepoint_sites_admin_router
 from app.api.sharepoint_sites import router as sharepoint_sites_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
@@ -4271,6 +4273,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_data_app_files_secrets_router)
     app.include_router(admin_data_apps_router)
     app.include_router(admin_ai_key_router)
+    app.include_router(package_access_requests_router)
     app.include_router(admin_sensitivity_provider_key_router)
     app.include_router(admin_voice_secrets_router)
     app.include_router(admin_teams_secrets_router)
@@ -4307,6 +4310,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_sharepoint_router)
     app.include_router(admin_sharepoint_access_router)
     app.include_router(admin_sharepoint_labels_router)
+    app.include_router(admin_sharepoint_server_credentials_router)
     app.include_router(sharepoint_sites_router)
     app.include_router(sharepoint_sites_admin_router)
     app.include_router(sharepoint_webhooks_router)

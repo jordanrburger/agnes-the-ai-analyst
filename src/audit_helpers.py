@@ -149,10 +149,6 @@ def client_kind_from_user(user) -> str:
 
 
 def data_app_slug_of(user) -> str | None:
-    from app.switches import switch_value
-
-    if not switch_value("data_app_query_cost"):
-        return None
     from app.auth.session_principal import DataAppViewerPrincipal
 
     if isinstance(user, DataAppViewerPrincipal):

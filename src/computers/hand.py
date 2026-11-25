@@ -126,12 +126,12 @@ def _request_capture(computer_id: str) -> None:
 
 
 def _start_owner_browser(row: dict[str, Any]) -> None:
+    from src.computers import screens
     from src.computers.config import screens_enabled
 
     if not screens_enabled():
+        screens.forget_owner_browser(row)
         return
-    from src.computers import screens
-
     screens.start_owner_browser(row)
 
 

@@ -206,6 +206,34 @@ def test_assign_embeds_only_new_or_changed_facets(pg_app, clustering_on, fake_em
     assert fake_embedder == [], "unchanged facets must be a cache hit"
 
 
+def test_assign_embeds_in_slices_and_leaves_the_rest_when_the_run_budget_is_spent(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    monkeypatch.setattr(worker, "EMBED_SLICE", 1)
+    monkeypatch.setattr(worker, "EMBED_SECONDS_PER_RUN", 0.0)
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta"), ("chat", "t3", "gamma")])
+
+    embedded = []
+    for _ in range(3):
+        embedded.append(worker.run_assign({})["embedded"])
+    assert embedded == [1, 1, 1]
+    assert sorted(text for call in fake_embedder for text in call) == ["alpha", "beta", "gamma"]
+
+    fake_embedder.clear()
+    assert worker.run_assign({})["embedded"] == 0
+    assert fake_embedder == []
+
+
+def test_assign_embeds_every_slice_while_the_run_budget_lasts(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    monkeypatch.setattr(worker, "EMBED_SLICE", 1)
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta"), ("chat", "t3", "gamma")])
+
+    assert worker.run_assign({})["embedded"] == 3
+    assert [len(call) for call in fake_embedder] == [1, 1, 1]
+
+
 def test_embedding_version_bump_re_embeds_unchanged_text(
     monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
 ):
@@ -805,8 +833,8 @@ def test_an_assignment_is_stamped_before_its_vector_is_read(
     read_at: dict[str, datetime] = {}
     real = type(repo).rows_needing_assignment
 
-    def spy(self, rid, version):
-        rows = real(self, rid, version)
+    def spy(self, rid, version, model):
+        rows = real(self, rid, version, model)
         read_at["at"] = datetime.now(UTC)
         return rows
 

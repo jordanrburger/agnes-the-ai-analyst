@@ -3,6 +3,66 @@ import XCTest
 @testable import AgnesPhone
 
 final class AgnesAPITests: XCTestCase {
+  private final class Recorder: URLProtocol {
+    nonisolated(unsafe) static var seen: [URLRequest] = []
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+      Self.seen.append(request)
+      let head = HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!
+      client?.urlProtocol(self, didReceive: head, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+  }
+
+  private final class Failing: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+      let code = URLError.Code(rawValue: Int(request.url!.lastPathComponent)!)
+      client?.urlProtocol(self, didFailWithError: URLError(code))
+    }
+    override func stopLoading() {}
+  }
+
+  func testARequestCountsAsNeverSentOnlyForAFailureBeforeAnyByte() async {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [Failing.self]
+    let session = URLSession(configuration: configuration)
+    let codes: [(URLError.Code, Bool)] = [
+      (.notConnectedToInternet, true), (.cannotConnectToHost, true), (.networkConnectionLost, false), (.timedOut, false),
+    ]
+    for (code, unsent) in codes {
+      let witness = SendWitness()
+      do {
+        _ = try await session.data(from: URL(string: "https://agnes.example.com/\(code.rawValue)")!, delegate: witness)
+        XCTFail("\(code)")
+      } catch {
+        XCTAssertEqual(witness.neverLeft(error), unsent, "\(code)")
+      }
+    }
+    XCTAssertFalse(SendWitness().neverLeft(URLError(.notConnectedToInternet)))
+  }
+
+  func testAnOpeningIsCountedOncePerArtifactAndPostedWithTheSignIn() async throws {
+    var openings = ArtifactOpenings()
+    XCTAssertFalse(openings.counts(nil))
+    XCTAssertTrue(openings.counts("art_1"))
+    XCTAssertFalse(openings.counts(nil))
+    XCTAssertFalse(openings.counts("art_1"))
+    XCTAssertTrue(openings.counts("art_2"))
+    Recorder.seen = []
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [Recorder.self]
+    let api = AgnesAPI(
+      origin: URL(string: "https://agnes.example.com")!, token: "pat", session: URLSession(configuration: configuration))
+    try await api.artifactOpened(id: "art_1")
+    XCTAssertEqual(Recorder.seen.map(\.httpMethod), ["POST"])
+    XCTAssertEqual(Recorder.seen.first?.url?.path, "/api/artifacts/art_1/opened")
+    XCTAssertEqual(Recorder.seen.first?.value(forHTTPHeaderField: "Authorization"), "Bearer pat")
+  }
+
   func testTheSocketURLStaysOnTheChosenOriginAndCarriesOnlyTheTicket() {
     let origin = URL(string: "https://agnes.example.com")!
     XCTAssertEqual(

@@ -28,9 +28,7 @@ def grant(
 
 
 def _own_chat(actor_email: str, agent_id: str | None) -> bool:
-    from app.api.agent_settings_level import enabled as follows_level
-
-    return not follows_level() or not agent_id or approval_level.owns_agent(actor_email, agent_id)
+    return not agent_id or approval_level.owns_agent(actor_email, agent_id)
 
 
 __all__ = ["GRANT_KEY", "SWITCH", "TOOLS", "enabled", "grant"]

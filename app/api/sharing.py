@@ -787,7 +787,7 @@ def _admin_shares_for_others(user: dict, resource_type: str, resource_id: str, o
 
     if not is_user_admin(user["id"]) or not user_reaches_private_content(user["id"]):
         return False
-    if admin_reach(user, rolling_out=True):
+    if admin_reach(user):
         return True
     return not owned_by_another_person(owner_id, user["id"]) and _credential_reads(resource_type, resource_id, user)
 

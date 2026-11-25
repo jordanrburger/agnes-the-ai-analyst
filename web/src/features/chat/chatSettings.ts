@@ -24,7 +24,6 @@ export type ChatSettings = Pick<
   | 'agentChatSetup'
   | 'handoffChains'
   | 'quickChoices'
-  | 'approvalAskAgain'
   | 'questionOffers'
 >
 
@@ -53,7 +52,6 @@ export const chatSettings = (bootstrap: Bootstrap): ChatSettings => {
     agentChatSetup: bootstrap.switches?.agent_chat_setup === true,
     handoffChains: bootstrap.flags?.guards.agent_handoff_chains === true,
     quickChoices: bootstrap.chat_quick_choices === true,
-    approvalAskAgain: bootstrap.chat_approval_ask_again === true,
     questionOffers: bootstrap.chat_question_offers === true,
   }
 }

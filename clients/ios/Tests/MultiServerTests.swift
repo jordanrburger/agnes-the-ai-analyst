@@ -247,6 +247,35 @@ final class MultiServerTests: XCTestCase {
     XCTAssertEqual(harness.tray.cards.map(\.identifier), ["b1"])
   }
 
+  func testAnUpdatingServerStaysSignedInIsItsOwnAndIsForgottenOnSignOut() async throws {
+    let harness = await makeHarness()
+    harness.model.adopt(session(originB, tokenID: "tok-b"))
+    harness.model.select(originA)
+    let accountA = try XCTUnwrap(harness.model.selectedAccount)
+    harness.model.heard(.updating(retryAfter: 15), from: accountA, started: .now)
+    XCTAssertTrue(harness.model.servers.isAway(originA))
+    harness.model.select(originB)
+    XCTAssertEqual(harness.model.accounts.count, 2)
+    XCTAssertFalse(harness.model.servers.isAway(harness.model.session?.origin))
+    harness.model.select(originA)
+    XCTAssertTrue(harness.model.servers.isAway(harness.model.session?.origin))
+    harness.model.expire(rejecting: try XCTUnwrap(harness.model.api))
+    XCTAssertFalse(harness.model.servers.isAway(originA))
+    harness.model.heard(.updating(retryAfter: 15), from: accountA, started: .now)
+    XCTAssertFalse(harness.model.servers.isAway(originA))
+  }
+
+  func testALate401ExpiresTheAccountThatAskedAndNotTheOneOnScreen() async throws {
+    let harness = await makeHarness()
+    harness.model.adopt(session(originB, tokenID: "tok-b"))
+    harness.model.select(originA)
+    let rejected = harness.model.rejection(of: try XCTUnwrap(harness.model.api))
+    harness.model.select(originB)
+    rejected()
+    XCTAssertEqual(harness.model.session?.origin, originB)
+    XCTAssertEqual(harness.model.accounts.map(\.origin), [originB])
+  }
+
   func testARenewedSignInWithTheSameRegistrationAndGenerationKeepsItsNewAlerts() async {
     let hang = HangingTeardown()
     let harness = await makeHarness(teardown: hang)

@@ -3,6 +3,8 @@ import { AppLink } from '../../patterns'
 import { AnswerMarkdown } from '../chat/AnswerMarkdown'
 import { activityLabel } from '../chat/activityLabel'
 import { splitAskContext } from '../chat/askContextBlock'
+import type { ChatApi } from '../chat/api'
+import { DecisionView, type DecisionHandlers } from '../chat/DecisionView'
 import type { ChatMessage } from '../chat/model'
 import { NoticeRow } from '../chat/NoticeRow'
 import { messageText } from '../chat/segments'
@@ -41,17 +43,29 @@ function AnswerTurn({ message, working }: { message: ChatMessage; working: strin
 
 export function AppAskThread({
   session,
+  client,
   chatId,
   brand,
+  fullChatLink = true,
 }: {
   session: ChatSession
+  client: ChatApi
   chatId: string | null
   brand: string
+  fullChatLink?: boolean
 }) {
   const { state } = session
   const follow = useStickToBottom(state, state.items.length)
   const working = state.turnInFlight ? activityLabel(state.activity) : null
-  const waiting = Object.values(state.decisions).some((card) => card.decision === null)
+  const pending = Object.values(state.decisions).filter((card) => card.decision === null)
+  const handlers: DecisionHandlers = {
+    brand,
+    client,
+    memory: false,
+    onApproval: session.decide,
+    onAnswer: session.answer,
+    onDismiss: session.dismissQuestion,
+  }
   return (
     <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
       <div
@@ -90,13 +104,10 @@ export function AppAskThread({
               item.message.streaming,
           ) && <span className="tw:text-muted-foreground">{working ?? 'Thinking…'}</span>}
       </div>
-      {waiting && chatId && (
-        <p className="tw:py-2 tw:text-sm tw:text-muted-foreground">
-          {brand} is waiting for your decision on a step. Answer it in the{' '}
-          <AppLink href={`/chat?session=${encodeURIComponent(chatId)}`}>full chat</AppLink>.
-        </p>
-      )}
-      {chatId && (
+      {pending.map((card) => (
+        <DecisionView key={card.requestId} card={card} handlers={handlers} />
+      ))}
+      {chatId && fullChatLink && (
         <p className="tw:border-t tw:py-2 tw:text-sm">
           <AppLink href={`/chat?session=${encodeURIComponent(chatId)}`}>
             Open in the full chat

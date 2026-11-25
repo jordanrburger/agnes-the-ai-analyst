@@ -34,6 +34,13 @@ def _parser() -> argparse.ArgumentParser:
     false_merges.add_argument(
         "--build", type=Path, default=None, help="A build folder holding extracted.jsonl to replay"
     )
+    registry = sub.add_parser(
+        "registry-namesakes",
+        help="Count the namesakes registry-first resolution would link, before and after the list lookup. Calls no model.",
+    )
+    registry.add_argument(
+        "--lock", type=Path, default=DEFAULT_FIXTURE.with_name("outfitters_wide_adversarial") / "protocol.lock"
+    )
     prove = sub.add_parser("prove", help="Upload and index every document on a stack, then time search.")
     prove.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
     prove.add_argument("--base-url", default="http://127.0.0.1:8775")
@@ -200,6 +207,15 @@ def main(argv: list[str] | None = None) -> int:
 
             try:
                 report = score_lock(args.lock, args.build)
+            except LockMismatch as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+        elif args.command == "registry-namesakes":
+            from scripts.eval.lock import LockMismatch
+            from scripts.eval.wide_company.registry_namesakes import score_lock as score_registry
+
+            try:
+                report = score_registry(args.lock)
             except LockMismatch as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 1

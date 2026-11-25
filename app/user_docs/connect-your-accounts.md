@@ -87,14 +87,26 @@ create or update articles. Adding a note can reopen a snoozed conversation.
 Fin Operator is a separate capability: sending it messages consumes Operator
 credits. Its availability depends on your Intercom workspace and permissions.
 
+### Slack
+
+Paste a Slack message link into chat and ask what the message says. You can
+also ask to find a message by keywords. A personal Slack connection uses your
+account and workspace permissions. If your administrator has enabled
+Slack replies, ask Agnes to reply in the thread. Check the destination and
+message on the approval card and confirm each reply before Agnes sends it.
+
+If Slack rejects your sign-in, open the Slack connection and reconnect or
+replace your token. If Slack says the connection lacks a permission, ask your
+administrator to check which Slack permissions the connection has.
+
 ## Sign-in states
 
 A connection is in one of three states:
 
-- **Connected:** {{ brand }} can use it. A connected card carries no mark and
-  no button; click it to open its details.
-- **Sign in needed:** you have not connected it yet. The card's **Connect** or
-  **Set up** button is the way in.
+- **Connected:** {{ brand }} can use it. The card carries a green
+  **Connected** mark and no button; click it to open its details.
+- **Sign in needed:** you have not connected it yet. The card carries no mark;
+  its **Connect** or **Set up** button is the way in.
 - **Sign-in expired:** your connection expired or was withdrawn. The card is
   marked and listed under **Needs you**; click **Reconnect**.
 

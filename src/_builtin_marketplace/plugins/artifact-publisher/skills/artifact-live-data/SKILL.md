@@ -47,7 +47,9 @@ section of `/admin/users`, then set its *Artifact audience*); an admin can check
 with `admin_artifacts_audience`.
 The artifact cannot be shared wider than that audience: a setting or
 sharing change that would exceed it is refused with `409
-audience_exceeded`, never silently narrowed.
+audience_exceeded`, never silently narrowed. Where live data decided per person
+is on, an admin can instead allow one person the data in **Share** on the
+open artifact, in the browser.
 A data read can be refused with `audience_exceeded` too: with `reason:
 "reader"` only the people behind this call are outside the account's audience
 (the caller; through an agent also its owner) and other readers keep the
@@ -262,6 +264,15 @@ bundle, `queries=[]` removes the live data. Keep your query file anyway; an
 Editor can also read each query's `name`, `sql`, `description` and
 `max_rows` back from `artifact_data(id)`.
 
+**Certified query entries** (`{"name", "certified_query", "params"}`) follow the
+newest certified version of their query. Only when the person asks to keep the
+version certified now, lock it: `artifact_data_settings(id,
+certified_locks={"name": true})` (CLI `--lock name`), or `"lock": true` on the
+entry when publishing. Once a newer version exists the numbers stay but are
+`unverified` (`locked_to_earlier_definition`). `false` unlocks; there is no way
+back to the earlier version, so ask first. This is not `artifact_lock`, which
+locks the look.
+
 ## Read and refresh from the document
 
 The reader host appends a helper script and a short-lived, artifact-bound
@@ -294,7 +305,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Read only on load. One query's result: { columns, rows, row_count,
   // refreshed_at, stale_seconds, truncated, generation, last_error }. A
   // successful call does NOT mean the query succeeded: check last_error and
-  // whether rows is present (see below). In viewer mode a reader's first
+  // whether rows is present (see below). last_error is one plain sentence
+  // written for readers; show it as it is. In viewer mode a reader's first
   // read runs the queries for them first.
   const rev = await Agnes.data("revenue_by_region");
 
@@ -390,7 +402,7 @@ async function renderDashboard() {
     drawn[name] = true;
     const stamp = new Date(result.refreshed_at).toLocaleString();
     note(selector, result.last_error
-      ? `Last refresh failed (${result.last_error}); showing data from ${stamp}.`
+      ? `Showing data from ${stamp}. Last refresh failed: ${result.last_error}`
       : result.truncated ? `Showing the first ${result.rows.length} rows only.` : "");
   }
 }
@@ -462,7 +474,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
 - **Shared mode:** `artifact_refresh(id)` (or `agnes artifact data ID
   --refresh`), wait, then `artifact_data(id)` until every query has a
-  snapshot. Check `last_error` and `truncated`. Inside the cadence the
+  snapshot. Check `last_error` and `truncated`; `last_error` is the
+  readers' sentence, so run a failing query with `agnes query` to see the
+  source's own message. Inside the cadence the
   refresh answers `429 refresh_too_soon` with `next_allowed_at`.
 - **Viewer mode:** `artifact_data` shows no rows (they belong to each
   reader). Check `artifact_code_review(id)`: `data_released: true` means
@@ -709,7 +723,7 @@ function fetchNote(result) {
     return "Daily limit reached for these numbers.";
   if (result.refusal) return `No access to ${result.refusal.source} for these numbers.`;
   if (result.last_error) return result.stale
-    ? `Last refresh failed (${result.last_error}); showing earlier numbers.`
+    ? `Showing earlier numbers. Last refresh failed: ${result.last_error}`
     : `Data unavailable: ${result.last_error}`;
   if (result.complete === false) return "Numbers may be incomplete.";
   return "";

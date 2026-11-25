@@ -41,7 +41,7 @@ function actionFor(item: SummaryItem): SummaryAction | null {
   return null
 }
 
-const TITLED_KINDS = new Set(['chat_approval', 'chat_question'])
+const TITLED_KINDS = new Set(['chat_approval', 'chat_question', 'certified_query_recertified'])
 
 export function summaryFor(item: SummaryItem): SummaryView {
   if (TITLED_KINDS.has(item.kind)) {

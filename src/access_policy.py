@@ -552,7 +552,7 @@ def is_admin_bypass(principal) -> bool:
     """
     from app.auth.elevation import admin_reach
 
-    return isinstance(principal, dict) and admin_reach(principal, rolling_out=True)
+    return isinstance(principal, dict) and admin_reach(principal)
 
 
 def _resolve_identity(principal, *, table_id: str):
@@ -1303,6 +1303,9 @@ def row_scope_payload(
         urls = [p["url"] for r in restricted for p in r.get("request_access_packages", [])[:1]]
         if urls:
             payload["note"] += f"; they can ask for access on the package page: {', '.join(dict.fromkeys(urls))}"
+        payload["note"] += (
+            ". In a chat, call package_access_offer in the same turn with the package slug and these table ids"
+        )
     return payload
 
 

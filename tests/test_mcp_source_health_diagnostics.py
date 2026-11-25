@@ -153,6 +153,20 @@ def test_disabled_removed_and_tool_error_wording():
     )
 
 
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        ("missing_scope", "The Slack connection lacks permission for this action."),
+        ("channel_not_found", "Slack could not open that conversation. Check the link and your access in Slack."),
+        ("token_revoked", "Slack rejected your sign-in. Reconnect Slack at /connections/src_crm."),
+    ],
+)
+def test_slack_tool_errors_give_a_specific_remedy(error, expected):
+    slack = {**SOURCE, "url": "https://mcp.slack.com/mcp", "scope": "per_user"}
+    assert tool_error_text(slack, "slack_read_thread", error, is_admin=False).startswith(expected)
+    assert tool_error_text(SOURCE, "slack_read_thread", error, is_admin=False).endswith(error)
+
+
 def test_a_tool_error_never_forwards_credentials_or_the_host_to_a_non_admin():
     raw = (
         f"denied: Authorization: Bearer {TOKEN} calling "

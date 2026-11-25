@@ -28,6 +28,7 @@ implemented; see ``app/api/mcp_policy.py`` and ``app/api/mcp_user_secrets.py``).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -54,7 +55,7 @@ from app.api.mcp_policy import (
     visible_mcp_source_ids,
 )
 from app.auth.access import tool_grant_group_ids
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import credential_chat_session_id, get_current_user
 from app.services.passthrough_call import PassthroughContext, PassthroughOutcome, call_passthrough
 from connectors.mcp.client import call_tool_async
 from src.agent_credentials import AgentCredentialUnavailable
@@ -147,17 +148,19 @@ def source_sign_in(source: dict[str, Any] | None) -> str:
     return "personal_oauth" if (source.get("auth_method") or "").lower() == "oauth" else "personal"
 
 
-def _to_dto(tool: dict[str, Any], source_name: str, sign_in: str = "shared") -> PassthroughToolDTO:
+def _to_dto(tool: dict[str, Any], source: dict[str, Any]) -> PassthroughToolDTO:
+    from app.services.slack_mcp import description
+
     input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
     return PassthroughToolDTO(
         tool_id=tool["tool_id"],
         source_id=tool["source_id"],
-        source_name=source_name,
+        source_name=source["name"],
         exposed_name=tool["exposed_name"],
-        description=tool.get("description"),
+        description=description(source, tool, tool.get("description")),
         input_schema=input_schema,
         mutating=bool(tool.get("mutating")),
-        sign_in=sign_in,
+        sign_in=source_sign_in(source),
     )
 
 
@@ -194,7 +197,7 @@ def docker_listing(authority: CallerAuthority) -> DockerListing:
             skipped[tool["tool_id"]] = "name_collision"
             continue
         taken.add(client_name)
-        entries.append(_to_dto(tool, source["name"], source_sign_in(source)))
+        entries.append(_to_dto(tool, source))
     return DockerListing(entries=entries, skipped=skipped)
 
 
@@ -477,13 +480,16 @@ async def invoke_passthrough_tool(
         authority=authority,
         agent_id=agent_id,
         reader_credential_only=authority.action_mode,
+        chat_session_id=credential_chat_session_id(request),
     )
     outcome = await call_passthrough(tool_id, body.arguments, context, call=call_tool_async)
     if not outcome.ok and not (outcome.reason == "tool_error" and outcome.is_error):
         raise _rest_refusal(outcome)
     text, data = outcome.text, outcome.data
     if body.for_model and not outcome.is_error:
-        text, data = cap_passthrough_result(text, data, tool_name=outcome.tool["original_name"])
+        text, data = await asyncio.to_thread(
+            cap_passthrough_result, text, data, tool_name=outcome.tool["original_name"]
+        )
         text = with_image_summary(text, outcome.images, tool_name=outcome.tool["original_name"])
     return InvokeResponse(
         is_error=outcome.is_error,

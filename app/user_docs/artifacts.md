@@ -79,6 +79,15 @@ more), and so do several writing styles (plain language, simple technical
 English, concise executive and others). Colleagues can publish their own to
 the [Library](/library).
 
+The writing style **Written to be heard** is for a document people will listen
+to rather than read. A listener cannot glance back up the page, does not see
+headings and hears a table as a string of numbers, so {{ brand }} writes an
+opening that says what the piece covers and in what order, starts each section
+with a sentence that links it to the one before, keeps sentences short and free
+of parentheses, symbols and "see above", introduces every table in words with
+its key numbers in the text, and ends with a short recap. It works with any
+document type.
+
 A decision report ends in a recommendation: it states each KPI's status against
 its target, the likely cause of each problem, and one action per problem chosen
 only from a closed list of actions that the author or the company declares.
@@ -741,7 +750,7 @@ and the inline **Sharing** section also say who will get the numbers:
   changes nobody sees the data, also the people you add now. Where your admin
   has turned on **Live data decided per person**, a person is not in this list:
   only that person does not see the data, and everyone else keeps it.
-- An admin can then choose **Allow data…** for the people who need data approval,
+- In **Share** on the open artifact, an admin can then choose **Allow data…** for the people who need data approval,
   and who of them when there are several. The dialog lists every table and view the service account reads for this
   artifact; they see everything it reads from them, also when a view behind the
   same name changes later. **Share and allow data** saves it, with an end date if
@@ -753,8 +762,10 @@ and the inline **Sharing** section also say who will get the numbers:
   its owner changes, or it goes to the bin; undoing that does not bring it back,
   an admin allows the data again.
 - **Save** adds everyone it can. People who need data approval are left out,
-  keep the access they had and stay listed with what to do: ask an admin to add
-  them to a group the account may serve. A group or Everyone the account may
+  keep the access they had and stay listed with what to do: an admin
+  allows them the data in **Share** on the open artifact, where **Live data
+  decided per person** is on, or
+  adds them to a group the account may serve. A group or Everyone the account may
   not serve is still refused, and then nothing is saved. When nothing could be
   saved, **Save** is disabled and says why. If the check fails, choose **Try
   again** or save: saving checks it too.
@@ -1713,7 +1724,21 @@ version at its next refresh, and nobody has to publish again. Until the new
 version has run, or while the changed query is not certified yet, its numbers
 are hidden, and so are they when the parameters stored in the report no longer
 fit (the error names the parameter). While an admin has metric governance turned
-off, the report does not take over a new certification. Its number is marked
+off, the report does not take over a new certification. You get one Inbox
+notification when a query your reports use is certified again: who certified it,
+what changed and which of your reports use it. You do not have to do anything.
+
+To keep a report on the version that is certified today, use **Lock version** next
+to the query in the report's **Data** settings (owners and Editors). The report then keeps that
+SQL, parameters and inputs when the query changes; its numbers stay visible but
+are no longer marked *verified* once a newer version exists, and they are hidden
+if the locked certification is revoked. **Unlock version** makes the report follow the
+newest version again: the numbers of an earlier version disappear until the newest certified
+version has run, and stay hidden while the query is not certified or metric governance is
+off. You cannot lock back to an earlier version. This is not the same as locking the look of an
+artifact.
+
+A number from a certified query is marked
 *verified* only while that certification stands and its daily check passes.
 When your admin has turned on MCP inputs for certified queries, a query that
 reads inputs from MCP tools works in a report that uses each reader's own
@@ -1884,7 +1909,8 @@ with me**, **Recent** and **All on instance**. A link that names a view, such as
 browser only.
 
 An admin's extra reach over other people's artifacts belongs to the browser and
-to a full-surface personal token. A chat agent, an MCP connector and the token
+to a full-surface personal token, such as the one-hour one `agnes auth elevate`
+adds. A chat agent, an MCP connector and the token
 `agnes auth login` stores see artifacts as any other person would, so someone
 else's private artifact is not found there and **All on instance** is refused. A
 chat cannot be opened about an artifact that is not shared with you, even from
@@ -2091,7 +2117,8 @@ channel that has one, enter the header again or remove it. After a URL change,
 
 On your own artifact's page, the **Webhooks** section sends a signed notice to a
 URL of yours when a version is published, someone comments or reads, the
-artifact is about to expire, or a measured visit ends. Enter the receiver URL, pick the events and select
+artifact is about to expire, a measured visit ends, or a certified query it uses
+is certified again (off unless you pick **Certified query certified again**). Enter the receiver URL, pick the events and select
 **Add webhook**; **Send test** tries the URL first. When the personal artifact
 agent is on, the form is for URLs only, because that agent already follows your
 own artifacts; webhooks that point to your agent from before stay listed and can

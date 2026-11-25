@@ -5,6 +5,7 @@ import XCTest
 
 final class FakeComments: CommentsBackend, @unchecked Sendable {
   var listing: CommentListing
+  var everywhere: CommentListing?
   var postError: Error?
   var readError: Error?
   var statusError: Error?
@@ -12,6 +13,12 @@ final class FakeComments: CommentsBackend, @unchecked Sendable {
   var whilePosting: (() -> Void)?
   var hold: CheckedContinuation<Void, Never>?
   var holdsPosts = false
+  var people: [CommentPerson] = []
+  var takesLater = true
+  var holdsReads = false
+  var heldRead: CheckedContinuation<Void, Never>?
+  var laterError: Error?
+  private(set) var asked: [String] = []
   private(set) var posted: [(target: CommentTarget, body: String, mentions: [String])] = []
   private(set) var reads = 0
   private(set) var replied: [String] = []
@@ -21,8 +28,16 @@ final class FakeComments: CommentsBackend, @unchecked Sendable {
 
   func comments(artifactID: String, pageID: String?) async throws -> CommentListing {
     reads += 1
+    if holdsReads {
+      await withCheckedContinuation { heldRead = $0 }
+    }
     if let readError { throw readError }
     return listing
+  }
+
+  func allComments(artifactID: String) async throws -> CommentListing {
+    if let readError { throw readError }
+    return everywhere ?? listing
   }
 
   func comment(artifactID: String, threadID: String) async throws -> CommentThread {
@@ -40,7 +55,9 @@ final class FakeComments: CommentsBackend, @unchecked Sendable {
     if postError == nil || landsDespiteError {
       listing.threads.insert(
         Make.thread(
-          "new\(posted.count)", body: body, version: target.version, pageID: target.pageID ?? "home", mine: true),
+          "new\(posted.count)", body: body, version: target.version, pageID: target.pageID ?? "home",
+          quote: target.anchor?.exact, mine: true, prefix: target.anchor?.prefix ?? "",
+          suffix: target.anchor?.suffix ?? ""),
         at: 0)
     }
     if let postError { throw postError }
@@ -65,20 +82,25 @@ final class FakeComments: CommentsBackend, @unchecked Sendable {
     if let statusError { throw statusError }
   }
 
-  func mentionable(artifactID: String, query: String, threadID: String?) async throws -> [CommentPerson] { [] }
+  func mentionable(artifactID: String, query: String, threadID: String?) async throws -> [CommentPerson] { people }
   func commentHeadVersion(artifactID: String, pageID: String?) async throws -> Int? { 5 }
   func accountID() async throws -> String { "me" }
+  func takesLaterComments(artifactID: String) async throws -> Bool {
+    asked.append(artifactID)
+    if let laterError { throw laterError }
+    return takesLater
+  }
 }
 
 enum Make {
   static func thread(
     _ id: String, body: String = "text", version: Int = 3, pageID: String? = "home", status: CommentStatus = .open,
-    quote: String? = nil, mine: Bool = false, replies: [CommentReply] = []
+    quote: String? = nil, mine: Bool = false, replies: [CommentReply] = [], prefix: String = "", suffix: String = ""
   ) -> CommentThread {
     CommentThread(
       id: id, pageID: pageID, pageCanonicalID: nil, version: version, quote: quote, title: nil, body: body,
       authorName: "Ann", createdAt: nil, status: status, addressedInVersion: nil, statusNote: nil,
-      origin: "comment", mine: mine, stale: false, replies: replies)
+      origin: "comment", mine: mine, stale: false, replies: replies, prefix: prefix, suffix: suffix)
   }
 
   static func reply(_ id: String, body: String, author: String) -> CommentReply {
@@ -431,6 +453,189 @@ final class ArtifactCommentsTests: XCTestCase {
     XCTAssertEqual(backend.posted.map(\.body.unicodeScalars.count), [4, 4])
   }
 
+  private func passage(_ backend: FakeComments, _ anchor: PassageAnchor, version: Int = 3) -> CommentComposer {
+    var target = Make.target(version: version)
+    target.anchor = anchor
+    return composer(backend, shown: target)
+  }
+
+  private func passageModel(_ backend: FakeComments) async -> ArtifactCommentsModel {
+    let model = ArtifactCommentsModel(
+      target: Make.target(), backend: backend, drafts: store.scope(for: session), onUnauthorized: {})
+    await model.reload()
+    return model
+  }
+
+  func testAPassageCommentIsConfirmedOnlyByTheSameBodyOnTheSamePassage() async {
+    let anchor = PassageAnchor(exact: "caf\u{E9}", prefix: "a ", suffix: " b")
+    let backend = FakeComments(Make.listing())
+    backend.postError = lost
+    let composer = passage(backend, anchor)
+    composer.edit("Agreed")
+    backend.whilePosting = {
+      backend.listing.threads = [
+        Make.thread("doc", body: "Agreed", mine: true),
+        Make.thread("other", body: "Agreed", quote: "tea", mine: true, prefix: "a ", suffix: " b"),
+        Make.thread("context", body: "Agreed", quote: "caf\u{E9}", mine: true, prefix: "c ", suffix: " b"),
+        Make.thread("bytes", body: "Agreed", quote: "cafe\u{301}", mine: true, prefix: "a ", suffix: " b"),
+      ]
+    }
+    composer.send()
+    await composer.work?.value
+    XCTAssertEqual(composer.phase, .unconfirmed(checked: true))
+    backend.listing.threads.append(
+      Make.thread("same", body: "Agreed", quote: "caf\u{E9}", mine: true, prefix: "a ", suffix: " b"))
+    composer.tryAgain()
+    await composer.work?.value
+    XCTAssertEqual(backend.posted.map(\.target.anchor), [anchor])
+    XCTAssertEqual(composer.postedCount, 1)
+  }
+
+  func testAPassageDraftIsKeptPerQuoteFoundAgainWithoutTheSelectionAndLimitedLikeAReply() {
+    let anchor = PassageAnchor(exact: "quote", prefix: "a", suffix: "b")
+    let backend = FakeComments(Make.listing())
+    let first = passage(backend, anchor)
+    first.edit("Half written")
+    first.flush()
+    let scope = store.scope(for: session)
+    XCTAssertEqual(scope.passages(artifactID: "a1", pageID: nil), [anchor])
+    XCTAssertEqual(scope.passages(artifactID: "a1", pageID: "p"), [])
+    XCTAssertNil(draft)
+    let second = passage(backend, anchor, version: 5)
+    second.restore()
+    XCTAssertEqual(second.text, "Half written")
+    XCTAssertEqual(second.target.version, 3)
+    let elsewhere = passage(backend, PassageAnchor(exact: "quote", prefix: "a", suffix: "c"))
+    elsewhere.restore()
+    XCTAssertEqual(elsewhere.text, "")
+    second.edit(String(repeating: "x", count: 10_001))
+    XCTAssertTrue(second.tooLong)
+    let folder = root.appendingPathComponent(CommentDraftStore.digest(session.origin))
+    for case let file as URL in FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)! {
+      try? FileManager.default.setAttributes(
+        [.modificationDate: Date(timeIntervalSinceNow: -CommentDraftStore.maxAge - 60)], ofItemAtPath: file.path)
+    }
+    XCTAssertEqual(scope.passages(artifactID: "a1", pageID: nil), [])
+    first.edit("Again")
+    first.flush()
+    store.purge(origin: session.origin)
+    XCTAssertEqual(store.scope(for: session).passages(artifactID: "a1", pageID: nil), [])
+  }
+
+  func testAQuoteTheServerDoesNotFindIsOfferedAsADocumentComment() async {
+    let backend = FakeComments(Make.listing())
+    let model = await passageModel(backend)
+    let composer = model.composer(threadID: nil, anchor: PassageAnchor(exact: "line one\nline two"))
+    composer.edit("Why @Ja")
+    composer.addMention(CommentPerson(id: "u1", name: "Jan", email: nil))
+    XCTAssertEqual(model.moveToDocument(composer), .busy)
+    var posted: [PassageAnchor?] = []
+    model.onPosted = { posted.append($0) }
+    var sent: [PassageAnchor?] = []
+    model.onSent = { sent.append($0) }
+    backend.postError = APIError.server(status: 422, code: "anchor_not_found", message: "x")
+    composer.send()
+    await composer.work?.value
+    XCTAssertTrue(composer.passageRefused)
+    XCTAssertEqual(model.moveToDocument(composer), .merged)
+    XCTAssertEqual(draft?.text, "> line one\n> line two\n\nWhy @Jan ")
+    XCTAssertEqual(draft?.mentions.map(\.id), ["u1"])
+    XCTAssertEqual(composer.text, "")
+    XCTAssertEqual(model.unsentPassages(), [])
+    XCTAssertEqual(posted.count, 0)
+    backend.postError = nil
+    let anchor = PassageAnchor(exact: "quote")
+    let second = model.composer(threadID: nil, anchor: anchor)
+    second.edit("Yes")
+    second.send()
+    await second.work?.value
+    XCTAssertEqual(posted, [anchor])
+    XCTAssertEqual(sent, [anchor])
+  }
+
+  func testJoiningDraftsThatMentionTooManyPeopleIsRefusedAndKeepsBoth() async {
+    let backend = FakeComments(Make.listing())
+    let model = await passageModel(backend)
+    let document = model.composer(threadID: nil)
+    for index in 0..<CommentLimits.mentions {
+      document.edit(document.text + "@P")
+      document.addMention(CommentPerson(id: "u\(index)", name: "Person\(index)", email: nil))
+    }
+    let passage = model.composer(threadID: nil, anchor: PassageAnchor(exact: "quote"))
+    passage.edit("Why @Ja")
+    passage.addMention(CommentPerson(id: "jan", name: "Jan", email: nil))
+    backend.postError = APIError.server(status: 422, code: "anchor_not_found", message: "x")
+    passage.send()
+    await passage.work?.value
+    let before = document.text
+    XCTAssertEqual(document.mentions.count, CommentLimits.mentions)
+    XCTAssertEqual(model.moveToDocument(passage), .tooManyMentions)
+    XCTAssertEqual(document.text, before)
+    XCTAssertEqual(passage.text, "Why @Jan ")
+    XCTAssertEqual(passage.mentions.map(\.id), ["jan"])
+    XCTAssertEqual(model.unsentPassages(), [PassageAnchor(exact: "quote")])
+    document.removeMention(document.mentions[0])
+    XCTAssertEqual(model.moveToDocument(passage), .merged)
+    XCTAssertEqual(document.mentions.map(\.id).last, "jan")
+  }
+
+  func testJoiningDraftsNeverGivesAMentionToAnotherPersonWithTheSameName() async {
+    let backend = FakeComments(Make.listing())
+    let model = await passageModel(backend)
+    let document = model.composer(threadID: nil)
+    document.edit("Hi @Ja")
+    document.addMention(CommentPerson(id: "one", name: "Jan", email: nil))
+    let passage = model.composer(threadID: nil, anchor: PassageAnchor(exact: "quote"))
+    passage.edit("Why @Ja")
+    passage.addMention(CommentPerson(id: "two", name: "Jan", email: nil))
+    backend.postError = APIError.server(status: 422, code: "anchor_not_found", message: "x")
+    passage.send()
+    await passage.work?.value
+    XCTAssertEqual(model.moveToDocument(passage), .mentionsConflict)
+    XCTAssertEqual(document.text, "Hi @Jan ")
+    XCTAssertEqual(document.mentions.map(\.id), ["one"])
+    XCTAssertEqual(passage.mentions.map(\.id), ["two"])
+    document.edit("Hi")
+    XCTAssertEqual(model.moveToDocument(passage), .merged)
+    XCTAssertEqual(document.mentions.map(\.id), ["two"])
+  }
+
+  func testCommentsClosedWhileComposingKeepThePassageDraft() async {
+    let backend = FakeComments(Make.listing())
+    let model = await passageModel(backend)
+    let anchor = PassageAnchor(exact: "quote")
+    let composer = model.composer(threadID: nil, anchor: anchor)
+    composer.edit("Why?")
+    backend.postError = APIError.server(status: 403, code: "insufficient_level", message: nil)
+    backend.listing = Make.listing(mayComment: false)
+    composer.send()
+    await composer.work?.value
+    XCTAssertFalse(model.mayComment)
+    XCTAssertEqual(composer.text, "Why?")
+    XCTAssertEqual(model.unsentPassages(), [anchor])
+  }
+
+  func testALinkedCommentIsFoundByThreadOrReplyAlsoOnAnotherPage() async {
+    let backend = FakeComments(
+      Make.listing([Make.thread("t1", replies: [Make.reply("r1", body: "x", author: "bob")])]))
+    let model = await passageModel(backend)
+    let byReply = await model.thread(of: .reply("r1"))
+    XCTAssertEqual(byReply?.id, "t1")
+    backend.listing.threads.append(Make.thread("t2", pageID: "pg_2"))
+    let moved = await model.thread(of: .thread("t2"))
+    XCTAssertEqual(moved?.pageID, "pg_2")
+    let gone = await model.thread(of: .thread("t9"))
+    XCTAssertNil(gone)
+    backend.everywhere = Make.listing([
+      Make.thread("t3", pageID: "pg_2", replies: [Make.reply("r3", body: "x", author: "bob")])
+    ])
+    let elsewhere = await model.thread(of: .reply("r3"))
+    XCTAssertEqual(elsewhere?.id, "t3")
+    XCTAssertEqual(elsewhere?.pageID, "pg_2")
+    let unknown = await model.thread(of: .reply("r9"))
+    XCTAssertNil(unknown)
+  }
+
   func testARefusalKeepsTheDraftAndSaysWhy() async {
     let refusals: [APIError] = [
       .server(status: 403, code: "insufficient_level", message: "x"),
@@ -480,6 +685,25 @@ final class ArtifactCommentsTests: XCTestCase {
     XCTAssertEqual(draft?.text, "Hi @Ann ")
     XCTAssertEqual(draft?.removedMentions, ["u1"])
     XCTAssertNil(draft?.attempt)
+  }
+
+  func testARetriedCommentStillMentionsItsRecipients() async {
+    let backend = FakeComments(Make.listing())
+    backend.postError = lost
+    let composer = composer(backend)
+    composer.edit("Hi @An")
+    composer.addMention(CommentPerson(id: "u1", name: "Ann", email: nil))
+    composer.send()
+    await composer.work?.value
+    XCTAssertEqual(composer.phase, .unconfirmed(checked: true))
+    backend.postError = nil
+    let reopened = self.composer(backend)
+    reopened.restore()
+    await reopened.work?.value
+    reopened.tryAgain()
+    await reopened.work?.value
+    XCTAssertEqual(backend.posted.map(\.mentions), [["u1"], ["u1"]])
+    XCTAssertEqual(reopened.postedCount, 1)
   }
 
   func testOnlyPeopleStillNamedInTheTextAreMentioned() async {
@@ -745,6 +969,20 @@ final class ArtifactCommentsTests: XCTestCase {
     let document = composer(backend)
     document.edit(String(repeating: "é", count: 102_401))
     XCTAssertFalse(document.canSend)
+  }
+
+  func testAComposerShownAgainInAnotherContainerKeepsItsMentionSuggestions() async {
+    let backend = FakeComments(Make.listing())
+    backend.people = [CommentPerson(id: "u1", name: "Jan", email: nil)]
+    let composer = composer(backend)
+    composer.edit("Hi @Ja")
+    for _ in 0..<200 where composer.suggestions.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+    composer.flush()
+    composer.restore()
+    XCTAssertEqual(composer.suggestions.map(\.id), ["u1"])
+    XCTAssertEqual(composer.text, "Hi @Ja")
+    XCTAssertEqual(composer.receive(quote: "Ask @someone"), .merged)
+    XCTAssertEqual(composer.suggestions, [])
   }
 
   func testAMentionIsTheTypedNameAtTheEndAndBecomesAChip() {

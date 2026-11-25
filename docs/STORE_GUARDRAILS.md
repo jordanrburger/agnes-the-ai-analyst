@@ -191,8 +191,8 @@ with file + line + reason so the uploader can fix and resubmit.
 
 A single-shot agentic review over the baked plugin tree. Reads the
 manifest, primary doc, and every text file in the bundle (capped at
-50 KB total prompt payload, with the most signal-dense files
-prioritised). The model returns strict JSON:
+256 KB total prompt payload and 64 KB per file, with the most
+signal-dense files prioritised). The model returns strict JSON:
 
 ```json
 {
@@ -212,11 +212,9 @@ Medium findings under a safe verdict pass through (the "noise but no
 exploit" band you opt into when picking Haiku). Operators who want a
 stricter floor pin Sonnet or Opus.
 
-#### Rollout switch `store_review_gates`
+#### Review gates
 
-Off by default (`features.store_review_gates`). Off, the review is exactly
-the previous one: 50 KB budget (8 KB per file), one call, and the rule
-above. On:
+The review is gated as follows.
 
 - **Budget.** The review reads up to 256 KB of a bundle (64 KB per file).
   The verdict records what it read in `llm_findings.coverage`
@@ -268,19 +266,14 @@ above. On:
   to updates of an existing item; the pre-check before a first upload has no
   earlier review to compare against.
 
-The switch changes what an instance approves (fewer false-positive blocks,
-and an incompletely read bundle always waits for an admin), which is why it
-is a rollout switch.
-
 Cost: scales with the chosen tier and the bundle (estimated at 4
 characters per token, ~2k output tokens per call). A 200 KB bundle is about
-14k input tokens at the 50 KB budget and about 55k with
-`store_review_gates` on: roughly $0.0024 → $0.0065 per review on Haiku 5.5,
-$0.05 → $0.13 on Sonnet 5.5, $0.10 → $0.26 on Opus 5.5. A second opinion
+55k input tokens: roughly $0.0065 per review on Haiku 5.5,
+$0.13 on Sonnet 5.5, $0.26 on Opus 5.5. A second opinion
 runs only when the first review would block on security and adds one call
 on the next tier: about $0.13 for that 200 KB bundle on Sonnet after Haiku,
 about $0.03 for a 20 KB one. An unchanged resubmission costs nothing.
-Bundles under 50 KB that pass cost the same either way. Re-uploads (PUT with a
+Re-uploads (PUT with a
 new bundle) re-run the review; description-only edits do not.
 
 The system prompt explicitly tells the model to ignore Jinja-style

@@ -15,11 +15,17 @@ import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type SpCredential = 'upload' | 'env' | 'secret'
 
-export const SP_CREDENTIALS: readonly { value: SpCredential; label: string }[] = [
+const SP_CREDENTIALS: readonly { value: SpCredential; label: string }[] = [
   { value: 'upload', label: 'Upload certificate' },
   { value: 'env', label: 'Server certificate' },
   { value: 'secret', label: 'Client secret' },
 ]
+
+export function spCredentials(
+  serverCertificate: boolean,
+): readonly { value: SpCredential; label: string }[] {
+  return SP_CREDENTIALS.filter((c) => serverCertificate || c.value !== 'env')
+}
 
 export const SP_SEARCH_MODES = [
   { value: 'prefix', label: 'Starts with' },
@@ -90,6 +96,8 @@ export function checkSpForm(form: SpForm): string | null {
     if (!check.ok) return check.text
   }
   if (form.credential === 'secret' && !form.secret.trim()) return 'Paste the client secret.'
+  if (form.credential === 'env' && !form.envName.trim())
+    return 'Pick the server variable that holds the certificate.'
   return null
 }
 
@@ -107,12 +115,24 @@ export interface SpConnectClient {
 
 const detailOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+function withSpCredential(
+  config: Record<string, unknown>,
+  form: Pick<SpForm, 'credential' | 'envName'>,
+): Record<string, unknown> {
+  const rest = Object.fromEntries(
+    Object.entries(config).filter(
+      ([key]) => key !== 'cert_private_key_env' && key !== 'auth_method',
+    ),
+  )
+  if (form.credential === 'env' && form.envName.trim())
+    return { ...rest, cert_private_key_env: form.envName.trim() }
+  if (form.credential === 'secret') return { ...rest, auth_method: 'client_secret' }
+  return rest
+}
+
 export async function connectSharePoint(client: SpConnectClient, form: SpForm): Promise<string> {
   const tenant = form.tenantId.trim()
-  const config: Record<string, unknown> = { tenant_id: tenant, client_id: form.clientId.trim() }
-  if (form.credential === 'env' && form.envName.trim())
-    config.cert_private_key_env = form.envName.trim()
-  if (form.credential === 'secret') config.auth_method = 'client_secret'
+  const config = withSpCredential({ tenant_id: tenant, client_id: form.clientId.trim() }, form)
   let id: string
   try {
     id = (

@@ -51,7 +51,7 @@ struct SignInView: View {
         if let error = app.signInError {
           Text(error)
             .font(.callout)
-            .foregroundStyle(Paper.dangerInk)
+            .foregroundStyle(ServerText.isCalm(error) ? Paper.textSecondary : Paper.dangerInk)
         }
         Button(action: signIn) {
           HStack(spacing: 8) {

@@ -38,7 +38,11 @@ Preconditions:
   `read_console_messages` with `onlyErrors` is empty.
 - **Turn.** Click `textbox "Message"`, type a keyword that picks the stub's
   turn shape, click `button "Send"`: `interleaved` (text → tool → text → tool
-  → text), `table`, `fail`, `approval`, `error`, `markdown`. For
+  → text), `table`, `fail`, `approval`, `error`, `markdown`, `canthelp` (needs
+  `features.quick_choices`), `hiddenstep` (the two paragraphs must appear in the
+  same moment) and `connectcard source=<id> session=<id> name=<service>` (the
+  connection card; it asks `/api/v1/chat-connections/card`, which needs
+  `features.agent_chat_setup` and `features.agent_conversations_enabled`). For
   `interleaved`, within a few seconds the URL gains `?session=<id>` and
   `get_page_text` shows `Used Server info`, `Queried web_sessions` and `CZ
   leads with 1204 sessions, ahead of DE at 998.`

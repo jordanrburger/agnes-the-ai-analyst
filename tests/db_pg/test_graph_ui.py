@@ -126,6 +126,51 @@ def test_facts_section_absent_when_zero_facts_on_pg(seeded_app_both, state_backe
 # ---------------------------------------------------------------------------
 
 
+def _seed_client_ontology() -> None:
+    import json
+
+    from src.repositories import semantic_model_repo
+    from src.repositories.graph_resolution_pg import clear_identity_cache
+
+    document = {
+        "version": "0.1.0",
+        "semantic_model": [
+            {
+                "name": "o",
+                "datasets": [
+                    {"name": "client", "source": "ontology_node_type:client", "fields": []},
+                    {"name": "industry", "source": "ontology_node_type:industry", "fields": []},
+                ],
+            }
+        ],
+    }
+    semantic_model_repo().upsert(
+        id="sm_ui_ontology",
+        slug="ui-ontology",
+        name="o",
+        description="ontology",
+        document=json.dumps(document),
+        document_json=document,
+        spec_version="0.1.0",
+        content_hash="hash-ui",
+        source="upload",
+        source_ref=None,
+        status="valid",
+        validation_errors=None,
+        validated_at=None,
+    )
+    clear_identity_cache()
+
+
+@pytest.fixture
+def client_ontology():
+    from src.repositories.graph_resolution_pg import clear_identity_cache
+
+    _seed_client_ontology()
+    yield
+    clear_identity_cache()
+
+
 def _seed_entity(corpus_id: str, file_id: str, fact_type: str, label: str) -> str:
     from src.repositories import graph_repo
 
@@ -158,7 +203,7 @@ def test_library_entity_facets_absent_on_duckdb_even_with_flag_on(seeded_app_bot
 
 
 @pytest.mark.pg_only
-def test_library_entity_facet_values_are_caller_scoped(seeded_app_both, state_backend, monkeypatch):
+def test_library_entity_facet_values_are_caller_scoped(seeded_app_both, state_backend, monkeypatch, client_ontology):
     """The filter menu must not become the existence oracle the read path
     closes: a caller with no grant on the collection sees neither the value
     nor a row carrying it."""
@@ -174,7 +219,38 @@ def test_library_entity_facet_values_are_caller_scoped(seeded_app_both, state_ba
 
 
 @pytest.mark.pg_only
-def test_a_label_containing_the_separator_stays_filterable(seeded_app_both, state_backend, monkeypatch):
+def test_default_facets_follow_the_ontology_and_the_config_override(seeded_app_both, state_backend, monkeypatch):
+    from app import instance_config
+    from src.repositories.graph_resolution_pg import clear_identity_cache
+
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    clear_identity_cache()
+    s = seeded_app_both
+    corpus_id = _new_corpus("Facets", "facets")
+    file_id = _new_file(corpus_id)
+    _seed_entity(corpus_id, file_id, "client", "Acme")
+
+    empty = s["client"].get("/api/graph/facets", headers=_admin_headers(s))
+    assert empty.status_code == 200 and empty.json() == {"facets": {}}
+
+    _seed_client_ontology()
+    followed = s["client"].get("/api/graph/facets", headers=_admin_headers(s)).json()["facets"]
+    assert {t: [v["label"] for v in values] for t, values in followed.items()} == {"client": ["Acme"]}
+
+    real = instance_config.get_value
+    monkeypatch.setattr(
+        instance_config,
+        "get_value",
+        lambda *keys, default=None: ["industry"] if keys == ("graph", "facet_types") else real(*keys, default=default),
+    )
+    assert s["client"].get("/api/graph/facets", headers=_admin_headers(s)).json()["facets"] == {}
+    clear_identity_cache()
+
+
+@pytest.mark.pg_only
+def test_a_label_containing_the_separator_stays_filterable(
+    seeded_app_both, state_backend, monkeypatch, client_ontology
+):
     """`|` separates a `multi` facet's values on the row. A label carrying
     one would split into junk while the menu offered it whole — a filter
     that matches nothing, on data nobody controls. The row and the option

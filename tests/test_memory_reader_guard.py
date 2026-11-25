@@ -37,6 +37,7 @@ WRITES = {
     "claim_for_evaluation",
     "close_evaluation",
     "close_run",
+    "conversation_claim",
     "create",
     "create_check",
     "create_item",

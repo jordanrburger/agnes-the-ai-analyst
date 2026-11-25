@@ -35,7 +35,7 @@ import math
 import re
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any
 
@@ -170,6 +170,8 @@ class Query:
     certified: dict[str, Any] | None = None
     parameters: tuple[dict[str, Any], ...] = ()
     over: str | None = None
+    artifact_id: str | None = field(default=None, compare=False)
+    lock: bool | None = field(default=None, compare=False)
 
     @property
     def over_fetches(self) -> bool:
@@ -336,6 +338,21 @@ class Manifest:
             if q.certified is not None and q.pin is not None
         ]
 
+    def bound_to(self, artifact_id: str | None) -> Manifest:
+        if not any(q.certified is not None for q in self.queries):
+            return self
+        return replace(self, queries=tuple(replace(q, artifact_id=artifact_id) for q in self.queries))
+
+    def with_lock_choices(self, choices: dict[str, bool]) -> Manifest:
+        if not any(q.name in choices for q in self.queries):
+            return self
+        return replace(
+            self, queries=tuple(replace(q, lock=choices[q.name]) if q.name in choices else q for q in self.queries)
+        )
+
+    def lock_choices(self) -> dict[str, bool]:
+        return {q.name: q.lock for q in self.queries if q.lock is not None}
+
     def get(self, name: str) -> Query | None:
         for query in self.queries:
             if query.name == name:
@@ -362,6 +379,17 @@ _PIN_KEYS = ("approval_id", "definition_hash", "table")
 _READER_KEYS = ("reader_filters", "reader_time_range")
 MAX_READER_FILTERS = 8
 _CERTIFIED_PIN_KEYS = ("certified_query_id", "certification_id", "definition_hash", "reference_owner_user_id")
+
+
+def lock_choices_of(raw: Any) -> dict[str, bool]:
+    items = raw.get("queries") if isinstance(raw, dict) else raw
+    if not isinstance(items, list):
+        return {}
+    return {
+        str(item.get("name") or "unnamed query")[:64]: item["lock"]
+        for item in items[:MAX_QUERIES]
+        if isinstance(item, dict) and isinstance(item.get("lock"), bool)
+    }
 
 
 def parse_manifest(raw: Any) -> Manifest:
@@ -578,6 +606,8 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
             error = "pins, approvals, evidence and compiled SQL are set by Agnes, not by the bundle"
         elif "over" in item and (over_error := _over_error(item, is_metric or is_certified)) is not None:
             error = over_error
+        elif "lock" in item and not is_certified:
+            error = "lock only applies to a certified query entry"
         elif is_metric:
             error = _metric_error(item, metric_id, trusted)
         elif is_certified:
@@ -620,6 +650,7 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
                     max_rows=max_rows,
                     certified={"slug": str(certified_slug), "params": dict(item.get("params") or {})},
                     pin=dict(item["pin"]) if trusted and isinstance(item.get("pin"), dict) else None,
+                    lock=item.get("lock"),
                 )
             )
             continue
@@ -709,6 +740,8 @@ def _certified_error(item: dict[str, Any], slug: Any, trusted: bool) -> str | No
     params = item.get("params")
     if params is not None and not isinstance(params, dict):
         return "params must be an object"
+    if "lock" in item and (trusted or not isinstance(item["lock"], bool)):
+        return "lock must be true or false" if not trusted else "a stored certified query entry carries no lock"
     if trusted:
         pin = item.get("pin")
         if (

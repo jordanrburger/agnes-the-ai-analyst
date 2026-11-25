@@ -15,7 +15,7 @@ async function call<T>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: un
   })
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { detail?: unknown } | null
-    throw new ApiError(`${res.status}`, res.status, [], body?.detail)
+    throw new ApiError(`${res.status}`, res.status, [], body?.detail, body ?? '')
   }
   return (await res.json()) as T
 }

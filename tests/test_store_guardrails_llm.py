@@ -628,7 +628,7 @@ class TestReviewBundleErrorTransport:
         is the trust boundary that keeps a crafted README inside the
         bundle from overriding the reviewer rules."""
         from src.store_guardrails import llm_review
-        from src.store_guardrails.prompts import SYSTEM_PROMPT
+        from src.store_guardrails.prompts import GATES_SYSTEM_PROMPT as SYSTEM_PROMPT
 
         with patch("src.store_guardrails.llm_review.AnthropicExtractor") as MockEx:
             inst = MockEx.return_value
@@ -873,7 +873,6 @@ class TestReviewGates:
         }
         with (
             patch("src.store_guardrails.llm_review.AnthropicExtractor") as extractor,
-            patch("src.store_guardrails.llm_review.review_gates_enabled", return_value=True),
         ):
             extractor.return_value.extract_json.return_value = response
             sub = self._run(conn, plugin_dir, sub_id)
@@ -910,7 +909,6 @@ class TestReviewGates:
         }
         with (
             patch("src.store_guardrails.llm_review.AnthropicExtractor") as extractor,
-            patch("src.store_guardrails.llm_review.review_gates_enabled", return_value=True),
         ):
             extractor.return_value.extract_json.return_value = response
             sub = self._run(conn, plugin_dir, sub_id)
@@ -944,7 +942,6 @@ class TestReviewGates:
         }
         with (
             patch("src.store_guardrails.llm_review.AnthropicExtractor") as extractor,
-            patch("src.store_guardrails.llm_review.review_gates_enabled", return_value=True),
         ):
             extractor.return_value.extract_json.side_effect = [flagged, clean]
             sub = self._run(conn, plugin_dir, sub_id)
@@ -990,7 +987,6 @@ class TestReviewGates:
         }
         with (
             patch("src.store_guardrails.runner.llm_review.review_bundle", return_value=verdict),
-            patch("src.store_guardrails.llm_review.review_gates_enabled", return_value=True),
         ):
             sub = self._run(conn, plugin_dir, sub_id)
 

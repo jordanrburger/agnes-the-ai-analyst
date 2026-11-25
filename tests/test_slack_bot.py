@@ -254,6 +254,10 @@ def test_slack_card_shows_the_answer_card_number_and_basis():
     assert "https://agnes.test/catalog/t/finance_revenue" in rendered
     assert "source:" not in rendered
 
+    with_view = str(card_blocks(with_answer_card(build_reply_card(answer), sources, with_metric=False)))
+    assert "↑ 6% vs Q2 2026" not in with_view
+    assert "Based on: Q3 2026" in with_view
+
 
 def test_slack_sink_nudges_to_the_web_for_an_unattended_approval(monkeypatch):
     """Slack renders no approve/deny card, so an unattended approval_request

@@ -715,6 +715,7 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "get_instance_brand", lambda: "Agnes")
     monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Agnes")
     monkeypatch.setattr(spa, "client_flags", lambda request, user: {"guards": {}})
+    monkeypatch.setattr(spa, "get_agents_inbox_next_enabled", lambda: False)
     data = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
     assert data == {
         "user": {
@@ -892,6 +893,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
     from src.artifacts import spaces
 
     monkeypatch.setattr(spaces, "reader_enabled", lambda: reader_on)
+    monkeypatch.setattr("src.artifacts.read_aloud_engine.available", lambda: True)
     monkeypatch.setitem(shared_app.dependency_overrides, get_current_user, lambda: PLAIN_USER)
 
     monkeypatch.setattr(
@@ -907,6 +909,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
         "sheets": False,
+        "read_aloud": True,
         "sheet_engine_version": "",
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": True,

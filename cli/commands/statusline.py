@@ -498,7 +498,7 @@ def _token_renewed_since(report_ts: object) -> bool:
     try:
         from datetime import UTC, datetime
 
-        from cli.config import _config_dir, get_token
+        from cli.config import _config_dir, base_token, get_token
         from cli.token_status import days_remaining, get_renew_days
 
         if not isinstance(report_ts, str):
@@ -510,7 +510,7 @@ def _token_renewed_since(report_ts: object) -> bool:
         # than the report. Only a write in a LATER second counts.
         if token_file.stat().st_mtime < reported_at + 1:
             return False
-        token = get_token()
+        token = base_token(get_token())
         if not token:
             return False
         left = days_remaining(token)
@@ -618,10 +618,10 @@ def _with_live_token_state(problems: list[dict]) -> list[dict]:
     session opened on Wednesday — the token is dead and nothing syncs.
     The stored token decides; without one the report stands."""
     try:
-        from cli.config import get_token
+        from cli.config import base_token, get_token
         from cli.token_status import days_remaining, format_status_line
 
-        token = get_token()
+        token = base_token(get_token())
         if not token:
             return problems
         left = days_remaining(token)
