@@ -465,6 +465,7 @@ def test_better_search_matches_any_word_only_when_on(state_backend, seeded_app_b
 @pytest.fixture
 def model_server():
     import http.server
+    import json
     import threading
 
     from src.artifacts import search_models
@@ -476,8 +477,14 @@ def model_server():
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
-                self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                seen.append({"path": self.path, "accept_encoding": self.headers.get("Accept-Encoding")})
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                try:
+                    inputs = json.loads(raw).get("input")
+                except ValueError:
+                    inputs = None
+                seen.append(
+                    {"path": self.path, "accept_encoding": self.headers.get("Accept-Encoding"), "input": inputs}
+                )
                 respond(self)
 
             def log_message(self, *args):
@@ -2084,33 +2091,46 @@ def test_a_failed_first_reindex_drops_windows_of_the_older_format(state_backend,
 
 
 def test_an_edit_embeds_only_the_changed_sections_and_keeps_the_rest_identical(
-    state_backend, seeded_app_both, pg_engine, monkeypatch
+    state_backend, seeded_app_both, pg_engine, monkeypatch, model_server
 ):
     _skip_unless_pg(state_backend)
+    import json
+
     import sqlalchemy as sa
 
     from src.artifacts import links
     from src.artifacts.search_models import EmbeddingsConfig
 
-    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    config = EmbeddingsConfig(url="http://127.0.0.1:9/v1/embeddings", model="m", dimensions=4, timeout_ms=300, batch=8)
-    calls: list[list[str]] = []
+    def answer(handler):
+        asked = seen[-1]["input"]
+        body = json.dumps(
+            {
+                "data": [
+                    {"index": i, "embedding": [float(len(t) % 7), 1.0, 0.0, float(len(t) % 5)]}
+                    for i, t in enumerate(asked)
+                ]
+            }
+        ).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
 
-    def fake_embed(_config, texts, **_kwargs):
-        calls.append(list(texts))
-        return [[float(len(t) % 7), 1.0, 0.0, float(len(t) % 5)] for t in texts]
-
+    url, seen = model_server(answer)
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "127.0.0.1")
+    config = EmbeddingsConfig(url=url, model="m", dimensions=4, timeout_ms=5000, batch=8)
     monkeypatch.setattr(links, "semantic_indexing", lambda: config)
     monkeypatch.setattr(links, "embeddings_config", lambda: config)
-    monkeypatch.setattr(links, "embed", fake_embed)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
     def body(second: str) -> str:
         return f"# Plan\n\nIntro.\n\n## Alpha\n\nalpha text\n\n## Beta\n\n{second}\n\n## Gamma\n\ngamma text\n"
 
     pub = c.post("/api/artifacts", json={"markdown": body("beta text"), "title": "Plan"}, headers=me).json()
     run_index_job({"artifact_id": pub["id"]})
-    first = len(calls[-1])
-    assert first >= 3
+    assert len(seen[-1]["input"]) == 4
+    requests_before = len(seen)
 
     def rows():
         with pg_engine.connect() as conn:
@@ -2129,7 +2149,8 @@ def test_an_edit_embeds_only_the_changed_sections_and_keeps_the_rest_identical(
     assert r.status_code == 201, r.text
     run_index_job({"artifact_id": pub["id"]})
 
-    assert len(calls[-1]) == 1 and "beta changed" in calls[-1][0]
+    assert len(seen) == requests_before + 1
+    assert len(seen[-1]["input"]) == 1 and "beta changed" in seen[-1]["input"][0]
     after = rows()
     assert [r[0] for r in after] == [r[0] for r in before]
     assert [r[2] for r in after if "beta" not in r[1]] == [r[2] for r in before if "beta" not in r[1]]
