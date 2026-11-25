@@ -1406,12 +1406,6 @@ def get_simple_agents_list_enabled() -> bool:
     return bool(switch_value("simple_agents_list"))
 
 
-def get_texting_style_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("texting_style"))
-
-
 def get_inline_agent_output_enabled() -> bool:
     from app.switches import switch_value
 

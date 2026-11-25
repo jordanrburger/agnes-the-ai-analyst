@@ -12533,22 +12533,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
-        "texting_style": {
-            "kind": "bool",
-            "default": _flag_default("features", "texting_style", False),
-            "hint": (
-                "Agents talk like a colleague texting: short messages per turn, each a bubble that arrives whole in "
-                "the web chat, one pulsing status line in the agent's words while it works, and no list of "
-                "finished steps. OFF by default. Takes effect on the next conversation and the next page load."
-            ),
-        },
         "inline_agent_output": {
             "kind": "bool",
             "default": _flag_default("features", "inline_agent_output", False),
             "hint": (
-                "Agent work in the main chat: one progress line that replaces itself while the agent works and one "
-                "summary line when it is done; your own agent's side panel on the Agents page opens closed with no "
-                "Runs tab. OFF by default. Takes effect on the next page load."
+                "Agent work in the main chat: your own agent's side panel on the Agents page opens closed with no "
+                "Runs tab, and run details show in the chat. OFF by default. Takes effect on the next page load."
             ),
         },
         "compact_agent_panel": {
@@ -12590,15 +12580,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Answer card: a chat answer with one headline number declares it, with its period, comparison and "
                 "filters, so the chat can show it as a card. OFF by default. Takes effect on the next chat session."
-            ),
-        },
-        "short_answers": {
-            "kind": "bool",
-            "default": _flag_default("features", "short_answers", False),
-            "hint": (
-                "Shorter chat answers: the default agent and agents with their own instructions lead with the answer "
-                "and stay under about 120 words unless asked for detail. OFF by default. Takes effect on the next "
-                "chat session."
             ),
         },
         "agent_chat_setup": {
