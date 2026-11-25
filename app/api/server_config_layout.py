@@ -3373,11 +3373,12 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "extraction.facts.enabled": {
-        "label": "Extract facts from documents",
+        "label": "Extract facts from documents (deprecated)",
         "area": "knowledge",
         "group": "Fact extraction",
         "tier": "basic",
-        "help": "Extracts facts from documents using AI. Off by default because this "
+        "help": "Deprecated: kept until the ontology search map replaces it. Extracts facts from "
+        "documents using AI under your ontology. Off by default because this "
         "is the one step that spends AI tokens on every document.",
         "control": "toggle",
         "essential": 23,
