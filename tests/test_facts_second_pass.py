@@ -182,7 +182,7 @@ def test_an_amount_in_any_currency_is_routed_by_the_attribute_type_not_its_langu
     from connectors.sharepoint.facts_coverage import coverage_manifest
     from connectors.sharepoint.facts_second_pass import attribute_holders, plan_units
 
-    def gaps(datatype: str) -> int:
+    def gaps(field: str, datatype: str) -> int:
         models = [
             {
                 "model": {
@@ -190,7 +190,7 @@ def test_an_amount_in_any_currency_is_routed_by_the_attribute_type_not_its_langu
                         {
                             "name": "store",
                             "source": "ontology_node_type:store",
-                            "fields": [{"name": "poznamka", "description": "", "datatype": datatype}],
+                            "fields": [{"name": field, "description": "", "datatype": datatype}],
                         }
                     ]
                 }
@@ -203,5 +203,17 @@ def test_an_amount_in_any_currency_is_routed_by_the_attribute_type_not_its_langu
         plan = plan_units(text, coverage_manifest(text, nodes, []), nodes, attribute_holders(models))
         return len(plan.gaps)
 
-    assert gaps("CURRENCY") == 0
-    assert gaps("STRING") == 1
+    assert gaps("poznamka", "CURRENCY") == 0
+    assert gaps("poznamka", "STRING") == 1
+    assert gaps("country", "STRING") == 1
+
+    relationship = {
+        "name": "sells",
+        "from": "store",
+        "to": "product",
+        "custom_extensions": [
+            {"vendor_name": "AGNES", "data": {"edge_attrs": {"cena": {"type": "currency", "description": ""}}}}
+        ],
+    }
+    holders = attribute_holders([{"model": {"relationships": [relationship]}}])
+    assert sorted(holders) == ["product", "store"] and "currency" in holders["store"][0]

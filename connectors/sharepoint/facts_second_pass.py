@@ -35,7 +35,7 @@ OUTPUT_BUDGET_SHARE = 0.75
 CHARS_PER_TOKEN = 4
 
 _CURRENCY = re.compile(
-    rf"{'|'.join(code.lower() for code in locale.CURRENCY_CODES)}|price|cost|budget|amount|revenue|sales|spend|fee"
+    rf"\b(?:{'|'.join(code.lower() for code in locale.CURRENCY_CODES)})\b|price|cost|budget|amount|revenue|sales|spend|fee"
     r"|value|salary|pay|currency|money|monetary",
     re.I,
 )
@@ -115,11 +115,17 @@ def attribute_holders(models: Sequence[Mapping[str, Any]]) -> dict[str, tuple[st
                 for f in fields
             )
         for relationship in (entry.get("model") or {}).get("relationships") or []:
-            if not isinstance(relationship, dict) or not _EDGE_ATTRIBUTES.search(
-                str(relationship.get("ai_context") or "")
-            ):
+            if not isinstance(relationship, dict):
                 continue
-            text = f"{relationship.get('name') or ''} {relationship.get('ai_context') or ''}".replace("_", " ")
+            edge_attrs = agnes_extension(relationship).get("edge_attrs")
+            edge_attrs = edge_attrs if isinstance(edge_attrs, dict) else {}
+            if not edge_attrs and not _EDGE_ATTRIBUTES.search(str(relationship.get("ai_context") or "")):
+                continue
+            typed = " ".join(
+                f"{name} {spec.get('description') or ''} {spec.get('type') or ''}"
+                for name, spec in ((n, s if isinstance(s, dict) else {}) for n, s in edge_attrs.items())
+            )
+            text = f"{relationship.get('name') or ''} {relationship.get('ai_context') or ''} {typed}".replace("_", " ")
             for end in {str(relationship.get("from") or ""), str(relationship.get("to") or "")} - {""}:
                 holders.setdefault(end, []).append(text)
     return {name: tuple(texts) for name, texts in holders.items()}

@@ -48,7 +48,7 @@ _SCALE_WORDS = {
 
 _LETTER = r"[^\W\d_]"
 NUMBER = (
-    r"\d{1,3}(?:(?: \d{3})+|(?:\u00a0\d{3})+|(?:\u202f\d{3})+|(?:'\d{3})+|(?:\.\d{3})+|(?:,\d{3})+)(?:[.,]\d+)?"
+    r"\d{1,3}(?:(?: \d{3})+|(?:\u00a0\d{3})+|(?:\u202f\d{3})+|(?:['\u2019]\d{3})+|(?:\.\d{3})+|(?:,\d{3})+)(?:[.,]\d+)?"
     r"|\d+(?:[.,]\d+)?"
 )
 _SCALE = "|".join(sorted((re.escape(w) for w in _SCALE_WORDS), key=len, reverse=True))
@@ -57,15 +57,18 @@ _CODES = "|".join(CURRENCY_CODES)
 _WORDS = "|".join(re.escape(w) for w in _CURRENCY_WORDS)
 _SIGNS = f"[{re.escape(CURRENCY_SIGNS)}]"
 
-_NUMBER_PATTERN = re.compile(rf"({NUMBER})\s?({_SCALE})?\.?(?![\w])", re.IGNORECASE)
-_START = r"(?<!\d)(?<!\d[ .,'\u00a0\u202f])"
+_NUMBER_PATTERN = re.compile(rf"({NUMBER})(?:\s?({_SCALE})\.?(?![\w]))?(?!\d)", re.IGNORECASE)
+_GROUP_SPACE = r"[ \u00a0\u202f]"
+_START = (
+    r"(?<!\d)(?<!\d[.,'\u2019])"
+    rf"(?<!(?<!\d)\d{_GROUP_SPACE})(?<!(?<!\d)\d\d{_GROUP_SPACE})(?<!(?<!\d)\d\d\d{_GROUP_SPACE})"
+)
 _AMOUNT_NUMBER = rf"{_START}(?>{NUMBER})"
-_PLAIN_NUMBER = rf"{_START}\d+(?:[.,]\d+)?"
 AMOUNT = re.compile(
     rf"(?:(?:{_CODES})\s?|(?<![A-Za-z{re.escape(CURRENCY_SIGNS)}!]){_SIGNS}){_AMOUNT_NUMBER}(?:\s?(?i:{_SCALE})\.?)?(?![\w])"
     rf"|{_AMOUNT_NUMBER}\s?(?:(?i:{_SCALE})\.?\s?)?(?:{_CODES}|{_WORDS}|{_SIGNS})(?![\w])"
-    rf"|{_PLAIN_NUMBER}\s?%"
-    rf"|{_PLAIN_NUMBER}\s?out of\s?\d+"
+    rf"|{_AMOUNT_NUMBER}\s?%"
+    rf"|{_AMOUNT_NUMBER}\s?out of\s?\d+"
     rf"|{_AMOUNT_NUMBER}\s?(?:kg|g|km|cm|mm|hours|days|weeks|months|years|people|employees|staff|units)(?![\w])"
 )
 CURRENCY_TOKEN = re.compile(rf"{_CODES}|{_SIGNS}|{_WORDS}", re.IGNORECASE)
@@ -86,7 +89,7 @@ _ID = re.compile(rf"(?<![\w-]){_LETTER}{{1,6}}(?:-[^\W_]+)*-\d{{2,}}(?:[^\W_]|-)
 
 
 def parse_number(raw: str) -> float:
-    text = re.sub(r"[   ']", "", raw)
+    text = re.sub(r"[ \u00a0\u202f'\u2019]", "", raw)
     dots, commas = text.count("."), text.count(",")
     decimal = None
     if dots and commas:

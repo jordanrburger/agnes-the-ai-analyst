@@ -141,8 +141,12 @@ LOCALE_CASES = {
     ),
     "en": (
         "Contract AC-2024-17 was signed on March 5, 2024. The price is $1,234,567.50 or 2.5 million USD per year. "
-        "Lee A. confirmed 12.5%. J. Novak paid EUR 450,000. Zebra, Honeywell and Apple.",
-        ["AC-2024-17", "$1,234,567.50", "2.5 million USD", "Lee A.", "12.5%", "J. Novak", "EUR 450,000"],
+        "Lee A. confirmed 12.5%. J. Novak paid EUR 450,000. Zebra, Honeywell and Apple. In 2024 50 EUR was paid.",
+        ["AC-2024-17", "$1,234,567.50", "2.5 million USD", "Lee A.", "12.5%", "J. Novak", "EUR 450,000", "50 EUR"],
+    ),
+    "ch": (
+        "Er zahlte 1\u2019234 CHF und 1.234,50 % Zinsen.",
+        ["1\u2019234 CHF", "1.234,50 %"],
     ),
 }
 
@@ -158,7 +162,7 @@ def test_flags_and_numbers_do_not_depend_on_the_language_or_number_format() -> N
     parsed = {
         text: coverage.numbers_in(coverage.normalise_text(text))
         for text in ["1 234 567,50 Kč", "1\u00a0234,5 Kč", "1.234.567,5", "1,234,567.5", "1,234", "0,500", "1.234"]
-        + ["12,345", "1,2345", "1234,567", "2,5 mil. Kč", "450'000 CHF", "1,234 450"]
+        + ["12,345", "1,2345", "1234,567", "2,5 mil. Kč", "450'000 CHF", "1,234 450", "12,50Kč", "1\u2019234 CHF"]
     }
     assert parsed == {
         "1 234 567,50 Kč": [1234567.5],
@@ -174,6 +178,8 @@ def test_flags_and_numbers_do_not_depend_on_the_language_or_number_format() -> N
         "2,5 mil. Kč": [2_500_000.0],
         "450'000 CHF": [450000.0],
         "1,234 450": [1234.0, 450.0],
+        "12,50Kč": [12.5],
+        "1\u2019234 CHF": [1234.0],
     }
 
 
@@ -193,3 +199,8 @@ def test_sentences_ids_and_initials_keep_their_english_behaviour_and_gain_other_
 
     text = "Ab-12 and X-123abc and 中文-123 and AB-123 met J. K. Rowling and Smith J. today."
     assert sorted(t for _, t in _kinds(text, [])) == ["AB-123", "K. Rowling", "Smith J."]
+
+    nodes = [
+        {"id": "person:ivan-ivanov", "attrs": {"name": "Иван Иванов"}, "evidence": [{"quote": "подписал договор"}]}
+    ]
+    assert _kinds("Иванов, Иван подписал договор.", nodes) == [("person", "Иванов, Иван")]
