@@ -324,8 +324,14 @@ def test_a_sweep_on_the_built_in_model_rests_before_the_next_run_and_a_remote_mo
     monkeypatch.setattr(links, "_sweep_rest", lambda config, busy: 600.0 if config is builtin else 0.0)
 
     def pending() -> list[dict]:
-        return jobs_repo().list(kind="artifacts-index", status="queued", limit=50)
+        return jobs_repo().list_by_idempotency_prefix(links.SWEEP_CONTINUATION_KEY + "_", statuses=["queued"])
 
+    jobs_repo().enqueue(
+        "artifacts-index",
+        {"links_backfill": True},
+        run_after=datetime.now(UTC) + timedelta(hours=1),
+        idempotency_key="artifacts-index:unrelated-retry",
+    )
     before = len(pending())
     assert run_index_job({})["continued"] is True
     queued = pending()

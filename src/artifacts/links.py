@@ -37,6 +37,7 @@ SWEEP_BATCH = 100
 SWEEP_BATCHES_PER_RUN = 10
 INDEX_EMBED_TIMEOUT_S = 60.0
 SECTION_SWEEP_BUDGET_S = 120.0
+SWEEP_CONTINUATION_KEY = "artifacts-index-sweep"
 MAX_PAGE_TEXT_CHARS = 400_000
 MAX_PAGE_SECTIONS = 200
 PAGE_READ_CHUNK_BYTES = 1 << 16
@@ -616,7 +617,7 @@ def _resting() -> bool:
     now = datetime.now(UTC)
     return any(
         job.get("run_after") and job["run_after"] > now
-        for job in jobs_repo().list(kind="artifacts-index", status="queued", limit=50)
+        for job in jobs_repo().list_by_idempotency_prefix(SWEEP_CONTINUATION_KEY + "_", statuses=["queued"])
     )
 
 
@@ -697,7 +698,7 @@ def enqueue_index(
         if artifact_id:
             key = f"artifacts-index:{artifact_id}"
         elif continuation:
-            key = prefixed("artifacts-index-sweep")
+            key = prefixed(SWEEP_CONTINUATION_KEY)
         else:
             key = "artifacts-index:sweep"
         payload = {"artifact_id": artifact_id} if artifact_id else {}
