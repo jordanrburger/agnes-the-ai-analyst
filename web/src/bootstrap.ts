@@ -306,7 +306,6 @@ export const BootstrapSchema = z.object({
       artifact_agnes_panel: z.boolean().optional(),
       artifact_space_reader: z.boolean().optional(),
       data_app_service_identity: z.boolean().optional(),
-      claude_enterprise_analytics: z.boolean().optional(),
       owned_groups: z.boolean().optional(),
       unit_groups: z.boolean().optional(),
       synced_row_rules: z.boolean().optional(),
