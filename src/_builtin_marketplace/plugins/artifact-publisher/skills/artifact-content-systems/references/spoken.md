@@ -78,7 +78,7 @@ Reference tables, code, specifications and other material that is scanned rather
 ## Before and after
 
 - Before: Alerts (6 in total, see table below) fired mostly during maint. windows.
-  After: The alert fired six times. Two of those came during planned maintenance.
+  After: The alert fired six times, mostly during planned maintenance.
 - Before: A section that opens straight on its heading, "Results", after the setup steps.
   After: So much for the setup. Here is what happened when the alert ran for a week.
 - Before: Latency was 1.84 s (p50) vs. 4.2 s (p95).

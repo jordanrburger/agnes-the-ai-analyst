@@ -16,7 +16,7 @@ A dataset that loads at 09:12 stays quiet, because it arrives inside the grace p
 
 ## How to set it up
 
-Setting it up takes one person a few minutes. There are four steps, and you do them in order.
+Now you know how the alert decides, so here is how to set it up. It takes one person a few minutes, in four steps done in order.
 
 1. First, set the deadline to 09:00 and the grace period to 30 minutes.
 2. Second, add the people who should get the messages.
@@ -25,13 +25,13 @@ Setting it up takes one person a few minutes. There are four steps, and you do t
 
 ## Warning
 
-Before you rely on the alert, there is one thing to watch for. Planned maintenance makes data arrive late on purpose, and the alert fires anyway. Pause the alert for the maintenance window to avoid false alarms. Also remember that a late alert means late data, not lost data.
+Before you rely on the alert, there is one thing to watch for. Planned maintenance makes data arrive late on purpose, and the alert fires anyway. Pause the alert for the maintenance window to avoid false alarms. Also remember that an alert means late data, and it does not prove that you lost any data.
 
 ## Pilot results
 
 That brings us to what happened during the pilot. The alert ran for seven days and made 84 checks across the 12 datasets. It sent six alerts. Four of them caught real late loads.
 
-The other two came during planned maintenance, so a pause would have stopped them. Half of all alerts arrived within two minutes. The next table lists the same numbers once more.
+The other two came during planned maintenance, so a pause would have stopped them. Half of all alerts arrived within two minutes. In short, the pilot watched 12 datasets, made 84 checks and sent six alerts.
 
 | Measure | Result |
 |---|---|
