@@ -211,8 +211,7 @@ def _empty_row(row: Unit) -> bool:
 
 
 def _numeric(cell: str) -> bool:
-    stripped = re.sub(rf"[{re.escape(locale.CURRENCY_SIGNS)}%]", "", cell.strip())
-    return bool(re.fullmatch(rf"[-+(]?\s?(?:{locale.NUMBER})\)?", stripped.strip()))
+    return bool(locale.NUMERIC_CELL.fullmatch(locale.CURRENCY_OR_PERCENT.sub("", cell).strip()))
 
 
 def export_tables(units: Sequence[Unit]) -> frozenset[int]:

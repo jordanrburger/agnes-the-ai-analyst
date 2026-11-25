@@ -35,13 +35,14 @@ OUTPUT_BUDGET_SHARE = 0.75
 CHARS_PER_TOKEN = 4
 
 _CURRENCY = re.compile(
-    r"usd|eur|gbp|chf|price|cost|budget|amount|revenue|sales|spend|fee|value|salary|pay|currency|money|monetary", re.I
+    rf"{'|'.join(code.lower() for code in locale.CURRENCY_CODES)}|price|cost|budget|amount|revenue|sales|spend|fee"
+    r"|value|salary|pay|currency|money|monetary",
+    re.I,
 )
 _PERCENT = re.compile(r"percent|percentage|share|rate|ratio|margin|%", re.I)
 _RATIO = re.compile(r"rating|score|out of|grade|rank", re.I)
 _COUNT = re.compile(r"number of|count|headcount|quantity|size|weight|length|duration|hours|days|age", re.I)
 _EDGE_ATTRIBUTES = re.compile(r"\battributes?\b", re.I)
-_CURRENCY_TOKEN = locale.CURRENCY_TOKEN
 
 NOTE = (
     "\n\nThis is a second look at a document whose facts were already extracted. The text above shows the "
@@ -129,7 +130,7 @@ def _amount_pattern(token: str) -> re.Pattern[str]:
         return _PERCENT
     if "out of" in token.lower():
         return _RATIO
-    if _CURRENCY_TOKEN.search(token):
+    if locale.CURRENCY_TOKEN.search(token):
         return _CURRENCY
     return _COUNT
 

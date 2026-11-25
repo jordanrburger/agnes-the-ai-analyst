@@ -6,4 +6,5 @@
   comma decimal, more currency codes, signs and names, and scale words such as "mil.",
   "Mio." and "млн". Persons, ids and sentence starts use any script. The second pass also
   routes an amount by the attribute's declared type (currency, percent), not only by its
-  English name.
+  English name. Amounts with a unit word ("kg", "hours", "employees") are still found
+  by their English names only.
