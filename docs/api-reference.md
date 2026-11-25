@@ -14331,6 +14331,8 @@ Other failures: `422 unknown_binding_kind`, `422 value_required`, `422 value_too
 
 **What changes at the forward.** When a passthrough MCP call (`POST /api/mcp/passthrough/tools/{tool_id}/call`, or a tool call over the Streamable MCP transport behind `/api/kai/mcp`) runs for an agent — a scoped agent's session token, or the owner token a passthrough agent's sandbox runs under — and that agent holds an `mcp_source` credential for the tool's source, the upstream receives the **agent's** credential, whatever the source's `scope`; a `per_user` source counts as connected. Without one, the owner's/shared credential is used exactly as before. The `mcp.passthrough_call` audit row carries `credential: "agent"|"user"|"shared"|"env"|"none"` (never the value). A stored value is bound to its own row: ciphertext copied onto another agent's or another source's row reads as no credential.
 
+**Slack posting.** Calls to the official Slack MCP server's send and schedule tools require a one-time approval by a person in the active Agnes chat. The approval applies to the exact arguments. Both passthrough transports send with that person's own Slack credential. Direct and unattended calls without a matching chat approval are refused.
+
 CLI: `agnes agent credential list <slug> [--json]`, `agnes agent credential set <slug> --mcp-source <id> [--value …]` (value read from stdin or a hidden prompt when omitted), `agnes agent credential set <slug> --git-host github.com --allow-repo org/repo …`, `agnes agent credential remove <slug> (--mcp-source <id> | --git-host <host>) [--yes]`. No MCP analogue, permanently — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_CREDENTIALS_REASON`.
 
 - /api/v1/agents/{agent_id}/credentials

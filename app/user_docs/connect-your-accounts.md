@@ -90,8 +90,8 @@ credits. Its availability depends on your Intercom workspace and permissions.
 ### Slack
 
 Paste a Slack message link into chat and ask what the message says. You can
-also ask to find a message by keywords. Slack uses your own account and
-workspace permissions for each request. If your administrator has enabled
+also ask to find a message by keywords. A personal Slack connection uses your
+account and workspace permissions. If your administrator has enabled
 Slack replies, ask Agnes to reply in the thread. Check the destination and
 message on the approval card and confirm each reply before Agnes sends it.
 
