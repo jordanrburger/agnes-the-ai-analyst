@@ -12332,14 +12332,20 @@ conversation is about, if any; `GET` returns the conversation's card. A
 conversation gets one card, counting a question offer; three a week per
 person, counting question asks. Envelope: `{"offer": {offer_id, item_id, kind,
 subject, question, readings: [{label, statement, source}], turn_id, asked_by,
-note, outcome, reading, waits_for_review} | null, "sent_to": {name, channel} |
-null}`.
+note, outcome, reading, waits_for_review, binding} | null, "sent_to": {name,
+channel} | null}`. `binding` is true when the caller's answer becomes the
+company answer. An open card stays the conversation's card; when its item comes
+up in a newer conversation, the card moves there.
 
 `POST /api/decision-offers/{offer_id}/answer` with `{"reading": "A", "note"?}`
-settles it: the first answer records a company decision in the caller's name
-(an unconfirmed fact: Yes confirms, No retires; with `review` approval the
-waiting proposal is approved or rejected); a later different answer is
-`disagreed` and goes to the area's curators. `/not-sure` and `/not-me` record
+answers it. With decision rights for the item's domain the first answer records
+a company decision in the caller's name (`settled`); without them it is
+`answered` and opens or votes on a decision request routed to the domain's
+decision owners. For an unconfirmed fact a curator of the domain (or an admin)
+settles it (Yes confirms, No retires; with `review` approval the waiting
+proposal is approved or rejected); anyone else's answer is `answered` and goes
+to the curators. A later different answer is `disagreed` and opens a review
+request for the decision (a fact: a note to the curators). `/not-sure` and `/not-me` record
 the caller's answer. `GET /api/decision-offers/{offer_id}/people` suggests up to
 three colleagues with a reason; `POST /api/decision-offers/{offer_id}/ask` with
 `{"user_id", "note"?}` forwards the card: the colleague gets it under their next

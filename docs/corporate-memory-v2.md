@@ -1802,37 +1802,63 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
   - *Not confirmed:* an active item with `verification` unverified or failing
     (Yes, No); under `approval_policy: review` also a waiting create or update
     proposal (Yes approves, No rejects).
-  - Never an item the person taught; screened with `question_is_offerable`'s
-    word lists; an item already settled is gone for everyone.
+  - Never an item the person taught (for memory items: `created_by` and the
+    people behind its proposal); screened with `question_is_offerable`'s word
+    lists; an item already settled is gone for everyone.
 - **When and how often.** After a finished turn in the person's own plain web
   conversation (same rules as question offers). The item matches when one of
   its terms appears as a whole word in the person's message, else on wording
   (bge-small ≥ 0.62, lexical ≥ 0.3). One card per conversation, counting a
   question offer; three a week per person, counting question offers and inbox
-  asks; never the same item twice in a week, never again after Not me; off
-  for a person who chose "Don't ask me about this".
-- **Answering.** Under `approval_policy: auto` the first answer records an
-  active Company Decision in the person's name (title the subject, statement
-  the chosen reading, the others in the rationale, sources the card and the
-  items). Choosing the definition, or the newer of two statements, files
-  retire proposals for the losing items (`contradictions.propose_retirements`);
-  a conflict proposal is approved or rejected as the person's review. A later
-  different answer is recorded as `disagreed` and the area's Memory Curators
-  (or the admins) are told with both readings. Not confirmed: Yes marks the
-  item verified, No retires it; under review the waiting proposal is approved
-  or rejected. The decision then reaches every conversation through the
-  decisions bundle, which outranks memory and definitions.
+  asks; never the same item twice in a week, never again after the person
+  answered or chose Not me; off for a person who chose "Don't ask me about
+  this". A card stays under its conversation until it is answered (the client
+  keeps an open card visible after later turns and on reload, and never asks
+  for one after a failed or stopped turn); when the same item comes up in a
+  newer conversation, the open card moves there instead of a new one counting
+  against the week.
+- **Answering: an answer is binding only with the right to decide.** The
+  card says which (`binding`).
+  - *Two answers, rule against definition:* someone with decision rights for
+    the item's domain (`rights.user_holds_rights`; admins for an item with no
+    domain) records an active Company Decision in their name (title the
+    subject, statement the chosen reading, the others in the rationale,
+    sources the card and the items). Choosing the definition, or the newer of
+    two statements, files retire proposals for the losing items
+    (`contradictions.propose_retirements`); a conflict proposal is approved or
+    rejected when the person curates its domain. An open request that earlier
+    card answers filed for the item closes, linked to the decision. Anyone
+    else's answer is recorded as `answered` and opens a Decision Request
+    routed to the domain's decision owners (or the admins), with the readings
+    and who answered what; later answers vote on it (a conflict proposal's
+    request is the memory-conflict request for that proposal). The item counts
+    as settled once that request is decided.
+  - *Not confirmed:* a Memory Curator of the item's domain, or an admin,
+    settles it: Yes marks the item verified, No retires it; under review the
+    waiting proposal is approved or rejected. Anyone else's answer is
+    `answered` and goes to the curators (or the admins) as
+    `decision_offer_fact_check`, linked to the item or the proposal; the item
+    stays as it is.
+  - *A later different answer* to a settled item is `disagreed`. For a
+    decision it opens a review request (`origin = decision_review`, the
+    decision as `origin_ref`) routed to the decision owners, so they have a
+    step to act on; for a fact the curators get a fact check.
 - **Ask someone.** Up to three colleagues with a reason: the metric's owner,
-  the people who taught the item, the area's curators, the person whose job
-  description covers the term (`directory_route`) and their manager. Nothing
+  the area's curators, the person whose job description covers the term
+  (`directory_route`) and their manager, then the people who decide (decision
+  owners or curators, else the admins); never the item's authors, who do not
+  get the item. Nothing
   is sent before the click. The colleague gets a card of their own
   (`/settle/<offer_id>`): it moves into their next web chat conversation, under
   the first finished answer and ahead of any matched item, whatever the topic
   and outside the weekly limit (`match = asked`); it also goes through
   `share_notify.send_user_chat` (Telegram, Slack, Google Chat) when they linked
   one, and the inbox keeps a record (`decision_offer_asked`). No email. An ask
-  whose item someone else settles first is closed when it would be shown. Their answer tells the person who asked
-  (`decision_offer_answered`).
+  whose item someone else settles first, or that waits more than 14 days, is
+  closed when it would be shown. Whatever the colleague does (an answer, Not
+  sure, Not me, turning cards off, or the ask closing) resolves their inbox
+  notice and tells the person who asked (`decision_offer_answered`), linked to
+  the decision or the request.
 - **Claude Code** (`memory_decision_offers_claude_code`, also off). In an
   Agnes workspace a Stop hook (`agnes hook open-items`) matches the person's
   last prompt and Claude's answer against a local cache of their open items
@@ -1843,7 +1869,7 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
   hold. There is no CLI answer on purpose: Claude Code auto-allows `agnes`
   commands, so settling stays a click in the browser.
 - **Tracking.** `GET /api/memory/pipeline` gains `decision_offers {shown,
-  settled, disagreed, not_sure, asked, not_me, stopped, closed, open,
+  settled, answered, disagreed, not_sure, asked, not_me, stopped, closed, open,
   median_hours_to_settled}`, null while the switch is off;
   `agnes admin memory pipeline` prints a "decision cards" line.
 
