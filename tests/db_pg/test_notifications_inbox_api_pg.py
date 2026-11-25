@@ -377,7 +377,8 @@ def test_home_or_the_agents_inbox_gets_the_agent_count_and_only_cached_admin_che
     from app.services import admin_dashboard
 
     real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == switch or real(name))
+    gates = {"home_dashboard", "agents_inbox_next"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == switch or (name not in gates and real(name)))
     monkeypatch.setattr(admin_dashboard, "_cache_value", None)
     monkeypatch.setattr(admin_dashboard, "resolve_needs_fixing", lambda **_: pytest.fail("poll ran the checks"))
     c, h = env["c"], env["analyst_h"]
