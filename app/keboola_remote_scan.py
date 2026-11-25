@@ -12,7 +12,7 @@ from sqlglot.errors import SqlglotError
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_REMOTE_MAX_ROWS = 500_000
+DEFAULT_REMOTE_MAX_ROWS = 800_000
 SMALL_READ_MAX_ROWS = 100_000
 _KNOWN_TTL_S = 300.0
 _UNKNOWN_TTL_S = 60.0
@@ -61,39 +61,49 @@ def _parse(sql: str) -> exp.Expression | None:
     return statements[0]
 
 
-def _row_matches_table(row: dict, table: exp.Table, view_names: set[str]) -> bool:
-    from connectors.keboola.remote_attach import GLOBAL_ALIAS, alias_for_connection
+def _row_matches_relation(row: dict, relation: Any, view_names: set[str], default_catalog: str) -> bool:
+    from connectors.keboola.remote_attach import alias_for_connection
     from connectors.keboola.storage_api import normalize_source_table
 
-    name = (table.name or "").lower()
-    catalog = (table.catalog or "").lower()
-    schema = (table.db or "").lower()
-    if not catalog and not schema:
+    catalog, schema, name = relation.catalog, relation.schema, relation.name
+    if (not catalog and (not schema or schema in ("main", default_catalog))) or (
+        catalog == default_catalog and schema == "main"
+    ):
         return name in view_names
-    if not catalog or not schema:
-        return False
-    aliases = {GLOBAL_ALIAS, alias_for_connection(row.get("connection_id")).lower()}
-    if catalog not in aliases:
+    if catalog != alias_for_connection(row.get("connection_id")).lower():
         return False
     bucket = (row.get("bucket") or "").lower()
     bare = normalize_source_table(bucket, (row.get("source_table") or "").lower())
     return schema == bucket and name == bare
 
 
-def referenced_keboola_remote_rows(ast: exp.Expression, rows: Iterable[dict]) -> list[dict]:
+def referenced_keboola_remote_rows(
+    sql: str,
+    rows: Iterable[dict],
+    allowed: Iterable[str] | None,
+    default_catalog: str = "analytics",
+) -> list[dict]:
     from src.registry_view_name import view_name_for_registry_row
+    from src.sql_gate.parse import Refusal, parse_sql
+    from src.sql_length import max_inspected_sql_bytes
 
+    granted = None if allowed is None else set(allowed)
     candidates = [
-        r for r in rows if (r.get("source_type") or "") == "keboola" and (r.get("query_mode") or "") == "remote"
+        r
+        for r in rows
+        if (r.get("source_type") or "") == "keboola"
+        and (r.get("query_mode") or "") == "remote"
+        and (granted is None or r.get("id") in granted)
     ]
     if not candidates:
         return []
-    cte_names = {(cte.alias or "").lower() for cte in ast.find_all(exp.CTE)}
-    tables = [t for t in ast.find_all(exp.Table) if (t.name or "").lower() not in cte_names or t.db or t.catalog]
+    parsed = parse_sql(sql, max_bytes=max_inspected_sql_bytes())
+    if isinstance(parsed, Refusal):
+        return []
     hits: list[dict] = []
     for row in candidates:
         view_names = {view_name_for_registry_row(row).lower()}
-        if any(_row_matches_table(row, t, view_names) for t in tables):
+        if any(_row_matches_relation(row, rel, view_names, default_catalog) for rel in parsed.relations):
             hits.append(row)
     return hits
 
@@ -154,6 +164,8 @@ def _fetch_rows_count(row: dict) -> int | None:
 def scan_refusal(
     sql: str,
     registry_rows: Iterable[dict],
+    allowed: Iterable[str] | None = None,
+    default_catalog: str = "analytics",
     *,
     count_rows: Callable[[dict], int | None] = _fetch_rows_count,
 ) -> dict[str, Any] | None:
@@ -161,10 +173,8 @@ def scan_refusal(
     if limit <= 0:
         return None
     ast = _parse(sql)
-    if ast is None:
-        return None
-    referenced = referenced_keboola_remote_rows(ast, registry_rows)
-    if not referenced or reads_few_rows(ast):
+    referenced = referenced_keboola_remote_rows(sql, registry_rows, allowed, default_catalog)
+    if not referenced or (ast is not None and reads_few_rows(ast)):
         return None
     too_big: list[dict[str, Any]] = []
     for row in referenced:
@@ -182,10 +192,10 @@ def scan_refusal(
         "tables": [t["table"] for t in too_big],
         "suggestion": (
             f"Table {largest['table']} has {largest['rows']:,} rows and a Live (remote) Keboola table is read "
-            f"in full before the query runs, so a statement on more than {limit:,} rows would time out. "
-            "Create a snapshot of just the rows and columns you need with "
-            "`agnes snapshot create <table> --select <columns> --where '<predicate>'` and query the snapshot, "
-            "ask an admin to register the table as materialized with a date window, or add a plain "
-            f"`LIMIT` of at most {SMALL_READ_MAX_ROWS:,} (no WHERE, ORDER BY, join or aggregate) to peek at it."
+            f"in full before the query runs, so a statement on more than {limit:,} rows would time out, "
+            "whatever its filter. Filters and aggregates do not make it smaller. "
+            "Ask an admin to register the table as materialized with a date window, which syncs only recent rows "
+            f"to a local copy, or add a plain `LIMIT` of at most {SMALL_READ_MAX_ROWS:,} "
+            "(no WHERE, ORDER BY, join or aggregate) to peek at it."
         ),
     }

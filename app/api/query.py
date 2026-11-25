@@ -823,10 +823,14 @@ def _enforce_non_admin_sql_rbac(
     _extra_deny("extract_metadata", sql_lower, extract_metadata)
 
 
-def _refuse_large_keboola_remote_scan(sql: str) -> None:
+def _refuse_large_keboola_remote_scan(sql: str, allowed, analytics) -> None:
     from app.keboola_remote_scan import scan_refusal
 
-    detail = scan_refusal(sql, table_registry_repo().list_by_source("keboola"))
+    try:
+        default_catalog = str(analytics.execute("SELECT current_database()").fetchone()[0]).lower()
+    except Exception:  # noqa: BLE001
+        default_catalog = "analytics"
+    detail = scan_refusal(sql, table_registry_repo().list_by_source("keboola"), allowed, default_catalog)
     if detail is not None:
         raise HTTPException(status_code=400, detail=detail)
 
@@ -2798,7 +2802,7 @@ def run_catalog_query(
         if blocked_kbc_path is not None:
             _extra_deny("kbc_paths", sql_lower, functools.partial(_raise_forbidden, blocked_kbc_path))
 
-        _refuse_large_keboola_remote_scan(request.sql)
+        _refuse_large_keboola_remote_scan(request.sql, allowed, analytics)
 
         # Issue #160 §4.3.3 — concurrent-slot guard MUST wrap the actual
         # `analytics.execute(request.sql)` call (which is what triggers the
