@@ -33,7 +33,10 @@ An answer that gets a view is one the answer card rules already leave out
 of the `sources` block: the `table`, `metric` and `assumption` lines. A filter
 you would have put on the card becomes an `assumption` line with its `origin`,
 so the reader still sees it under the answer. Put the period in the view's
-title or summary.
+title or summary. How the figures were worked out (the formula, what was left
+out, how a forecast was made) also goes in `assumption` lines, never in a view
+`section` or a `note`: the chat shows sources and assumptions together in one
+line under the answer, and a second explanation next to it only crowds it.
 
 One view per answer, at most. Always lead with one or two sentences that give the
 answer itself; the view holds the material, and the prose must not repeat it.

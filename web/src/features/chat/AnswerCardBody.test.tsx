@@ -62,6 +62,17 @@ describe('AnswerCardBody', () => {
     expect(within(basedOn).getByText(/EU only/)).toBeInTheDocument()
   })
 
+  it('leaves what it is based on to the sources line in the new look', () => {
+    document.documentElement.dataset.look = 'next'
+    try {
+      renderBody(ANSWER, HEADLINE)
+      expect(within(screen.getByRole('article')).getByText('€4.82M')).toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: 'Based on' })).not.toBeInTheDocument()
+    } finally {
+      delete document.documentElement.dataset.look
+    }
+  })
+
   it('opens the claim a bullet cites and drops a citation with no claim', async () => {
     const onOpen = renderBody(ANSWER, HEADLINE)
 

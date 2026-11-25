@@ -1397,17 +1397,6 @@ _VIEW_KPI = {
                 },
             ],
         },
-        {
-            "type": "section",
-            "title": "How these were calculated",
-            "summary": "orders table, paid orders only",
-            "blocks": [
-                {
-                    "type": "text",
-                    "text": "Revenue is the sum of `amount_czk` for paid orders in `orders`, grouped by the month of `paid_at`. Average order is revenue divided by orders. The November forecast is a straight line through the last four months, not a model.",
-                }
-            ],
-        },
     ],
 }
 
@@ -1703,7 +1692,14 @@ _VIEW_SCENARIOS: dict[str, list[dict]] = {
             "October was the best month since July. CZ still brings in almost half, and the US is growing fastest.\n\n"
         ),
         *_view_fence(_VIEW_KPI),
-        _text("```next_actions\n- Break October down by product line\n- Why did DE dip in October?\n```\n"),
+        _text(
+            "```next_actions\n- Break October down by product line\n- Why did DE dip in October?\n```\n\n"
+            "```sources\n"
+            "table: orders\n"
+            "assumption: revenue = sum of amount_czk for paid orders, by month paid | origin: definition\n"
+            "assumption: November forecast is a straight line through the last four months | origin: judgment\n"
+            "```"
+        ),
         {"type": "finish"},
     ],
     "viewcard": [

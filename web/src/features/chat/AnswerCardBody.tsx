@@ -1,5 +1,5 @@
 import { useMemo, type MouseEvent } from 'react'
-import { AppLink } from '../../patterns'
+import { AppLink, useLookNext } from '../../patterns'
 import { AnswerMarkdown } from './AnswerMarkdown'
 import type { BlockComponents } from './SealedBlock'
 import { AnswerBasedOn } from './AnswerBasedOn'
@@ -25,6 +25,7 @@ export const AnswerCardBody = ({
   anchor: string
   tile?: boolean
 }) => {
+  const next = useLookNext()
   const { markdown: linked, cited } = linkBulletSources(text, claims)
   const split = splitHeadline(linked, card.headline)
   const body = split ? split.rest : linked
@@ -58,7 +59,7 @@ export const AnswerCardBody = ({
       {split && <AnswerMarkdown text={split.headline} streaming={false} components={components} />}
       {tile && <AnswerCardTile card={card} />}
       {body && <AnswerMarkdown text={body} streaming={false} rawSvg components={components} />}
-      <AnswerBasedOn card={card} chooser={chooser} />
+      {!next && <AnswerBasedOn card={card} chooser={chooser} />}
     </div>
   )
 }
