@@ -209,8 +209,7 @@ private struct CommentListView: View {
         .pickerStyle(.segmented)
         if model.isSaved, model.phase == .loaded {
           VStack(alignment: .leading, spacing: 4) {
-            Text(model.saved.map { OfflineText.commentsFrom($0.readAt) } ?? OfflineText.commentsNotSaved)
-            if let omitted = model.saved?.omitted, omitted > 0 { Text(OfflineText.commentsOnline(omitted)) }
+            ForEach(OfflineText.comments(model.saved, shown: model.target.version), id: \.self) { Text($0) }
           }
           .font(.footnote)
           .foregroundStyle(Paper.infoInk)

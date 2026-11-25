@@ -164,7 +164,7 @@ struct OfflineControl: View {
 
   private func status(_ copy: OfflineCopy) -> String {
     metaLine([
-      copy.manifest.kind == .automatic ? OfflineText.recentlyRead : nil, OfflineText.state(copy), OfflineText.size(copy.manifest.size),
+      copy.manifest.kind == .automatic ? OfflineText.recentlyRead : nil, OfflineText.state(copy), OfflineText.size(copy.size),
       copy.manifest.isPartial ? OfflineText.gaps(copy.manifest.allGaps) : nil,
       historical ? OfflineText.onlyCurrent : nil, refusal,
     ])
@@ -210,7 +210,7 @@ struct OfflineRow: View {
           .foregroundStyle(Paper.text)
         Text(
           metaLine([
-            copy.outdated ? OfflineText.updateAvailable : copy.manifest.isPartial ? OfflineText.partlySaved : nil, OfflineText.size(copy.manifest.size),
+            copy.outdated ? OfflineText.updateAvailable : copy.manifest.isPartial ? OfflineText.partlySaved : nil, OfflineText.size(copy.size),
             OfflineText.checked(copy.manifest.checkedAt), kept.map(OfflineText.kept),
           ])
         )

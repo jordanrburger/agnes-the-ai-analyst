@@ -91,7 +91,7 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
 
   func onComments(_ hook: (@Sendable () async -> Void)?) { lock.withLock { commentsHook = hook } }
 
-  func offlineComments(id: String) async throws -> CommentListing {
+  func offlineComments(id: String, expensive: Bool) async throws -> CommentListing {
     let hook = lock.withLock { () -> (@Sendable () async -> Void)? in
       storedCommentReads.append(id)
       return commentsHook

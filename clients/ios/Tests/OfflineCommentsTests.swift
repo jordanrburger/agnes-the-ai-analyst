@@ -15,6 +15,8 @@ final class OfflineCommentsTests: XCTestCase {
   private var fetcher = FakeFetcher()
   private var stores: [OfflineStore] = []
   private let free = Free()
+  private var limits = OfflineShelfLimits()
+  private let lowPower = Free(0)
 
   override func setUp() async throws {
     root = FileManager.default.temporaryDirectory.appendingPathComponent("offline-\(UUID().uuidString)")
@@ -48,9 +50,10 @@ final class OfflineCommentsTests: XCTestCase {
     let backend = backend
     let fetcher = fetcher
     let free = free
+    let lowPower = lowPower
     return OfflineLibrary(
       store: store, device: OfflineDevice(now: { clock.now }, hasPasscode: { true }, freeBytes: { free.bytes }),
-      backend: { _ in backend }, fetcher: { fetcher }, replay: { _ in .complete }, lowPower: { false })
+      backend: { _ in backend }, fetcher: { fetcher }, replay: { _ in .complete }, lowPower: { lowPower.bytes > 0 }, limits: limits)
   }
 
   private func begun(_ library: OfflineLibrary? = nil, _ session: AuthSession? = nil) async -> OfflineLibrary {
@@ -176,6 +179,8 @@ final class OfflineCommentsTests: XCTestCase {
     let kept = await stored(library)
     XCTAssertEqual(ids(kept), ["c1"])
     XCTAssertEqual(kept?.version, 3)
+    XCTAssertTrue(OfflineText.comments(kept, shown: 4).first?.contains("from version 3") == true)
+    XCTAssertFalse(OfflineText.comments(kept, shown: 3).first?.contains("from version") == true)
     let shown = ArtifactCommentsModel(
       target: target(4), backend: OfflineCommentsBackend(), drafts: nil, readSaved: { kept }, marksShownVersion: true, onUnauthorized: {})
     await shown.reload()
@@ -229,7 +234,8 @@ final class OfflineCommentsTests: XCTestCase {
 
   private final class Free: @unchecked Sendable {
     private let lock = NSLock()
-    private var value: Int64 = 1 << 40
+    private var value: Int64
+    init(_ value: Int64 = 1 << 40) { self.value = value }
     var bytes: Int64 {
       get { lock.withLock { value } }
       set { lock.withLock { value = newValue } }
@@ -428,7 +434,7 @@ final class OfflineCommentsTests: XCTestCase {
       let api = AgnesAPI(
         origin: URL(string: origin)!, token: "t", session: URLSession(configuration: configuration))
       do {
-        let listing = try await api.offlineComments(id: "art_1")
+        let listing = try await api.offlineComments(id: "art_1", expensive: true)
         XCTAssertTrue(accepted)
         XCTAssertFalse(listing.seesEveryone)
       } catch {
@@ -436,6 +442,90 @@ final class OfflineCommentsTests: XCTestCase {
         XCTAssertEqual(OfflineFailure.of(error), .unreadable)
       }
     }
+  }
+
+  func testAnAnswerOverTheLimitIsStoppedAndTheLastSetStaysWithAnHonestLine() async throws {
+    CommentReply.body = Data(repeating: 32, count: OfflineCommentLimits.answer + 1)
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [CommentReply.self]
+    let api = AgnesAPI(origin: URL(string: origin)!, token: "t", session: URLSession(configuration: configuration))
+    do {
+      _ = try await api.offlineComments(id: "art_1", expensive: true)
+      XCTFail("accepted")
+    } catch {
+      XCTAssertEqual(OfflineFailure.of(error), .refused(.tooLarge))
+    }
+    backend.failComments(OfflineFailure.refused(.tooLarge))
+    let library = await begun()
+    await save(library)
+    let none = await stored(library)
+    XCTAssertEqual(none?.listing.threads, [])
+    XCTAssertEqual(OfflineText.comments(none, shown: 3), [OfflineText.commentsTooLarge])
+    backend.failComments(nil)
+    backend.setComments(Make.listing([Make.thread("c1")]))
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    let fresh = await stored(library)
+    XCTAssertEqual(fresh?.tooLarge, false)
+    backend.failComments(OfflineFailure.refused(.tooLarge))
+    library.refreshComments("art_1", origin: origin)
+    await library.waitForComments()
+    let kept = await stored(library)
+    XCTAssertEqual(ids(kept), ["c1"])
+    XCTAssertEqual(OfflineText.comments(kept, shown: 3).last, OfflineText.commentsTooLarge)
+  }
+
+  func testCommentsAreReadInTheForegroundAndForAutomaticCopiesOnlyUnmeteredWithPower() async throws {
+    let library = await begun()
+    library.saveRead(OfflineRead(artifactID: "art_1", pageID: nil, version: 3), origin: origin)
+    await library.waitForCaptures()
+    await library.waitForComments()
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.manifest.kind, .automatic)
+    var reads = backend.commentReads.count
+    XCTAssertEqual(reads, 1)
+    func refresh() async {
+      library.refreshComments("art_1", origin: origin)
+      await library.waitForComments()
+    }
+    library.apply(OfflineNetwork(expensive: true))
+    await refresh()
+    library.apply(OfflineNetwork())
+    lowPower.bytes = 1
+    await refresh()
+    XCTAssertEqual(backend.commentReads.count, reads)
+    lowPower.bytes = 0
+    await save(library)
+    library.apply(OfflineNetwork(expensive: true))
+    reads = backend.commentReads.count
+    await refresh()
+    XCTAssertEqual(backend.commentReads.count, reads + 1)
+    library.enterBackground()
+    await refresh()
+    XCTAssertEqual(backend.commentReads.count, reads + 1)
+  }
+
+  func testCommentBytesCountInTheSizeOfTheCopyAndInTheAutomaticLimit() async throws {
+    backend.setComments(Make.listing([Make.thread("c1", body: String(repeating: "x", count: 100_000))]))
+    let library = await begun()
+    await save(library)
+    let size = try XCTUnwrap(library.copy("art_1", origin: origin))
+    XCTAssertGreaterThan(size.size, size.manifest.size + 100_000)
+    XCTAssertEqual(library.usage(origin).manual, size.size)
+    let relaunched = await begun()
+    XCTAssertEqual(relaunched.copy("art_1", origin: origin)?.size, size.size)
+    await relaunched.dropComments("art_1", origin: origin, ask: relaunched.ask(origin))
+    XCTAssertEqual(relaunched.copy("art_1", origin: origin)?.size, size.manifest.size)
+    relaunched.remove("art_1", origin: origin)
+    for store in stores { store.flush() }
+    limits = OfflineShelfLimits(bytes: 150_000)
+    let small = await begun()
+    for id in ["art_1", "art_2"] {
+      small.saveRead(OfflineRead(artifactID: id, pageID: nil, version: 3), origin: origin)
+      await small.waitForCaptures()
+      await small.waitForComments()
+      clock.advance(1)
+    }
+    XCTAssertEqual(small.copies(origin: origin).map(\.manifest.artifactID), ["art_2"])
   }
 
   private final class CommentReply: URLProtocol {
@@ -506,10 +596,12 @@ final class OfflineCommentsTests: XCTestCase {
     XCTAssertTrue(fake.replied.isEmpty)
     let composer = online.composer(threadID: nil, anchor: anchor)
     XCTAssertEqual(composer.text, "Since when?")
-    XCTAssertEqual(composer.target.version, 5)
+    XCTAssertEqual(composer.target.version, 3)
+    XCTAssertEqual(CommentText.startedOn(3, shown: 5), "Written on version 3, you are reading version 5.")
     composer.send()
     await composer.work?.value
     XCTAssertEqual(fake.posted.map(\.body), ["Since when?"])
+    XCTAssertEqual(fake.posted.map(\.target.version), [3])
     XCTAssertEqual(online.waiting.count, 2)
     for left in online.waiting { online.discard(left) }
     XCTAssertEqual(online.waiting, [])
@@ -563,6 +655,7 @@ final class OfflineCommentsTests: XCTestCase {
     composer.passageGone = true
     XCTAssertEqual(online.moveToDocument(composer), .merged)
     XCTAssertEqual(online.composer(threadID: nil).text, "> Costs fall\n\nSince when?")
+    XCTAssertEqual(online.composer(threadID: nil).target.version, 3)
     XCTAssertTrue(fake.posted.isEmpty)
     online.readWaiting()
     XCTAssertEqual(online.waiting, [])

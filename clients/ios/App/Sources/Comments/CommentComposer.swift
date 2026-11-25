@@ -335,6 +335,7 @@ final class CommentComposer {
       Set(MentionToken.named(joined, in: merged).map(\.id)).subtracting(silent) == recipients
     else { return .mentionsConflict }
     cancelSuggestions()
+    if !hasText, let other { target.version = other.target.version }
     text = merged
     chosen = joined
     removed = silent

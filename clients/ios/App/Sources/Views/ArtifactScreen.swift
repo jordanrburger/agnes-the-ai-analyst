@@ -35,6 +35,7 @@ struct ArtifactScreen: View {
   @State private var passageNotice: String?
   @State private var offline = OfflineFallback()
   @State private var patient = false
+  @State private var pathLost = false
   @State private var waitingComment: WaitingComment?
 
   init(route: ArtifactRoute, api: AgnesAPI) {
@@ -173,7 +174,12 @@ struct ArtifactScreen: View {
       let ask = app.offline.ask(offlineOrigin)
       Task { await app.offline.dropComments(route.id, origin: offlineOrigin, ask: ask) }
     }
-    .onChange(of: commentsDisconnected, initial: true) { _, off in comments?.disconnected = off }
+    .task(id: commentsDisconnected) {
+      if commentsDisconnected { try? await Task.sleep(for: .seconds(2)) }
+      guard !Task.isCancelled else { return }
+      pathLost = commentsDisconnected
+      comments?.disconnected = commentsDisconnected
+    }
     .onChange(of: comments?.mayComment == true ? offline.reader.map(ObjectIdentifier.init) : nil, initial: true) { _, may in
       offline.reader?.onCommentSelection = may == nil ? nil : commentOnSelection
     }
@@ -704,7 +710,7 @@ struct ArtifactScreen: View {
     let model = ArtifactCommentsModel(
       target: target, backend: backend, drafts: app.commentDrafts(for: api), readSaved: readSaved,
       marksShownVersion: marksShownVersion, onUnauthorized: { [app, api] in app.expire(rejecting: api) })
-    model.disconnected = commentsDisconnected
+    model.disconnected = pathLost && commentsDisconnected
     model.onPosted = { [weak model, weak panel, passages] anchor in
       guard let model, panel?.model === model else { return }
       Task { await passages.deselect(anchor) }

@@ -75,7 +75,6 @@ final class ArtifactCommentsModel: Identifiable {
   func open(_ comment: WaitingComment) -> CommentRoute {
     let composer = composer(threadID: comment.place.threadID, anchor: comment.anchor)
     composer.restore()
-    if !savesForLater, composer.threadID == nil { composer.useShownVersion() }
     return comment.route
   }
 

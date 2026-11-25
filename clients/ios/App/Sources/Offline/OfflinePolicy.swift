@@ -222,6 +222,6 @@ protocol OfflineBackend: Sendable {
   func offlinePages(id: String) async throws -> OfflinePageList
   func linkedPage(artifactID: String, ref: String) async throws -> LinkedPage
   func spaceHomeIsIndex(id: String) async throws -> Bool
-  func offlineComments(id: String) async throws -> CommentListing
+  func offlineComments(id: String, expensive: Bool) async throws -> CommentListing
   func plainEmbedCode(artifactID: String, version: Int, pageID: String?) async throws -> String
 }

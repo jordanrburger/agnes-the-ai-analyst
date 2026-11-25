@@ -2,6 +2,7 @@ import AgnesCore
 import Foundation
 
 enum OfflineCommentLimits {
+  static let answer = 8 * 1024 * 1024
   static let threads = 500
   static let page = 2 * 1024 * 1024
   static let copy = 8 * 1024 * 1024
@@ -22,13 +23,20 @@ struct OfflineComments: Codable, Equatable, Sendable {
   let seesEveryone: Bool
   let mayComment: Bool
   var pages: [OfflineCommentSet]
+  var tooLarge: Bool?
 
   func page(_ pageID: String?) -> OfflineCommentPage? {
-    guard let found = pages.first(where: { $0.pageID == pageID }) else { return nil }
+    guard let found = pages.first(where: { $0.pageID == pageID }) else {
+      guard tooLarge == true else { return nil }
+      return OfflineCommentPage(
+        listing: CommentListing(threads: [], seesEveryone: true, mayComment: true, mayModerate: false), readAt: nil,
+        version: nil, omitted: 0, tooLarge: true)
+    }
     return OfflineCommentPage(
       listing: CommentListing(
         threads: found.threads, seesEveryone: seesEveryone, mayComment: mayComment, mayModerate: false),
-      readAt: readAt, version: found.version, omitted: found.omitted)
+      readAt: readAt, version: found.version, omitted: found.omitted,
+      tooLarge: tooLarge == true)
   }
 
   func keeping(_ manifest: OfflineManifest) -> OfflineComments {
@@ -69,9 +77,10 @@ struct OfflineComments: Codable, Equatable, Sendable {
 
 struct OfflineCommentPage: Equatable, Sendable {
   let listing: CommentListing
-  let readAt: Date
-  let version: Int
+  let readAt: Date?
+  let version: Int?
   let omitted: Int
+  var tooLarge = false
 }
 
 extension OfflineManifest {

@@ -738,9 +738,9 @@ An artifact that is held (an open `OfflineContent`, a running save) is never evi
 reader gets either the whole copy or none. Eviction and removal raise the policy generation before any file goes, and a finished save is
 adopted only from a shelf read after the last raise.
 
-**Comments** of a copy are `copies/<id>/comments.json`, so they go wherever the copy goes; reading them never writes the manifest. One
+**Comments** (their bytes count in the copy's size and the 1 GB limit) of a copy are `copies/<id>/comments.json`, so they go wherever the copy goes; reading them never writes the manifest. One
 `GET …/comments?all_pages=true` per artifact (`AgnesAPI.offlineComments`, the strict reader of the checks) is split by the manifest's
-Pages, one artifact after another, after a commit, a check (at most hourly) and a live listing. It is written only under the policy
+Pages, one artifact after another, in the foreground, never on a constrained path (an automatic copy neither on an expensive one nor in Low Power Mode), at most 8 MB while it arrives, after a commit, a check (at most hourly) and a live listing. It is written only under the policy
 generation and the copy it was asked for. A denial, also one a live listing got, hides the comments at once, fences a running read and removes the file; an answer limited to the person's own comments first removes a wider
 set, whatever the free space; any other failure keeps it, a new copy takes over the file of the one it replaces when
 sharing is the same. `ArtifactCommentsModel(readSaved:)` shows them; its backend (`OfflineCommentsBackend`) throws on every

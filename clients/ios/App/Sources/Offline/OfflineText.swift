@@ -70,7 +70,24 @@ enum OfflineText {
   static let noConnection = "There is no connection."
   static let commentsNotSaved = "Comments of this Page are not saved on this phone."
 
-  static func commentsFrom(_ date: Date) -> String { "Comments from \(stamp(date)), read only" }
+  static let commentsTooLarge = "The comments of this artifact are too large to save on this phone, so newer ones are only online."
+
+  static func comments(_ page: OfflineCommentPage?, shown: Int) -> [String] {
+    guard let page else { return [commentsNotSaved] }
+    var lines: [String] = []
+    if let date = page.readAt {
+      let version = page.version.flatMap { $0 == shown ? nil : $0 }
+      lines.append(commentsFrom(date, version: version))
+    }
+    if page.omitted > 0 { lines.append(commentsOnline(page.omitted)) }
+    if page.tooLarge { lines.append(commentsTooLarge) }
+    return lines
+  }
+
+  static func commentsFrom(_ date: Date, version: Int? = nil) -> String {
+    let source = version.map { "\(stamp(date)), from version \($0)" } ?? stamp(date)
+    return "Comments from \(source), read only"
+  }
 
   static func commentsOnline(_ count: Int) -> String {
     count == 1 ? "1 more comment is only online." : "\(count) more comments are only online."

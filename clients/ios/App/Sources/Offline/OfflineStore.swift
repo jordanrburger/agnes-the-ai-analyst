@@ -123,10 +123,12 @@ struct OfflineUsage: Equatable, Sendable {
   var manual = 0
   var automatic = 0
 
-  init(_ manifests: some Sequence<OfflineManifest>) {
+  init(_ manifests: some Sequence<OfflineManifest>, comments: [String: Int] = [:]) {
     var sizes: [String: Int] = [:]
     var kept: Set<String> = []
     for manifest in manifests {
+      let bytes = comments[manifest.copyID] ?? 0
+      if manifest.kind == .manual { manual += bytes } else { automatic += bytes }
       for entry in manifest.documents.flatMap(\.entries) {
         sizes[entry.sha256] = entry.size
         if manifest.kind == .manual { kept.insert(entry.sha256) }
@@ -167,6 +169,7 @@ struct OfflineDates: Codable, Equatable, Sendable {
 struct OfflineShelfFiles: Sendable {
   var manifests: [OfflineManifest] = []
   var marks: [String: Date] = [:]
+  var comments: [String: Int] = [:]
   var complete = true
 }
 
@@ -387,6 +390,13 @@ final class OfflineStore: @unchecked Sendable {
     copy(copyID, path).appendingPathComponent("comments.json")
   }
 
+  private func commentBytes(_ manifests: [OfflineManifest], _ path: String) -> [String: Int] {
+    manifests.reduce(into: [:]) { found, manifest in
+      let attributes = try? files.attributesOfItem(atPath: commentsFile(manifest.copyID, path).path)
+      if let size = attributes?[.size] as? Int, size > 0 { found[manifest.copyID] = size }
+    }
+  }
+
   fileprivate func comments(_ copyID: String, _ path: String) -> OfflineComments? {
     guard let data = readData(commentsFile(copyID, path)),
       let found = try? JSONDecoder().decode(OfflineComments.self, from: data),
@@ -444,6 +454,7 @@ final class OfflineStore: @unchecked Sendable {
     finishClearing(path)
     var shelf = loadAll(path)
     shelf.manifests = newest(shelf.manifests)
+    shelf.comments = commentBytes(shelf.manifests, path)
     let clock = folder(path, "clock.json")
     if let data = readData(clock) {
       shelf.marks = (try? JSONDecoder().decode([String: Date].self, from: data)) ?? [:]
@@ -493,12 +504,13 @@ final class OfflineStore: @unchecked Sendable {
       saveDates(path)
       return []
     }
+    let comments = commentBytes(kept, path)
     func opened(_ manifest: OfflineManifest) -> Date { dates.opened[manifest.artifactID] ?? now }
     automatic.sort { opened($0) < opened($1) }
     var victims: [OfflineManifest] = []
     for manifest in automatic {
       let expired = dates.isExpired(manifest.artifactID, serverTime: serverTime, keep: limits.keep)
-      guard expired || OfflineUsage(kept).automatic > limits.bytes else { continue }
+      guard expired || OfflineUsage(kept, comments: comments).automatic > limits.bytes else { continue }
       let free = state.withLock { () -> Bool in
         guard holds[path]?[manifest.artifactID] == nil else { return false }
         evicted.insert(manifest.copyID)
@@ -708,9 +720,9 @@ struct OfflineScope: Sendable {
 
   func saveComments(
     _ comments: OfflineComments, of manifest: OfflineManifest, policy: Int, fence: OfflineFence
-  ) throws {
+  ) throws -> Int {
     let data = try JSONEncoder().encode(comments)
-    try store.write(self) {
+    return try store.write(self) {
       guard store.policy(manifest.artifactID, path) == policy else { throw OfflineStoreError.superseded }
       try fence.check()
       let shelf = store.loadAll(path)
@@ -719,6 +731,7 @@ struct OfflineScope: Sendable {
       }
       try store.saveComments(data, copyID: current.copyID, path)
       store.pruneComments(current, path)
+      return data.count
     }
   }
 

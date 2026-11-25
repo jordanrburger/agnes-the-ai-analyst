@@ -385,16 +385,20 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     return value.isNull ? OfflinePageList(pages: []) : try OfflinePageList.decode(value)
   }
 
-  func offlineComments(id: String) async throws -> CommentListing {
+  func offlineComments(id: String, expensive: Bool) async throws -> CommentListing {
     let query = [URLQueryItem(name: "origin", value: "comment"), URLQueryItem(name: "all_pages", value: "true")]
-    let value = try await offlineRead(Self.commentsPath(id), query: query).value
+    let value = try await offlineRead(
+      Self.commentsPath(id), query: query, limit: OfflineCommentLimits.answer, expensive: expensive
+    ).value
     guard ["all", "own"].contains(value["scope"]?.stringValue), value["may_comment"]?.boolValue != nil,
       let listing = CommentListing.decode(value)
     else { throw OfflineFailure.unreadable }
     return listing
   }
 
-  private func offlineRead(_ path: String, query: [URLQueryItem]? = nil, empty: String? = nil) async throws -> (value: JSONValue, time: Date?) {
+  private func offlineRead(
+    _ path: String, query: [URLQueryItem]? = nil, limit: Int? = nil, expensive: Bool = true, empty: String? = nil
+  ) async throws -> (value: JSONValue, time: Date?) {
     guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
       throw OfflineFailure.unreadable
     }
@@ -405,7 +409,15 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     request.setValue(AgnesAPI.clientName, forHTTPHeaderField: AgnesAPI.clientHeader)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-    let (data, response) = try await session.data(for: request, delegate: StayingGuard.shared)
+    let data: Data
+    let response: URLResponse
+    if let limit {
+      request.allowsExpensiveNetworkAccess = expensive
+      request.allowsConstrainedNetworkAccess = false
+      (data, response) = try await bounded(request, limit: limit)
+    } else {
+      (data, response) = try await session.data(for: request, delegate: StayingGuard.shared)
+    }
     guard let http = response as? HTTPURLResponse else { throw OfflineFailure.unreadable }
     let value = try? JSONDecoder().decode(JSONValue.self, from: data)
     if let empty, http.statusCode == 404, value?["detail"]?["error"]?.stringValue == empty { return (.null, nil) }
@@ -417,6 +429,24 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     guard let value, !value.isNull else { throw OfflineFailure.unreadable }
     let sameOrigin = http.url.map { RedirectGuard.sameOrigin($0, origin) } ?? false
     return (value, sameOrigin ? OfflineTerms.time(http.value(forHTTPHeaderField: "Date")) : nil)
+  }
+
+  private func bounded(_ request: URLRequest, limit: Int) async throws -> (Data, URLResponse) {
+    let (bytes, response) = try await session.bytes(for: request, delegate: StayingGuard.shared)
+    guard response.expectedContentLength <= Int64(limit) else {
+      bytes.task.cancel()
+      throw OfflineFailure.refused(.tooLarge)
+    }
+    var data = Data()
+    data.reserveCapacity(max(0, Int(response.expectedContentLength)))
+    for try await byte in bytes {
+      guard data.count < limit else {
+        bytes.task.cancel()
+        throw OfflineFailure.refused(.tooLarge)
+      }
+      data.append(byte)
+    }
+    return (data, response)
   }
 
   private func mintEmbedCode(

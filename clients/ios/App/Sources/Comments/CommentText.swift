@@ -119,7 +119,7 @@ enum CommentText {
   }
 
   static func startedOn(_ started: Int, shown: Int) -> String {
-    "You started this on version \(started). Version \(shown) is on screen."
+    "Written on version \(started), you are reading version \(shown)."
   }
 
   static func useVersion(_ number: Int) -> String { "Comment on version \(number) instead" }
