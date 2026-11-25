@@ -126,7 +126,7 @@ crawl's own rules; see
 - **Size:** up to 100 MB per uploaded file, 20 MB for a file attached in a
   chat.
 - **Scanned PDFs:** an uploaded PDF that contains only page images has no
-  text to search. When an admin has turned on scan OCR for uploads, an AI
+  text to search. When an admin has turned on scan OCR, an AI
   model reads the pages and the file is indexed; if reading fails, the file
   shows **Needs review** with the reason. Otherwise the file is rejected: run
   it through OCR first (most scanners and PDF tools can add a text layer).
@@ -152,7 +152,7 @@ the AI provider bills every call:
 | Step | Runs | What makes it cost more | Row in **LLM cost** |
 |---|---|---|---|
 | Transcribe images with AI | On by default | One call per image file, roughly a cent each at the default model: uploaded, attached in a chat, inside a ZIP file or from SharePoint. Pictures inside Word or PowerPoint files are not sent | `vision` |
-| Scan OCR | When an admin turns it on, for uploads or for SharePoint | One call per page of a scanned PDF, roughly a cent per page, up to 50 pages by default, and usually one short check of the first pages that can stop a document not worth reading | `ocr` |
+| Scan OCR | When an admin turns it on; one setting covers uploads and SharePoint | One call per page of a scanned PDF, roughly a cent per page, up to 50 pages by default, and usually one short check of the first pages that can stop a document not worth reading | `ocr` |
 | Facts for the knowledge graph | When an admin turns it on | Every document read; a re-read shows its estimated cost first, see [what limits it](/documentation/admin-sharepoint#what-fact-extraction-reads-and-what-limits-it) | `extraction` |
 | Name detection by an AI model | When the server operator switches Anonymize to it | Every document in an anonymized folder, about $5 per 1,000 documents at the default model | `anonymization` |
 

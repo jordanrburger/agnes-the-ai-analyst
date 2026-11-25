@@ -1753,9 +1753,11 @@ def _convert_pdf(
         raise MissingConversionDependency(filename, "pypdfium2", engine=ENGINE_PYPDFIUM2, cause=exc) from exc
 
     from src.ingest.pdf_structure import reconstruct_pdf
+    from src.pdfium_lock import PDFIUM_LOCK
 
     try:
-        document = reconstruct_pdf(path)
+        with PDFIUM_LOCK:
+            document = reconstruct_pdf(path)
         structured = str(document).strip()
     except Exception as exc:
         raise ConversionError(
