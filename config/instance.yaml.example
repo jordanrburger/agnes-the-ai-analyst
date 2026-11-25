@@ -2618,7 +2618,7 @@ studio:
 #     # mirror on an instance without internet access ({revision} is the model
 #     # revision, {file} the file name: backbone-ptq.gguf, zac-keep2.gguf).
 #     model_url: https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/{revision}/gguf/{file}
-#     cpu_threads: 2                  # cores the voice uses while preparing audio (1 to 16)
+#     cpu_threads: 2                  # audio decoder threads (1 to 16); the model uses up to 4 cores, all at low priority
 #     cache_max_mb: 5000              # kept audio; the least recently read versions go first
 #     download_deadline_s: 1800       # longest the model download may take
 #   code_review:

@@ -16,7 +16,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -182,16 +181,8 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _limit_cpu(threads: int) -> Any:
-    def apply() -> None:
-        os.nice(15)
-        getaffinity = getattr(os, "sched_getaffinity", None)
-        setaffinity = getattr(os, "sched_setaffinity", None)
-        if getaffinity is not None and setaffinity is not None:
-            cpus = sorted(getaffinity(0))
-            setaffinity(0, set(cpus[-threads:]))
-
-    return apply
+def _low_priority() -> None:
+    os.nice(15)
 
 
 _LOG_SIGNAL = re.compile(r"error|fail|abort|illegal|killed|exception|fatal|warn|backend|cpu|thread", re.IGNORECASE)
@@ -292,12 +283,14 @@ def running_engine(config: EngineConfig | None = None) -> Iterator[Engine]:
                 str(port),
                 "--batch",
                 "1",
+                "--zac-threads",
+                "1",
             ],
             stdout=log,
             stderr=log,
             env=env,
             cwd=str(folder),
-            preexec_fn=_limit_cpu(config.cpu_threads),
+            preexec_fn=_low_priority,
         )
     engine = Engine(process, port)
     try:

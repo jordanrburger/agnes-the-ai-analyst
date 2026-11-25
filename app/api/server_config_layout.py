@@ -1244,11 +1244,11 @@ FIELDS: dict[str, _Field] = {
         "checked against its pinned checksum. Point it at an internal mirror on an instance without internet access.",
     },
     "artifacts.read_aloud.cpu_threads": {
-        "label": "Read aloud CPU cores",
+        "label": "Read aloud decoder threads",
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "How many CPU cores the voice engine may use while it makes audio in the background, at low priority.",
+        "help": "Threads the voice engine's audio decoder uses while it makes audio in the background. The model itself uses up to 4 cores; everything runs at low priority.",
     },
     "artifacts.read_aloud.cache_max_mb": {
         "label": "Read aloud audio storage (MB)",
