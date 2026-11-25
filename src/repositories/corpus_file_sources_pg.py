@@ -269,9 +269,9 @@ class CorpusFileSourcesPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def anchor_documents(self, corpus_id: str) -> int:
+    def anchor_documents(self, corpus_id: str) -> None:
         with self._engine.begin() as conn:
-            inserted = conn.execute(
+            conn.execute(
                 sa.text(
                     "INSERT INTO corpus_file_sources "
                     "(corpus_file_id, corpus_id, source_stable_id, source_doc_id, source_sha256) "
@@ -283,8 +283,8 @@ class CorpusFileSourcesPgRepository:
                     "ON CONFLICT (corpus_file_id) DO NOTHING"
                 ),
                 {"corpus_id": corpus_id},
-            ).rowcount
-            updated = conn.execute(
+            )
+            conn.execute(
                 sa.text(
                     "UPDATE corpus_file_sources cfs SET source_doc_id = LEFT(cf.sha256, 16) "
                     "FROM corpus_files cf "
@@ -292,8 +292,7 @@ class CorpusFileSourcesPgRepository:
                     "AND cf.processing_status = 'indexed' AND cfs.source_doc_id IS NULL AND cf.sha256 <> ''"
                 ),
                 {"corpus_id": corpus_id},
-            ).rowcount
-        return int(inserted or 0) + int(updated or 0)
+            )
 
     def db_now(self) -> datetime:
         with self._engine.connect() as conn:

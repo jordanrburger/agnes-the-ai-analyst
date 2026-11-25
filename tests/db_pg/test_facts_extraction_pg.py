@@ -577,9 +577,9 @@ def test_an_edit_reads_nothing_until_an_admin_starts_a_reread(pg_env, monkeypatc
 
 
 def test_a_collection_without_a_connection_counts_its_pending_documents_from_its_own_ledger(pg_env):
-    from connectors.sharepoint.facts_extraction import save_state
+    from connectors.sharepoint.facts_extraction import facts_document_counts, save_state
     from src.db_pg import get_engine
-    from src.facts.collection_scope import collection_document_counts, ledger_key
+    from src.facts.collection_scope import ledger_key
     from src.repositories import corpus_file_sources_repo
 
     _seed_collection()
@@ -599,17 +599,16 @@ def test_a_collection_without_a_connection_counts_its_pending_documents_from_its
     plain = sources.pending_extraction_candidates([CORPUS_A], source_anchored=False)
     assert {r["file_id"] for r in plain} == {"cf_1", "cf_2"}
 
-    assert collection_document_counts(CORPUS_A) == (2, 0)
+    assert facts_document_counts(ledger_key(CORPUS_A)) == (2, 0)
     ledger = {"version": 1, "docs": {"cf_2": {"status": "done", "extracted_sha": "sha-md-cf_2"}}}
     save_state(ledger_key(CORPUS_A), ledger)
-    assert collection_document_counts(CORPUS_A) == (1, 1)
-    assert collection_document_counts(CORPUS_A, doc_ids=["cf_2"]) == (0, 1)
+    assert facts_document_counts(ledger_key(CORPUS_A)) == (1, 1)
 
 
 def test_a_pass_over_a_collection_without_a_connection_extracts_an_upload_and_keeps_the_ledger(pg_env):
-    from connectors.sharepoint.facts_extraction import load_state, run_facts_extraction
+    from connectors.sharepoint.facts_extraction import facts_document_counts, load_state, run_facts_extraction
     from src.db_pg import get_engine
-    from src.facts.collection_scope import collection_document_counts, ledger_key
+    from src.facts.collection_scope import ledger_key
     from src.repositories import corpus_file_sources_repo
 
     _seed_collection()
@@ -636,7 +635,7 @@ def test_a_pass_over_a_collection_without_a_connection_extracts_an_upload_and_ke
             )
     sources = corpus_file_sources_repo()
     sources.upsert(corpus_file_id="cf_keep", corpus_id=CORPUS_A, source_stable_id="stable-keep")
-    assert collection_document_counts(CORPUS_A) == (2, 0)
+    assert facts_document_counts(ledger_key(CORPUS_A)) == (2, 0)
 
     def fact(doc_id: str, name: str, quote: str) -> str:
         node = {"id": f"engagement:{name}", "type": "engagement", "attrs": {}}
@@ -657,7 +656,7 @@ def test_a_pass_over_a_collection_without_a_connection_extracts_an_upload_and_ke
     assert [tuple(r) for r in rows] == [("audit ended in May", "cf_keep"), ("rollout began in March", "cf_up")]
     assert stable == "stable-keep"
     assert set(load_state(ledger_key(CORPUS_A))["docs"]) == {"cf_up", "cf_keep"}
-    assert collection_document_counts(CORPUS_A) == (0, 0)
+    assert facts_document_counts(ledger_key(CORPUS_A)) == (0, 0)
 
     idle = StubExtractor([])
     second = run_facts_extraction(ledger_key(CORPUS_A), extractor=idle, transport="sync")

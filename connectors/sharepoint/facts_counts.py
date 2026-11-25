@@ -68,12 +68,15 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
     ledger, which is a JSON blob) still runs in Python, over that single
     already-narrow result set.
     """
-    from src.facts.collection_scope import collection_document_counts, collection_id_of
+    from src.facts.collection_scope import collection_id_of
     from src.repositories import corpus_file_sources_repo, source_connections_repo
 
     collection_id = collection_id_of(connection_id)
     if collection_id is not None:
-        return collection_document_counts(collection_id, doc_ids=doc_ids)
+        return count_candidates(
+            connection_id,
+            lambda: corpus_file_sources_repo().pending_extraction_candidates([collection_id], source_anchored=False),
+        )
     connection = source_connections_repo().get(connection_id)
     if connection is None or connection.get("source_type") != "sharepoint":
         return 0, 0
@@ -128,7 +131,7 @@ def count_candidates(
     pending = 0
     older_version = 0
     for row in fetch_rows():
-        if wanted is not None and str(row.get("source_doc_id") or row["file_id"]) not in wanted:
+        if wanted is not None and str(row.get("source_doc_id")) not in wanted:
             continue
         if modified_before(row.get("source_modified_at"), since):
             continue
