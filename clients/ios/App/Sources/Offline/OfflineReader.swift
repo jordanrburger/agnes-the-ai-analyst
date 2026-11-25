@@ -287,7 +287,9 @@ struct OfflineLockdown {
     controller.add(rules)
   }
 
-  func configuration(handler: OfflineSchemeHandler, mediaText: String) async throws -> WKWebViewConfiguration {
+  func configuration(
+    handler: OfflineSchemeHandler, mediaText: String, marks: WebPassageScript? = nil
+  ) async throws -> WKWebViewConfiguration {
     let configuration = WKWebViewConfiguration()
     let store = WKWebsiteDataStore.nonPersistent()
     try useProxy(store)
@@ -298,6 +300,7 @@ struct OfflineLockdown {
     configuration.userContentController.addUserScript(
       WKUserScript(
         source: Self.mediaNote(mediaText), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.mediaWorld))
+    marks?.install(in: configuration)
     configuration.setURLSchemeHandler(handler, forURLScheme: OfflineScheme.name)
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     configuration.preferences.isFraudulentWebsiteWarningEnabled = false
@@ -443,6 +446,13 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
   @ObservationIgnored private var started = false
   @ObservationIgnored var instance: URL?
   @ObservationIgnored var onLink: (OfflineLink) -> Void = { _ in }
+  @ObservationIgnored var passages: PassageReader?
+  @ObservationIgnored var onPassage: (String) -> Void = { _ in }
+  @ObservationIgnored var onCommentSelection: (() -> Void)? {
+    didSet { (webView as? ReaderPageView)?.onComment = onCommentSelection }
+  }
+  @ObservationIgnored private var marks: WebPassageScript?
+  @ObservationIgnored private var taps = 0
 
   init(
     lockdown: OfflineLockdown? = nil, loadLimit: Duration = .seconds(15), assistive: (() -> Bool)? = nil,
@@ -466,9 +476,11 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
       end(.failed)
       return
     }
+    let marks = passages.map { _ in WebPassageScript() }
     let configuration: WKWebViewConfiguration
     do {
-      configuration = try await lockdown.configuration(handler: handler, mediaText: OfflineText.mediaNotSaved)
+      configuration = try await lockdown.configuration(
+        handler: handler, mediaText: OfflineText.mediaNotSaved, marks: marks)
     } catch {
       if isLive { end(.unsafe) }
       return
@@ -480,6 +492,7 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
     document = url
     preflight = blank
     let view = makeView(configuration)
+    attach(marks, to: view)
     webView = view
     view.load(URLRequest(url: blank))
     let finished = await finishesPreflight()
@@ -511,6 +524,36 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
   }
 
+  private func attach(_ marks: WebPassageScript?, to view: ReaderPageView) {
+    guard let marks, let passages else { return }
+    self.marks = marks
+    marks.attach(view)
+    marks.onSelection = { [weak passages, weak marks] in
+      guard let passages, let marks else { return }
+      Task { await passages.selectionChanged(from: marks) }
+    }
+    passages.attach(marks)
+    view.offersComment = { [weak passages] in passages?.hasSelection == true }
+    view.onComment = onCommentSelection
+  }
+
+  private func openPassage(at point: CGPoint) {
+    guard let passages, !passages.hasSelection, phase == .shown else { return }
+    let tap = taps
+    let generation = passages.generation
+    Task { [weak self] in
+      try? await Task.sleep(for: PassageTap.settle)
+      guard let self, self.isCurrent(tap, generation), let id = await passages.thread(at: point),
+        self.isCurrent(tap, generation)
+      else { return }
+      self.onPassage(id)
+    }
+  }
+
+  private func isCurrent(_ tap: Int, _ generation: Int) -> Bool {
+    isLive && tap == taps && generation == passages?.generation && !gate.asking
+  }
+
   private func finishesPreflight() async -> Bool {
     await withCheckedContinuation { continuation in
       preflightDone = continuation
@@ -526,8 +569,8 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
     preflightDone = nil
   }
 
-  private func makeView(_ configuration: WKWebViewConfiguration) -> WKWebView {
-    let view = WKWebView(frame: UIScreen.main.bounds, configuration: configuration)
+  private func makeView(_ configuration: WKWebViewConfiguration) -> ReaderPageView {
+    let view = ReaderPageView(frame: UIScreen.main.bounds, configuration: configuration)
     view.navigationDelegate = self
     view.uiDelegate = self
     view.allowsLinkPreview = false
@@ -536,9 +579,12 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
     view.backgroundColor = .clear
     let touches = ReaderTouchRecognizer()
     touches.onTouch = { [weak self, weak view] outcome, touch in
-      guard let self, let view, TouchedLink.pagePoint(touch, in: view) != nil else { return }
+      guard let self, let view, let point = TouchedLink.pagePoint(touch, in: view) else { return }
+      self.taps += 1
       switch outcome {
-      case .tap: self.gate.tapped()
+      case .tap:
+        self.gate.tapped()
+        self.openPassage(at: point)
       case .hold: self.gate.held()
       case .none: break
       }
@@ -562,6 +608,11 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
     settlePreflight(false)
     handler?.close()
     onLink = { _ in }
+    onPassage = { _ in }
+    onCommentSelection = nil
+    if let webView { marks?.remove(from: webView) }
+    marks = nil
+    passages = nil
     webView?.stopLoading()
     webView?.navigationDelegate = nil
     webView?.uiDelegate = nil
@@ -628,7 +679,10 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-    if preflight == nil { committed = true }
+    guard preflight == nil else { return }
+    committed = true
+    taps += 1
+    passages?.documentChanged()
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

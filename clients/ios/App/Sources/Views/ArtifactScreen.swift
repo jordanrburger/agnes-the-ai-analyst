@@ -35,6 +35,8 @@ struct ArtifactScreen: View {
   @State private var passageNotice: String?
   @State private var offline = OfflineFallback()
   @State private var patient = false
+  @State private var pathLost = false
+  @State private var waitingComment: WaitingComment?
 
   init(route: ArtifactRoute, api: AgnesAPI) {
     self.route = route
@@ -65,7 +67,7 @@ struct ArtifactScreen: View {
             offersUpdate: opening.updateOffered || app.offline.network.reachable, onUpdate: updateSaved)
           OfflineReaderPane(
             reader: reader, fragment: fragment,
-            onOpen: { offline.openReader(fragment: fragment, instance: api.origin, onLink: openSavedLink) },
+            onOpen: openSavedReader,
             onRetry: { offline.retryReader() }
           )
           .id(ObjectIdentifier(reader))
@@ -96,7 +98,7 @@ struct ArtifactScreen: View {
     .overlay(alignment: .bottom) {
       VStack(spacing: 8) {
         if let passageNotice { PassageNotice(text: passageNotice) }
-        if passages.hasSelection, webLoaded, comments?.mayComment == true {
+        if passages.hasSelection, documentShown, comments?.mayComment == true {
           PassageCommentButton(busy: capturing, action: commentOnSelection)
         }
       }
@@ -108,12 +110,17 @@ struct ArtifactScreen: View {
       try? await Task.sleep(for: .seconds(6))
       if !Task.isCancelled { passageNotice = nil }
     }
+    .safeAreaInset(edge: .top, spacing: 0) {
+      if let comments, !comments.savesForLater, !comments.waiting.isEmpty {
+        WaitingCommentsBanner(count: comments.waiting.count) { openComments() }
+      }
+    }
     .onDisappear { stopPendingTaps() }
     .navigationTitle(info?.title ?? route.title)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
-        if savedContent == nil, let comments, comments.phase != .unavailable { commentsButton(comments) }
+        if let comments, comments.phase != .unavailable { commentsButton(comments) }
         if !shownPages.isEmpty { contentsMenu }
         if currentReaderLink != nil || offersSaving { moreMenu }
       }
@@ -144,10 +151,45 @@ struct ArtifactScreen: View {
     }
     .task(id: comments?.id) {
       await comments?.reload()
-      if let comments { await openLinkedComment(comments) }
+      guard let comments, !Task.isCancelled else { return }
+      await openWaitingComment(comments)
+      await openLinkedComment(comments)
+    }
+    .task(id: savedReading) {
+      if let savedContent { await readSavedComments(savedContent) }
+    }
+    .onChange(of: savedContent == nil) { _, closed in
+      guard closed, let comments, comments.isSaved || opening.phase == .closed || isLocked else { return }
+      closeComments()
+      self.comments = nil
+    }
+    .onChange(of: app.offline.commentsRevision) { _, _ in
+      if let comments, comments.isSaved { Task { await comments.reload() } }
+    }
+    .onChange(of: comments?.isSaved == false ? comments?.listing : nil, initial: true) { _, listing in
+      guard let listing, let offlineOrigin else { return }
+      let ask = app.offline.ask(offlineOrigin)
+      Task {
+        if !listing.seesEveryone { await app.offline.narrowComments(route.id, origin: offlineOrigin, ask: ask) }
+        app.offline.refreshComments(route.id, origin: offlineOrigin)
+      }
+    }
+    .onChange(of: comments?.denied == true) { _, denied in
+      guard denied, let offlineOrigin else { return }
+      let ask = app.offline.ask(offlineOrigin)
+      Task { await app.offline.dropComments(route.id, origin: offlineOrigin, ask: ask) }
+    }
+    .task(id: commentsDisconnected) {
+      if commentsDisconnected { try? await Task.sleep(for: .seconds(2)) }
+      guard !Task.isCancelled else { return }
+      pathLost = commentsDisconnected
+      comments?.disconnected = commentsDisconnected
+    }
+    .onChange(of: comments?.mayComment == true ? offline.reader.map(ObjectIdentifier.init) : nil, initial: true) { _, may in
+      offline.reader?.onCommentSelection = may == nil ? nil : commentOnSelection
     }
     .task(id: markKey) {
-      if webLoaded, let listing = comments?.listing { await passages.mark(listing.passageMarks) }
+      if documentShown, let marks = comments?.passageMarks { await passages.mark(marks) }
     }
     .sheet(isPresented: sheetShown, onDismiss: sheetClosed) {
       ArtifactCommentsSheet(panel: panel)
@@ -157,7 +199,7 @@ struct ArtifactScreen: View {
       panel.request = nil
       answer(request)
     }
-    .onChange(of: webLoaded, initial: true) { _, loaded in panel.passages = loaded ? passages : nil }
+    .onChange(of: documentShown, initial: true) { _, shown in panel.passages = shown ? passages : nil }
     .onChange(of: column != nil, initial: true) { _, offered in
       panel.move(to: offered ? .column : .sheet)
       if panel.isOpen { column?.claim(panel, route: route) }
@@ -173,6 +215,25 @@ struct ArtifactScreen: View {
   }
 
   private var opening: OfflineOpening { offline.opening }
+
+  private var isLocked: Bool {
+    if case .locked = opening.phase { return true }
+    return false
+  }
+
+  private var documentShown: Bool { offline.showsSaved ? offline.reader?.phase == .shown : webLoaded }
+
+  private var commentsDisconnected: Bool {
+    !app.offline.network.reachable && offlineOrigin.flatMap { app.offline.offered($0) } == true
+  }
+
+  private var savedReading: SavedReading? {
+    savedContent.map {
+      SavedReading(
+        content: ObjectIdentifier($0), reachable: app.offline.network.reachable, answered: opening.updateOffered,
+        active: app.sceneActive)
+    }
+  }
 
   private var savedContent: OfflineContent? { offline.content }
 
@@ -306,6 +367,52 @@ struct ArtifactScreen: View {
     }
   }
 
+  private func openSavedReader() {
+    offline.openReader(
+      fragment: fragment, instance: api.origin, passages: passages, onPassage: openThread, onLink: openSavedLink)
+    offline.reader?.onCommentSelection = comments?.mayComment == true ? commentOnSelection : nil
+  }
+
+  private func commentTarget(_ content: OfflineContent) -> CommentTarget {
+    CommentTarget(
+      artifactID: route.id, artifactTitle: content.manifest.facts.title, pageID: content.document.pageID,
+      pageTitle: content.document.pageID == nil ? PhoneText.homePage : content.document.title,
+      version: content.document.version)
+  }
+
+  private func readSavedComments(_ content: OfflineContent) async {
+    guard let offlineOrigin else { return }
+    let target = commentTarget(content)
+    if comments?.target != target || comments?.isSaved == nil {
+      panel.documentReplaced()
+      revealing = nil
+      commentLink = nil
+      let library = app.offline
+      let pageID = content.document.pageID
+      offerComments(target, backend: OfflineCommentsBackend()) {
+        await library.comments(content.manifest.artifactID, pageID: pageID, origin: offlineOrigin)
+      }
+    }
+    while app.sceneActive, app.offline.network.reachable, comments?.isSaved == true, !Task.isCancelled {
+      let ask = app.offline.ask(offlineOrigin)
+      let live = commentsModel(target, backend: api, marksShownVersion: true)
+      await live.reload()
+      guard !Task.isCancelled, savedContent === content, comments?.isSaved == true else { return }
+      if live.phase == .loaded {
+        comments?.flushDrafts()
+        comments = live
+        return
+      }
+      if live.phase == .unavailable {
+        if live.denied { await app.offline.dropComments(route.id, origin: offlineOrigin, ask: ask) }
+        await app.offline.verify(route.id, origin: offlineOrigin)
+        app.offline.refreshComments(route.id, origin: offlineOrigin)
+        return
+      }
+      try? await Task.sleep(for: .seconds(30))
+    }
+  }
+
   private func openSavedLink(_ link: OfflineLink) {
     switch link {
     case .page(let id, let fragment, let version):
@@ -344,6 +451,8 @@ struct ArtifactScreen: View {
     case .link(let url):
       commentLink = url
       if beside { openCommentLink() } else { panel.close() }
+    case .waiting(let comment):
+      openWaiting(comment)
     case .done:
       panel.close()
       guard beside else { return }
@@ -352,6 +461,58 @@ struct ArtifactScreen: View {
         commentsFocused = true
       }
     }
+  }
+
+  private func openWaiting(_ comment: WaitingComment) {
+    guard let model = comments else { return }
+    let page = comment.place.pageID
+    let step = WaitingStep.of(
+      here: model.isHere(comment) && (savedContent != nil || !showsHistory), pageID: page,
+      saved: savedContent?.manifest, live: !model.savesForLater)
+    switch step {
+    case .here: panel.setPath([model.open(comment)], from: panel.container)
+    case .savedPage: showWaiting(comment, live: false)
+    case .online: panel.say(OfflineText.pageNotSaved)
+    case .livePage: Task { await findLivePage(of: comment, model: model) }
+    }
+  }
+
+  private func findLivePage(of comment: WaitingComment, model: ArtifactCommentsModel) async {
+    let page = comment.place.pageID
+    if let page, savedContent != nil || !pages.contains(where: { $0.id == page }) {
+      do {
+        let listed = try await api.artifactPages(id: route.id)
+        guard comments === model else { return }
+        guard listed.contains(where: { $0.id == page }) else { return panel.say(CommentText.targetGone) }
+      } catch APIError.unauthorized {
+        return app.expire(rejecting: api)
+      } catch {
+        return panel.say(OfflineText.pageNotSaved)
+      }
+    }
+    showWaiting(comment, live: true)
+  }
+
+  private func showWaiting(_ comment: WaitingComment, live: Bool) {
+    waitingComment = comment
+    stopPendingTaps()
+    pinnedVersion = nil
+    fragment = nil
+    if live, savedContent != nil {
+      pageID = comment.place.pageID
+      updateSaved()
+    } else {
+      pageID = comment.place.pageID
+    }
+  }
+
+  private func openWaitingComment(_ model: ArtifactCommentsModel) async {
+    guard waitingComment != nil else { return }
+    await panel.waitForSheet()
+    guard let comment = waitingComment, comments === model, model.isHere(comment), !Task.isCancelled else { return }
+    waitingComment = nil
+    let path = [model.open(comment)]
+    if panel.isOpen { panel.setPath(path, from: panel.container) } else { openComments(path) }
   }
 
   private func openComments(_ path: [CommentRoute] = [], notice: String? = nil) {
@@ -365,7 +526,7 @@ struct ArtifactScreen: View {
 
   private var markKey: PassageMarkKey {
     PassageMarkKey(
-      loaded: webLoaded, generation: passages.generation, marks: comments?.listing?.passageMarks)
+      loaded: documentShown, generation: passages.generation, marks: comments?.passageMarks)
   }
 
   private func closeComments() {
@@ -560,11 +721,27 @@ struct ArtifactScreen: View {
   }
 
   private func offerComments(_ info: ArtifactInfo, page: ArtifactPageInfo?, version: Int) {
-    let model = ArtifactCommentsModel(
-      target: CommentTarget(
+    offerComments(
+      CommentTarget(
         artifactID: info.id, artifactTitle: info.title, pageID: page?.id, pageTitle: page?.title ?? PhoneText.homePage,
-        version: version),
-      backend: api, drafts: app.commentDrafts(for: api), onUnauthorized: { [app, api] in app.expire(rejecting: api) })
+        version: version), backend: api)
+  }
+
+  private func offerComments(
+    _ target: CommentTarget, backend: any CommentsBackend,
+    readSaved: (@MainActor () async -> OfflineCommentPage?)? = nil
+  ) {
+    comments = commentsModel(target, backend: backend, readSaved: readSaved, marksShownVersion: readSaved != nil)
+  }
+
+  private func commentsModel(
+    _ target: CommentTarget, backend: any CommentsBackend,
+    readSaved: (@MainActor () async -> OfflineCommentPage?)? = nil, marksShownVersion: Bool = false
+  ) -> ArtifactCommentsModel {
+    let model = ArtifactCommentsModel(
+      target: target, backend: backend, drafts: app.commentDrafts(for: api), readSaved: readSaved,
+      marksShownVersion: marksShownVersion, onUnauthorized: { [app, api] in app.expire(rejecting: api) })
+    model.disconnected = pathLost && commentsDisconnected
     model.onPosted = { [weak model, weak panel, passages] anchor in
       guard let model, panel?.model === model else { return }
       Task { await passages.deselect(anchor) }
@@ -574,7 +751,7 @@ struct ArtifactScreen: View {
       panel?.sent(anchor)
       UIAccessibility.post(notification: .announcement, argument: CommentText.posted)
     }
-    comments = model
+    return model
   }
 
   private var contentsMenu: some View {
@@ -719,6 +896,13 @@ struct PageChoice: Identifiable, Equatable {
 private struct SavedDocumentKey: Hashable {
   let copyID: String
   let pageID: String?
+}
+
+private struct SavedReading: Equatable {
+  let content: ObjectIdentifier
+  let reachable: Bool
+  let answered: Bool
+  let active: Bool
 }
 
 private struct LoadKey: Equatable {

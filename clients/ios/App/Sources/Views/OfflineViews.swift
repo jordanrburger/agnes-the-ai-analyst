@@ -103,6 +103,29 @@ struct OfflineBanner: View {
   }
 }
 
+struct WaitingCommentsBanner: View {
+  let count: Int
+  let onOpen: () -> Void
+
+  var body: some View {
+    Button(action: onOpen) {
+      HStack(spacing: 8) {
+        Image(systemName: "text.bubble").accessibilityHidden(true)
+        Text(CommentText.waiting(count))
+          .frame(maxWidth: .infinity, alignment: .leading)
+        Image(systemName: "chevron.forward").font(.caption).accessibilityHidden(true)
+      }
+      .font(.footnote.weight(.semibold))
+      .foregroundStyle(Paper.infoInk)
+      .padding(.horizontal, 16)
+      .frame(minHeight: 44)
+      .background(Paper.infoBackground)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+}
+
 struct OfflineControl: View {
   @Environment(AppModel.self) private var app
   let artifactID: String
@@ -141,7 +164,7 @@ struct OfflineControl: View {
 
   private func status(_ copy: OfflineCopy) -> String {
     metaLine([
-      copy.manifest.kind == .automatic ? OfflineText.recentlyRead : nil, OfflineText.state(copy), OfflineText.size(copy.manifest.size),
+      copy.manifest.kind == .automatic ? OfflineText.recentlyRead : nil, OfflineText.state(copy), OfflineText.size(copy.size),
       copy.manifest.isPartial ? OfflineText.gaps(copy.manifest.allGaps) : nil,
       historical ? OfflineText.onlyCurrent : nil, refusal,
     ])
@@ -176,6 +199,7 @@ struct OfflineRow: View {
   let copy: OfflineCopy
   var activity: OfflineActivity?
   var kept: OfflineKept?
+  var waiting = 0
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
@@ -186,7 +210,7 @@ struct OfflineRow: View {
           .foregroundStyle(Paper.text)
         Text(
           metaLine([
-            copy.outdated ? OfflineText.updateAvailable : copy.manifest.isPartial ? OfflineText.partlySaved : nil, OfflineText.size(copy.manifest.size),
+            copy.outdated ? OfflineText.updateAvailable : copy.manifest.isPartial ? OfflineText.partlySaved : nil, OfflineText.size(copy.size),
             OfflineText.checked(copy.manifest.checkedAt), kept.map(OfflineText.kept),
           ])
         )
@@ -196,6 +220,11 @@ struct OfflineRow: View {
           Label(OfflineText.locked(copy.access), systemImage: "lock")
             .font(.footnote)
             .foregroundStyle(Paper.warnInk)
+        }
+        if waiting > 0 {
+          Label(CommentText.waiting(waiting), systemImage: "text.bubble")
+            .font(.footnote)
+            .foregroundStyle(Paper.textSecondary)
         }
         OfflineRowNote(activity: activity)
       }

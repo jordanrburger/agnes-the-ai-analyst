@@ -125,7 +125,10 @@ final class OfflineAutomaticTests: XCTestCase {
   private func until(_ condition: () -> Bool) async throws {
     let end = ContinuousClock.now.advanced(by: .seconds(30))
     while !condition() {
-      guard ContinuousClock.now < end else { return XCTFail("timed out") }
+      guard ContinuousClock.now < end else {
+        XCTFail("timed out")
+        throw CancellationError()
+      }
       try await Task.sleep(for: .milliseconds(5))
     }
   }
@@ -137,6 +140,7 @@ final class OfflineAutomaticTests: XCTestCase {
     serve("pg_1", version: 1)
     for leaves in [true, false] {
       let timer = Latch()
+      defer { timer.open() }
       let library = await begun(
         makeLibrary(sleep: { seconds in
           if seconds == 5 { await timer.wait() } else { try? await Task.sleep(for: .seconds(seconds)) }
@@ -278,6 +282,7 @@ final class OfflineAutomaticTests: XCTestCase {
     await read(library, page: "pg_1", version: 1)
     let open = try XCTUnwrap(library.content("art_1", pageID: "pg_1", origin: origin))
     let latch = Latch()
+    defer { latch.open() }
     let reads = backend.reads
     backend.onRead { if $0 == reads + 2 { await latch.wait() } }
     let before = fetcher.requests.count
@@ -315,6 +320,7 @@ final class OfflineAutomaticTests: XCTestCase {
     let library = await begun()
     for manual in ["art_2", "art_1"] {
       let latch = Latch()
+      defer { latch.open() }
       let reads = backend.reads
       backend.onRead { if $0 == reads + 1 { await latch.wait() } }
       library.saveRead(OfflineRead(artifactID: "art_1", pageID: nil, version: 3), origin: origin)
@@ -348,6 +354,7 @@ final class OfflineAutomaticTests: XCTestCase {
       for moment in [1, 2] {
         let library = await begun()
         let latch = Latch()
+        defer { latch.open() }
         let reads = backend.reads
         backend.onRead { if $0 == reads + moment { await latch.wait() } }
         library.saveRead(OfflineRead(artifactID: "art_1", pageID: nil, version: 3), origin: origin)
@@ -395,6 +402,7 @@ final class OfflineAutomaticTests: XCTestCase {
     XCTAssertEqual(manifest(library, "art_2")?.isPartial, false)
     library.apply(cellular)
     let latch = Latch()
+    defer { latch.open() }
     let reads = backend.reads
     backend.onRead { if $0 == reads + 1 { await latch.wait() } }
     library.saveRead(OfflineRead(artifactID: "art_3", pageID: nil, version: 3), origin: origin)
@@ -657,6 +665,7 @@ final class OfflineAutomaticTests: XCTestCase {
     ]
     for (name, decline) in declines {
       let timer = Latch()
+      defer { timer.open() }
       let library = await begun(
         makeLibrary(sleep: { seconds in
           if seconds <= 60 { await timer.wait() } else { try? await Task.sleep(for: .seconds(seconds)) }
@@ -706,6 +715,7 @@ final class OfflineAutomaticTests: XCTestCase {
     serve("pg_1", version: 1)
     let library = await begun()
     let latch = Latch()
+    defer { latch.open() }
     backend.onRead { if $0 == 1 { await latch.wait() } }
     library.saveRead(OfflineRead(artifactID: "art_1", pageID: nil, version: 3), origin: origin)
     try await until { latch.arrivals == 1 }
@@ -738,6 +748,7 @@ final class OfflineAutomaticTests: XCTestCase {
       for (index, decline) in declines.enumerated() {
         let library = await begun()
         let latch = Latch()
+        defer { latch.open() }
         let reads = backend.reads
         backend.onRead { if $0 == reads + 1 { await latch.wait() } }
         library.saveRead(OfflineRead(artifactID: "art_1", pageID: nil, version: 3), origin: origin)
@@ -871,6 +882,7 @@ final class OfflineAutomaticTests: XCTestCase {
       backend.set(key, fine)
     }
     let latch = Latch()
+    defer { latch.open() }
     let reads = backend.reads
     backend.onRead { if $0 == reads + 1 { await latch.wait() } }
     library.save("art_1", origin: origin, asking: true)

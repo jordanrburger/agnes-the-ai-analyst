@@ -53,6 +53,8 @@ enum CommentText {
   static let documentBusy = "Your comment on the whole document is still being posted. Try again in a moment."
   static let mentionsConflict =
     "The two comments mention people under the same name, so they were not joined. Both are kept; delete those names from the text of one."
+  static let otherVersion =
+    "Your unsent comment on the whole document is about another version, so the two were not joined. Both are kept; post or discard that one first."
   static let tooManyToJoin =
     "Together the two comments mention more than 20 people, so they were not joined. Both are kept; remove some mentions."
   static let comment = "Comment"
@@ -69,6 +71,17 @@ enum CommentText {
     "This passage is not visible on screen now. It may be in another language or in a closed section."
   static let unsentPassages = "Unsent on passages"
   static let linkUnresolved = "The linked comment could not be found here. These are the comments of this Page."
+  static let saveForLater = "Save for later"
+  static let savedForLater = "Saved on this iPhone. Post it when you have a connection."
+  static let waitingTitle = "Waiting to be posted"
+  static let waitingHint = "Nothing is posted until you open a comment and press Post."
+  static let waitingOffline = "You can post these when you have a connection."
+  static let discard = "Discard"
+  static let discardTitle = "Discard this unsent comment?"
+  static let passageGone = "The passage is not in the text on screen now."
+  static let keepForLater = "Keep for later"
+  static let otherPage = "On another Page"
+  static let reply = "Reply"
   static let tooLong = "This comment is too long."
 
   static func action(_ action: CommentAction) -> String {
@@ -93,6 +106,8 @@ enum CommentText {
     count == 1 ? "1 comment on this passage" : "\(count) comments on this passage"
   }
 
+  static func waiting(_ count: Int) -> String { count == 1 ? "1 comment waiting" : "\(count) comments waiting" }
+
   static func version(_ number: Int) -> String { "version \(number)" }
 
   static func addressedIn(_ number: Int) -> String { "Addressed in version \(number)" }
@@ -106,7 +121,7 @@ enum CommentText {
   }
 
   static func startedOn(_ started: Int, shown: Int) -> String {
-    "You started this on version \(started). Version \(shown) is on screen."
+    "Written on version \(started), you are reading version \(shown)."
   }
 
   static func useVersion(_ number: Int) -> String { "Comment on version \(number) instead" }

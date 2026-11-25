@@ -15,6 +15,39 @@ struct CommentDraft: Codable, Equatable, Sendable {
   var version: Int?
   var attempt: CommentAttempt?
   var passage: PassageDraft?
+  var place: CommentPlace?
+  var later: Bool?
+}
+
+struct CommentPlace: Codable, Hashable, Sendable {
+  let artifactID: String
+  let pageID: String?
+  let threadID: String?
+}
+
+struct WaitingComment: Identifiable, Hashable, Sendable {
+  let place: CommentPlace
+  let anchor: PassageAnchor?
+  let text: String
+
+  var key: CommentDraftKey {
+    CommentDraftKey(artifactID: place.artifactID, pageID: place.pageID, threadID: place.threadID, anchor: anchor)
+  }
+
+  var id: String { key.name }
+
+  var route: CommentRoute {
+    if let threadID = place.threadID { return .thread(threadID) }
+    return anchor.map { .passage(PassageSelection(anchor: $0)) } ?? .compose
+  }
+
+  init?(_ draft: CommentDraft) {
+    let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard draft.later == true, let place = draft.place, !text.isEmpty else { return nil }
+    self.place = place
+    anchor = draft.passage?.anchor
+    self.text = text
+  }
 }
 
 struct PassageDraft: Codable, Equatable, Sendable {
@@ -156,8 +189,13 @@ struct CommentDraftScope {
 
   func passages(artifactID: String, pageID: String?) -> [PassageAnchor] {
     guard isOpen else { return [] }
-    return store.drafts(path).compactMap(\.passage)
+    return store.drafts(path).filter { WaitingComment($0) == nil }.compactMap(\.passage)
       .filter { $0.artifactID == artifactID && $0.pageID == pageID }.map(\.anchor)
+  }
+
+  var waiting: [WaitingComment] {
+    guard isOpen else { return [] }
+    return store.drafts(path).compactMap(WaitingComment.init).sorted { $0.id < $1.id }
   }
 
   func remove(_ key: CommentDraftKey) {

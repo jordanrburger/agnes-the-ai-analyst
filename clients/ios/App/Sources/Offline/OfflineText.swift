@@ -67,6 +67,32 @@ enum OfflineText {
     return copy.manifest.isPartial ? partlySaved : saved
   }
 
+  static let noConnection = "There is no connection."
+  static let commentsNotSaved = "Comments of this Page are not saved on this phone."
+
+  static let commentsTooLarge = "The comments of this artifact are too large to save on this phone. Read them with a connection."
+
+  static func comments(_ page: OfflineCommentPage?, shown: Int) -> [String] {
+    guard let page else { return [commentsNotSaved] }
+    var lines: [String] = []
+    if let date = page.readAt {
+      let version = page.version.flatMap { $0 == shown ? nil : $0 }
+      lines.append(commentsFrom(date, version: version))
+    }
+    if page.omitted > 0 { lines.append(commentsOnline(page.omitted)) }
+    if page.tooLarge { lines.append(commentsTooLarge) }
+    return lines
+  }
+
+  static func commentsFrom(_ date: Date, version: Int? = nil) -> String {
+    let source = version.map { "\(stamp(date)), from version \($0)" } ?? stamp(date)
+    return "Comments from \(source), read only"
+  }
+
+  static func commentsOnline(_ count: Int) -> String {
+    count == 1 ? "1 more comment is only online." : "\(count) more comments are only online."
+  }
+
   static let mediaNotSaved = "Not saved on this phone"
   static let notSaved = "Not saved on this phone. Open it when you have a connection."
   static let pageNotSaved = "This Page is not saved on this phone. Open it when you have a connection."
