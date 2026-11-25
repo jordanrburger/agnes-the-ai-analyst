@@ -2905,6 +2905,32 @@ CATALOG: dict[str, AuditEvent] = {
     "data_package.quality_report.delete": AuditEvent(
         "data_package.quality_report.delete", "mutation", "A data package's stored quality report was removed."
     ),
+    "package_access_request.create": AuditEvent(
+        "package_access_request.create",
+        "mutation",
+        "A reader asked for access to restricted tables of a data package through the operator's configured destination.",
+    ),
+    "package_access_request.deliver": AuditEvent(
+        "package_access_request.deliver",
+        "mutation",
+        "One delivery attempt of a data package access request to the operator's webhook, with its outcome.",
+    ),
+    "package_access_request.decide": AuditEvent(
+        "package_access_request.decide",
+        "mutation",
+        "The operator's approval process reported a decision on a data package access request; the request was "
+        "closed and no access was granted.",
+    ),
+    "access_requests.webhook_secret.update": AuditEvent(
+        "access_requests.webhook_secret.update",
+        "mutation",
+        "The signing secret of the access request webhook was set or removed.",
+    ),
+    "access_requests.webhook_secret.read": AuditEvent(
+        "access_requests.webhook_secret.read",
+        "read",
+        "Whether the access request webhook has a signing secret was read.",
+    ),
     "prompt.delete": AuditEvent(
         "prompt.delete", "mutation", "An admin-authored system prompt override was reset to its default."
     ),
@@ -3812,6 +3838,14 @@ CATALOG: dict[str, AuditEvent] = {
         "asked, the person it acted for, the identity it ran as and the surface, never the parameters or the answer. "
         "A refused call carries the refusal code.",
     ),
+    "data_app.agent_ui_command": AuditEvent(
+        "data_app.agent_ui_command",
+        "mutation",
+        "An agent asked the person's open view of a hosted data app to run a declared UI target: navigate, open, "
+        "fill or click. Params carry the target name and kind, whether it is destructive, the outcome status, the "
+        "agent id when an agent asked, the person it acted for and the surface, never the parameter values or "
+        "what the app answered. A refused command carries the refusal code.",
+    ),
     "data_app.agent_access_set": AuditEvent(
         "data_app.agent_access_set",
         "mutation",
@@ -4503,6 +4537,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "issue.connector_answered": AuditEvent(
         "issue.connector_answered", "mutation", "The answer-first Issue Connector answered a held report."
+    ),
+    "issue.connector_followup_added": AuditEvent(
+        "issue.connector_followup_added",
+        "mutation",
+        "The answer-first Issue Connector added a follow-up answer to a report it answered.",
     ),
     "issue.connector_acked": AuditEvent(
         "issue.connector_acked", "mutation", "An Issue Connector acked the events it posted to its threads."

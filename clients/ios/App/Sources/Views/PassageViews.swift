@@ -136,11 +136,17 @@ struct PhraseButton: View {
   }
 }
 
+private struct PassageLookup: Hashable {
+  let composer: ObjectIdentifier
+  let generation: Int?
+}
+
 struct PassageComposeView: View {
   let model: ArtifactCommentsModel
   let panel: CommentsPanel
   let selection: PassageSelection
   let onDocument: () -> Void
+  @State private var discarding = false
 
   var body: some View {
     let composer = model.composer(threadID: nil, anchor: selection.anchor)
@@ -161,6 +167,9 @@ struct PassageComposeView: View {
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .background(Paper.canvas)
+    .task(id: PassageLookup(composer: ObjectIdentifier(composer), generation: panel.passages?.generation)) {
+      await find(composer)
+    }
     .navigationTitle(CommentText.commentOnPassage)
     .navigationBarTitleDisplayMode(.inline)
     .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -168,13 +177,21 @@ struct PassageComposeView: View {
         if model.mayComment {
           CommentComposerView(
             composer: composer, placeholder: CommentText.commentPlaceholder,
-            focusesOnOpen: true)
-          if composer.passageRefused {
+            focusesOnOpen: !model.isWaiting(anchor: selection.anchor))
+          if composer.passageGone, !model.savesForLater {
+            Text(CommentText.passageGone).font(.footnote).foregroundStyle(Paper.warnInk)
+            ViewThatFits(in: .horizontal) {
+              HStack(spacing: 8) { gone(composer) }
+              VStack(alignment: .leading, spacing: 8) { gone(composer) }
+            }
+          }
+          if composer.mayMoveToDocument {
             Button(CommentText.useDocument) {
               switch model.moveToDocument(composer) {
               case .merged: onDocument()
               case .busy: panel.refusal = CommentText.documentBusy
               case .tooManyMentions: panel.refusal = CommentText.tooManyToJoin
+              case .otherVersion: panel.refusal = CommentText.otherVersion
               case .mentionsConflict: panel.refusal = CommentText.mentionsConflict
               }
             }
@@ -188,6 +205,31 @@ struct PassageComposeView: View {
       .padding(12)
       .background(Paper.surface)
     }
+  }
+
+  private func find(_ composer: CommentComposer) async {
+    guard !model.savesForLater, model.isWaiting(anchor: selection.anchor),
+      let passages = panel.passages, let place = await passages.locate(selection.anchor), !Task.isCancelled
+    else { return }
+    composer.passageGone = place.range == nil
+  }
+
+  @ViewBuilder
+  private func gone(_ composer: CommentComposer) -> some View {
+    Button(CommentText.keepForLater) { panel.setPath([], from: panel.container) }
+      .buttonStyle(.bordered)
+      .frame(minHeight: 44)
+    Button(CommentText.discard, role: .destructive) { discarding = true }
+      .buttonStyle(.bordered)
+      .frame(minHeight: 44)
+      .confirmationDialog(CommentText.discardTitle, isPresented: $discarding, titleVisibility: .visible) {
+        Button(CommentText.discard, role: .destructive) {
+          composer.discard()
+          model.readWaiting()
+          panel.setPath([], from: panel.container)
+        }
+        Button(PhoneText.cancel, role: .cancel) {}
+      }
   }
 
   @ViewBuilder

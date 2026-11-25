@@ -64,7 +64,6 @@ from app.instance_config import (
     get_contribute_skill_enabled,
     get_agent_data_app_access_enabled,
     get_inline_agent_output_enabled,
-    get_texting_style_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_logo_svg,
@@ -2286,7 +2285,6 @@ def build_bootstrap(
         "learned_check_results": get_learned_check_results_enabled(),
         "watch_channel_edit": get_watch_channel_edit_enabled(),
         "inline_agent_output": get_inline_agent_output_enabled(),
-        "texting_style": get_texting_style_enabled(),
         "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
         "compact_agent_panel": get_compact_agent_panel_enabled(),
@@ -2483,6 +2481,13 @@ def _sheet_engine_version() -> str:
     return ENGINE_VERSION
 
 
+def _read_aloud_enabled() -> bool:
+    from app.switches import switch_value
+    from src.artifacts.read_aloud_engine import available
+
+    return bool(switch_value("artifact_read_aloud")) and available()
+
+
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
@@ -2495,6 +2500,7 @@ def _artifact_settings() -> dict[str, Any]:
         "web_editor": bool(switch_value("artifact_web_editor")),
         "editor_assistant": _editor_assistant_settings(),
         "sheets": bool(switch_value("artifact_sheets")),
+        "read_aloud": _read_aloud_enabled(),
         "sheet_engine_version": _sheet_engine_version(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": bool(switch_value("artifact_static_previews")),

@@ -441,7 +441,7 @@ def test_a_viewer_refresh_runs_as_the_reader_and_is_never_stored(client, stack, 
         headers={"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"},
     )
     assert api.status_code == 200, api.text
-    assert api.json()["error"] == "credential_missing"
+    assert api.json()["error"] and "credential_missing" not in api.json()["error"]
     assert api.json()["error_connection"] == {"key": "bigquery", "label": "Google (BigQuery)"}
 
 

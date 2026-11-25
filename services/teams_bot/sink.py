@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from app.chat import session_file_delivery
+from app.chat.answer_views import shows_figures
 from app.chat.reply_cards import (
     Chart,
     Code,
@@ -440,7 +441,11 @@ class TeamsSinkBridge:
                 raw = after_narration(raw, self._turn_text[: self._answer_start])
             self._turn_text, self._answer_start = "", 0
             card = with_answer_card(
-                build_reply_card(raw), data.get("sources"), chooser=self._brand, web_base=self._web_base
+                build_reply_card(raw),
+                data.get("sources"),
+                chooser=self._brand,
+                web_base=self._web_base,
+                with_metric=not shows_figures(raw),
             )
             if cards.wants_card(card) and await self._send_cards(card, raw):
                 return

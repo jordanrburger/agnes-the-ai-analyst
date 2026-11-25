@@ -1406,12 +1406,6 @@ def get_simple_agents_list_enabled() -> bool:
     return bool(switch_value("simple_agents_list"))
 
 
-def get_texting_style_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("texting_style"))
-
-
 def get_inline_agent_output_enabled() -> bool:
     from app.switches import switch_value
 
@@ -2855,6 +2849,7 @@ _DATA_APPS_ENV_DEFAULTS = {
     "default_mem_limit": "1g",
     "default_cpus": 1.0,
     "max_apps_per_user": 3,
+    "max_idle_timeout_s": 172800,
     # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — read-only rootfs off
     # by default (its tmpfs list is unverified against the shipped runtime
     # image), fork-bomb ceiling on.
@@ -4601,6 +4596,7 @@ MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
 MEMORY_RECHECK_INTERVAL_BOUNDS = (14, 0, 365)
 MEMORY_STALE_AFTER_BOUNDS = (90, 0, 3650)
 MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS = (20, 1, 500)
+MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS = (0.9, 0.5, 0.99)
 MEMORY_AUTO_AUDIENCE_HINTS = ("org-wide", "team")
 MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT = ("org-wide",)
 
@@ -4613,6 +4609,13 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
     if math.isnan(value) or math.isinf(value):
         return default
     return min(max(value, lo), hi)
+
+
+def memory_fast_path_catch_target() -> float:
+    default, lo, hi = MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS
+    return _clamped_float(
+        get_value("corporate_memory_v2", "fast_path_catch_target", default=default), default=default, lo=lo, hi=hi
+    )
 
 
 def session_analysis_quiet_minutes() -> int:
@@ -4696,8 +4699,6 @@ def get_memory_config() -> dict | None:
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
         "settle_unproven": bool(switch_value("memory_settle_unproven")),
-        "check_fair_scoring": bool(switch_value("memory_check_fair_scoring")),
-        "keep_unchanged_capture": bool(switch_value("memory_keep_unchanged_capture")),
     }
 
 

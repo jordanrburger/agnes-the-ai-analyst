@@ -16,6 +16,7 @@ from src.repositories import (
     agent_run_shadows_repo,
     agent_runs_repo,
     agents_repo,
+    chat_card_facts_repo,
     client_sessions_repo,
     improvement_proposals_repo,
     llm_calls_repo,
@@ -320,6 +321,9 @@ def test_purging_a_chat_removes_every_copy_and_keeps_the_spend(store, pg_engine_
         _seed_run(f"run-{chat_id}", session_id=chat_id)
         _seed_llm_usage(f"lu-{chat_id}", session_id=chat_id)
         _seed_shadow(chat_id)
+        chat_card_facts_repo().record_parked(
+            session_id=chat_id, request_id=f"req-{chat_id}", frame={"command": "agnes admin user list"}
+        )
         agents_repo().record_scope_snapshot(
             id=f"snap-{chat_id}",
             session_id=chat_id,
@@ -353,6 +357,9 @@ def test_purging_a_chat_removes_every_copy_and_keeps_the_spend(store, pg_engine_
     assert agent_run_shadows_repo().list_for_turn("turn-c1") == []
     assert len(agent_run_shadows_repo().list_for_turn("turn-c2")) == 1
     assert report.agent_run_shadows == 1
+    assert chat_card_facts_repo().parked_cards("c1") == []
+    assert chat_card_facts_repo().parked_cards("c2") == [{"command": "agnes admin user list"}]
+    assert report.card_frames == 1
     assert report.transcript_files == 2
     assert report.usage_events == 1
 

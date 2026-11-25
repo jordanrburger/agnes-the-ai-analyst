@@ -547,6 +547,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/views": ("app views list", "data_app_views_list"),
     "/api/data-apps/{slug}/views/{view}/read": ("app views read", "data_app_view_read"),
     "/api/data-apps/{slug}/actions/{action}/call": ("app actions call", "data_app_action_call"),
+    "/api/data-apps/{slug}/ui-commands": ("app ui run", "data_app_ui_command"),
     "/api/data-apps/{slug}/agent-access": ("app agent-info", "data_app_agent_info"),
     # "Add artifacts to My Stack" — Stack membership for personal file
     # Collections (permission = ownership/sharing, not admin-RBAC grants).
@@ -1814,7 +1815,7 @@ _EXEMPT: dict[str, str] = {
         "no agent can sign out every guest; the CLI reaches it through `agnes admin artifact-guests end-sessions`"
     ),
     "/api/artifacts/{artifact_id}/opened": (
-        "web-app open signal for the person's own Recently opened history; CLI and agent reads must not count as "
+        "open signal of the web app and the iPhone app for the person's own Recently opened history; CLI and agent reads must not count as "
         "opens, so there is no CLI or MCP analogue by design"
     ),
     "/api/artifact-ownership-transfers/{transfer_id}": (
@@ -2334,6 +2335,14 @@ _EXEMPT: dict[str, str] = {
     "/api/artifacts/{artifact_id}/markdown": (
         "the viewer's Download Markdown file response; agents read the same text through `artifact_content` "
         "(MCP) and `agnes artifact read` (same byte-stream download exemption as the archive route below)"
+    ),
+    "/api/artifacts/{artifact_id}/read-aloud": (
+        "the viewer's play button: how many audio parts a version is read in and in which language; no CLI or MCP "
+        "twin by design, since an agent reads the text itself through `artifact_content` and `agnes artifact read`"
+    ),
+    "/api/artifacts/{artifact_id}/read-aloud/{index}": (
+        "one audio part of a version read aloud, played by the viewer; no CLI or MCP twin by design: the response "
+        "is an MP3 byte stream for a person listening, not a JSON-shaped tool result"
     ),
     "/api/artifacts/{artifact_id}/archive": (
         "whole-artifact ZIP download, reached by `agnes artifact export`; no MCP tool by design: the response "
@@ -2904,6 +2913,10 @@ _EXEMPT: dict[str, str] = {
     "/api/issue-connector/v1/answer": (
         "the answer-first hold (#7488): the answer-first connector answers a held report with its own scoped token. "
         "The caller is a machine; people answer through `agnes admin issue reply` and issue_comment"
+    ),
+    "/api/issue-connector/v1/followups": (
+        "the answer-first hold: the answer-first connector adds a follow-up answer to a report it answered, with its "
+        "own scoped token. The caller is a machine; people reply through `agnes admin issue reply` and issue_comment"
     ),
     "/api/issue-connector/v1/feed": (
         "the Issue Connector API (#7448): a connector reads the events of its linked reports with its own scoped "
@@ -3768,6 +3781,25 @@ _EXEMPT: dict[str, str] = {
         "the session sensitivity HTTP provider's token presence/set/clear (write-only vault row), "
         "credential writes are never MCP-exposed; the CLI reaches it through `agnes admin sensitivity-key`"
     ),
+    "/api/data-packages/{slug}/access-requests": (
+        "a reader's own request from the package page, the Not shared with you yet page or the chat card: the "
+        "person's click sends it to the operator's approval process, so a CLI copy would offer nothing the button "
+        "does and no MCP tool sends it, so a model never asks for access on a person's behalf"
+    ),
+    "/api/v1/package-access/card": (
+        "a card in a person's chat: the agent reads and shows it through the `package_access_offer` MCP tool, and "
+        "the person's own click in the browser sends the request; from a terminal the package page shows the same "
+        "state"
+    ),
+    "/api/admin/data-packages/access-requests/decision": (
+        "called by the operator's approval process with a service-account token to close a request; it never "
+        "grants access, so there is no CLI or MCP tool for a person to run"
+    ),
+    "/api/admin/access-requests/webhook-secret": (
+        "access request webhook signing secret (write-only vault row access_requests/webhook_secret), "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning writes' standing exemption in "
+        "CONTRIBUTING.md; the CLI reaches it through `agnes admin access-requests webhook-secret-status|set|clear`"
+    ),
     "/api/admin/ai/key": (
         "AI key presence/set/clear (write-only vault row ai/api_key), "
         "deliberately never MCP-exposed per the 'admin credential-provisioning "
@@ -4133,11 +4165,6 @@ _EXEMPT: dict[str, str] = {
     # over many runs at once — exempt for the same reason, and more so: one
     # call would silence every notice the owner has.
     "/api/v1/agent-runs/attention/acknowledge": _AGENT_RUN_ACK_REASON,
-    "/api/v1/agent-runs/recent": (
-        "the Agents page's 'Today' digest, a web summary of runs the person can already read run by run with "
-        "`agnes agent runs` and the `agent_runs`/`agent_attention` MCP tools; a second CLI and MCP door onto "
-        "the same rows would add no capability"
-    ),
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,
@@ -5642,6 +5669,10 @@ _EXEMPT: dict[str, str] = {
     # have no REST path of their own (see FOUNDATION_TOOL_NAMES), so this is
     # the one new REST route the preview loop adds.
     "/api/data-apps/{slug}/preview-grant": _DATA_APPS_PREVIEW_GRANT_REASON,
+    "/api/data-apps/{slug}/ui-commands/{command_id}/result": (
+        "the open viewer page reports what the app did with a command; a browser-only relay of the person's own "
+        "queue, so no CLI or MCP verb"
+    ),
     "/api/broker/data-apps": (
         "broker replay surface for the sandboxed authoring agent; not a "
         "user-facing API — internal sandbox->server route confined to the "

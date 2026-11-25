@@ -22,6 +22,8 @@ that section exists).
 
 from __future__ import annotations
 
+import dataclasses
+import itertools
 from pathlib import Path
 
 import pytest
@@ -431,6 +433,67 @@ def test_endpoint_only_fact_visible_in_search_via_readable_edge_claim(pg_env, re
     assert dst in subjects
     assert subjects[dst]["attrs"] == {}
     assert subjects[dst]["claim_count"] == 0  # own-claims-only, matching claims()
+
+
+def test_search_reads_the_same_through_the_narrowed_candidates(pg_env, repo, monkeypatch):
+    import src.sharepoint_access.scope as scope_module
+    from src.repositories import users_repo
+
+    _seed_uploader("uploader1")
+    _seed_collection(collection_id=CORPUS_A, created_by="uploader1")
+    _seed_collection(collection_id=CORPUS_B, created_by="uploader1")
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a1")
+    _seed_corpus_file(corpus_id=CORPUS_B, file_id="cf_b1")
+    own_a = repo.create_node(type="engagement")
+    repo.add_claim(
+        fact_id=own_a,
+        corpus_file_id="cf_a1",
+        corpus_id=CORPUS_A,
+        file_sha256="sha1",
+        quote="In A.",
+        attrs={"status": "open"},
+    )
+    own_b = repo.create_node(type="engagement")
+    repo.add_claim(
+        fact_id=own_b,
+        corpus_file_id="cf_b1",
+        corpus_id=CORPUS_B,
+        file_sha256="sha1",
+        quote="In B.",
+        attrs={"status": "open"},
+    )
+    via_a = repo.create_node(type="engagement")
+    via_b = repo.create_node(type="engagement")
+    for end, file_id, corpus in ((via_a, "cf_a1", CORPUS_A), (via_b, "cf_b1", CORPUS_B)):
+        edge = repo.create_edge(src=own_b, type="relates_to", dst=end)
+        repo.add_claim(edge_id=edge, corpus_file_id=file_id, corpus_id=corpus, file_sha256="sha1", quote="Linked.")
+    moving = repo.create_node(type="engagement")
+    repo.add_claim(fact_id=moving, corpus_file_id="cf_b1", corpus_id=CORPUS_A, file_sha256="sha1", quote="Moving.")
+    for user, corpora in (("rex", [CORPUS_A]), ("wanda", [CORPUS_A, CORPUS_B])):
+        users_repo().create(id=user, email=f"{user}@test.com", name=user)
+        for corpus in corpora:
+            _make_group_with_grant(pg_env, group_name=f"g-{user}-{corpus}", collection_id=corpus, member_user_id=user)
+
+    expected = {"rex": {own_a, own_b, via_a, moving}, "wanda": {own_a, own_b, via_a, via_b, moving}}
+    filtered_ids = {"rex": {own_a}, "wanda": {own_a, own_b}}
+    for (user, ids), sp in itertools.product(expected.items(), (False, True)):
+        reader = dataclasses.replace(_scope(_dict_user(user)), sp_enforced=sp)
+        narrowed = [repo.search(reader, type="engagement", limit=k) for k in (1, 100)]
+        with monkeypatch.context() as patched:
+            patched.setattr(scope_module, "SUPERSET_MAX_CLAIMS", -1)
+            walked = [repo.search(reader, type="engagement", limit=k) for k in (1, 100)]
+        assert narrowed == walked, (user, sp)
+        assert {s["id"] for s in walked[1]["subjects"]} == ids, (user, sp)
+        assert walked[0]["limit_applied"] is True, (user, sp)
+        filtered = {}
+        for min_claims in (0, scope_module.FILTER_NARROWING_MIN_CLAIMS):
+            with monkeypatch.context() as patched:
+                patched.setattr(scope_module, "FILTER_NARROWING_MIN_CLAIMS", min_claims)
+                filtered[reader.narrows_filtered_search("engagement")] = repo.search(
+                    reader, type="engagement", filters={"status": "open"}
+                )
+        assert filtered[True] == filtered[False], (user, sp)
+        assert {s["id"] for s in filtered[True]["subjects"]} == filtered_ids[user], (user, sp)
 
 
 def test_endpoint_only_fact_visible_in_neighbors_via_readable_edge_claim(pg_env, repo):

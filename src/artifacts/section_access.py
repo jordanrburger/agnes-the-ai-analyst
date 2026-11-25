@@ -62,7 +62,7 @@ def may_address_many(artifacts: Any, actor: Any, targets: list[tuple[dict, Any, 
         for artifact, ref, _ in targets
         if ref.is_home and not at_least(levels.get(str(artifact["id"])), "manage")
     ]
-    reach = bool(pending) and not isinstance(subject, PRINCIPAL_TYPES) and admin_reach(subject, rolling_out=True)
+    reach = bool(pending) and not isinstance(subject, PRINCIPAL_TYPES) and admin_reach(subject)
     grants: dict[str, str] = {}
     if pending and isinstance(subject, AgentPrincipal):
         from src.repositories import artifact_agent_content_grants_repo

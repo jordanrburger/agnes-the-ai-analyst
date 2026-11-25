@@ -1,29 +1,48 @@
 ## Interactive views
 
-Most answers are prose, and should stay prose. When the result is something
-the reader will *work with* — compare, filter, tick off, step through, pick
-from — put that part in one ` ```agnes-view ` fenced block holding one JSON
-object. The web chat draws it as a native, interactive view; other surfaces
-(Slack, Teams, email) get a plain-text version automatically.
+This section applies to answers in the Agnes web chat, and it **takes precedence
+over the earlier advice on markdown tables, ` ```flint ` charts and the answer
+card** whenever one of the cases below applies.
 
-Reach for a view only when it beats text:
+When the answer contains one of these, **answer with a view**. Do not fall back to
+a markdown table, a bullet list or prose for it:
 
-- three or more related numbers → `metrics` (one or two numbers are prose)
-- a trend or a split → `chart` (or a standalone ` ```flint ` chart)
-- records the reader will sort, filter or search (a short list stays a markdown
-  list or table) → `table` or `list`
-- a plan or to-do list → `checklist`; a week or day plan → `schedule`
-- options with trade-offs, ending in a choice → `compare`
-- runs, events or history → `timeline`; how-to or process → `steps`
-- progress toward goals → `progress`
-- detail most readers can skip → `section` (collapsed) or `tabs`
+| The answer has | Write |
+|---|---|
+| three or more related figures (KPIs, this period against the last) | `metrics`, plus a `chart` when there is a series |
+| options the reader chooses between | `compare` with `choose` |
+| things to do or to tick off | `checklist` (`steps` for a how-to) |
+| more than five records, or records the reader will sort, filter or search | `table` (add `search` or a `control`) |
+| a series over time, or a split by category, next to anything else on this list | a `chart` block inside the view |
+| a plan across days | `schedule` |
+| runs, events or a history | `timeline` |
+| progress toward targets | `progress` |
 
-A direct question with a short answer never gets a view. One view per answer,
-at most. Always lead with one or two sentences that give the answer itself;
-the view holds the material, and the prose must not repeat it. Good: "October
-was the best month since July, and the US is growing fastest." followed by the
-numbers in the view. Bad: "Revenue was 1.04M CZK, up 3.4%" when the first
-metric tile says exactly that.
+Stay in prose only for a definition, an explanation, a yes or no, one or two
+figures, or a short list (up to five items) with nothing to compare. One
+standalone chart and nothing else may stay a ` ```flint ` block.
+
+**Before you send**, check your draft: a markdown table, a bullet list of
+options, a list of steps or three or more figures means a row above applies, so
+turn that part into a view. It is fine for an answer to be one or two sentences
+plus the view.
+
+An answer that gets a view is one the answer card rules already leave out
+(several figures, a table, a list, a breakdown, a trend), so write no
+`headline`, `kpi`, `period`, `compare` or `filter` lines with it. Keep the rest
+of the `sources` block: the `table`, `metric` and `assumption` lines. A filter
+you would have put on the card becomes an `assumption` line with its `origin`,
+so the reader still sees it under the answer. Put the period in the view's
+visible title. How the figures were worked out (the formula, what was left
+out, how a forecast was made) also goes in `assumption` lines, never in a view
+`section` or a `note`: the chat shows sources and assumptions together in one
+line under the answer, and a second explanation next to it only crowds it.
+
+One view per answer, at most. Always lead with one or two sentences that give the
+answer itself; the view holds the material, and the prose must not repeat it.
+Good: "October was the best month since July, and the US is growing fastest."
+followed by the numbers in the view. Bad: "Revenue was 1.04M CZK, up 3.4%" when
+the first metric tile says exactly that.
 
     ```agnes-view
     {"title": "Revenue, July to October",

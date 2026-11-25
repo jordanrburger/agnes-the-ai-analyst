@@ -19,6 +19,7 @@ shaped like ``{"status": "failed"}``, is treated as a success and marked
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -68,6 +69,8 @@ logger = logging.getLogger(__name__)
 #: isolation with a retry, not this key.
 FIT_IDEMPOTENCY_KEY = "session-topics-fit"
 FIT_N_INIT = 10
+EMBED_SLICE = 16
+EMBED_SECONDS_PER_RUN = 300.0
 
 
 class EmbedderDegraded(RuntimeError):
@@ -348,11 +351,22 @@ def _embed_pending(facets: Any, embeddings: Any, cfg: dict[str, Any]) -> int | N
     if not pending:
         return 0
 
-    vectors = embed_builtin_texts([text for _, text, _ in pending])
-    if vectors is None:
-        _record_degradation("embedder_degraded", "embed_builtin_texts returned None")
-        logger.warning("session-topics: embedder degraded on this worker; restart to recover")
-        return None
+    vectors: list[list[float]] = []
+    deadline = time.monotonic() + EMBED_SECONDS_PER_RUN
+    for start in range(0, len(pending), EMBED_SLICE):
+        slice_started = time.monotonic()
+        part = embed_builtin_texts([text for _, text, _ in pending[start : start + EMBED_SLICE]])
+        if part is None:
+            if vectors:
+                break
+            _record_degradation("embedder_degraded", "embed_builtin_texts returned None")
+            logger.warning("session-topics: embedder degraded on this worker; restart to recover")
+            return None
+        vectors.extend(part)
+        now = time.monotonic()
+        if now + (now - slice_started) >= deadline:
+            break
+    pending = pending[: len(vectors)]
 
     now = datetime.now(UTC)
     embeddings.upsert_many(
@@ -398,7 +412,7 @@ def _assign_pending(topics: Any, run: dict[str, Any]) -> int:
     if not centroids:
         return 0
 
-    pending = topics.rows_needing_assignment(run["id"], EMBEDDING_VERSION)
+    pending = topics.rows_needing_assignment(run["id"], EMBEDDING_VERSION, run["embedding_model"])
     if not pending:
         return 0
 

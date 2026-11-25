@@ -113,6 +113,12 @@ limited the service to other groups, "Ask an admin for access" sends your reques
 the admins' Inbox; you get a notice when they decide, and can connect it then. A
 service nobody has added to Agnes yet can only be added by an admin, in MCP sources.
 
+A chat works without your admin rights, so an admin needs a service shared with
+them like everyone else. For an admin the card says so and offers "Give me access",
+which shares the service with you at once. When nobody could be let in yet, the
+card links to the service in MCP sources, where you check its Member Access and
+tools. If you paused Admin mode, the card offers the ordinary request instead.
+
 You don't have to wait for the agent to offer it. On an agent you own, choose
 **+ → Connection** in the chat box, or **Add** on the **Works with** card in the
 agent's panel, and pick the service. Type a name to find one, or to ask for one

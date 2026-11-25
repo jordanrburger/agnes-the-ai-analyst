@@ -1,10 +1,7 @@
-import { bootSwitchOn } from './bootSwitch'
 import type { ThinkingMoment } from '../../patterns/motion'
 import type { ToolPart } from './model'
 import type { Segment } from './segments'
 import { progressLine } from './steps'
-
-export const textingStyleOn = (): boolean => bootSwitchOn('texting_style')
 
 const STATUS_MAX = 80
 
@@ -19,9 +16,11 @@ export const updateKeys = (segments: readonly Segment[]): ReadonlySet<string> =>
     (last, segment, index) => (segment.kind === 'steps' ? index : last),
     -1,
   )
+  const firstDecision = segments.findIndex((segment) => segment.kind === 'decision')
+  const bound = firstDecision === -1 ? lastSteps : Math.min(lastSteps, firstDecision)
   return new Set(
     segments.flatMap((segment, index) =>
-      segment.kind === 'text' && index < lastSteps ? [segment.key] : [],
+      segment.kind === 'text' && index < bound ? [segment.key] : [],
     ),
   )
 }
@@ -38,7 +37,10 @@ export const liveStatus = (parts: readonly ToolPart[], writing: boolean): LiveSt
   return { label: 'Thinking…', moment: 'thinking' }
 }
 
-export const heldKey = (segments: readonly Segment[]): string | null => {
-  const last = segments.at(-1)
-  return last?.kind === 'text' ? last.key : null
+export const heldKeys = (segments: readonly Segment[]): ReadonlySet<string> => {
+  const lastOther = segments.reduce(
+    (last, segment, index) => (segment.kind === 'text' ? last : index),
+    -1,
+  )
+  return new Set(segments.slice(lastOther + 1).map((segment) => segment.key))
 }

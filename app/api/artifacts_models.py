@@ -418,6 +418,11 @@ class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
         default=None,
         description="Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
     )
+    offline_copies: bool | None = Field(
+        default=None,
+        description="Only in GET /api/artifacts/{id}: whether this instance lets the iPhone app save artifacts to "
+        "read without a connection.",
+    )
     ownership_transfer: OwnershipTransfer | None = Field(
         default=None,
         description="The pending ownership offer, present only for the owner who made it and the person it is "
@@ -807,6 +812,50 @@ class ArtifactSummarySuggestion(_Out):
     summary: str | None = None
     keywords: list[str]
     suggestion_token: str
+
+
+class ArtifactReadAloudVoice(_Out):
+    id: str
+    name: str
+    gender: str
+    default: bool
+
+
+class ArtifactReadAloudLanguage(_Out):
+    code: str
+    label: str
+    voices: list[ArtifactReadAloudVoice] = Field(default_factory=list)
+
+
+class ArtifactReadAloudMark(_Out):
+    part: int = Field(description="The audio part this sentence is in.")
+    at: float = Field(description="Where in that part the sentence starts, as a share of its length from 0 to 1.")
+    text: str = Field(description="The sentence as it stands in the document, before it is turned into speech.")
+    block: bool = Field(description="The sentence starts a paragraph, heading, list item or table row.")
+
+
+class ArtifactReadAloudPlan(_Out):
+    version: int
+    language: str = Field(description="The language the document is read in: the voice's language.")
+    detected_language: str
+    voice: str | None = Field(default=None, description="The voice reading it; null until its language is detected.")
+    languages: list[ArtifactReadAloudLanguage]
+    status: Literal["preparing", "ready", "failed"] = Field(
+        description="`preparing` while the background job is still making parts; `ready` when every part is made."
+    )
+    chunks: int = Field(description="How many audio parts the document is read in; fetch them in order from 0.")
+    texts: list[str] = Field(
+        default_factory=list,
+        description="The words each part says, after brackets, symbols and abbreviations are turned into speech.",
+    )
+    ready: list[bool] = Field(default_factory=list, description="For each part, whether its audio is made.")
+    truncated: bool = Field(
+        default=False, description="The document is longer than read aloud reads; the parts stop before its end."
+    )
+    marks: list[ArtifactReadAloudMark] = Field(
+        default_factory=list,
+        description="Where each sentence starts in the audio, in reading order, so a reader can start from any of them.",
+    )
 
 
 class ArtifactEmbedCodesResponse(_Out):

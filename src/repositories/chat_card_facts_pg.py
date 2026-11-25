@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any
 
@@ -9,6 +10,7 @@ from sqlalchemy.engine import Engine
 _HUMAN = "('approved', 'denied', 'answered', 'dismissed')"
 _STATE = (
     "CASE WHEN outcome IS NOT NULL THEN outcome "
+    "WHEN parked_frame IS NOT NULL THEN 'pending' "
     "WHEN COALESCE(deadline, raised_at + interval '30 minutes') + interval '1 minute' < now() THEN 'unknown' "
     "ELSE 'pending' END"
 )
@@ -87,6 +89,28 @@ class ChatCardFactsPgRepository:
                 params,
             )
 
+    def record_parked(self, *, session_id: str, request_id: str, frame: dict[str, Any]) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO chat_card_facts (session_id, request_id, kind, raised_at, parked_frame) "
+                    "VALUES (:s, :r, 'approval', now(), CAST(:f AS jsonb)) ON CONFLICT (session_id, request_id) "
+                    "DO UPDATE SET parked_frame = EXCLUDED.parked_frame"
+                ),
+                {"s": session_id, "r": request_id, "f": json.dumps(frame)},
+            )
+
+    def parked_cards(self, session_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT parked_frame FROM chat_card_facts WHERE session_id = :s AND outcome IS NULL "
+                    "AND parked_frame IS NOT NULL ORDER BY raised_at"
+                ),
+                {"s": session_id},
+            ).scalars()
+            return [dict(row) for row in rows if isinstance(row, dict)]
+
     def report(self, since: datetime, pushes_since: datetime) -> dict[str, list[dict[str, Any]]]:
         queries = (("kinds", _KINDS, since), ("outcomes", _OUTCOMES, since), ("pushes", _PUSHES, pushes_since))
         with self._engine.connect().execution_options(
@@ -96,6 +120,19 @@ class ChatCardFactsPgRepository:
                 name: [dict(row) for row in conn.execute(sa.text(query), {"since": start}).mappings()]
                 for name, query, start in queries
             }
+
+    def scrub_sessions(self, session_ids: list[str]) -> int:
+        if not session_ids:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE chat_card_facts SET parked_frame = NULL "
+                    "WHERE session_id = ANY(:ids) AND parked_frame IS NOT NULL"
+                ),
+                {"ids": list(session_ids)},
+            )
+        return int(result.rowcount or 0)
 
     def prune_older_than(self, days: int) -> int:
         with self._engine.begin() as conn:

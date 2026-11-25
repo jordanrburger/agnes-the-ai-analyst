@@ -265,9 +265,9 @@ def test_an_unattended_approval_is_refused_once_the_editor_lost_access(
     from unittest.mock import AsyncMock
 
     from app.chat import tool_approvals
-    from app.chat.manager import ChatManager
+    from app.chat.manager import ChatManager, LiveSession
     from app.chat.persistence import ChatRepository
-    from app.chat.types import Surface
+    from app.chat.types import SessionState, Surface
 
     c, owner, wf = _world(seeded_app_both)
     repo = ChatRepository(None)
@@ -280,13 +280,17 @@ def test_an_unattended_approval_is_refused_once_the_editor_lost_access(
     manager._repo = repo
     manager._provider = SimpleNamespace()
     manager._deliver_local_approval = AsyncMock()
-    live = SimpleNamespace(
+    now = datetime.now(UTC)
+    live = LiveSession(
         chat_id=session.id,
         agent_id="agent-1",
         profile="workflow-designer",
         user_email="analyst@test.com",
-        surface="web",
-        approvals_shadowed=False,
+        surface=Surface.WEB.value,
+        state=SessionState.ACTIVE,
+        handle=None,
+        started_at=now,
+        last_activity=now,
     )
     allow = lambda: asyncio.run(manager._auto_allow_if_approved(live, {"tool": "mcp__x__y"}, "req-1"))  # noqa: E731
 

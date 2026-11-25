@@ -2,12 +2,14 @@ import { MessageSquare, Plus, Trash2, X } from 'lucide-react'
 import { IconButton } from '../../patterns/IconButton'
 import { AppAskThread } from './AppAskThread'
 import type { AskChat } from './askHistory'
+import type { ChatApi } from '../chat/api'
 import type { ChatSession } from '../chat/useChatSession'
 import { useState, type ReactNode } from 'react'
 
 export interface AskSheetProps {
   brand: string
   session: ChatSession
+  client: ChatApi
   chatId: string | null
   chats: AskChat[]
   onSelect: (id: string | null, agentId?: string | null) => void
@@ -20,6 +22,7 @@ export interface AskSheetProps {
 export function AskSheet({
   brand,
   session,
+  client,
   chatId,
   chats,
   onSelect,
@@ -98,7 +101,13 @@ export function AskSheet({
         </IconButton>
       </header>
       <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
-        <AppAskThread session={session} chatId={chatId} brand={brand} fullChatLink={false} />
+        <AppAskThread
+          session={session}
+          client={client}
+          chatId={chatId}
+          brand={brand}
+          fullChatLink={false}
+        />
       </div>
       {footer}
     </section>

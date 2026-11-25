@@ -190,10 +190,31 @@ final class PassageTests: XCTestCase {
     let mark = script.calls.last { $0.body == PassageScript.mark }
     let range = offsets("Costs fall", in: text)
     XCTAssertEqual(mark?.arguments["offsets"] as? [Int], [range.lowerBound, range.upperBound])
-    XCTAssertEqual(mark?.arguments.keys.sorted(), ["offsets", "token"])
+    XCTAssertEqual(mark?.arguments.keys.sorted(), ["offsets", "token", "waiting"])
     XCTAssertEqual(reader.places["t2"], .found(0..<5))
     XCTAssertEqual(reader.places["t3"], .ambiguous)
     XCTAssertEqual(reader.places["t4"], .missing)
+  }
+
+  func testAWaitingCommentIsMarkedApartByNumbersOnlyAndIsNoThreadOfASelection() async {
+    let script = FakePassageScript()
+    let range = offsets("Costs fall", in: text)
+    script.read = FakePassageScript.snapshot(text, range.lowerBound, range.upperBound)
+    let reader = await marked(
+      script,
+      [
+        PassageMark(id: "t1", anchor: PassageAnchor(exact: "Intro"), open: true),
+        PassageMark(id: "waiting/x", anchor: PassageAnchor(exact: "Costs fall"), open: true, isWaiting: true),
+        PassageMark(id: "waiting/y", anchor: PassageAnchor(exact: "Costs rise"), open: true, isWaiting: true),
+      ])
+    let mark = script.calls.last { $0.body == PassageScript.mark }
+    XCTAssertEqual(mark?.arguments["offsets"] as? [Int], [range.lowerBound, range.upperBound, 0, 5])
+    XCTAssertEqual(mark?.arguments["waiting"] as? Int, 1)
+    script.answers[PassageScript.hit] = [NSNumber(value: 0)]
+    let hit = await reader.thread(at: .zero)
+    XCTAssertEqual(hit, "waiting/x")
+    guard case .passage(let selection) = await reader.capture() else { return XCTFail("no passage") }
+    XCTAssertEqual(selection.threadIDs, [])
   }
 
   func testATapOpensTheShortestPassageUnderItAndNothingForAForgedAnswer() async {
@@ -394,18 +415,18 @@ final class PassageTests: XCTestCase {
     let before = try await view.evaluateJavaScript("document.documentElement.outerHTML") as? String
     let range = offsets("fall", in: shown.text)
     let numbers = [range.lowerBound, range.upperBound]
-    let marked = await script.call(PassageScript.mark, ["token": 1, "offsets": numbers])
+    let marked = await script.call(PassageScript.mark, ["token": 1, "offsets": numbers, "waiting": 0])
     XCTAssertEqual(PassageValue.bool(marked), true)
     let after = try await view.evaluateJavaScript("document.documentElement.outerHTML") as? String
     XCTAssertEqual(before, after)
     _ = await script.call(PassageScript.read, ["token": 5, "slot": 0])
     _ = await script.call(PassageScript.read, ["token": 6, "slot": 2])
-    let overlapped = await script.call(PassageScript.mark, ["token": 1, "offsets": numbers])
+    let overlapped = await script.call(PassageScript.mark, ["token": 1, "offsets": numbers, "waiting": 0])
     XCTAssertEqual(PassageValue.bool(overlapped), true)
-    let foreign = await script.call(PassageScript.mark, ["token": 2, "offsets": numbers])
+    let foreign = await script.call(PassageScript.mark, ["token": 2, "offsets": numbers, "waiting": 0])
     XCTAssertEqual(PassageValue.bool(foreign), false)
     _ = try await view.evaluateJavaScript("document.getElementById('p').firstChild.data = 'Other'; 1")
-    let changed = await script.call(PassageScript.mark, ["token": 1, "offsets": numbers])
+    let changed = await script.call(PassageScript.mark, ["token": 1, "offsets": numbers, "waiting": 0])
     XCTAssertEqual(PassageValue.bool(changed), false)
     script.remove(from: view)
   }
@@ -418,7 +439,7 @@ final class PassageTests: XCTestCase {
       """)
     let read = PassageSnapshot.decode(await script.call(PassageScript.read, ["token": 1, "slot": 1]))
     let snapshot = try XCTUnwrap(read)
-    _ = await script.call(PassageScript.mark, ["token": 1, "offsets": [0, snapshot.text.utf16.count]])
+    _ = await script.call(PassageScript.mark, ["token": 1, "offsets": [0, snapshot.text.utf16.count], "waiting": 0])
     _ = try await view.evaluateJavaScript(
       "CSS.highlights.forEach((one) => one.forEach((range) => range.collapse && range.collapse())); CSS.highlights.clear(); 1")
     let plain = try await hit("plain", view, script)
@@ -439,7 +460,7 @@ final class PassageTests: XCTestCase {
     let body = try XCTUnwrap(read).text
     let quotes = ["Costs fall", "Costs rise", "Click", "Focus"].map { offsets($0, in: body) }
     _ = await script.call(
-      PassageScript.mark, ["token": 1, "offsets": quotes.flatMap { [$0.lowerBound, $0.upperBound] }])
+      PassageScript.mark, ["token": 1, "offsets": quotes.flatMap { [$0.lowerBound, $0.upperBound] }, "waiting": 0])
     let before = [try await hit("a", view, script), try await hit("b", view, script)]
     XCTAssertEqual(before, [[0], [1]])
     let clickable = [try await hit("c", view, script), try await hit("d", view, script)]
@@ -463,7 +484,7 @@ final class PassageTests: XCTestCase {
     let body = try XCTUnwrap(read).text
     let quote = offsets("StartFinish", in: body)
     let numbers = (0..<PassageLimits.marks).flatMap { _ in [quote.lowerBound, quote.upperBound] }
-    let marked = await script.call(PassageScript.mark, ["token": 1, "offsets": numbers])
+    let marked = await script.call(PassageScript.mark, ["token": 1, "offsets": numbers, "waiting": 0])
     XCTAssertEqual(PassageValue.bool(marked), true)
     _ = try await view.evaluateJavaScript(
       "setInterval(() => { document.getElementById('clock').firstChild.data = String(Date.now()); }, 100); 1")

@@ -27,7 +27,7 @@ import os
 from datetime import datetime, timezone
 from typing import Optional
 
-from cli.config import _config_dir, get_token
+from cli.config import _config_dir, base_token, get_token
 
 _MARKER_FILENAME = "token_nudge_state.json"
 _DEFAULT_RENEW_DAYS = 7
@@ -190,7 +190,7 @@ def maybe_print_nudge(*, now: Optional[datetime] = None) -> bool:
         renew_days = get_renew_days()
         if renew_days <= 0:
             return False
-        token = get_token()
+        token = base_token(get_token())
         if not token:
             return False
         left = days_remaining(token, now=now)

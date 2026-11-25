@@ -2188,7 +2188,6 @@ describe('Inbox resolves in place', () => {
     await userEvent.keyboard('{ArrowDown}')
     await userEvent.keyboard('a')
     expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
-    expect(calls.map((c) => c.path)).not.toContain('/api/v1/agent-runs/recent')
   })
 })
 
@@ -2234,26 +2233,9 @@ describe('Inbox fixes an agent in place', () => {
   beforeEach(() => {
     handlers.set('GET /api/v1/agents/index', () => json({ agents: [agent] }))
     handlers.set('GET /api/v1/agent-schedules', () => json({ data: [asking] }))
-    handlers.set('GET /api/v1/agent-runs/recent', () =>
-      json({
-        since: '2026-10-22T00:00:00Z',
-        data: [
-          {
-            id: 'run_1',
-            agent_id: 'a1',
-            trigger_kind: 'schedule',
-            trigger_ref: 'sch_1',
-            status: 'failed',
-            needs_attention: true,
-            usage: {},
-            started_at: CREATED_AT,
-          },
-        ],
-      }),
-    )
   })
 
-  it('retries a failed agent from its row and sums up today above the agents', async () => {
+  it('retries a failed agent from its row', async () => {
     handlers.set('POST /api/v1/agents/pipeline-digest/schedules/sch_1/runs', () =>
       json({ run_id: 'run_2' }),
     )
@@ -2262,9 +2244,6 @@ describe('Inbox fixes an agent in place', () => {
     )
     mount([], [[]])
     const agents = await screen.findByRole('region', { name: 'Agents' })
-    expect(await within(agents).findByRole('region', { name: 'Today' })).toHaveTextContent(
-      '1 failed',
-    )
     await userEvent.click(within(agents).getByRole('button', { name: 'Retry: Pipeline digest' }))
     await toastShown('Running Pipeline digest again')
     expect(posts()).toEqual(

@@ -87,7 +87,7 @@ def table_access(table_id: str, user: Any, passthrough_ids: set[str]) -> dict | 
     if restriction is None and table_id in passthrough_ids:
         return {
             "state": PASSTHROUGH,
-            "reason": "This table runs on your own source access.",
+            "reason": "Your own access in the source decides whether you can query it.",
             "hidden_columns": [],
         }
     return restriction

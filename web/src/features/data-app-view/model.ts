@@ -104,3 +104,96 @@ export function pinnableTabs(
     .slice(0, MAX_PINNABLE_TABS)
     .map((tab) => ({ id: tab.id, label: tab.label }))
 }
+
+export const FRAME_COMMAND_TYPE = 'agnes:command'
+export const FRAME_COMMAND_RESULT_TYPE = 'agnes:command-result'
+export const FRAME_COMMAND_TIMEOUT_MS = 12000
+export const MAX_COMMAND_MESSAGE_CHARS = 500
+export const MAX_COMMAND_RESULT_CHARS = 16000
+
+export type UiCommandKind = 'navigate' | 'open' | 'fill' | 'click'
+
+export interface UiCommand {
+  id: string
+  target: string
+  kind: UiCommandKind
+  description: string
+  destructive: boolean
+  parameters: Record<string, unknown>
+  agent: string
+  expiresInMs: number
+}
+
+export interface UiCommandReport {
+  ok: boolean
+  message: string
+  result?: unknown
+  declined?: boolean
+}
+
+const COMMAND_KINDS: readonly string[] = ['navigate', 'open', 'fill', 'click']
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function uiCommandsFrom(data: unknown): UiCommand[] {
+  const list = isRecord(data) && Array.isArray(data.commands) ? data.commands : []
+  return list.flatMap((raw): UiCommand[] => {
+    if (!isRecord(raw)) return []
+    const { id, target, kind, description, destructive, parameters, agent, expires_in } = raw
+    if (typeof id !== 'string' || id === '' || typeof target !== 'string') return []
+    if (typeof kind !== 'string' || !COMMAND_KINDS.includes(kind)) return []
+    return [
+      {
+        id,
+        target,
+        kind: kind as UiCommandKind,
+        description: typeof description === 'string' ? description : target,
+        destructive: destructive === true,
+        parameters: isRecord(parameters) ? parameters : {},
+        agent: typeof agent === 'string' && agent !== '' ? agent : 'An agent',
+        expiresInMs: typeof expires_in === 'number' ? Math.max(0, expires_in * 1000) : 15000,
+      },
+    ]
+  })
+}
+
+export function commandMessage(command: UiCommand) {
+  return {
+    type: FRAME_COMMAND_TYPE,
+    id: command.id,
+    target: command.target,
+    kind: command.kind,
+    parameters: command.parameters,
+  }
+}
+
+export function commandResultFromFrame(data: unknown, id: string): UiCommandReport | null {
+  if (!isRecord(data) || data.type !== FRAME_COMMAND_RESULT_TYPE) return null
+  if (data.id !== id || typeof data.ok !== 'boolean') return null
+  const message =
+    typeof data.message === 'string' ? data.message.slice(0, MAX_COMMAND_MESSAGE_CHARS) : ''
+  const report: UiCommandReport = { ok: data.ok, message }
+  if (data.result !== undefined) {
+    const text = JSON.stringify(data.result)
+    const size = text === undefined ? 0 : new TextEncoder().encode(text).length
+    if (size <= MAX_COMMAND_RESULT_CHARS) report.result = data.result
+  }
+  return report
+}
+
+export const DECLINED_REPORT: UiCommandReport = {
+  ok: false,
+  declined: true,
+  message: 'The person declined the command.',
+}
+
+export const FRAME_SILENT_REPORT: UiCommandReport = {
+  ok: false,
+  message: 'The app did not answer the command in time.',
+}
+
+export function confirmationLine(command: UiCommand): string {
+  return `${command.agent} wants to: ${command.description}`
+}

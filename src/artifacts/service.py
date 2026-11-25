@@ -1263,6 +1263,7 @@ class ArtifactsService:
             self._events_committed()
             if head == number:
                 thumbs.refresh(artifact_id)
+                self._enqueue_read_aloud(artifact_id, number)
             enqueue_index(artifact_id)
             previews.enqueue_after_publish(artifact_id)
             self._request_code_review(artifact_id)
@@ -1607,6 +1608,17 @@ class ArtifactsService:
             )
         except Exception:
             log.exception("artifacts: could not enqueue a summary for %s/v%s", artifact_id, number)
+
+    def _enqueue_read_aloud(self, artifact_id: str, number: int) -> None:
+        try:
+            from app.switches import switch_value
+            from src.artifacts.read_aloud_engine import available
+            from src.artifacts.read_aloud_render import enqueue_render
+
+            if switch_value("artifact_read_aloud") and available():
+                enqueue_render(artifact_id, number)
+        except Exception:
+            log.exception("artifacts: could not enqueue read aloud for %s/v%s", artifact_id, number)
 
     def _request_code_review(self, artifact_id: str, *, strict: bool = False) -> None:
         """A ``viewer`` artifact's head gets the security review its viewer
@@ -2195,6 +2207,9 @@ class ArtifactsService:
         from src.artifacts.code_review import resolve_version_holds
 
         resolve_version_holds(artifact_id, number, "Version deleted")
+        from src.artifacts import read_aloud
+
+        read_aloud.forget_version(artifact_id, number)
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
@@ -2524,7 +2539,7 @@ class ArtifactsService:
         if user_id and not self._restricted(actor):
             from app.auth.elevation import admin_reach
 
-            if admin_reach({**actor, "id": user_id} if isinstance(actor, dict) else user_id, rolling_out=True):
+            if admin_reach({**actor, "id": user_id} if isinstance(actor, dict) else user_id):
                 return
         if level is None:
             raise NotFound("no such artifact")
@@ -3602,6 +3617,9 @@ class ArtifactsService:
                 conn, artifact_id, list(dict.fromkeys([*keys, *preview_keys, *derived, *listed_assets]))
             )
         thumbs.delete(artifact_id)
+        from src.artifacts import read_aloud
+
+        read_aloud.forget(artifact_id)
         from src.repositories import resource_grants_repo
 
         resource_grants_repo().delete_by_resource("artifact", artifact_id)

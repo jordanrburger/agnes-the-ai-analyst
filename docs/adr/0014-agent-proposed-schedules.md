@@ -47,9 +47,9 @@ The owner can ask the agent in plain words to change, pause, resume or delete on
 
 ## Amendment (2026-11-16, draft for sign-off): "Everything" lets schedules from chat apply at once
 
-Status: proposed (TEAG-2106; needs the product owner's and the security reviewer's sign-off before `settings_follow_approval_level` is turned on outside development instances).
+Status: proposed (TEAG-2106; needs the product owner's and the security reviewer's sign-off).
 
-Since `agent_chat_setup`, an agent changes its own schedules through `agent_settings_update` (and `my_settings_update`, `my_schedule_set`) in the owner's live turn, and those changes applied at once with an Undo. That broke the invariant above. With the rollout switch `settings_follow_approval_level` on, the invariant becomes:
+Since `agent_chat_setup`, an agent changes its own schedules through `agent_settings_update` (and `my_settings_update`, `my_schedule_set`) in the owner's live turn, and those changes applied at once with an Undo. That broke the invariant above. With the approval level deciding, the invariant becomes:
 
 > An agent never grants itself unattended runs, unless the person chose "Everything" for that agent.
 

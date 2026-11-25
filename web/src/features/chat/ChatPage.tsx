@@ -90,6 +90,7 @@ import { scheduleProposalsApi } from '../schedule-proposals/api'
 import { settingsChangesApi } from '../settings-changes/api'
 import { conversationalAgentsApi } from '../conversational-agents/api'
 import { chatConnectionsApi } from '../chat-connections/api'
+import { packageAccessApi } from '../package-access/api'
 import { workflowRunCardApi } from '../workflow-run-card/api'
 import { canAddConnection } from '../chat-connections/access'
 import { ConnectionPickerDialog } from '../chat-connections/ConnectionPickerDialog'
@@ -223,7 +224,6 @@ export interface ChatPageProps {
   agentChatSetup?: boolean
   handoffChains?: boolean
   quickChoices?: boolean
-  approvalAskAgain?: boolean
   questionOffers?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string, pinned?: boolean) => void
@@ -344,7 +344,6 @@ export const ChatPage = ({
   agentChatSetup = false,
   handoffChains = false,
   quickChoices = false,
-  approvalAskAgain = false,
   questionOffers = false,
   onCreated,
   onOpen,
@@ -403,6 +402,7 @@ export const ChatPage = ({
   const conversationalAgentsClient = useMemo(() => conversationalAgentsApi(api), [api])
   const chatConnectionsClient = useMemo(() => chatConnectionsApi(api), [api])
   const workflowRunCardClient = useMemo(() => workflowRunCardApi(api), [api])
+  const packageAccessClient = useMemo(() => packageAccessApi(api), [api])
   const opened = useRef<string | null>(chatId)
   const createdHere = useRef<string | null>(null)
   const startedHere = useRef<string | null>(null)
@@ -1489,7 +1489,6 @@ export const ChatPage = ({
     client,
     memory: userMemory?.on === true,
     quickChoices,
-    askAgain: approvalAskAgain,
     focusComposer: () => textareaRef.current?.focus(),
     onApproval: session.decide,
     onAnswer: session.answer,
@@ -2110,6 +2109,7 @@ export const ChatPage = ({
             conversationalAgents={conversationalAgentsClient}
             chatConnections={chatConnectionsClient}
             workflowRunCards={workflowRunCardClient}
+            packageAccess={packageAccessClient}
             fileChips={
               chatId ? { chatId, saves, onPreview: openPreview, delivered: files.delivered } : null
             }

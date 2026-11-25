@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { fencedViewOf, hasOpenView, splitViews, viewKeyOf } from './fence'
+import { fencedViewOf, hasOpenView, splitViews, viewKeyOf, viewShowsFigures } from './fence'
 import { withPlainViews } from './plain'
 
 const body = '{"blocks":[{"type":"note","text":"Hi"}]}'
 const answer = `Lead.\n\n\`\`\`agnes-view\n${body}\n\`\`\`\n\nAfter.`
 
 describe('view fences', () => {
+  it('knows when a drawn view shows figures', () => {
+    const metrics = '{"blocks":[{"type":"metrics","items":[{"label":"Revenue","value":1}]}]}'
+    expect(viewShowsFigures(`Lead.\n\n\`\`\`agnes-view\n${metrics}\n\`\`\``)).toBe(true)
+    expect(viewShowsFigures(answer)).toBe(false)
+    expect(viewShowsFigures('Lead.\n\n```agnes-view\n{"blocks": [')).toBe(false)
+    expect(viewShowsFigures('Lead.\n\n```agnes-view\n{"blocks": "not a list"}\n```')).toBe(false)
+  })
+
   it('splits text around a view', () => {
     expect(splitViews(answer)).toEqual([
       { kind: 'text', text: 'Lead.\n\n' },

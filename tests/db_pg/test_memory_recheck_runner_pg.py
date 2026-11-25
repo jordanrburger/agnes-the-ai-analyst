@@ -144,14 +144,7 @@ def test_an_emptied_group_item_waits_without_failing_and_is_checked_once_its_gro
     from src.repositories import memory_checks_repo, user_group_members_repo
 
     real = switches.switch_value
-    monkeypatch.setattr(
-        switches,
-        "switch_value",
-        lambda name: (
-            name == "memory_group_checks"
-            or (name != "memory_team_hint_scope" and real(name))
-        ),
-    )
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_team_hint_scope" and real(name))
     group_id = world.add_group("Finance", [], [])
     item_id = _item(world, "Bench is anyone without hours.", audience=f"group:{group_id}")
     _request(item_id)

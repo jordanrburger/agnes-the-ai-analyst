@@ -1,4 +1,4 @@
-import { VIEW_LANGUAGE } from './schema'
+import { parseView, VIEW_LANGUAGE, type ViewBlock } from './schema'
 
 const SEALED = new RegExp(`^\\s*(\`{3,}|~{3,})${VIEW_LANGUAGE}[^\\n]*\\n([\\s\\S]*?)\\n\\1\\s*$`)
 const ANY = new RegExp(
@@ -37,3 +37,19 @@ export const viewKeyOf = (source: string): string => {
   for (let i = 0; i < source.length; i += 1) hash = ((hash << 5) + hash + source.charCodeAt(i)) | 0
   return (hash >>> 0).toString(36)
 }
+
+const showsFigures = (blocks: readonly ViewBlock[]): boolean =>
+  blocks.some((block) =>
+    block.type === 'tabs'
+      ? block.tabs.some((tab) => showsFigures(tab.blocks))
+      : block.type === 'section'
+        ? showsFigures(block.blocks)
+        : block.type === 'metrics',
+  )
+
+export const viewShowsFigures = (text: string): boolean =>
+  splitViews(text).some((piece) => {
+    if (piece.kind !== 'view') return false
+    const parsed = parseView(piece.source)
+    return parsed !== null && showsFigures(parsed.view.blocks)
+  })

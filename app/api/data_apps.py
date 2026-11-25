@@ -178,6 +178,7 @@ def is_reserved_draft_branch(branch: str | None) -> bool:
 
 _IDLE_TIMEOUT_MIN = 60
 _IDLE_TIMEOUT_MAX = 172800
+_DRAFT_IDLE_TIMEOUT_S = 1800
 
 _FILES_CACHE_TTL_MIN = 0
 _FILES_CACHE_TTL_MAX = 86400
@@ -231,6 +232,7 @@ _CONFIG_DEFAULTS = {
     "default_mem_limit": "1g",
     "default_cpus": 1.0,
     "max_apps_per_user": 3,
+    "max_idle_timeout_s": 172800,
     "code_open_max_bytes": 524288,
     "code_tree_max_entries": 5000,
     "code_upload_max_file_bytes": 5242880,
@@ -1128,6 +1130,7 @@ def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False)
     out["usage_tracking"] = usage.tracking_enabled(row)
     out["criticality"] = (row.get("criticality") or 3) if kind == "hosted" else None
     out["size"], out["resources"] = _size_fields(row) if kind == "hosted" else (None, None)
+    out["sleep_limits"] = _sleep_limits(cfg) if kind == "hosted" else None
     out["parent_slug"] = None
     if row.get("is_draft") and row.get("parent_app_id"):
         parent = data_apps_repo().get(row["parent_app_id"])
@@ -1324,16 +1327,58 @@ def _require_admin_for_size(user: dict, name: str) -> None:
         raise _invalid_size(name)
 
 
+def _owner_idle_timeout_limit(cfg: dict) -> int:
+    try:
+        value = int(cfg.get("max_idle_timeout_s", _IDLE_TIMEOUT_MAX))
+    except (TypeError, ValueError):
+        return _IDLE_TIMEOUT_MAX
+    return max(_IDLE_TIMEOUT_MIN, min(value, _IDLE_TIMEOUT_MAX))
+
+
+def _owner_pause_allowed() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_owner_pause"))
+
+
+def _sleep_limits(cfg: dict) -> dict:
+    return {
+        "max_idle_timeout_s": _owner_idle_timeout_limit(cfg),
+        "owner_pause_allowed": _owner_pause_allowed(),
+    }
+
+
+def _require_admin_for_sleep_setting(user: dict, cfg: dict, idle_timeout_s: int | None, sleep_mode: str | None) -> None:
+    limit = _owner_idle_timeout_limit(cfg)
+    above_limit = idle_timeout_s is not None and idle_timeout_s > limit
+    pause_refused = sleep_mode == "pause" and not _owner_pause_allowed()
+    if not (above_limit or pause_refused):
+        return
+    from app.auth.elevation import admin_reach
+
+    if admin_reach(user):
+        return
+    if above_limit:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "idle_timeout_above_limit", "max_idle_timeout_s": limit},
+        )
+    raise HTTPException(status_code=403, detail={"error": "admin_required_for_pause"})
+
+
 def _plan_runtime_settings(row: dict, payload: PatchDataAppRequest, user: dict) -> tuple[dict, dict, list[str]]:
     _reject_linked(row)
     updates: dict[str, Any] = {}
     changes: dict[str, Any] = {}
+    cfg = _effective_config()
     if payload.idle_timeout_s is not None:
         value = _clamp_idle_timeout(payload.idle_timeout_s)
         if value != row.get("idle_timeout_s"):
+            _require_admin_for_sleep_setting(user, cfg, value, None)
             updates["idle_timeout_s"] = value
             changes["idle_timeout_s"] = {"from": row.get("idle_timeout_s"), "to": value}
     if payload.sleep_mode is not None and payload.sleep_mode != row.get("sleep_mode"):
+        _require_admin_for_sleep_setting(user, cfg, None, payload.sleep_mode)
         updates["sleep_mode"] = payload.sleep_mode
         changes["sleep_mode"] = {"from": row.get("sleep_mode"), "to": payload.sleep_mode}
     if payload.files_cache_ttl_s is not None:
@@ -2426,6 +2471,13 @@ class DataAppResources(BaseModel):
     cpus: float | None = None
 
 
+class DataAppSleepLimits(BaseModel):
+    """What an owner may choose for the app's sleep settings; an Admin is not bound by it."""
+
+    max_idle_timeout_s: int
+    owner_pause_allowed: bool
+
+
 class DataAppSerialized(BaseModel):
     """Public shape of one data app row — mirrors ``_serialize()`` exactly,
     minus the dropped ``secrets_enc``/``service_token_id`` columns."""
@@ -2447,6 +2499,11 @@ class DataAppSerialized(BaseModel):
     mem_limit: str | None = None
     size: str | None = None
     resources: DataAppResources | None = None
+    sleep_limits: DataAppSleepLimits | None = Field(
+        default=None,
+        description="The longest idle timeout an owner may choose and whether an owner may choose pause mode; "
+        "null for a linked app.",
+    )
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
     files_cache_ttl_s: int | None = None
@@ -2946,7 +3003,11 @@ async def patch_data_app(
 
     **Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s``,
     ``sleep_mode`` (``recreate``|``pause``) and ``files_cache_ttl_s`` take
-    effect live; ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are
+    effect live. An owner may raise ``idle_timeout_s`` only up to
+    ``sleep_limits.max_idle_timeout_s`` (``403 idle_timeout_above_limit``) and
+    may choose ``pause`` only while ``sleep_limits.owner_pause_allowed`` is true
+    (``403 admin_required_for_pause``); an Admin sets either on any app, and a
+    value an app already has stays. ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are
     baked into the container, so the response carries ``redeploy_required``
     and ``redeploy_required_fields`` and a redeploy applies them. ``size`` is
     one of ``xsmall``, ``small``, ``medium``, ``large`` and is set by an Admin
@@ -3011,7 +3072,9 @@ async def patch_data_app(
             audience.enter_context(audience_lease(slug))
             row = repo.get_by_slug(slug) or row
         if _runtime_settings_requested(payload):
-            runtime_updates, runtime_changes, redeploy_fields = _plan_runtime_settings(row, payload, user)
+            runtime_updates, runtime_changes, redeploy_fields = await run_in_threadpool(
+                _plan_runtime_settings, row, payload, user
+            )
 
         # --- Phase 1: validate EVERY requested field before writing ANYTHING. ---
         # A mixed body (e.g. {"description": ..., "data_package_ids": ...}) must
@@ -3327,6 +3390,8 @@ async def create_data_app(
         _require_pg_for_size()
 
     cfg = _effective_config()
+    if not linked:
+        await run_in_threadpool(_require_admin_for_sleep_setting, user, cfg, idle_timeout_s, payload.sleep_mode)
     # Quota is admin-exempt, so the race this lease guards against (two
     # concurrent requests both observing count < max_apps_per_user) only
     # exists for non-admin callers — skip the lease entirely for Admin.
@@ -3385,8 +3450,10 @@ async def create_data_app(
             repo_url=payload.repo_url,
             repo_branch=payload.repo_branch,
         )
-        kwargs["idle_timeout_s"] = idle_timeout_s if idle_timeout_s is not None else cfg["default_idle_timeout_s"]
-        kwargs["sleep_mode"] = payload.sleep_mode if payload.sleep_mode is not None else cfg["default_sleep_mode"]
+        default_idle_timeout_s = min(cfg["default_idle_timeout_s"], _owner_idle_timeout_limit(cfg))
+        default_sleep_mode = cfg["default_sleep_mode"] if _owner_pause_allowed() else "recreate"
+        kwargs["idle_timeout_s"] = idle_timeout_s if idle_timeout_s is not None else default_idle_timeout_s
+        kwargs["sleep_mode"] = payload.sleep_mode if payload.sleep_mode is not None else default_sleep_mode
 
         try:
             app_id = repo.create(**kwargs)
@@ -4006,11 +4073,13 @@ async def create_draft(
     repo = data_apps_repo()
     _refuse_taken_slug(draft_slug, user, repo)
     try:
+        cfg = await run_in_threadpool(_effective_config)
         draft_id = repo.create_draft(
             parent_app_id=parent["id"],
             slug=draft_slug,
             branch=payload.branch,
             owner_user_id=parent["owner_user_id"],
+            idle_timeout_s=min(_DRAFT_IDLE_TIMEOUT_S, _owner_idle_timeout_limit(cfg)),
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")

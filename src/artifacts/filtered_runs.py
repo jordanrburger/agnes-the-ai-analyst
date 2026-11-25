@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import provenance, reader_filters, reader_params, result_records, verified_metrics
+from src.artifacts import error_text, provenance, reader_filters, reader_params, result_records, verified_metrics
 from src.artifacts.audience import COMPUTE
 from src.artifacts.errors import ArtifactError
 from src.artifacts.live_data import _LAPSE_TEXT, LiveDataService, _is_authorization_failure
@@ -663,7 +663,7 @@ class FilteredRuns:
             return entry
         except Exception as exc:  # noqa: BLE001
             message = self.live._error_text(exc)
-            log.warning("artifacts: filtered run of %s failed: %s", artifact["id"], message)
+            log.warning("artifacts: filtered run of %s failed: %s", artifact["id"], error_text.raw_text(exc))
             entry = {
                 "status": "failed",
                 "artifact_id": artifact["id"],

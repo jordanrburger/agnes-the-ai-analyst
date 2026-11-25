@@ -2506,7 +2506,8 @@ Google credential instead of the service identity. What it changes and every ref
 - **Redirect URI on the existing Google sign-in client.** Passthrough reuses
   `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`; there is no second client or
   secret. Add `https://<your-host>/api/source-credentials/callback` to the
-  client's authorized redirect URIs, next to `/auth/google/callback`. Unlike
+  client's authorized redirect URIs, next to `/auth/google/callback` when the
+  client also serves Google sign-in. Unlike
   sign-in, this URI is not taken from the incoming request: it is built from
   the instance's public URL (`PUBLIC_URL`, then `server.public_url`, then
   `AGNES_BASE_URL` / `SERVER_URL`), and with none of them set the connect flow
@@ -2515,6 +2516,48 @@ Google credential instead of the service identity. What it changes and every ref
   the alias host loses the session cookie at the callback and has to start
   again from the canonical host. A domain migration adds the new host's
   callback before the cutover, like the sign-in one.
+- **A Google identity for every person who queries a passthrough table.**
+  The connect step
+  accepts only a Google account whose verified email equals the person's
+  Agnes email and refuses any other as `identity_mismatch`: **Connect** on
+  `/settings/connections` shows it, the connect offered right after sign-in
+  audits it and continues to the original page unconnected (within the
+  ten minutes the connect request stays valid; after that it lands on
+  `/settings/connections`). This is true on
+  an instance where people sign in through Entra, Okta or another single
+  sign-on too: Agnes sign-in and the Google identity BigQuery checks are
+  separate. Use Google Workspace or Cloud Identity users in the organization
+  that owns the OAuth client's Cloud project, so the consent screen can stay
+  **Internal**; a company on Microsoft 365 typically federates Cloud Identity
+  with Entra, so the Google step can reuse the Microsoft sign-in. Google
+  accounts outside that organization (for example a personal Google account
+  created for the work address) need an **External** consent screen. In
+  production that needs Google's verification for `cloud-platform.read-only`;
+  in the *Testing* publishing status only the named test users (at most 100)
+  can consent, and their refresh tokens expire after seven days, so they
+  reconnect every week.
+- **Sign-in through single sign-on, Google only for BigQuery.** The connect
+  step reads `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` directly and does not
+  check `auth.providers`. To keep the Google button off the login page, set
+  the effective provider list explicitly (unset or empty offers
+  Google sign-in once the client is configured) and leave `google` out of it, keeping whichever
+  provider the instance already signs in with and adding none it does not
+  offer yet: `providers: [sso, password]` under `auth:` in `instance.yaml`
+  on an instance that already offers both, or `AGNES_AUTH_PROVIDERS=sso,password`
+  where that override is set, since it wins (`microsoft` instead of `sso` in
+  either form for the native Microsoft provider); the
+  Google sign-in routes then answer `404`, and only
+  `/api/source-credentials/callback` is needed on the client, not
+  `/auth/google/callback`. With `google` in the effective list (or no list
+  set at all), the client also exposes Google sign-in; once
+  `/auth/google/callback` is registered too, that is a second door whose
+  own policies
+  (the consent screen's audience, `auth.allowed_domain`, any group
+  restriction) decide who self-provisions, independent of who the single
+  sign-on admits. A single sign-on continues into Google's consent screen
+  while any BigQuery connection or table is passthrough and the person has
+  no active connection; a declined offer comes back at a later sign-in, at most
+  once every ten minutes in one browser session.
 - **Consent screen scopes.** The connect flow asks for `openid`, `email` and
   `https://www.googleapis.com/auth/cloud-platform.read-only` with offline
   access. While any BigQuery connection or table is passthrough, Google sign-in (`/auth/google/login`) asks for the
@@ -2547,9 +2590,10 @@ Google credential instead of the service identity. What it changes and every ref
     ends the refresh tokens.
 
   Without them, people see `credential_expired` until they reconnect.
-- **IAM for every person who queries.** `roles/bigquery.jobUser` on the
-  billing project (`data_source.bigquery.billing_project`, or `project` when
-  unset) plus read access to the data (`roles/bigquery.dataViewer` on the
+- **IAM for every person who queries.** `roles/bigquery.jobUser` and
+  `roles/serviceusage.serviceUsageConsumer` on the billing project
+  (`data_source.bigquery.billing_project`, or `project` when unset) plus
+  read access to the data (`roles/bigquery.dataViewer` on the
   datasets or tables, or authorized views, and fine-grained or masked reader
   on any policy tags they should see). `roles/bigquery.readSessionUser` is not
   needed: results download through the BigQuery REST API, because the Storage

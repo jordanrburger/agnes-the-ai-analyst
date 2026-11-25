@@ -339,7 +339,12 @@ def get_catalog_table_detail(
     columns = table_columns(conn, user, table_id, table)
     last_sync_state = fetch_sync_state_row_for_registry_row(table, sync_state_repo().get_table_state) or {}
     last_sync = last_sync_state.get("last_sync")
-    size_bytes = last_sync_state.get("file_size_bytes") or last_sync_state.get("uncompressed_size_bytes")
+    is_remote = (table.get("query_mode") or "local") == "remote"
+    size_bytes = (
+        None
+        if is_remote
+        else (last_sync_state.get("file_size_bytes") or last_sync_state.get("uncompressed_size_bytes"))
+    )
 
     return {
         "id": table["id"],
@@ -350,7 +355,7 @@ def get_catalog_table_detail(
         "icon": table.get("icon"),
         "query_mode": table.get("query_mode") or "local",
         "source_type": table.get("source_type"),
-        "rows": last_sync_state.get("rows"),
+        "rows": None if is_remote else last_sync_state.get("rows"),
         "size_bytes": size_bytes,
         "last_sync": last_sync.isoformat() if hasattr(last_sync, "isoformat") else last_sync,
         "columns": columns,

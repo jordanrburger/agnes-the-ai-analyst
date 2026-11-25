@@ -9,7 +9,6 @@ from src.corporate_memory.scope import ALL
 logger = logging.getLogger(__name__)
 
 TEAM_SWITCH = "memory_team_hint_scope"
-GROUP_CHECKS_SWITCH = "memory_group_checks"
 TEAM_HINT = "team"
 TEAM_HINT_GROUP_KEY = "team_hint_group"
 TEAM_HINT_CHOICES_KEY = "team_hint_choices"
@@ -42,12 +41,6 @@ def team_hint_scope_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(TEAM_SWITCH))
-
-
-def group_checks_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(GROUP_CHECKS_SWITCH))
 
 
 def team_scope(groups: Mapping[str, str]) -> AuthorScope:

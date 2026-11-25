@@ -1,3 +1,4 @@
+import { retryWhileServerIsAway } from '../../api/queryClient'
 import { handoffsApi } from '../../features/agent-handoffs/api'
 import { handoffPermissionsApi } from '../../features/agent-handoffs/permissionsApi'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -111,7 +112,6 @@ import { ShareDialog } from '../../features/share-dialog/ShareDialog'
 import { Note } from '../../patterns/Note'
 import { dialogOpener } from '../../patterns/DialogShell'
 import { SplitView } from '../../patterns/SplitView'
-import { AgentsToday, RECENT_RUNS_KEY, useRecentRuns } from '../../features/agent-fixes/AgentsToday'
 import { StateView } from '../../patterns/StateView'
 import { PickAgent, PickTemplate } from '../../features/agents-list/paneStates'
 import {
@@ -933,7 +933,7 @@ function AgentsRoute() {
     queryKey: ['agent-topics-list', openAgent?.id ?? null],
     queryFn: () => conversationApi.topics(openAgent?.id ?? ''),
     enabled: topicsOn && openAgent !== null && paintGate,
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
   useEffect(() => {
     if (!topicsOn) return
@@ -1101,21 +1101,9 @@ function AgentsRoute() {
   const adminHint =
     !simpleList && Boolean(index.data?.is_admin) && !adminHintHidden && (agents ?? []).length > 0
   const agentsNext = bootstrap.switches?.agents_inbox_next ?? false
-  const recentRuns = useRecentRuns(api, agentsNext && paintGate && view !== 'templates')
-  const today =
-    agentsNext && view !== 'templates' && (recentRuns.data?.data.length ?? 0) > 0 ? (
-      <AgentsToday
-        api={api}
-        agents={index.data?.agents}
-        schedules={ownerSchedules.data?.data}
-        defaultOpensHere={agnesHere}
-        link={(href, children) => <AppLink href={href}>{children}</AppLink>}
-      />
-    ) : null
   const notices =
-    adminHint || chatNotice || today ? (
+    adminHint || chatNotice ? (
       <>
-        {today}
         {adminHint ? (
           <Note
             tone="neutral"
@@ -1687,7 +1675,6 @@ function AgentsRoute() {
           isAdmin={Boolean(index.data?.is_admin)}
           onChanged={() => {
             void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
-            void queryClient.invalidateQueries({ queryKey: [RECENT_RUNS_KEY] })
           }}
           onClose={close}
         />

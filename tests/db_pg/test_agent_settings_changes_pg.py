@@ -285,6 +285,7 @@ def test_a_failed_apply_restores_what_it_already_changed(settings_world, monkeyp
     from app.api import agent_self_settings
 
     world = settings_world
+    _at_level(world, "everything")
 
     def broken(*_args, **_kwargs):
         raise RuntimeError("schedule store down")
@@ -536,7 +537,6 @@ def _at_level(world, level: str, limit: str = "everything"):
 
     world.flags["approval_levels"] = True
     world.flags["approval_level_limit"] = limit
-    world.flags["settings_follow_approval_level"] = True
     user_preferences_repo().set_approval_level("owner1", level)
 
 
@@ -627,14 +627,11 @@ def test_an_instant_share_from_chat_needs_the_persons_own_agent(settings_world):
 
     world = settings_world
     world.flags["chat_artifact_sharing"] = True
-    world.flags["settings_follow_approval_level"] = True
     tool, args = "mcp__agnes__artifact_share", {"artifact_id": "a1", "users": ["pavel@example.com"]}
     own = _live_turn(world)
     shared = _live_turn(world, email=GRANTEE, user_id="grantee1")
     assert share_request.grant(tool, args, OWNER, own.id, world.agent_id) == share_request.GRANT_KEY
     assert share_request.grant(tool, args, GRANTEE, shared.id, world.agent_id) is None
-    world.flags["settings_follow_approval_level"] = False
-    assert share_request.grant(tool, args, GRANTEE, shared.id, world.agent_id) == share_request.GRANT_KEY
 
 
 def test_a_confirmed_own_setup_change_keeps_the_version_my_settings_undo_restores(settings_world):
@@ -667,16 +664,11 @@ def test_own_setup_keeps_the_check_line_and_a_routine_delete_follows_the_level(s
     assert [row["name"] for row in agent_schedules_repo().list_for_agent(world.agent_id)] == ["Morning"]
 
 
-@pytest.mark.parametrize("follow_level", [True, False])
-def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_world, follow_level):
-    from datetime import UTC, datetime
-
-    from src.agent_tasks.when import schedule_to_utc, zone_of
+def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_world):
     from src.repositories import agent_schedules_repo
 
     world = settings_world
     _at_level(world, "everything")
-    world.flags["settings_follow_approval_level"] = follow_level
     repo = agent_schedules_repo()
     repo.create(id="s-night", agent_id=world.agent_id, name="Nightly", schedule="daily 03:00", prompt="Sweep.")
     repo.create(
@@ -701,8 +693,7 @@ def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_w
         change = world.client.post(f"{PATH}/{change['id']}/confirm", headers=_auth(world.owner)).json()
     assert change["status"] == "applied", change
     stored = {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)}
-    morning = schedule_to_utc("daily 08:00", zone_of("Europe/Prague"), datetime.now(UTC))
-    assert stored == {**held, "Morning": (morning, None)}
+    assert stored == {**held, "Morning": ("daily 08:00", "Europe/Prague")}
     undone = world.client.post(f"{PATH}/{change['id']}/undo", headers=_auth(world.owner))
     assert undone.status_code == 200, undone.text
     assert {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)} == held
@@ -761,16 +752,15 @@ def test_an_applied_card_points_to_undo_and_the_next_turn_hears_each_outcome(set
 
 
 @pytest.mark.parametrize(
-    ("switch_on", "own_zone", "named", "expected_zone"),
+    ("own_zone", "named", "expected_zone"),
     [
-        (True, None, None, "Europe/Prague"),
-        (True, "America/New_York", None, None),
-        (True, None, "America/New_York", "America/New_York"),
-        (False, None, None, None),
+        (None, None, "Europe/Prague"),
+        ("America/New_York", None, None),
+        (None, "America/New_York", "America/New_York"),
     ],
 )
 def test_a_schedule_set_from_the_web_chat_reads_the_browser_zone_only_without_one_of_the_persons_own(
-    settings_world, switch_on, own_zone, named, expected_zone
+    settings_world, own_zone, named, expected_zone
 ):
     from datetime import UTC, datetime
 
@@ -780,8 +770,6 @@ def test_a_schedule_set_from_the_web_chat_reads_the_browser_zone_only_without_on
 
     world = settings_world
     _at_level(world, "everything")
-    world.flags["settings_follow_approval_level"] = True
-    world.flags["chat_schedule_browser_timezone"] = switch_on
     if own_zone:
         personal_agent_settings_repo().update("owner1", timezone=own_zone)
     session = _live_turn(world)
@@ -811,8 +799,6 @@ def test_a_browser_zone_retime_matching_the_old_time_in_the_owners_zone_still_mo
 
     world = settings_world
     _at_level(world, "everything")
-    world.flags["settings_follow_approval_level"] = True
-    world.flags["chat_schedule_browser_timezone"] = True
     session = _live_turn(world)
     remember_browser_zone(session.id, OWNER, "Europe/Prague")
     first = {"schedules": [{"name": "Weekly", "schedule_local": "cron 0 9 * * 1", "prompt": "Report."}]}

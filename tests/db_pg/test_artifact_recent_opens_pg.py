@@ -755,6 +755,138 @@ def test_an_ordinary_stack_pat_is_refused(env, pg_engine):
         assert env["c"].request(method, path, json=body, headers=stack).status_code == 403, path
 
 
+def _login(user_id: str, email: str, *, scope: str = "cli-login", claims: dict | None = None) -> tuple[str, dict]:
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    token = create_access_token(
+        user_id=user_id, email=email, token_id=token_id, typ="pat", extra_claims={"scope": scope, **(claims or {})}
+    )
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name="Agnes for iPhone",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    return token_id, _auth(token)
+
+
+def test_the_persons_own_login_reads_the_list_and_changes_nothing(env, pg_engine):
+    from src.repositories import access_token_repo
+
+    pub = _create(env)
+    _record(READER_ID, pub["id"], datetime.now(UTC))
+    token_id, login = _login(READER_ID, "other@test.com")
+    r = env["c"].get(LIST, headers=login)
+    assert r.status_code == 200, r.text
+    assert r.headers["cache-control"] == "private, no-store"
+    assert [(i["artifact_id"], i["accessible"]) for i in r.json()["items"]] == [(pub["id"], True)]
+    for method, path, body in (
+        ("DELETE", LIST, None),
+        ("POST", REMOVE, {"artifact_id": pub["id"]}),
+        ("GET", SETTINGS, None),
+        ("PUT", SETTINGS, {"retention_days": 7}),
+    ):
+        assert env["c"].request(method, path, json=body, headers=login).status_code == 403, (method, path)
+    assert len(_rows(pg_engine, READER_ID)) == 1
+    env["switch"]["recent"] = False
+    off = env["c"].get(LIST, headers=login)
+    assert off.status_code == 404 and off.json()["detail"]["error"] == "recent_artifacts_disabled"
+    env["switch"]["recent"] = True
+    access_token_repo().revoke(token_id)
+    assert env["c"].get(LIST, headers=login).status_code == 401
+
+
+def test_an_admins_own_login_keeps_its_narrowed_surface(env, pg_engine):
+    hidden = _create(env, instance_audience="shared")
+    _record("admin1", hidden["id"], datetime.now(UTC), title="Seen before")
+    _token_id, login = _login("admin1", "admin@test.com")
+    [item] = env["c"].get(LIST, headers=login).json()["items"]
+    assert item["accessible"] is False and item["title_seen"] == "Seen before"
+
+
+@pytest.mark.parametrize(
+    ("scope", "claims"),
+    [
+        ("mcp-headless", None),
+        ("cowork", None),
+        ("general", None),
+        ("cli-login", {"scopes": ["issue-connector"]}),
+        ("cli-login", {"chat_session_id": "someone-elses-chat"}),
+    ],
+)
+def test_only_the_login_itself_reads_the_list(env, scope, claims):
+    _token_id, headers = _login(READER_ID, "other@test.com", scope=scope, claims=claims)
+    assert env["c"].get(LIST, headers=headers).status_code in (401, 403)
+
+
+def test_a_service_accounts_login_is_refused(env, pg_engine):
+    _sql(pg_engine, "UPDATE users SET kind = 'service' WHERE id = :id", id=READER_ID)
+    _token_id, login = _login(READER_ID, "other@test.com")
+    assert env["c"].get(LIST, headers=login).status_code == 403
+
+
+def test_the_persons_own_login_records_an_open(env, pg_engine):
+    pub = _create(env)
+    _token_id, login = _login(READER_ID, "other@test.com")
+    opened = f"/api/artifacts/{pub['id']}/opened"
+    assert env["c"].post(opened, headers={**login, "Sec-Purpose": "prefetch"}).status_code == 204
+    env["switch"]["recent"] = False
+    assert env["c"].post(opened, headers=login).status_code == 204
+    env["switch"]["recent"] = True
+    assert _rows(pg_engine, READER_ID) == []
+    assert env["c"].post(opened, headers=login).status_code == 204
+    assert [row["artifact_id"] for row in _rows(pg_engine, READER_ID)] == [pub["id"]]
+    hidden = _create(env, instance_audience="shared")
+    assert env["c"].post(f"/api/artifacts/{hidden['id']}/opened", headers=login).status_code == 404
+    assert len(_rows(pg_engine, READER_ID)) == 1
+
+
+@pytest.mark.parametrize(
+    ("scope", "claims"),
+    [
+        ("mcp-headless", None),
+        ("cowork", None),
+        ("general", None),
+        ("cli-login", {"scopes": ["issue-connector"]}),
+        ("cli-login", {"chat_session_id": "someone-elses-chat"}),
+    ],
+)
+def test_no_other_token_records_an_open(env, pg_engine, scope, claims):
+    pub = _create(env)
+    _token_id, headers = _login(READER_ID, "other@test.com", scope=scope, claims=claims)
+    assert env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=headers).status_code in (204, 401, 403)
+    assert _rows(pg_engine, READER_ID) == []
+
+
+def test_a_service_accounts_login_an_agent_and_view_as_record_no_open(env, pg_engine, monkeypatch):
+    from src.artifacts import recent_opens
+
+    pub = _create(env)
+    _sql(pg_engine, "UPDATE users SET kind = 'service' WHERE id = :id", id=READER_ID)
+    _token_id, login = _login(READER_ID, "other@test.com")
+    env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=login)
+    assert _rows(pg_engine, READER_ID) == []
+    person = {
+        "id": OWNER_ID,
+        "email": "analyst@test.com",
+        "token_type": "pat",
+        "credential_surface": "stack",
+        "pat_kind": "pat",
+        "pat_scope": "cli-login",
+    }
+    _token_id, own = _login(OWNER_ID, "analyst@test.com")
+    request = SimpleNamespace(headers={"authorization": own["Authorization"]}, cookies={}, state=SimpleNamespace())
+    assert recent_opens.open_qualifies(request, person) is True
+    for agent in ({"agent_id": "a1"}, {"pat_kind": "agent_pat"}, {"token_type": "agent_pat"}):
+        assert recent_opens.open_qualifies(request, {**person, **agent}) is False
+    monkeypatch.setattr("app.auth.view_as.active_ticket", lambda: SimpleNamespace(target_user_id=READER_ID))
+    assert recent_opens.open_qualifies(request, person) is False
+
+
 def test_the_agent_page_is_one_query_whatever_it_hides(env, pg_engine, as_principal, monkeypatch):
     from app.api import artifact_recent_opens as api
     from src.personal_agent.provisioning import ensure_personal_agent

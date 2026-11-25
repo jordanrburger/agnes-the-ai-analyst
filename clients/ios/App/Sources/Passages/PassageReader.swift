@@ -66,7 +66,7 @@ final class PassageReader {
   func capture() async -> PassageCapture? {
     guard let (snapshot, _) = await read() else { return nil }
     let generation = generation
-    let marks = marks.filter(\.open)
+    let marks = marks.filter { $0.open && !$0.isWaiting }
     let captured = await Task.detached { () -> PassageCapture? in
       if snapshot.over { return PassageText.quote(snapshot.selected).map(PassageCapture.text) }
       let text = PassageText(snapshot.text)
@@ -80,7 +80,7 @@ final class PassageReader {
   func find(_ phrase: String) async -> Result<PassageSelection, PassageSearchFailure> {
     guard let script, let (snapshot, token) = await read(.find), !snapshot.over else { return .failure(.unreadable) }
     let generation = generation
-    let marks = marks.filter(\.open)
+    let marks = marks.filter { $0.open && !$0.isWaiting }
     let (text, tiers) = await Task.detached {
       let text = PassageText(snapshot.text)
       return (text, text.matches(String(phrase.prefix(PassageLimits.exact))))
@@ -125,6 +125,13 @@ final class PassageReader {
     }
   }
 
+  func locate(_ anchor: PassageAnchor) async -> PassagePlace? {
+    let generation = generation
+    guard let (snapshot, _) = await read(), !snapshot.over else { return nil }
+    let place = await Task.detached { PassageText(snapshot.text).locate(anchor) }.value
+    return generation == self.generation ? place : nil
+  }
+
   func reveal(_ id: String) async -> Bool {
     let generation = generation
     guard let anchor = marks.first(where: { $0.id == id })?.anchor, let (snapshot, token) = await read(.reveal),
@@ -157,16 +164,20 @@ final class PassageReader {
       return Dictionary(wanted.map { ($0.id, text.locate($0.anchor)) }, uniquingKeysWith: { first, _ in first })
     }.value
     guard !Task.isCancelled, generation == self.generation else { return false }
+    let waiting = wanted.filter(\.isWaiting)
+    var waitingCount = 0
     var ids: [String] = []
     var ranges: [Range<Int>] = []
-    for mark in wanted where mark.open {
+    for mark in waiting + wanted.filter({ !$0.isWaiting && $0.open }) {
       guard let range = found[mark.id]?.range else { continue }
       ids.append(mark.id)
       ranges.append(range)
+      if mark.isWaiting { waitingCount += 1 }
     }
     if !ranges.isEmpty { painted = true }
     let answer = await script.call(
-      PassageScript.mark, ["token": token, "offsets": ranges.flatMap { [$0.lowerBound, $0.upperBound] }])
+      PassageScript.mark,
+      ["token": token, "offsets": ranges.flatMap { [$0.lowerBound, $0.upperBound] }, "waiting": waitingCount])
     guard !Task.isCancelled, generation == self.generation else { return false }
     guard PassageValue.bool(answer) == true else {
       marked = nil
