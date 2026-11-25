@@ -20,9 +20,13 @@ const panel = (queryFn: () => Promise<string>) => {
   const unsubscribe = observer.subscribe(() => undefined)
   return {
     observer,
-    done: () => {
+    done: async () => {
       unsubscribe()
       stop()
+      await vi.advanceTimersByTimeAsync(10_000)
+      const probes = vi.mocked(fetch).mock.calls.length
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(vi.mocked(fetch).mock.calls.length).toBe(probes)
     },
   }
 }
@@ -45,7 +49,7 @@ describe('a panel that failed to load while the server restarted', () => {
     await vi.advanceTimersByTimeAsync(2_000)
     expect(probe).toHaveBeenCalledTimes(2)
     expect(observer.getCurrentResult().data).toBe('files')
-    done()
+    await done()
   })
 
   it('slows down when the server answers but the panel still fails', async () => {
@@ -58,6 +62,6 @@ describe('a panel that failed to load while the server restarted', () => {
     expect(queryFn).toHaveBeenCalledTimes(4)
     await vi.advanceTimersByTimeAsync(7_000)
     expect(queryFn).toHaveBeenCalledTimes(4)
-    done()
+    await done()
   })
 })
