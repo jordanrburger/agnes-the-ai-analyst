@@ -2537,8 +2537,8 @@ Google credential instead of the service identity. What it changes and every ref
 - **Sign-in through single sign-on, Google only for BigQuery.** The connect
   step reads `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` directly and does not
   check `auth.providers`. To keep the Google button off the login page, set
-  the effective provider list explicitly (unset or empty offers every
-  configured provider) and leave `google` out of it, keeping whichever
+  the effective provider list explicitly (unset or empty offers
+  Google sign-in once the client is configured) and leave `google` out of it, keeping whichever
   provider the instance already signs in with: `providers: [sso, password]`
   under `auth:` in `instance.yaml`, or `AGNES_AUTH_PROVIDERS=sso,password`
   where that override is set, since it wins; the

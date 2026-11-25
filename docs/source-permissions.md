@@ -156,7 +156,7 @@ Prerequisites:
    sign-on can keep Google off the login page with an explicit provider
    list that leaves `google` out (`auth.providers`, or
    `AGNES_AUTH_PROVIDERS`, which wins when set); an unset or empty list
-   offers every configured provider, Google included. The connect step does
+   offers Google sign-in as soon as the client is configured. The connect step does
    not depend on the list. Details:
    [`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials).
 3. **Every person who will query a passthrough table has a Google identity

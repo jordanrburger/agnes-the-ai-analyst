@@ -98,7 +98,7 @@ gate it. On the operator side, step 3 and the sign-in checks under *Verify*
 do not apply, and step 2 changes nothing for passthrough (keep an existing
 `auth.allowed_domain` where the native `microsoft` provider relies on it).
 The effective provider list must be set explicitly (unset or empty offers
-every configured provider) and leave `google` out while keeping the
+Google sign-in once the client is configured) and leave `google` out while keeping the
 instance's own sign-in provider: `providers: [sso, password]` under
 `auth:` in `instance.yaml`, or `AGNES_AUTH_PROVIDERS=sso,password` where
 that override is set, since it wins. Then the login page shows no Google button and `/auth/google/login`
