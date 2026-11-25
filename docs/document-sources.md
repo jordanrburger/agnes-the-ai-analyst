@@ -206,8 +206,8 @@ credentials, the application data directory or the Docker socket.
 The `docling-cpu` profile uses `cpu-ocr.sock` in that shared directory for
 bounded requests. Only the original PDF bytes and selected pages cross
 the socket. An unavailable OCR runtime leaves the document incomplete and
-prevents a managed reader from publishing a new inventory. For the search-lab
-fleet deployment, configure the companion only on the lab instance. Provision
+prevents a managed reader from publishing a new inventory. For a fleet pilot,
+configure the companion only on the designated pilot instance. Provision
 the approved native bundle read-only and use the matching private Agnes image
 at an immutable digest. A SharePoint crawl also requires the extraction lane.
 

@@ -62,14 +62,14 @@ HTTPS address. Without them, changes arrive only with the crawl schedule
 
 ## Choose what to connect
 
-Each scope has a document preparation profile. **Default** keeps the existing
+Each scope has a document preparation profile. **Standard** keeps the existing
 converter. **Docling on CPU** adds offline OCR for pages that lack usable text.
 It uses the same text extraction for other PDF pages. The instance operator
 installs the isolated CPU OCR worker. Without it or a matching staged result,
 scanned pages that need OCR cause the file to report a conversion failure.
 Anonymized scopes still anonymize the prepared text before indexing.
 
-Changing between Default and Docling causes the next crawl to revisit the
+Changing between Standard and Docling causes the next scheduled crawl to revisit the
 connected scope. Later crawls prepare new or changed files. A previously
 saved GPU choice now uses the CPU worker. The instance operator can use
 separate GPU processing for the first batch and stage its results for that
@@ -114,7 +114,7 @@ answers worse, and the crawl takes longer.
 - **Slow files.** One file may take 5 minutes plus 20 seconds per MB to
   convert, up to 30 minutes, and then counts as failed. Change the base in
   **Per-file conversion time** (`extraction.crawler.item_timeout_s`).
-- **Scans with Default preparation.** A scanned PDF has no text unless scan OCR is on
+- **Scans with Standard preparation.** A scanned PDF has no text unless scan OCR is on
   (`extraction.scan_ocr.enabled`, off by default because it sends each page
   to the AI model).
 

@@ -56,7 +56,13 @@ import {
   type SpSearchMode,
 } from './sharepoint'
 import { ConnectionSaveError } from './snowflake'
-import { PREPARATION_PROFILES, preparationProfile } from './documentSources'
+import { DocumentPreparationHelp } from './DocumentSourceFields'
+import {
+  LEGACY_GPU_PREPARATION,
+  PREPARATION_PROFILES,
+  configuredPreparationProfile,
+  preparationProfile,
+} from './documentSources'
 import type { SpScope, SpScopeBody, SpTreeItem } from './types'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
@@ -307,11 +313,21 @@ function ScopeRows({
   onSettings: (scope: SpScope, patch: ScopeSettingsPatch) => void
 }) {
   if (scopes.length === 0) return null
+  const hasLegacyProfile =
+    documentPreparation &&
+    scopes.some((scope) => scope.preparation_profile === LEGACY_GPU_PREPARATION)
   return (
     <SidePanelSection
       title="Confirmed scopes"
       description="Each confirmed site, library or folder is indexed into its own collection."
     >
+      {documentPreparation && (
+        <Note tone="neutral">
+          <DocumentPreparationHelp sharePoint />
+          {hasLegacyProfile &&
+            ' Scopes with a saved GPU setting already use CPU. Use the scope actions to save the CPU setting.'}
+        </Note>
+      )}
       <EditableRows<SpScope>
         label="Confirmed scopes"
         rows={scopes}
@@ -331,17 +347,36 @@ function ScopeRows({
           preparation_profile: preparationProfile(s.preparation_profile).value,
         })}
         disabled={busy}
+        rowActions={
+          hasLegacyProfile
+            ? {
+                label: (scope) =>
+                  `Actions for ${scope.display_path ?? scope.source_scope_id ?? 'scope'}`,
+                menu: (scope) =>
+                  scope.preparation_profile === LEGACY_GPU_PREPARATION
+                    ? [
+                        {
+                          label: 'Save as Docling on CPU',
+                          disabled: busy,
+                          onSelect: () => onSettings(scope, { preparation_profile: 'docling-cpu' }),
+                        },
+                      ]
+                    : [],
+              }
+            : undefined
+        }
         onChange={(entries) => {
           for (const { row, values } of entries) {
             const on = values.anonymize === 'true'
             const patch: ScopeSettingsPatch = {}
             if (on !== row.anonymize) patch.anonymize = on
-            const profile = preparationProfile(values.preparation_profile).value
+            const profile = configuredPreparationProfile(values.preparation_profile)
             if (
               documentPreparation &&
-              profile !== preparationProfile(row.preparation_profile).value
+              profile &&
+              profile.value !== preparationProfile(row.preparation_profile).value
             )
-              patch.preparation_profile = profile
+              patch.preparation_profile = profile.value
             if (Object.keys(patch).length) onSettings(row, patch)
           }
         }}
@@ -666,6 +701,7 @@ export function SharePointPanel({
 
   const updateScopeSettings = async (scope: SpScope, patch: ScopeSettingsPatch) => {
     if (!connectionId || !scope.source_scope_id) return
+    setScopeNote(null)
     setScopeBusy(true)
     try {
       const id = scope.source_scope_id

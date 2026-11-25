@@ -2,6 +2,7 @@ import { ApiError } from '../../api/errors'
 import { formatAbsolute } from '../../patterns/timeFormat'
 import { readBootstrap } from '../../bootstrap'
 import type { TreeNode, TreePick } from '../../patterns/TreePicker'
+import { LEGACY_GPU_PREPARATION, configuredPreparationProfile } from './documentSources'
 import { ConnectionSaveError, configOf } from './snowflake'
 import type {
   SourceConnection,
@@ -346,6 +347,12 @@ export function scopeBody(
     >
   > = {},
 ): SpScopeBody {
+  const profile = configuredPreparationProfile(
+    patch.preparation_profile ??
+      (existing?.preparation_profile === LEGACY_GPU_PREPARATION
+        ? LEGACY_GPU_PREPARATION
+        : undefined),
+  )
   return {
     source_scope_id: sourceScopeId,
     display_path: displayPath,
@@ -355,7 +362,7 @@ export function scopeBody(
     ...((patch.drive_id ?? existing?.drive_id)
       ? { drive_id: patch.drive_id ?? existing?.drive_id }
       : {}),
-    ...(patch.preparation_profile ? { preparation_profile: patch.preparation_profile } : {}),
+    ...(profile ? { preparation_profile: profile.value } : {}),
     ...(patch.group_ids !== undefined ? { group_ids: patch.group_ids } : {}),
     ...('min_modified' in patch
       ? { min_modified: patch.min_modified }

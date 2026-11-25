@@ -81,11 +81,17 @@ export const DOCUMENT_FIELDS: Record<DocumentSourceType, readonly Field[]> = {
 export const PREPARATION_PROFILES = [
   { value: 'default', label: 'Standard' },
   { value: 'docling-cpu', label: 'Docling on CPU' },
-  { value: 'docling-cuda', label: 'Docling on GPU (CUDA)' },
 ] as const
 
+export const LEGACY_GPU_PREPARATION = 'docling-cuda'
+
+export function configuredPreparationProfile(value: unknown) {
+  const activeValue = value === LEGACY_GPU_PREPARATION ? 'docling-cpu' : value
+  return PREPARATION_PROFILES.find((profile) => profile.value === activeValue)
+}
+
 export function preparationProfile(value: unknown) {
-  return PREPARATION_PROFILES.find((profile) => profile.value === value) ?? PREPARATION_PROFILES[0]
+  return configuredPreparationProfile(value) ?? PREPARATION_PROFILES[0]
 }
 
 export const DOCUMENT_SCHEDULES = [
@@ -120,6 +126,9 @@ export function documentDraftErrors(kind: DocumentSourceType, draft: DocumentDra
   const errors: Record<string, string> = {}
   if (!draft.name.trim()) errors.name = 'Enter a connection name.'
   if (!draft.collection_id) errors.collection_id = 'Choose a destination collection.'
+  const profile = draft.fields.preparation_profile
+  if (profile && !configuredPreparationProfile(profile))
+    errors.preparation_profile = 'Choose Standard or Docling on CPU.'
   for (const field of DOCUMENT_FIELDS[kind]) {
     const value = (draft.fields[field.key] || '').trim()
     if (!field.optional && !value) errors[field.key] = `Enter the ${field.label.toLowerCase()}.`
@@ -161,8 +170,8 @@ export function draftSettings(kind: DocumentSourceType, draft: DocumentDraft) {
           ? [...new Set(value.split(/[,\s]+/).filter(Boolean))]
           : value
   }
-  if (draft.fields.preparation_profile && draft.fields.preparation_profile !== 'default')
-    config.preparation_profile = preparationProfile(draft.fields.preparation_profile).value
+  const profile = configuredPreparationProfile(draft.fields.preparation_profile)
+  if (profile && profile.value !== 'default') config.preparation_profile = profile.value
   if (draft.fields.schedule && draft.fields.schedule !== 'manual')
     config.schedule = draft.fields.schedule
   return { name: draft.name.trim(), source_type: kind, config }

@@ -1,15 +1,39 @@
 import { FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import type { AdminDataSourcesClient } from './api'
-import { FactList, ResourceChip, Note, StateView, type Fact } from '../../patterns'
+import { AppLink, FactList, ResourceChip, Note, StateView, type Fact } from '../../patterns'
 import {
   DOCUMENT_FIELDS,
   DOCUMENT_SCHEDULES,
+  LEGACY_GPU_PREPARATION,
   PREPARATION_PROFILES,
+  configuredPreparationProfile,
   preparationProfile,
   type DocumentDraft,
   type DocumentSourceType,
 } from './documentSources'
+
+export function DocumentPreparationHelp({ sharePoint = false }: { sharePoint?: boolean }) {
+  return (
+    <>
+      Standard reads text already in PDFs. For scanned PDFs, Docling needs a matching batch result
+      or an isolated CPU OCR worker to index the file. Ask your instance administrator to configure
+      the worker. See the{' '}
+      <AppLink
+        external
+        href={
+          sharePoint
+            ? '/documentation/admin-sharepoint#choose-what-to-connect'
+            : '/documentation/files-and-access#prepare-scanned-pdfs'
+        }
+      >
+        OCR setup requirements
+      </AppLink>
+      . Changing between Standard and Docling reprocesses all documents in{' '}
+      {sharePoint ? 'the selected scope on the next crawl' : 'this source on the next sync'}.
+    </>
+  )
+}
 
 interface CollectionOption {
   value: string
@@ -91,19 +115,27 @@ export function DocumentSourceFields({
           <FormGroup.Help>Choose an empty collection dedicated to this source.</FormGroup.Help>
         )}
       </FormGroup>
-      <FormGroup>
+      <FormGroup state={errors.preparation_profile ? 'error' : 'default'}>
         <Label htmlFor="document-source-profile">Document preparation</Label>
         <Select
           id="document-source-profile"
           items={[...PREPARATION_PROFILES]}
-          value={value.fields.preparation_profile || 'default'}
+          value={
+            value.fields.preparation_profile
+              ? (configuredPreparationProfile(value.fields.preparation_profile)?.value ?? '')
+              : 'default'
+          }
           onValueChange={(preparation_profile: string) =>
             onChange({ ...value, fields: { ...value.fields, preparation_profile } })
           }
         />
+        {errors.preparation_profile && (
+          <FormGroup.Error>{errors.preparation_profile}</FormGroup.Error>
+        )}
         <FormGroup.Help>
-          Docling reads PDF layout on the instance. GPU processing requires a configured CUDA
-          worker.
+          <DocumentPreparationHelp />
+          {value.fields.preparation_profile === LEGACY_GPU_PREPARATION &&
+            ' This source uses CPU for ongoing OCR. Saving replaces the old GPU setting.'}
         </FormGroup.Help>
       </FormGroup>
       <FormGroup>
@@ -158,7 +190,10 @@ export function DocumentScopeSummary({
           ...documentScopeFacts(kind, config),
           {
             label: 'Document preparation',
-            value: preparationProfile(config.preparation_profile).label,
+            value:
+              config.preparation_profile === LEGACY_GPU_PREPARATION
+                ? 'Docling on CPU (saved GPU setting)'
+                : preparationProfile(config.preparation_profile).label,
           },
           {
             label: 'Refresh schedule',
