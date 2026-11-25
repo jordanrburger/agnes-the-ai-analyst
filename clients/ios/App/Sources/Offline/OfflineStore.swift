@@ -192,8 +192,8 @@ struct OfflineDates: Codable, Equatable, Sendable {
       since[artifactID] = server
       return
     }
-    guard let counted = since[artifactID] else { return }
-    since[artifactID] = max(counted, server)
+    guard let counted = since[artifactID], server > counted else { return }
+    since[artifactID] = server
     opened[artifactID] = max(known, phone)
   }
 
