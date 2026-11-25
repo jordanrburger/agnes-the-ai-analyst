@@ -1,5 +1,6 @@
 import {
   Button,
+  ButtonInline,
   Checkbox,
   FileUpload,
   FormGroup,
@@ -324,8 +325,7 @@ function ScopeRows({
       {documentPreparation && (
         <Note tone="neutral">
           <DocumentPreparationHelp sharePoint />
-          {hasLegacyProfile &&
-            ' Scopes with a saved GPU setting already use CPU. Use the scope actions to save the CPU setting.'}
+          {hasLegacyProfile && ' The saved GPU setting maps to Docling on CPU.'}
         </Note>
       )}
       <EditableRows<SpScope>
@@ -338,6 +338,11 @@ function ScopeRows({
           cell: (s) => (
             <>
               {s.display_path ?? s.source_scope_id} <CollectionChip scope={s} />
+              {documentPreparation && s.preparation_profile === LEGACY_GPU_PREPARATION && (
+                <span className="tw:block tw:text-sm tw:text-muted-foreground">
+                  Saved GPU setting
+                </span>
+              )}
             </>
           ),
         }}
@@ -347,24 +352,18 @@ function ScopeRows({
           preparation_profile: preparationProfile(s.preparation_profile).value,
         })}
         disabled={busy}
-        rowActions={
-          hasLegacyProfile
-            ? {
-                label: (scope) =>
-                  `Actions for ${scope.display_path ?? scope.source_scope_id ?? 'scope'}`,
-                menu: (scope) =>
-                  scope.preparation_profile === LEGACY_GPU_PREPARATION
-                    ? [
-                        {
-                          label: 'Save as Docling on CPU',
-                          disabled: busy,
-                          onSelect: () => onSettings(scope, { preparation_profile: 'docling-cpu' }),
-                        },
-                      ]
-                    : [],
-              }
-            : undefined
-        }
+        rowActions={{
+          quick: (scope) =>
+            documentPreparation && scope.preparation_profile === LEGACY_GPU_PREPARATION ? (
+              <ButtonInline
+                disabled={busy}
+                aria-label={`Save ${scope.display_path ?? scope.source_scope_id ?? 'scope'} as Docling on CPU`}
+                onClick={() => onSettings(scope, { preparation_profile: 'docling-cpu' })}
+              >
+                Save as Docling on CPU
+              </ButtonInline>
+            ) : null,
+        }}
         onChange={(entries) => {
           for (const { row, values } of entries) {
             const on = values.anonymize === 'true'
@@ -708,6 +707,17 @@ export function SharePointPanel({
       await serially(() =>
         client.spConfirmScope(connectionId, scopeBody(id, scope.display_path ?? '', scope, patch)),
       )
+      if (
+        patch.preparation_profile &&
+        patch.preparation_profile !== preparationProfile(scope.preparation_profile).value
+      ) {
+        setScopeNote(
+          <Note tone="neutral" role="status">
+            All documents in {scope.display_path || 'this scope'} will be prepared again on the next
+            scheduled crawl.
+          </Note>,
+        )
+      }
     } catch (error) {
       setScopeNote(<Note tone="danger">{`Could not confirm that scope: ${detailOf(error)}`}</Note>)
     } finally {

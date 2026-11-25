@@ -16,9 +16,9 @@ import {
 export function DocumentPreparationHelp({ sharePoint = false }: { sharePoint?: boolean }) {
   return (
     <>
-      Standard reads text already in PDFs. For scanned PDFs, Docling needs a matching batch result
-      or an isolated CPU OCR worker to index the file. Ask your instance administrator to configure
-      the worker. See the{' '}
+      Both profiles read text already in PDFs. Docling uses the isolated CPU OCR worker for scanned
+      pages unless the operator has prepared those pages in advance. If neither is available, a PDF
+      with pages that need OCR reports a conversion failure. See the{' '}
       <AppLink
         external
         href={
@@ -30,7 +30,10 @@ export function DocumentPreparationHelp({ sharePoint = false }: { sharePoint?: b
         OCR setup requirements
       </AppLink>
       . Changing between Standard and Docling reprocesses all documents in{' '}
-      {sharePoint ? 'the selected scope on the next crawl' : 'this source on the next sync'}.
+      {sharePoint
+        ? 'the selected scope on the next scheduled crawl'
+        : 'this source on the next sync'}
+      .
     </>
   )
 }
@@ -135,7 +138,7 @@ export function DocumentSourceFields({
         <FormGroup.Help>
           <DocumentPreparationHelp />
           {value.fields.preparation_profile === LEGACY_GPU_PREPARATION &&
-            ' This source uses CPU for ongoing OCR. Saving replaces the old GPU setting.'}
+            ' The old GPU setting maps to Docling on CPU. Saving updates the setting.'}
         </FormGroup.Help>
       </FormGroup>
       <FormGroup>

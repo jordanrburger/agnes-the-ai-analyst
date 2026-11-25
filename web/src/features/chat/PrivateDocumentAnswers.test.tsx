@@ -64,9 +64,9 @@ it('fetches in the browser, removes an old result on refresh, and discards a lat
     screen.getByText(/Sheet No cells · line 6 · revision fallback-revision/),
   ).toBeInTheDocument()
   expect(
-    screen.getByRole('link', { name: /Open Invoices.xlsx · Faktury 2026 · row 4/ }),
+    screen.getByRole('link', { name: /^Open Invoices\.xlsx\(opens in a new tab\)$/ }),
   ).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'File checksum (SHA-256)' }))
+  fireEvent.click(screen.getByRole('button', { name: 'File checksum (SHA-256) for Invoices.xlsx' }))
   expect(screen.getByText('0123456789abcdef'.repeat(4))).toBeInTheDocument()
   expect(read.mock.calls[0]?.slice(0, 2)).toEqual(['chat', 'collection'])
   read.mockResolvedValueOnce({ status: 'incomplete', items: [], reason: 'scope_unavailable' })

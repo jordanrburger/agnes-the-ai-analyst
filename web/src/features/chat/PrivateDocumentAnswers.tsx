@@ -169,16 +169,21 @@ function PrivateAnswer({
                         {citation.source_sha256 && (
                           <Collapsible>
                             <Collapsible.Trigger asChild>
-                              <ButtonInline color="link">File checksum (SHA-256)</ButtonInline>
+                              <ButtonInline
+                                color="link"
+                                aria-label={`File checksum (SHA-256) for ${citation.filename || citation.file_id}`}
+                              >
+                                File checksum (SHA-256)
+                              </ButtonInline>
                             </Collapsible.Trigger>
-                            <Collapsible.Content>{citation.source_sha256}</Collapsible.Content>
+                            <Collapsible.Content className="tw:break-all">
+                              {citation.source_sha256}
+                            </Collapsible.Content>
                           </Collapsible>
                         )}
                         {citation.source_url && (
                           <AppLink href={citation.source_url} external>
                             Open {citation.filename || citation.file_id}
-                            {citation.sheet && ` · ${citation.sheet}`}
-                            {citation.line != null && ` · row ${citation.line}`}
                           </AppLink>
                         )}
                         <blockquote>{citation.quote}</blockquote>
