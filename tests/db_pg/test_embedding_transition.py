@@ -162,3 +162,16 @@ def test_a_collection_search_ranks_with_the_serving_model_before_and_after_the_f
 
     assert [r["chunk_id"] for r in before][0] == "ck2"
     assert [r["chunk_id"] for r in after][0] == "ck1"
+
+
+def test_the_package_fingerprint_changes_when_the_serving_model_flips(world):
+    from src.knowledge_packaging import corpus_fingerprint
+
+    _chunk(world, "ck1", SMALL)
+    chunks, _ = _repos()
+    before = corpus_fingerprint("c1")
+
+    chunks.set_missing_embeddings({"ck1": LARGE}, model="bge-m3")
+    assert emb.promote_if_complete() is True
+
+    assert corpus_fingerprint("c1") != before
