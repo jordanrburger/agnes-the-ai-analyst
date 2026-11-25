@@ -9,8 +9,17 @@ export const CANT_HELP_MAX_ACTIONS = 2
 
 const PAUSED_REASON = 'This conversation is read-only or paused.'
 
+const SUGGESTED = 'You could:'
+
 const hints = (count: number): KeyHint[] =>
-  count === 0 ? [] : [{ keys: [count === 1 ? '1' : `1–${count}`], label: 'choose' }]
+  count === 0
+    ? []
+    : [
+        {
+          keys: [count === 1 ? '1' : `1–${count}`],
+          label: 'pick a suggestion, or just keep typing',
+        },
+      ]
 
 export const CantHelpCard = ({
   reason,
@@ -70,6 +79,7 @@ export const CantHelpCard = ({
             action={noticeAction(0)}
             secondaryAction={noticeAction(1)}
             actionFirst
+            actionsLabel={SUGGESTED}
           >
             {reason}
           </ChatInlineNotice>
@@ -79,6 +89,7 @@ export const CantHelpCard = ({
               <p className="tw:m-0 tw:text-sm tw:font-medium">Can't help with this</p>
               <p className="tw:m-0 tw:text-base">{reason}</p>
               <div className="tw:flex tw:flex-col tw:gap-2">
+                <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{SUGGESTED}</p>
                 {shown.map((action, index) => (
                   <Button
                     key={action}

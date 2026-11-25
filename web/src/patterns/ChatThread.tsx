@@ -564,6 +564,7 @@ export function ChatInlineNotice({
   action,
   secondaryAction,
   actionFirst = false,
+  actionsLabel,
   children,
 }: {
   tone: keyof typeof NOTICE_ICON
@@ -571,6 +572,7 @@ export function ChatInlineNotice({
   action?: ChatNoticeAction
   secondaryAction?: ChatNoticeAction
   actionFirst?: boolean
+  actionsLabel?: string
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
@@ -589,6 +591,7 @@ export function ChatInlineNotice({
         <span className="chat-notice__text">{children}</span>
         {(action || secondaryAction || details) && (
           <span className="chat-notice__actions">
+            {actionsLabel && <span className="chat-notice__actions-label">{actionsLabel}</span>}
             {actionFirst && action && <ChatNoticeButton action={action} variant={variant} />}
             {secondaryAction && <ChatNoticeButton action={secondaryAction} variant="invisible" />}
             {!actionFirst && action && <ChatNoticeButton action={action} variant={variant} />}

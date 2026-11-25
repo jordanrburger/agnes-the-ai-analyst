@@ -538,6 +538,12 @@ a.chat-agent-chip:focus-visible {
   margin-inline-end: 6px;
 }
 
+.chat-notice__actions-label {
+  margin-inline-end: 4px;
+  color: var(--ds-text-muted);
+  font-size: var(--fs-13, 13px);
+}
+
 .chat-notice__icon {
   flex: none;
   width: 16px;

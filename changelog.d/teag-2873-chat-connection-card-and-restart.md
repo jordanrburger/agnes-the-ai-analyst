@@ -9,9 +9,10 @@
   Details button that showed only `server_restarting`, lists and panels keep retrying while the
   server is away instead of showing "Could not load", and a page that has to reload for a new
   version waits until the server answers again.
-- **The "can't help" card shows which key picks which step.** Each button carries its number, the
-  first step is on the left, and the hint under the card reads "1–2 choose" instead of "first step"
-  and "second step". The agent writes the reason in the person's language without internal state
+- **The "can't help" card reads as suggestions, and shows which key picks which.** The buttons sit
+  after "You could:", each carries its number, the first step is on the left, and the hint under
+  the card reads "1–2 pick a suggestion, or just keep typing" instead of "first step" and "second
+  step". The agent writes the reason in the person's language without internal state
   names, and when it showed a card that gets the missing access it no longer adds the "can't help"
   card under it.
 - **An answer no longer shows its first paragraph before the rest.** When the agent ran a step the
