@@ -12,6 +12,7 @@ import { humanError } from '../../api/errorMessages'
 import { ApiError, errorCode, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { IconButton } from '../../patterns/IconButton'
+import { formatNumber } from '../../patterns/numberFormat'
 import { OverflowMenu, type OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { toast } from '../../patterns/toast'
 
@@ -286,10 +287,6 @@ export function useReadAloud(
     pickLanguage: (code: string) => {
       const voice = rememberedVoice(code)
       const query = voice ? { voice } : { lang: code }
-      if (state === 'idle') {
-        void fetchPlan(query).then(setPlan, (err: unknown) => toast.error(readAloudError(err)))
-        return
-      }
       if (state !== 'paused') unlock()
       void begin(query, at.current, state === 'paused')
     },
@@ -298,10 +295,6 @@ export function useReadAloud(
         (l.voices ?? []).some((v) => v.id === voice),
       )?.code
       if (language) store(VOICE_KEY + language, voice)
-      if (state === 'idle') {
-        void fetchPlan({ voice }).then(setPlan, (err: unknown) => toast.error(readAloudError(err)))
-        return
-      }
       if (state !== 'paused') unlock()
       void begin({ voice }, at.current, state === 'paused')
     },
@@ -347,7 +340,7 @@ function settingsItems(reader: ReadAloud): OverflowMenuItem[] {
   RATES.forEach((r, i) =>
     items.push({
       heading: i === 0 ? 'Speed' : undefined,
-      label: `${r}×`,
+      label: `${formatNumber(r)}×`,
       checked: r === rate,
       onSelect: () => reader.pickRate(r),
       keepFocus: true,
