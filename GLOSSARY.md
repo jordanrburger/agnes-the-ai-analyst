@@ -562,7 +562,7 @@ One load of an Artifact's document or Page by any reader, recorded with its time
 _Avoid_: Session, pageview, read (for this record)
 
 **Recently opened**:
-A person's own list of the Artifacts they opened in a browser, on the reader page or the Artifact page, or in an iPhone app version that counts them (with a connection), newest first. Only that person sees it, through the web, `agnes artifact recent`, the API or their own personal artifact agent; an owner, a manager and an admin never do. Opens through the CLI or an agent do not count. It is kept for the server's limit (90 days by default) or the shorter time the person picks, and an Artifact the person can no longer open stays listed by the title they saw, without a link. Not a Visit and not an open in Access analytics.
+A person's own list of the Artifacts they opened in a browser, on the reader page or the Artifact page, or in the Agnes app for iPhone with a connection, newest first. Only that person sees it, through the web, `agnes artifact recent`, the API or their own personal artifact agent; an owner, a manager and an admin never do. Opens through the CLI or an agent do not count. It is kept for the server's limit (90 days by default) or the shorter time the person picks, and an Artifact the person can no longer open stays listed by the title they saw, without a link. Not a Visit and not an open in Access analytics.
 _Avoid_: History (unqualified), recents, recently viewed
 
 **Live cursors**:

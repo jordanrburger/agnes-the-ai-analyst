@@ -75,6 +75,7 @@ struct OfflineManifest: Codable, Equatable, Sendable {
   var aliases: [String: String] = [:]
   var index: OfflineSpaceIndex?
   var hasEveryPage: Bool?
+  var settledMembers: [String: OfflineRefusal]?
 
   var isWhole: Bool { kind == .manual || hasEveryPage == true }
 
@@ -227,10 +228,12 @@ struct OfflineRemovals: Codable, Equatable, Sendable {
     items.merge(other.items) { max($0, $1) }
   }
 
-  mutating func anchor(to serverTime: Date) {
+  mutating func anchor(to serverTime: Date, except settling: Set<String> = []) {
     if floor == Self.unknown { floor = serverTime }
-    items = items.mapValues { $0 == Self.unknown ? serverTime : $0 }
-      .filter { serverTime.timeIntervalSince($0.value) < Self.keep }
+    for (id, date) in items where !settling.contains(id) {
+      if date == Self.unknown { items[id] = serverTime }
+      if serverTime.timeIntervalSince(date) >= Self.keep { items[id] = nil }
+    }
   }
 }
 
@@ -461,7 +464,7 @@ final class OfflineStore: @unchecked Sendable {
     if let arrival = terms?.arrival, manifest.kind == .automatic {
       change(path) { dates in
         switch arrival {
-        case .read(let date): if dates.opened[id] == nil { dates.open(id, at: date) }
+        case .read(let date): if date > dates.opened[id] ?? .distantPast { dates.open(id, at: date) }
         case .listed(let server, let phone): dates.open(id, listedAt: server, phone: phone)
         }
       }
@@ -750,8 +753,14 @@ final class OfflineStore: @unchecked Sendable {
     saveRemovals(path)
   }
 
-  fileprivate func anchorRemovals(to serverTime: Date, _ path: String) {
-    state.withLock { removals[path]?.anchor(to: serverTime) }
+  fileprivate func anchorRemovals(to serverTime: Date, except settling: Set<String>, _ path: String) {
+    state.withLock { removals[path]?.anchor(to: serverTime, except: settling) }
+  }
+
+  fileprivate func settleRemoval(_ artifactID: String, at date: Date, _ path: String) {
+    state.withLock {
+      if removals[path]?.items[artifactID] != nil { removals[path]?.items[artifactID] = date }
+    }
   }
 
   fileprivate func saveRemovals(_ path: String) {
@@ -968,9 +977,15 @@ struct OfflineScope: Sendable {
     store.later(self) { store.noteRemoved(removed, path) }
   }
 
-  func anchorRemovals(to serverTime: Date) {
+  func settleRemoval(_ artifactID: String, at date: Date) {
+    guard isOpen else { return }
+    store.settleRemoval(artifactID, at: date, path)
+    store.later(self) { store.saveRemovals(path) }
+  }
+
+  func anchorRemovals(to serverTime: Date, except settling: Set<String> = []) {
     guard isOpen, removals?.isAnchored == false else { return }
-    store.anchorRemovals(to: serverTime, path)
+    store.anchorRemovals(to: serverTime, except: settling, path)
     store.later(self) { store.saveRemovals(path) }
   }
 

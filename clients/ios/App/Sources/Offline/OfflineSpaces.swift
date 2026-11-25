@@ -109,6 +109,12 @@ extension SpaceIndexItem {
 extension OfflineManifest {
   func shows(pageID: String?) -> Bool { document(pageID: pageID) != nil || (pageID == nil && index != nil) }
 
+  func settledMembers(in next: OfflineSpaceIndex) -> [String: OfflineRefusal]? {
+    let known = Dictionary(index?.items.map { ($0.id, $0) } ?? [], uniquingKeysWith: { first, _ in first })
+    let kept = next.items.filter { known[$0.id] == $0 }.map(\.id)
+    return settledMembers?.filter { kept.contains($0.key) }
+  }
+
   func opensList(_ ref: String?, version: Int?) -> Bool {
     index != nil && version == nil && (ref == nil || ref == Self.home || ref == homeID)
   }

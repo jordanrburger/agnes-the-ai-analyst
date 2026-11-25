@@ -8,7 +8,7 @@ requires: artifact_recently_opened
 
 Every artifact you open in the browser, as a reader page or on its details page
 in [Artifacts](/artifacts), goes into your own Recently opened list. So does one you
-open in an iPhone app version that counts them. Only you see
+open with a connection in the Agnes app for iPhone (older versions of the app did not count). Only you see
 it: the artifact's owner, its editors and the admins of this instance never do.
 Opening an artifact from the command line or through an agent does not add it.
 

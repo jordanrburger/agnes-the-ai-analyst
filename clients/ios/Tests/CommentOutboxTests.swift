@@ -95,7 +95,11 @@ final class CommentOutboxTests: XCTestCase {
   }
 
   private func untilPosting() async {
-    while fake.hold == nil { await Task.yield() }
+    let end = ContinuousClock.now.advanced(by: .seconds(30))
+    while fake.hold == nil {
+      guard ContinuousClock.now < end else { return XCTFail("timed out") }
+      try? await Task.sleep(for: .milliseconds(5))
+    }
   }
 
   func testAQueuedCommentIsPostedOnceOnItsVersionAlsoWithoutASavedCopy() async {

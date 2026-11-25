@@ -88,6 +88,8 @@ final class OfflineLibrary {
   static let recentInterval: TimeInterval = 15 * 60
   static let restOfPassInterval: TimeInterval = 5 * 60
   static let bootstraps = 5
+  static let dateMargin: TimeInterval = 2
+  static let openingMargin: TimeInterval = 60
   static let tooLargeInterval: TimeInterval = 24 * 60 * 60
   static let neededInterval: TimeInterval = 24 * 60 * 60
 
@@ -116,6 +118,8 @@ final class OfflineLibrary {
     var wholeRest: [String: Date] = [:]
     var needed: [String: Needed] = [:]
     var removals: [String: Int] = [:]
+    var reporting: [String: Int] = [:]
+    var settling: Set<String> = []
     var strikes: [OfflineRead: Int] = [:]
     var commentsReadAt: [String: Date] = [:]
     var commentBytes: [String: Int] = [:]
@@ -548,9 +552,9 @@ final class OfflineLibrary {
   }
 
   func stayed(_ read: OfflineRead, origin: String) async {
-    opened(read.artifactID, origin: origin)
-    let removed = removals(read.artifactID, origin: origin)
     let opened = device.now()
+    self.opened(read.artifactID, origin: origin)
+    let removed = removals(read.artifactID, origin: origin)
     await sleep(Self.readInterval)
     guard !Task.isCancelled, removals(read.artifactID, origin: origin) == removed else { return }
     saveRead(Waiting(read: read, opened: opened), origin: origin)
@@ -562,10 +566,42 @@ final class OfflineLibrary {
 
   @discardableResult
   private func noteRemoved(_ artifactID: String?, shelf: Shelf) -> Date {
-    let at = shelf.clock.estimate ?? OfflineRemovals.unknown
-    shelves[shelf.account.origin]?.removals[artifactID ?? "", default: 0] += 1
+    let origin = shelf.account.origin
+    let at = shelf.clock.estimate?.addingTimeInterval(Self.dateMargin) ?? OfflineRemovals.unknown
+    shelves[origin]?.removals[artifactID ?? "", default: 0] += 1
     shelf.scope.noteRemoved(artifactID.map { OfflineRemovals(items: [$0: at]) } ?? OfflineRemovals(floor: at))
+    let pending = (shelves[origin]?.reporting ?? [:]).keys.filter { artifactID == nil || $0 == artifactID }
+    if !pending.isEmpty {
+      shelves[origin]?.settling.formUnion(pending)
+      let unknown = pending.map { ($0, OfflineRemovals.unknown) }
+      shelf.scope.noteRemoved(OfflineRemovals(items: Dictionary(uniqueKeysWithValues: unknown)))
+    }
     return at
+  }
+
+  func reportOpening(_ artifactID: String, origin: String?, post: @escaping @Sendable () async throws -> Void) {
+    guard let origin, let shelf = shelves[origin] else {
+      Task { try? await post() }
+      return
+    }
+    shelves[origin]?.reporting[artifactID, default: 0] += 1
+    Task { [weak self] in
+      try? await post()
+      self?.reported(artifactID, shelf: shelf)
+    }
+  }
+
+  private func reported(_ artifactID: String, shelf: Shelf) {
+    let origin = shelf.account.origin
+    guard current(shelf) else { return }
+    let left = (shelves[origin]?.reporting[artifactID] ?? 0) - 1
+    shelves[origin]?.reporting[artifactID] = left > 0 ? left : nil
+    guard left <= 0, shelves[origin]?.settling.contains(artifactID) == true else { return }
+    if let end = shelf.clock.estimate {
+      shelf.scope.settleRemoval(artifactID, at: end.addingTimeInterval(Self.openingMargin))
+    }
+    shelves[origin]?.settling.remove(artifactID)
+    resumeSync()
   }
 
   func opened(_ artifactID: String, origin: String) {
@@ -579,7 +615,8 @@ final class OfflineLibrary {
     guard let moment else { return }
     let time = moment.time
     shelf.clock.note(moment)
-    shelf.scope.anchorRemovals(to: time)
+    shelf.scope.anchorRemovals(
+      to: time.addingTimeInterval(Self.dateMargin), except: shelves[shelf.account.origin]?.settling ?? [])
     guard shelf.scope.dates?.isAnchored == false else { return }
     shelf.scope.change(saving: true) { $0.anchor(to: time) }
     revision += 1
@@ -748,13 +785,17 @@ final class OfflineLibrary {
 
   private func noteOpened(_ items: [Listed], origin: String) {
     guard let shelf = shelves[origin], let dates = shelf.scope.dates else { return }
-    var next = dates
-    for item in items where shelf.manifests[item.artifactID]?.kind == .automatic {
-      next.open(item.artifactID, listedAt: item.openedAt, phone: item.phone)
+    let removals = shelf.scope.removals
+    let items = items.filter { item in
+      if shelf.manifests[item.artifactID] != nil { return shelf.manifests[item.artifactID]?.kind == .automatic }
+      return captures[origin]?[item.artifactID]?.job.isAutomatic == true
+        && removals?.blocks(item.artifactID, openedAt: item.openedAt) == false
     }
+    var next = dates
+    for item in items { next.open(item.artifactID, listedAt: item.openedAt, phone: item.phone) }
     guard next != dates else { return }
     shelf.scope.change(saving: true) { dates in
-      for item in items where shelf.manifests[item.artifactID]?.kind == .automatic {
+      for item in items {
         dates.open(item.artifactID, listedAt: item.openedAt, phone: item.phone)
       }
     }
@@ -799,6 +840,7 @@ final class OfflineLibrary {
     guard let shelf = shelves[origin], let time = shelf.clock.estimate, !rests(shelf.restUntil[item.artifactID]),
       !rests(shelf.wholeRest[item.artifactID]), time.timeIntervalSince(item.openedAt) < limits.keep,
       shelf.scope.removals?.blocks(item.artifactID, openedAt: item.openedAt) == false,
+      !shelf.settling.contains(item.artifactID),
       shelf.waiting.allSatisfy({ $0.read.artifactID != item.artifactID })
     else { return false }
     if let manifest = shelf.manifests[item.artifactID] {
@@ -1005,11 +1047,32 @@ final class OfflineLibrary {
       guard !Task.isCancelled else { return }
       let last = await self?.runSpace(spaceID, shelf: shelf)
       guard !Task.isCancelled, let self, let last, self.current(shelf) else { return }
+      await self.keepSettled(spaceID, shelf: shelf)
+      guard !Task.isCancelled, self.current(shelf) else { return }
       self.shelves[origin]?.spaces[spaceID]?.phase = last
       self.spaceRuns[origin]?[spaceID] = nil
     }
     spaceRuns[origin, default: [:]][spaceID] = task
     spaceTails[key] = task
+  }
+
+  private func keepSettled(_ spaceID: String, shelf: Shelf) async {
+    let origin = shelf.account.origin
+    guard let save = shelves[origin]?.spaces[spaceID], var manifest = shelves[origin]?.manifests[spaceID],
+      manifest.index != nil
+    else { return }
+    var settled = manifest.settledMembers ?? [:]
+    for (id, state) in save.states {
+      settled[id] = nil
+      if case .refused(let refusal) = state, OfflineSpaceSave.settles(refusal) { settled[id] = refusal }
+    }
+    guard manifest.settledMembers ?? [:] != settled else { return }
+    manifest.settledMembers = settled
+    let policy = shelf.scope.policy(spaceID)
+    guard await write(manifest, shelf: shelf, policy: policy) == .written, shelf.scope.policy(spaceID) == policy,
+      shelves[origin]?.manifests[spaceID]?.copyID == manifest.copyID
+    else { return }
+    shelves[origin]?.manifests[spaceID]?.settledMembers = settled
   }
 
   private var isMetered: Bool { network.expensive || network.constrained }
@@ -1227,9 +1290,15 @@ final class OfflineLibrary {
     return base?.kind == .automatic && mayRefresh
   }
 
-  private func runCapture(_ job: Job, id: UUID, fence: OfflineFence, shelf: Shelf) async {
+  private func runCapture(_ queued: Job, id: UUID, fence: OfflineFence, shelf: Shelf) async {
     guard current(shelf) else { return }
     let origin = shelf.account.origin
+    var job = queued
+    if let listed = queued.listed, let newest = shelves[origin]?.listed.first(where: { $0.artifactID == listed.artifactID }),
+      newest.openedAt > listed.openedAt
+    {
+      job.listed = newest
+    }
     let artifactID = job.artifactID
     shelf.scope.hold(artifactID)
     defer { shelf.scope.release(artifactID) }
@@ -1643,6 +1712,7 @@ final class OfflineLibrary {
     if kept.count == saved.documents.count, saved.facts == policy.facts { checked = saved }
     let listed = space?.homeIsIndex == true
     checked.index = saved.index == nil ? nil : listed ? space?.index : saved.index
+    checked.settledMembers = checked.index.flatMap { saved.settledMembers(in: $0) }
     if policy.offered {
       checked.checkedAt = device.now()
       checked.suspended = false

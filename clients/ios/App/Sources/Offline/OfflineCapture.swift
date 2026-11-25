@@ -200,7 +200,8 @@ struct OfflineCapture {
       OfflineManifest(
         copyID: copyID, kind: kind, facts: facts, readerOrigin: readerOrigin.absoluteString, savedAt: checkedAt,
         checkedAt: checkedAt, documents: documents, gaps: gaps, homeID: policy.homeID, aliases: aliases,
-        index: index, hasEveryPage: kind == .automatic && whole ? true : nil)
+        index: index, hasEveryPage: kind == .automatic && whole ? true : nil,
+        settledMembers: index.flatMap { base?.settledMembers(in: $0) })
     }
     let draft = manifest(documents, checkedAt: device.now(), facts: policy.facts)
     var diagnosed: [OfflineDocument] = []

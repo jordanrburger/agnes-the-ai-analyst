@@ -161,7 +161,9 @@ struct ArtifactScreen: View {
     }
     .onChange(of: readHere, initial: true) { _, read in
       guard openings.counts(read?.artifactID) else { return }
-      Task { try? await api.artifactOpened(id: route.id) }
+      let api = api
+      let id = route.id
+      app.offline.reportOpening(id, origin: offlineOrigin) { try await api.artifactOpened(id: id) }
     }
     .task(id: readHere) {
       if let readHere, let offlineOrigin { await app.offline.stayed(readHere, origin: offlineOrigin) }
