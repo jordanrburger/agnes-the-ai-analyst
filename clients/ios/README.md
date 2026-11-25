@@ -301,7 +301,10 @@ for two minutes that the app sent that share to the browser; a universal link
 for it then goes straight back, once. Every place that opens a URL outside goes
 through it; a sign-in or sign-out clears it. A held link expires also at a
 dialog's answer; a cancelled or failed sign-in started from the dialog drops it
-and a successful one retries it once. Nothing is stored on disk, and the custom scheme never navigates.
+and a successful one retries it once. A sign-in that would drop an unsent message
+asks first. A discovery that fails is reported as unreachable, never as no
+account. The password gate sends the browser to the tapped link while the reader
+is on its Page and version. Nothing is stored on disk, and the custom scheme never navigates.
 
 ### Sign-in
 

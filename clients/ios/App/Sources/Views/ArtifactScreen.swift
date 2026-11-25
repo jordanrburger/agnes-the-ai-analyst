@@ -23,6 +23,7 @@ struct ArtifactScreen: View {
   @State private var attempt = 0
   @State private var opener = ArtifactLinkOpener()
   @State private var handle = ReaderHandle()
+  @State private var arrival: ArtifactRoute?
   @State private var pinnedVersion: Int?
   @State private var homeIsIndex = false
   @State private var homeRead = false
@@ -50,6 +51,7 @@ struct ArtifactScreen: View {
     _fragment = State(initialValue: route.fragment)
     _pinnedVersion = State(initialValue: route.version)
     _linkedComment = State(initialValue: route.comment)
+    _arrival = State(initialValue: route)
     _waitingComment = State(initialValue: route.waiting)
     _homeIsIndex = State(initialValue: route.spaceIndex && route.pageID == nil && route.version == nil)
   }
@@ -95,7 +97,7 @@ struct ArtifactScreen: View {
         ListMessage(title: nil, message: OfflineText.locked(access), actionTitle: PhoneText.tryAgain) { attempt += 1 }
       } else if protected {
         ListMessage(title: nil, message: PhoneText.artifactProtected, actionTitle: PhoneText.openInSafari) {
-          if let link = currentReaderLink { HandOffs.shared.open(link) }
+          if let link = openedLink ?? currentReaderLink { HandOffs.shared.open(link) }
         }
       } else if opening.phase == .closed {
         ListMessage(
@@ -269,6 +271,9 @@ struct ArtifactScreen: View {
     .onChange(of: app.loginRevision) { _, _ in
       closeComments()
       offline.close()
+    }
+    .onChange(of: openedLink) { _, link in
+      if link == nil { arrival = nil }
     }
     .onChange(of: savedCopy) { _, _ in offline.reassess() }
     .onChange(of: savedRefusal) { _, refusal in
@@ -661,6 +666,8 @@ struct ArtifactScreen: View {
       let home = thread.pageID == nil || thread.pageID == "home"
       let page = pages.first { $0.id == thread.pageID || $0.id == thread.pageCanonicalID }?.id
       if home || page != nil, page != pageID {
+        arrival?.version = nil
+        arrival?.pageID = page
         pinnedVersion = nil
         pageID = page
         return
@@ -750,9 +757,13 @@ struct ArtifactScreen: View {
   private func land(_ target: ArtifactRoute) {
     stopPendingTaps()
     linkedComment = target.comment
-    if target.pageID != pageID || target.fragment != nil {
-      switchTo(target.pageID, fragment: target.fragment, version: target.version)
-    } else if target.comment != nil, let comments {
+    arrival = target
+    switch LandingStep.of(target, pageID: pageID, hasComments: comments != nil) {
+    case .stay: return
+    case .show: switchTo(target.pageID, fragment: target.fragment, version: target.version)
+    case .reload: attempt += 1
+    case .comments:
+      guard let comments else { return }
       Task {
         await panel.waitForSheet()
         await openLinkedComment(comments)
@@ -884,6 +895,8 @@ struct ArtifactScreen: View {
         .accessibilityLabel(PhoneText.contents)
     }
   }
+
+  private var openedLink: URL? { arrival?.openedLink(pageID: pageID, version: pinnedVersion) }
 
   private var currentReaderLink: URL? {
     let raw = pageID.flatMap { id in pages.first { $0.id == id }?.readerURL } ?? info?.readerURL

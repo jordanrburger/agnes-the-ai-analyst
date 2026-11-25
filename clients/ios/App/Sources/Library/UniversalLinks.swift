@@ -57,6 +57,7 @@ enum LinkQuestion: Equatable {
   case choose([String])
   case noAccount(offersSignIn: Bool)
   case signInAgain(origin: String, offersSignIn: Bool)
+  case leaveForSignIn(origin: String?)
   case unreachable(String)
 }
 
@@ -146,6 +147,7 @@ final class UniversalLinks {
   @ObservationIgnored private var expiry: Task<Void, Never>?
   @ObservationIgnored private var held: Held?
   @ObservationIgnored private var landing: (route: ArtifactRoute, account: Account)?
+  @ObservationIgnored private var undiscovered = false
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private var readers: [ReaderHandle] = []
@@ -246,6 +248,7 @@ final class UniversalLinks {
     switch question {
     case .noAccount: return app.linkMatch(for: url) != .none
     case .unreachable:
+      if undiscovered { return app.linkMatch(for: url) != .none }
       guard let target = app.linkTarget(for: url) else { return false }
       return savedRoute(app.offline, target.link, target.account.origin) != nil
     default: return false
@@ -269,6 +272,7 @@ final class UniversalLinks {
     generation += 1
     let current = generation
     opening = true
+    undiscovered = false
     task = Task { [weak self] in
       await self?.work(url, chosen: chosen, current: current)
       guard let self, self.generation == current else { return }
@@ -296,7 +300,9 @@ final class UniversalLinks {
         guard let found = app.accounts.first(where: { $0.origin == origin }) else { return ask(noAccount) }
         account = found
       case .ambiguous(let origins): return ask(.choose(origins))
-      case .none: return ask(noAccount)
+      case .none:
+        guard undiscovered else { return ask(noAccount) }
+        return ask(.unreachable(APIError.transport("").userMessage))
       }
     }
     guard let api = AppModel.api(for: account), let link = ArtifactLink.classify(url, origin: account.session.originURL)
@@ -311,7 +317,7 @@ final class UniversalLinks {
     let outcome = await ArtifactLinkResolver.outcome(for: link, api: api, resolve: resolve)
     guard isLive(current) else { return }
     if case .signIn = outcome {
-      app.expire(rejecting: api)
+      if account != app.selectedAccount || !app.switchLosesText { app.expire(rejecting: api) }
       guard isLive(current) else { return }
       return ask(.signInAgain(origin: account.origin, offersSignIn: offersSignIn))
     }
@@ -336,8 +342,9 @@ final class UniversalLinks {
     guard isLive(current) else { return .none }
     found = app.linkMatch(for: url)
     guard found == .none, !app.accounts.isEmpty else { return found }
-    await app.discoverReaderOrigins(within: Self.discoveryLimit)
+    let answered = await app.discoverReaderOrigins(within: Self.discoveryLimit)
     guard isLive(current) else { return .none }
+    undiscovered = !answered
     return app.linkMatch(for: url)
   }
 
@@ -356,6 +363,8 @@ final class UniversalLinks {
 
   private func land(_ route: ArtifactRoute, in account: Account, moved: Bool) {
     guard let app, let held, !expired(held) else { return drop() }
+    var route = route
+    route.openedFrom = held.url
     let switches = account.origin != app.session?.origin
     if surface.covered || moved || (switches && app.switchLosesText) {
       landing = (route, account)
@@ -399,12 +408,16 @@ final class UniversalLinks {
       guard let account = app.accounts.first(where: { $0.origin == origin }) else { return ask(noAccount) }
       run(url, in: account)
     case .signIn:
-      awaitingSignIn = true
-      if case .signInAgain(let origin, _) = asked {
-        app.signInForLink(to: origin)
-      } else {
-        app.signInForLink(to: nil)
+      let origin: String?
+      switch asked {
+      case .signInAgain(let expired, _): origin = expired
+      case .leaveForSignIn(let chosen): origin = chosen
+      default: origin = nil
       }
+      let consent = LinkQuestion.leaveForSignIn(origin: origin)
+      if asked != consent, app.session != nil, app.switchLosesText { return ask(consent) }
+      awaitingSignIn = true
+      app.signInForLink(to: origin)
     case .open:
       guard let landing, app.isCurrent(landing.account) else { return ask(noAccount) }
       readers.last?.close()
@@ -509,6 +522,10 @@ final class SystemLinkSurface: LinkSurface {
       add(PhoneText.openInBrowser, .browser)
       if offersSignIn { add(PhoneText.signInButton, .signIn) }
       add(PhoneText.cancel, .cancel, style: .cancel)
+    case .leaveForSignIn:
+      add(PhoneText.continueButton, .signIn)
+      add(PhoneText.openInBrowser, .browser)
+      add(PhoneText.notNow, .cancel, style: .cancel)
     case .unreachable:
       add(PhoneText.tryAgain, .tryAgain)
       add(PhoneText.openInBrowser, .browser)

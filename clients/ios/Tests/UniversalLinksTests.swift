@@ -82,7 +82,8 @@ final class UniversalLinksTests: XCTestCase {
   }
 
   private func makeHarness(
-    accounts: [String], readers: [String: String], locked: Bool = false, active: Bool = true,
+    accounts: [String], readers: [String: String],
+    discovery: ((AgnesAPI) async -> ReaderOriginOutcome)? = nil, locked: Bool = false, active: Bool = true,
     lifetime: TimeInterval = UniversalLinks.lifetime,
     shelfReady: @escaping UniversalLinks.ShelfReady = { _, _ in },
     savedRoute: @escaping UniversalLinks.SavedRoute = { _, _, _ in nil }
@@ -101,7 +102,7 @@ final class UniversalLinksTests: XCTestCase {
       push: push, reconciler: NotificationReconciler(tray: FakeTray()), accounts: store,
       teardown: { _, _ in TeardownResult(confirmed: true) },
       needsYouBackend: { _ in FakeNeedsYouBackend(newCount: 0) },
-      readerOrigin: { api in .found(readers[api.origin.absoluteString].flatMap { URL(string: $0) }) },
+      readerOrigin: discovery ?? { api in .found(readers[api.origin.absoluteString].flatMap { URL(string: $0) }) },
       pendingUnregisters: FakePendingStore(),
       links: UniversalLinks(
         surface: surface, hosts: ["reader.invalid"], resolve: { link, _ in try await resolver.resolve(link) },
@@ -440,6 +441,96 @@ final class UniversalLinksTests: XCTestCase {
     h.surface.reply(.open)
     XCTAssertEqual(h.model.session?.origin, originB)
     XCTAssertEqual(shown(h.model), ["art_s1"])
+  }
+
+  private func type(_ text: String, in model: AppModel) {
+    let slot = model.drafts.open("chat")
+    model.drafts.save(DraftStore.Entry(text: text, unconfirmed: false), for: "chat", owner: slot.owner)
+  }
+
+  func testSigningInForALinkAsksBeforeItDropsAnUnsentMessage() async {
+    let h = makeHarness(accounts: [originA], readers: [originB: reader])
+    type("half a message", in: h.model)
+    h.model.links.receive(link("/p/s1"))
+    let asked = await eventually { h.surface.questions == [.noAccount(offersSignIn: true)] }
+    XCTAssertTrue(asked)
+    h.surface.reply(.signIn)
+    XCTAssertEqual(h.surface.questions.last, .leaveForSignIn(origin: nil))
+    XCTAssertFalse(h.model.addingServer)
+    h.surface.reply(.cancel)
+    XCTAssertFalse(h.model.links.isHolding)
+    XCTAssertEqual(h.model.drafts.open("chat").restored?.text, "half a message")
+
+    h.model.links.receive(link("/p/s1"))
+    let again = await eventually { h.surface.questions.count == 3 }
+    XCTAssertTrue(again)
+    h.surface.reply(.signIn)
+    h.surface.reply(.signIn)
+    XCTAssertTrue(h.model.addingServer)
+    XCTAssertTrue(h.model.links.awaitingSignIn)
+  }
+
+  func testARejectedLinkOfTheSelectedAccountKeepsItsUnsentMessageUntilThePersonAgrees() async {
+    let h = makeHarness(accounts: [originA], readers: [originA: reader])
+    type("half a message", in: h.model)
+    h.resolver.routes["s1"] = .failure(.unauthorized)
+    h.model.links.receive(link("/p/s1"))
+    let asked = await eventually {
+      h.surface.questions == [.signInAgain(origin: self.originA, offersSignIn: true)]
+    }
+    XCTAssertTrue(asked)
+    XCTAssertEqual(h.model.drafts.open("chat").restored?.text, "half a message")
+    h.surface.reply(.signIn)
+    XCTAssertEqual(h.surface.questions.last, .leaveForSignIn(origin: originA))
+    h.surface.reply(.signIn)
+    h.resolver.routes["s1"] = nil
+    h.model.adopt(session(originA, token: "renewed"))
+    let opened = await eventually { self.shown(h.model) == ["art_s1"] }
+    XCTAssertTrue(opened)
+  }
+
+  func testAFailedDiscoveryIsNotTakenForNoAccount() async {
+    var found = false
+    let h = makeHarness(
+      accounts: [originA], readers: [:],
+      discovery: { [reader] _ in found ? .found(URL(string: reader)) : .failed })
+    h.model.links.receive(link("/p/s1"))
+    let asked = await eventually { h.surface.questions == [.unreachable(APIError.transport("").userMessage)] }
+    XCTAssertTrue(asked)
+    found = true
+    await h.model.refreshReaderOrigins()
+    let opened = await eventually { self.shown(h.model) == ["art_s1"] }
+    XCTAssertTrue(opened)
+  }
+
+  func testAReusedSpaceListLoadsItsCommentsForACommentLink() {
+    let comment = ArtifactRoute(id: "a", title: "", comment: .thread("t1"))
+    XCTAssertEqual(LandingStep.of(comment, pageID: nil, hasComments: false), .reload)
+    XCTAssertEqual(LandingStep.of(comment, pageID: nil, hasComments: true), .comments)
+    XCTAssertEqual(LandingStep.of(comment, pageID: "pg", hasComments: true), .show)
+    XCTAssertEqual(LandingStep.of(ArtifactRoute(id: "a", title: ""), pageID: nil, hasComments: false), .stay)
+  }
+
+  func testTheReaderKeepsTheTappedLinkOnlyForThePageAndVersionItOpened() async {
+    let h = makeHarness(accounts: [originA], readers: [originA: reader])
+    let tapped = link("/p/s1/pages/ap_2/review#rv-thread-t1")
+    h.model.links.receive(tapped)
+    let opened = await eventually { self.shown(h.model) == ["art_s1"] }
+    XCTAssertTrue(opened)
+    let route = h.model.path.last?.reader
+    XCTAssertEqual(route?.openedLink(pageID: "ap_2", version: nil), tapped)
+    XCTAssertNil(route?.openedLink(pageID: nil, version: nil))
+    XCTAssertNil(route?.openedLink(pageID: "ap_2", version: 3))
+
+    let onScreen = ReaderHandle()
+    onScreen.artifactID = "art_s1"
+    onScreen.origin = originA
+    var landed: ArtifactRoute?
+    onScreen.land = { landed = $0 }
+    h.model.links.appeared(onScreen)
+    h.model.links.receive(link("/p/s1/review"))
+    let reused = await eventually { landed?.openedFrom == self.link("/p/s1/review") }
+    XCTAssertTrue(reused)
   }
 
   func testOnlyAnArtifactLinkOfAnAssociatedHostNavigates() async {

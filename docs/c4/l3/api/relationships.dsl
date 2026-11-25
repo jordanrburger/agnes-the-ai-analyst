@@ -360,6 +360,8 @@ apiArtifactsReader -> apiArtifactsService "Audience, secrets and the design kit;
 apiArtifactsReader -> apiArtifactsLiveData "Serves live data and queues a refresh" "in-process"
 apiArtifactsReader -> apiArtifactKnowledgeSpaces "Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access" "in-process"
 apiArtifactsReader -> apiPatResolver "Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation" "in-process"
+appleAssociatedDomains -> apiArtifactsReader "Fetches the app association file, no sign-in" "HTTPS"
+apiArtifactsReader -> apiConfig "push.apns team id and topic for the app association file" "in-process"
 apiArtifactsReader -> objectStore "Streams head documents and, by byte range, stored assets" "S3"
 apiArtifactsReader -> coordination "Reader-session end markers, view-as epochs and the spending of embed, preview and live-cursor ticket codes" "in-process or Redis"
 apiArtifactsReader -> appState "Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, a reader's unsent form answers and the receipts of the answers they sent, and the guest sign-in key in the vault" "SQL"

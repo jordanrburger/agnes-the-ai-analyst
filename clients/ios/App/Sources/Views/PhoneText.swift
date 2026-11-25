@@ -162,12 +162,14 @@ enum PhoneText {
   static func openDestination(_ destination: String) -> String { "Open \(destination)?" }
   static let openInBrowser = "Open in Browser"
   static let notNow = "Not now"
+  static let continueButton = "Continue"
 
   static func linkTitle(_ question: LinkQuestion) -> String {
     switch question {
     case .leave, .noAccount: "Open this artifact?"
     case .choose: "Open with which server?"
     case .signInAgain: "Sign in again?"
+    case .leaveForSignIn: "Leave this conversation?"
     case .unreachable: "Not opened"
     }
   }
@@ -178,6 +180,7 @@ enum PhoneText {
     case .choose: "More than one of your servers has this link."
     case .noAccount: "This app is not signed in to a server that has this artifact. You can open it in the browser."
     case .signInAgain(let origin, _): serverSessionEnded(ServerDisplay.host(origin))
+    case .leaveForSignIn: "Signing in leaves what is open here. A message you have not sent will be lost."
     case .unreachable(let message): message
     }
   }

@@ -666,42 +666,49 @@ final class AppModel {
     return (link, account)
   }
 
-  func refreshReaderOrigins(timeout: TimeInterval? = nil) async {
-    await withTaskGroup(of: Void.self) { group in
+  @discardableResult
+  func refreshReaderOrigins(timeout: TimeInterval? = nil) async -> Bool {
+    await withTaskGroup(of: Bool.self) { group in
       for account in accounts {
         group.addTask { await self.refreshReaderOrigin(of: account, timeout: timeout) }
       }
+      return await group.reduce(true) { $0 && $1 }
     }
   }
 
-  func discoverReaderOrigins(within limit: TimeInterval) async {
+  func discoverReaderOrigins(within limit: TimeInterval) async -> Bool {
     let refresh = Task { await refreshReaderOrigins(timeout: limit) }
     let deadline = Task {
       try await Task.sleep(for: .seconds(limit))
       refresh.cancel()
     }
-    await withTaskCancellationHandler {
+    let answered = await withTaskCancellationHandler {
       await refresh.value
     } onCancel: {
       refresh.cancel()
     }
     deadline.cancel()
+    return answered
   }
 
-  func refreshReaderOrigin(of account: Account, timeout: TimeInterval? = nil) async {
-    guard let origin = account.session.originURL else { return }
+  @discardableResult
+  func refreshReaderOrigin(of account: Account, timeout: TimeInterval? = nil) async -> Bool {
+    guard let origin = account.session.originURL else { return true }
     let api = AgnesAPI(origin: origin, token: account.session.token, timeout: timeout ?? AgnesAPI.defaultTimeout)
     readerOriginSerial[account.origin, default: 0] += 1
     let serial = readerOriginSerial[account.origin]
     let outcome = await fetchReaderOrigin(api)
-    guard isCurrent(account) else { return }
-    if case .unauthorized = outcome {
+    guard isCurrent(account) else { return true }
+    switch outcome {
+    case .failed: return false
+    case .unauthorized:
       expire(account)
-      return
+    case .found(let origin):
+      guard readerOriginSerial[account.origin] == serial else { return true }
+      readerOrigins[account.origin] = origin
+      links.wake()
     }
-    guard readerOriginSerial[account.origin] == serial, case .found(let origin) = outcome else { return }
-    readerOrigins[account.origin] = origin
-    links.wake()
+    return true
   }
 
   nonisolated private static let networkReaderOrigin: (AgnesAPI) async -> ReaderOriginOutcome = { api in

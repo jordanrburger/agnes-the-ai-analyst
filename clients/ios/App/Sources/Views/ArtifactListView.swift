@@ -11,6 +11,24 @@ struct ArtifactRoute: Hashable, Sendable {
   var spaceIndex = false
   var comment: CommentLink?
   var waiting: WaitingComment?
+  var openedFrom: URL?
+
+  func openedLink(pageID: String?, version: Int?) -> URL? {
+    pageID == self.pageID && version == self.version ? openedFrom : nil
+  }
+}
+
+enum LandingStep: Equatable {
+  case stay
+  case show
+  case comments
+  case reload
+
+  static func of(_ target: ArtifactRoute, pageID: String?, hasComments: Bool) -> LandingStep {
+    if target.pageID != pageID || target.fragment != nil { return .show }
+    guard target.comment != nil else { return .stay }
+    return hasComments ? .comments : .reload
+  }
 }
 
 struct ArtifactListView: View {
