@@ -2536,16 +2536,18 @@ Google credential instead of the service identity. What it changes and every ref
   reconnect every week.
 - **Sign-in through single sign-on, Google only for BigQuery.** The connect
   step reads `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` directly and does not
-  check `auth.providers`. To keep the Google button off the login page,
-  leave `google` out of the effective provider list, keeping whichever
+  check `auth.providers`. To keep the Google button off the login page, set
+  the effective provider list explicitly (unset or empty offers every
+  configured provider) and leave `google` out of it, keeping whichever
   provider the instance already signs in with: `providers: [sso, password]`
   under `auth:` in `instance.yaml`, or `AGNES_AUTH_PROVIDERS=sso,password`
   where that override is set, since it wins; the
   Google sign-in routes then answer `404`, and only
   `/api/source-credentials/callback` is needed on the client, not
   `/auth/google/callback`. With `google` in the effective list (or no list
-  set at all),
-  the client also opens Google sign-in, a second door whose own policies
+  set at all), the client also exposes Google sign-in; once
+  `/auth/google/callback` is registered too, that is a second door whose
+  own policies
   (the consent screen's audience, `auth.allowed_domain`, any group
   restriction) decide who self-provisions, independent of who the single
   sign-on admits. A single sign-on continues into Google's consent screen
