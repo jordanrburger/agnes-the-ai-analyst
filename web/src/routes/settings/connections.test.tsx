@@ -198,6 +198,10 @@ describe('/settings/connections', () => {
     expect(within(connected).getByText('1')).toBeTruthy()
     const needsYou = screen.getByRole('link', { name: /Needs you/ })
     expect(within(needsYou).getByText('1')).toBeTruthy()
+    const keboola = await tile('Keboola projects')
+    expect(keboola.getByText(SIGN_IN_WORDS.expired)).toBeTruthy()
+    expect(keboola.queryByText(SIGN_IN_WORDS.connected)).toBeNull()
+    expect(keboola.getByText('1 project connected')).toBeTruthy()
     await userEvent.click(screen.getByRole('link', { name: 'Keboola projects' }))
     expect(await screen.findByRole('heading', { name: 'EU / AWS' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'US / AWS' })).toBeTruthy()
@@ -210,8 +214,24 @@ describe('/settings/connections', () => {
         source('gh', { auth_kind: 'oauth', stored: true, attention: 'sign_in_again' }),
         source('wiki', { auth_kind: 'oauth' }),
         source('notes'),
+        source('kbc_eu', {
+          family: 'keboola',
+          family_label: 'EU / AWS',
+          has_secret: true,
+          stored: true,
+        }),
+        source('kbc_us', {
+          family: 'keboola',
+          family_label: 'US / AWS',
+          has_secret: true,
+          stored: true,
+        }),
       ],
     })
+    const keboola = await tile('Keboola projects')
+    expect(keboola.getByText(SIGN_IN_WORDS.connected)).toBeTruthy()
+    expect(keboola.getByText('2 projects')).toBeTruthy()
+
     const jira = await tile('JIRA')
     expect(jira.getByText(SIGN_IN_WORDS.connected)).toBeTruthy()
     expect(jira.queryByRole('button')).toBeNull()
