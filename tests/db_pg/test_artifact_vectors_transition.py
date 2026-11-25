@@ -25,7 +25,7 @@ def _fingerprints():
     return builtin_config_for("bge-small").fingerprint, builtin_config_for("bge-m3").fingerprint
 
 
-def _write(repo, artifact_id, fingerprint, *, keep=None, dims=384, generation=None):
+def _write(repo, artifact_id, fingerprint, *, keep=None, dims=384, generation=None, ignore=None):
     from src.repositories.artifact_search_sections_pg import SectionRow, index_stamp
 
     return repo.replace(
@@ -39,6 +39,7 @@ def _write(repo, artifact_id, fingerprint, *, keep=None, dims=384, generation=No
         stamp=index_stamp([]),
         current_fingerprint=lambda: fingerprint,
         keep_fingerprint=keep,
+        ignore_fingerprint=ignore,
     )
 
 
@@ -134,6 +135,7 @@ def test_a_serving_write_is_not_rejected_by_a_newer_target_write(state_backend, 
     assert _write(repo, made, small, generation=base)
     assert _write(repo, made, large, keep=small, dims=1024, generation=base + 20)
 
-    assert _write(repo, made, small, generation=base + 10)
+    assert not _write(repo, made, small, generation=base + 10)
+    assert _write(repo, made, small, generation=base + 10, ignore=large)
     assert _rows(pg_engine, made) == [small]
-    assert not _write(repo, made, small, generation=base + 5)
+    assert not _write(repo, made, small, generation=base + 5, ignore=large)

@@ -591,6 +591,7 @@ def _write_sections(
             stamp=stamp,
             current_fingerprint=current_fingerprint or _current_fingerprint,
             keep_fingerprint=keep_fingerprint,
+            ignore_fingerprint=None if keep_fingerprint else _current_target_fingerprint(),
         )
     )
 

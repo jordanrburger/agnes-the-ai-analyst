@@ -426,13 +426,13 @@ class ArtifactSearchSectionsPgRepository:
             )
 
     @staticmethod
-    def _newer_than(conn: sa.Connection, artifact_id: str, generation: int, fingerprint: str | None = None) -> bool:
+    def _newer_than(conn: sa.Connection, artifact_id: str, generation: int, ignore: str | None = None) -> bool:
         stored = conn.execute(
             sa.text(
                 "SELECT max(generation) FROM artifact_search_sections WHERE artifact_id = :id "
-                "AND (CAST(:fp AS text) IS NULL OR model_fingerprint = CAST(:fp AS text))"
+                "AND (CAST(:ignore AS text) IS NULL OR model_fingerprint <> CAST(:ignore AS text))"
             ),
-            {"id": artifact_id, "fp": fingerprint},
+            {"id": artifact_id, "ignore": ignore},
         ).scalar()
         return stored is not None and int(stored) > generation
 
@@ -469,12 +469,14 @@ class ArtifactSearchSectionsPgRepository:
         stamp: str,
         current_fingerprint: Callable[[], str | None],
         keep_fingerprint: str | None = None,
+        ignore_fingerprint: str | None = None,
     ) -> bool:
         with self._engine.begin() as conn:
             if not self._lock(conn, artifact_id):
                 return False
-            scope = fingerprint if keep_fingerprint is None else None
-            if self._newer_than(conn, artifact_id, generation - 1, scope) or self._newer_format(conn, artifact_id):
+            if self._newer_than(conn, artifact_id, generation - 1, ignore_fingerprint) or self._newer_format(
+                conn, artifact_id
+            ):
                 return False
             head = conn.execute(
                 sa.text(
