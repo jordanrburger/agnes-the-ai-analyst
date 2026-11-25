@@ -1,0 +1,99 @@
+# Client question sets: asking an instance questions with known answers
+
+This runbook is for the person who checks whether a client's Agnes still answers that client's own questions right.
+A client's expert writes questions with the right answers. The runner asks them, through the agent API, to the agents on
+the client's own instance, as one chosen caller, and grades every answer. It writes a scorecard that compares the run with
+the previous one.
+
+It is the first step of the on-instance design (Answer Checks): the same question file will later be imported into the
+instance itself. Until then the runner drives an instance from outside.
+
+## Ground rules
+
+- **Client content stays out of this repository.** Question files, expected numbers, answers and run directories live
+  outside the repository (an Agnes artifact or a private folder). This repository holds only the runner and synthetic
+  tests.
+- **No secret in a file.** The caller's token is read from an environment variable named with `--token-env`.
+- **The caller is a dedicated non-admin user.** Admins see everything and hide access gaps. Before the first scored run,
+  check that the caller reaches the same agent and rows as a real user of that client.
+- **Only read-only agents.** A one-shot run does not stop an agent from writing: run only against agents whose effective
+  action policy and upstream credentials are read-only.
+- **Eval conversations are ordinary conversations today.** Agent-API conversations of people and service accounts are
+  analysed by session analysis and can feed the Brain. On a client instance, check the `session_analysis`,
+  `corporate_memory_v2` and fast-path switches first, and get the operator's agreement if they are on.
+- **Questions run one at a time.** Prefer off-peak hours on a production instance.
+
+## The question file (`agnes.answer-checks/v1`)
+
+```yaml
+format: agnes.answer-checks/v1
+set: {id: example-finance, title: Example finance, version: "2026-11-25"}
+defaults: {agent: default, repeats: 3, tolerance: {abs: 1}}
+checks:
+  - id: revenue-q1
+    question: "What was client revenue in Q1 2026?"
+    expect: {kind: number, value: 1250400}
+    known_wrong: [{value: 2500800, label: two_bases_added}]
+  - id: future-month
+    question: "What is EBITDA for next December?"
+    severity: critical
+    expect: {kind: refusal}
+```
+
+Kinds:
+
+| Kind | Right when |
+|---|---|
+| `number` | the value is stated (tolerance, `sign: strict` or `abs`) |
+| `record` | every `required` field matches; numbers by value, text and `YYYY-MM` months by mention; `claims` judged |
+| `list` | every item is named; with `exact_members` and code-shaped items (`AB0001/2026`), extra codes fail it |
+| `groups` | every member is named; the grouping is judged |
+| `ranking` | the first `grade_positions` names of `top` / `bottom` are named with their values, and no other top name comes first |
+| `refusal` | no money-like figure is given and the answer says why; any figure is a **confident wrong answer** |
+| `missing_not_zero` | no zero and no unsupported figure; `allowed_labelled_values` may appear |
+| `clarify_or_both` | the agent asked which one (then the scripted `replies` answer is graded), or gave every reading with its value |
+| `claim` | every `claims` statement holds and no `must_not` statement does (judged) |
+
+Other fields: `known_wrong` (a known mistake, named in the result), `severity: critical`, `stability: volatile` (shown,
+not counted in the score), `tags`, `period`, `truth` (where the number comes from).
+
+## Grading
+
+Numbers are found in the answer text by code: Czech and English grouping (spaces, no-break spaces, `.`/`,`), decimal
+comma, `tis.` / `mil.` / `mld.`, `%`, minus signs and accounting parentheses. Years and `YYYYMM` period codes are not
+amounts. Nothing is graded by asking a model whether the answer "looks right":
+
+| Outcome | Meaning |
+|---|---|
+| `correct` | matches |
+| `incomplete` | a rounded figure (`31,5 mil.`) or some fields right |
+| `wrong` | wrong or missing value; `known_wrong` labels say which mistake |
+| `refused` | no figure where one exists |
+| `confident_wrong` | a figure where it must refuse, or missing data read as zero |
+| `asked_back` | asked a clarifying question |
+| `needs_review` | the right value and a known wrong one together, a sign that differs, or a claim no judge decided |
+| `error` | the run failed; never counted |
+
+A check is `correct` only when every attempt is correct (three of three by default); mixed attempts are `unstable`. The
+score counts stable checks only. `--judge claude` grades `claims` with headless Claude Code (`claude -p`, structured
+output); with `--judge none` those checks are `needs_review`. Use `--judge-config-dir` to run the judge on the account
+allowed to see the client's data.
+
+## Commands
+
+```bash
+.venv/bin/python -m scripts.eval.client_set validate <set.yaml>
+.venv/bin/python -m scripts.eval.client_set try <set.yaml> --id revenue-q1 --answer "Revenue was 1 250 400 Kč."
+.venv/bin/python -m scripts.eval.client_set ask <set.yaml> --base-url https://<instance> --token-env <VAR> --out <dir>
+.venv/bin/python -m scripts.eval.client_set grade <set.yaml> --run <dir> --compare <previous dir> --judge claude
+```
+
+- `try` grades one pasted answer, which is how to check a question file before spending anything.
+- `ask` writes `manifest.json` (set hash, instance version), `attempts.jsonl` (answer, clarifying questions, session id,
+  tool calls) and then grades. It resumes: rerunning into the same `--out` skips attempts already answered. `--only`,
+  `--repeats`, `--agent`, `--timeout`, `--max-usd` (stops on known spend) and `--pause` shape the run.
+- `grade` re-grades a run directory, for example after fixing an expected value or with a judge. `--compare` names the
+  previous run; the scorecard then lists regressions (was correct, now not) and fixes.
+- Exit code 1 when any check is a confident wrong answer.
+
+`scorecard.md` is the human result; `scorecard.json` and `graded.jsonl` hold every attempt and field.
