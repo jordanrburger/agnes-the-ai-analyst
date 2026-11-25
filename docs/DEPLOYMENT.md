@@ -2540,7 +2540,8 @@ Google credential instead of the service identity. What it changes and every ref
   the effective provider list explicitly (unset or empty offers
   Google sign-in once the client is configured) and leave `google` out of it, keeping whichever
   provider the instance already signs in with: `providers: [sso, password]`
-  under `auth:` in `instance.yaml`, or `AGNES_AUTH_PROVIDERS=sso,password`
+  under `auth:` in `instance.yaml` (`microsoft` instead of `sso` for the
+  native Microsoft provider), or `AGNES_AUTH_PROVIDERS=sso,password`
   where that override is set, since it wins; the
   Google sign-in routes then answer `404`, and only
   `/api/source-credentials/callback` is needed on the client, not

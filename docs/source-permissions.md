@@ -175,7 +175,7 @@ Prerequisites:
    client also accepts other Google accounts, such as one created for the
    work address. A company on Microsoft 365 usually uses Cloud Identity
    federated with Entra, so its people pass Google's sign-in through
-   Microsoft without a second password. BigQuery access itself is the IAM in
+   Microsoft, usually reusing their Microsoft session. BigQuery access itself is the IAM in
    the next item, granted wherever the data and billing projects are.
 4. **Every person who will query has, in Google Cloud:** `roles/bigquery.jobUser`
    and `roles/serviceusage.serviceUsageConsumer` on the billing project Agnes

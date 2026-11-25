@@ -100,7 +100,8 @@ do not apply, and step 2 changes nothing for passthrough (keep an existing
 The effective provider list must be set explicitly (unset or empty offers
 Google sign-in once the client is configured) and leave `google` out while keeping the
 instance's own sign-in provider: `providers: [sso, password]` under
-`auth:` in `instance.yaml`, or `AGNES_AUTH_PROVIDERS=sso,password` where
+`auth:` in `instance.yaml` (`[microsoft, password]` for the native
+Microsoft provider), or `AGNES_AUTH_PROVIDERS=sso,password` where
 that override is set, since it wins. Then the login page shows no Google button and `/auth/google/login`
 answers `404`. Once a BigQuery connection or table is `passthrough`, the
 check is that a person not connected yet signs in through the single
@@ -108,13 +109,14 @@ sign-on in a fresh browser session, passes Google's consent screen and
 shows as connected on `/settings/connections`. The break-glass password
 account must be on a domain the single sign-on does not force, since forced
 domains cannot use the password door. A broken client does not break
-sign-in here: with a rotated secret, a new connect or reconnect lands
-unconnected and **Connect** on `/settings/connections` shows the
-token-exchange error, while existing connections still show **Connected**
-and fail at their next token renewal, until the new secret is stored and
-loaded as in step 4; with a deleted client
-Google shows its own error page on the connect step, and only a restored
-client or a replacement client id, secret and redirect URI fixes it. A
+sign-in here: with a rotated secret, **Connect** or **Reconnect** on
+`/settings/connections` shows the token-exchange error and leaves the
+previous status as it was, and existing connections still show
+**Connected** but fail at their next token renewal, until the new secret is
+stored and loaded as in step 4; with a deleted client Google shows its own
+error page on the connect step (the person is signed in to Agnes and can
+open the page they wanted directly), and only a restored client or a
+replacement client id, secret and redirect URI fixes it. A
 replacement needs the same Workspace API controls for its new client id,
 and everyone connected before reconnects on `/settings/connections`,
 because their stored grants belong to the old client.

@@ -219,7 +219,7 @@ BigQuery checks permissions against Google identities, not Entra ones:
   the Google organization that owns the OAuth client's Cloud project. For a
   company on Microsoft 365 the usual shape is Cloud Identity users there,
   federated with Entra, so the Google consent step reuses the Microsoft
-  sign-in and asks for no second password. Their BigQuery IAM is granted
+  sign-in where the customer's sign-in policies allow it. Their BigQuery IAM is granted
   separately, on the data and billing projects.
 
 After an Entra sign-in, Agnes sends a person with no active BigQuery
