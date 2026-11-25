@@ -1058,24 +1058,16 @@ final class OfflineLibrary {
 
   private func keepSettled(_ spaceID: String, shelf: Shelf) async {
     let origin = shelf.account.origin
-    guard let save = shelves[origin]?.spaces[spaceID], var manifest = shelves[origin]?.manifests[spaceID],
-      manifest.index != nil
+    guard let save = shelves[origin]?.spaces[spaceID], let asked = save.index,
+      let manifest = shelves[origin]?.manifests[spaceID], manifest.index != nil
     else { return }
-    var settled = manifest.settledMembers ?? [:]
-    let asked = Dictionary(save.index?.items.map { ($0.id, $0) } ?? [], uniquingKeysWith: { first, _ in first })
-    let listed = Dictionary(manifest.index?.items.map { ($0.id, $0) } ?? [], uniquingKeysWith: { first, _ in first })
-    for (id, state) in save.states {
-      settled[id] = nil
-      guard let row = asked[id], row == listed[id] else { continue }
-      if case .refused(let refusal) = state, OfflineSpaceSave.settles(refusal) { settled[id] = refusal }
-    }
-    guard manifest.settledMembers ?? [:] != settled else { return }
-    manifest.settledMembers = settled
-    let policy = shelf.scope.policy(spaceID)
-    guard await write(manifest, shelf: shelf, policy: policy) == .written, shelf.scope.policy(spaceID) == policy,
-      shelves[origin]?.manifests[spaceID]?.copyID == manifest.copyID
+    let scope = shelf.scope
+    let states = save.states
+    let stored = await Task.detached { try? scope.settle(states, asked: asked, copyID: manifest.copyID) }.value
+    guard current(shelf), let stored, let index = shelves[origin]?.manifests[spaceID]?.index,
+      shelves[origin]?.manifests[spaceID]?.copyID == stored.copyID
     else { return }
-    shelves[origin]?.manifests[spaceID]?.settledMembers = settled
+    shelves[origin]?.manifests[spaceID]?.settledMembers = stored.settledMembers(in: index)
   }
 
   private var isMetered: Bool { network.expensive || network.constrained }
@@ -1754,6 +1746,9 @@ final class OfflineLibrary {
     }
     guard shelf.scope.policy(artifactID) == generation, shelves[origin]?.manifests[artifactID]?.copyID == checked.copyID
     else { return .none }
+    if let index = checked.index {
+      checked.settledMembers = shelves[origin]?.manifests[artifactID]?.settledMembers(in: index)
+    }
     shelves[origin]?.manifests[artifactID] = checked
     guard policy.offered else {
       arm()

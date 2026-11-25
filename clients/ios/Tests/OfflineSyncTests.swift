@@ -406,6 +406,36 @@ final class OfflineSyncTests: XCTestCase {
     XCTAssertTrue(library.isIncomplete("sp", origin: origin))
   }
 
+  func testRefusedMembersAreWrittenOverTheNewestListAndKeptByAnOlderWrite() async throws {
+    func index(_ updatedAt: String) -> OfflineSpaceIndex {
+      let items = ["a1", "a2"].map { id in
+        SpaceIndexItem(
+          id: id, title: id, summary: nil, coverURL: nil, updatedAt: id == "a1" ? updatedAt : "1", locked: false,
+          requestAccessURL: nil)
+      }
+      return OfflineSpaceIndex(title: "Space", groups: [SpaceIndexGroup(label: "All", items: items)], more: false)
+    }
+    backend.setSpace("sp", OfflineSpace(homeIsIndex: true, index: index("1")))
+    let library = await begun()
+    library.save("sp", origin: origin)
+    await library.waitForCaptures()
+    await library.waitForSpaces()
+    let old = try XCTUnwrap(library.copy("sp", origin: origin)?.manifest)
+    let scope = try XCTUnwrap(stores.last).scope(for: account().session)
+    var newer = old
+    newer.index = index("2")
+    newer.checkedAt = old.checkedAt.addingTimeInterval(60)
+    try scope.update(newer, policy: scope.policy("sp"))
+    let states: [String: OfflineMember] = ["a1": .refused(.password), "a2": .refused(.password)]
+    let stored = try XCTUnwrap(try scope.settle(states, asked: index("1"), copyID: old.copyID))
+    XCTAssertEqual(stored.index, index("2"))
+    XCTAssertEqual(stored.checkedAt, newer.checkedAt)
+    XCTAssertEqual(stored.settledMembers, ["a2": .password])
+    try scope.update(newer, policy: scope.policy("sp"))
+    let kept = try scope.load().manifests.first { $0.artifactID == "sp" }
+    XCTAssertEqual(kept?.settledMembers, ["a2": .password])
+  }
+
   func testRefusedMembersOfASavedListSurviveARelaunchUntilTheirRowChanges() async throws {
     func item(_ id: String, updatedAt: String = "1") -> SpaceIndexItem {
       SpaceIndexItem(

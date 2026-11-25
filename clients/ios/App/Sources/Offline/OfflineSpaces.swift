@@ -115,6 +115,21 @@ extension OfflineManifest {
     return settledMembers?.filter { kept.contains($0.key) }
   }
 
+  mutating func settle(_ states: [String: OfflineMember], asked: OfflineSpaceIndex) -> Bool {
+    guard let index else { return false }
+    let before = settledMembers ?? [:]
+    var settled = before
+    let rows = Dictionary(asked.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let listed = Dictionary(index.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    for (id, state) in states {
+      settled[id] = nil
+      guard let row = rows[id], row == listed[id] else { continue }
+      if case .refused(let refusal) = state, OfflineSpaceSave.settles(refusal) { settled[id] = refusal }
+    }
+    settledMembers = settled
+    return settled != before
+  }
+
   func opensList(_ ref: String?, version: Int?) -> Bool {
     index != nil && version == nil && (ref == nil || ref == Self.home || ref == homeID)
   }

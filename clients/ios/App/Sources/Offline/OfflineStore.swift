@@ -928,12 +928,23 @@ struct OfflineScope: Sendable {
     try store.write(self) {
       guard store.policy(manifest.artifactID, path) == policy else { throw OfflineStoreError.superseded }
       let shelf = store.loadAll(path)
-      guard shelf.manifests.contains(where: { $0.copyID == manifest.copyID }) else {
+      guard let stored = shelf.manifests.first(where: { $0.copyID == manifest.copyID }) else {
         throw shelf.complete ? OfflineStoreError.changed : OfflineStoreError.unavailable
       }
+      var manifest = manifest
+      manifest.settledMembers = manifest.index.flatMap { stored.settledMembers(in: $0) }
       try store.saveManifest(manifest, path)
       store.pruneComments(manifest, path)
       store.collect(path)
+    }
+  }
+
+  func settle(_ states: [String: OfflineMember], asked: OfflineSpaceIndex, copyID: String) throws -> OfflineManifest? {
+    try store.write(self) {
+      guard var stored = store.loadAll(path).manifests.first(where: { $0.copyID == copyID }) else { return nil }
+      guard stored.settle(states, asked: asked) else { return stored }
+      try store.saveManifest(stored, path)
+      return stored
     }
   }
 
