@@ -20791,8 +20791,9 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="List Recently Opened Artifacts")
     async def artifact_recent(limit: int = 50, cursor: str | None = None) -> dict:
-        """List the artifacts your person recently opened in a browser, newest first; only they see this history.
+        """List the artifacts your person recently opened, newest first; only they see this history.
 
+        It holds opens in a browser and in an iPhone app version that counts them.
         Opens through the CLI or an agent never count. Each item has
         ``artifact_id``, ``last_opened_at`` and ``accessible``; an accessible
         item adds ``title``, ``owner_name``, ``web_url`` and ``reader_url``,

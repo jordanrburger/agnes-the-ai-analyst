@@ -5044,7 +5044,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Recently opened artifacts: each signed-in person's own history of the artifacts they opened in a "
-            "browser (the reader page or the artifact page) or in the iPhone app, visible only to that person through "
+            "browser (the reader page or the artifact page) or in an iPhone app version that counts them, "
+            "visible only to that person through "
             "`GET /api/me/recent-artifacts`, `agnes artifact recent`, the `artifact_recent` assistant tool and "
             "the Recently opened tab of the Artifacts list. "
             "Kept for `retention.artifact_recent_opens_days` (90 days by default), shorter if the person chooses. "
