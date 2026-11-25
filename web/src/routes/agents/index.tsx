@@ -1,3 +1,4 @@
+import { retryWhileServerIsAway } from '../../api/queryClient'
 import { handoffsApi } from '../../features/agent-handoffs/api'
 import { handoffPermissionsApi } from '../../features/agent-handoffs/permissionsApi'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -933,7 +934,7 @@ function AgentsRoute() {
     queryKey: ['agent-topics-list', openAgent?.id ?? null],
     queryFn: () => conversationApi.topics(openAgent?.id ?? ''),
     enabled: topicsOn && openAgent !== null && paintGate,
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
   useEffect(() => {
     if (!topicsOn) return

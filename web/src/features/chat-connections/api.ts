@@ -46,6 +46,13 @@ export function chatConnectionsApi(api: ApiClient) {
           body: { source_id: sourceId, session_id: sessionId },
         }),
       ),
+    approveAccess: (requestId: string) =>
+      unwrap(
+        api.PATCH('/api/admin/connection-access-requests/{request_id}', {
+          params: { path: { request_id: requestId } },
+          body: { decision: 'approve' },
+        }),
+      ),
   }
 }
 

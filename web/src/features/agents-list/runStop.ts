@@ -1,3 +1,4 @@
+import { retryWhileServerIsAway } from '../../api/queryClient'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
 import type { ToastKind } from '../../patterns/toast'
@@ -15,7 +16,11 @@ export function stopOffText(isAdmin: boolean): string {
 }
 
 export function useRunStopping(client: AgentsListApi): RunStopping {
-  const index = useQuery({ queryKey: AGENTS_INDEX_KEY, queryFn: client.index, retry: false })
+  const index = useQuery({
+    queryKey: AGENTS_INDEX_KEY,
+    queryFn: client.index,
+    retry: retryWhileServerIsAway,
+  })
   return {
     enabled: index.isError || index.data?.run_cancel_enabled === true,
     offText: stopOffText(index.data?.is_admin ?? false),
