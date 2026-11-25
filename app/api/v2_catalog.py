@@ -553,22 +553,23 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
     }
 
 
-def _json_fragment(value: Any) -> str:
+def _json_fragment(value: Any) -> bytes:
     try:
-        return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        text = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     except TypeError:
-        return json.dumps(jsonable_encoder(value), ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        text = json.dumps(jsonable_encoder(value), ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return text.encode("utf-8")
 
 
 def encode_catalog(result: dict) -> bytes:
     members = []
     for key, value in result.items():
         if key == "tables":
-            encoded = "[" + ",".join(_json_fragment(table) for table in value) + "]"
+            encoded = b"[" + b",".join(_json_fragment(table) for table in value) + b"]"
         else:
             encoded = _json_fragment(value)
-        members.append(f"{json.dumps(key, ensure_ascii=False)}:{encoded}")
-    return ("{" + ",".join(members) + "}").encode("utf-8")
+        members.append(json.dumps(key, ensure_ascii=False).encode("utf-8") + b":" + encoded)
+    return b"{" + b",".join(members) + b"}"
 
 
 @router.get("/catalog", dependencies=[Depends(request_memo_scope)])
