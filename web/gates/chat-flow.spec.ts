@@ -51,9 +51,7 @@ test.describe('chat on the scripted engine', () => {
   test('Stop ends a running answer before it finishes', async ({ page }) => {
     await openChat(page)
     await send(page, 'longanswer')
-    await expect(page.getByRole('heading', { name: 'Section 1', exact: true })).toBeVisible({
-      timeout: 30_000,
-    })
+    await expect(page.getByText('Writing…', { exact: true })).toBeVisible({ timeout: 30_000 })
     const stop = page.getByRole('button', { name: 'Stop' })
     await expect(stop).toBeVisible()
     await stop.click()
