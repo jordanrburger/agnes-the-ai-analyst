@@ -70,7 +70,8 @@
     "0654_issue_comment_automated",
     "0655_knowledge_vectors",
     "0656_fast_path_decisions",
-    "0657_claims_file_corpus_index"
+    "0657_claims_file_corpus_index",
+    "0658_user_agent_listings"
   ],
-  "stamp": "0658_chat_admin_changes"
+  "stamp": "0659_chat_admin_changes"
 }

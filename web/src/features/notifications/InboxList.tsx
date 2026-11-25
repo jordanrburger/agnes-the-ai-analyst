@@ -36,7 +36,6 @@ export interface InboxLeadGroup {
   key: string
   label: string
   rows: { key: string; node: ReactNode; href: string }[]
-  summary?: ReactNode
 }
 
 export interface InboxListProps {
@@ -846,7 +845,6 @@ export function InboxList({
               phone={state.phone}
               onToggle={onToggleGroup}
             />
-            {!isFolded && group.summary}
             {!isFolded && (
               <ul className="tw:list-none tw:p-0" style={{ margin: '0 0 -2px' }}>
                 {group.rows.map((row) => (

@@ -21487,22 +21487,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/agent-runs/recent": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_recent_agent_runs_api_v1_agent_runs_recent_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/agent-runs/{run_id}/cancel": {
         parameters: {
             query?: never;
@@ -22201,6 +22185,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["restore_instruction_revision_api_v1_agents__agent_id__instruction_revisions__revision_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/listing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_agent_listing_api_v1_agents__agent_id__listing_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -29562,6 +29562,7 @@ export interface components {
             id: string;
             ingredients: string[];
             is_default: boolean;
+            listed: boolean;
             mine: boolean;
             name: string;
             ownership: components["schemas"]["AgentIndexOwnership"];
@@ -29591,6 +29592,13 @@ export interface components {
             id: string;
             name: string;
             unit_path: string[];
+        };
+        AgentListingRequest: {
+            listed: boolean;
+        };
+        AgentListingResponse: {
+            agent_id: string;
+            listed: boolean;
         };
         AgentOut: {
             id: string;
@@ -29852,10 +29860,6 @@ export interface components {
             remaining_exposure: components["schemas"]["AgentRunExposureOut"];
             reserved: components["schemas"]["AgentRunExposureOut"];
         };
-        AgentRunRecentOut: {
-            data: components["schemas"]["AgentRunOut"][];
-            since: string;
-        };
         AgentRunReviewOut: {
             cost_usd: number;
             duration_ms: number;
@@ -30089,6 +30093,7 @@ export interface components {
             can_chat: boolean;
             chat_enabled: boolean;
             is_admin: boolean;
+            listing_available: boolean;
             run_cancel_enabled: boolean;
         };
         AiKeyBody: {
@@ -36179,6 +36184,7 @@ export interface components {
             sent_to_me: boolean;
             service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             size?: string | null;
+            sleep_limits?: components["schemas"]["DataAppSleepLimits"] | null;
             sleep_mode?: string | null;
             slug: string;
             source_ref?: string | null;
@@ -36377,6 +36383,7 @@ export interface components {
             sent_to_me: boolean;
             service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             size?: string | null;
+            sleep_limits?: components["schemas"]["DataAppSleepLimits"] | null;
             sleep_mode?: string | null;
             slug: string;
             source_ref?: string | null;
@@ -36429,6 +36436,7 @@ export interface components {
             runtime_tag?: string | null;
             service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             size?: string | null;
+            sleep_limits?: components["schemas"]["DataAppSleepLimits"] | null;
             sleep_mode?: string | null;
             slug: string;
             source_ref?: string | null;
@@ -36511,6 +36519,10 @@ export interface components {
             channel_id: string;
             created_at?: string | null;
             last_delivery?: components["schemas"]["DataAppLastDeliveryOut"] | null;
+        };
+        DataAppSleepLimits: {
+            max_idle_timeout_s: number;
+            owner_pause_allowed: boolean;
         };
         DataAppStopOut: {
             state: "created" | "stopped";
@@ -127116,50 +127128,6 @@ export interface operations {
             };
         };
     };
-    list_recent_agent_runs_api_v1_agent_runs_recent_get: {
-        parameters: {
-            query: {
-                since: string;
-                limit?: number;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentRunRecentOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     cancel_agent_run_api_v1_agent_runs__run_id__cancel_post: {
         parameters: {
             query?: never;
@@ -129700,6 +129668,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionDetail"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_agent_listing_api_v1_agents__agent_id__listing_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentListingRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentListingResponse"];
                 };
             };
             401: {

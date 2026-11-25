@@ -457,6 +457,7 @@ __all__ = [
     "data_package_quality_reports_repo",
     "home_pins_repo",
     "nav_pins_repo",
+    "user_agent_listings_repo",
     "monitoring_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
@@ -1716,6 +1717,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "nav_pins": {
         PG: ("src.repositories.nav_pins_pg", "NavPinsPgRepository"),
+    },
+    "user_agent_listings": {
+        PG: ("src.repositories.user_agent_listings_pg", "UserAgentListingsPgRepository"),
     },
     "monitoring": {
         PG: ("src.repositories.monitoring_pg", "MonitoringPgRepository"),
@@ -3160,6 +3164,10 @@ def home_pins_repo() -> Any:
 
 def nav_pins_repo() -> Any:
     return _build("nav_pins")
+
+
+def user_agent_listings_repo() -> Any:
+    return _build("user_agent_listings")
 
 
 def monitoring_repo() -> Any:

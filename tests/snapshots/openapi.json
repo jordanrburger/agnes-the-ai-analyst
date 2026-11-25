@@ -7788,6 +7788,12 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "listed": {
+            "default": true,
+            "description": "The agent shows in the caller's Agents list. Always true for the caller's own agents; an agent shared with them is listed only once they add it (`PUT /api/v1/agents/{agent_id}/listing`).",
+            "title": "Listed",
+            "type": "boolean"
+          },
           "mine": {
             "default": false,
             "title": "Mine",
@@ -7967,6 +7973,37 @@
           "agent_count"
         ],
         "title": "AgentLedUnitRef",
+        "type": "object"
+      },
+      "AgentListingRequest": {
+        "properties": {
+          "listed": {
+            "title": "Listed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "listed"
+        ],
+        "title": "AgentListingRequest",
+        "type": "object"
+      },
+      "AgentListingResponse": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "listed": {
+            "title": "Listed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent_id",
+          "listed"
+        ],
+        "title": "AgentListingResponse",
         "type": "object"
       },
       "AgentOut": {
@@ -10009,28 +10046,6 @@
         "title": "AgentRunPaymentsOut",
         "type": "object"
       },
-      "AgentRunRecentOut": {
-        "description": "Body of `GET /api/v1/agent-runs/recent` \u2014 the caller's agent runs since a moment.",
-        "properties": {
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/AgentRunOut"
-            },
-            "title": "Data",
-            "type": "array"
-          },
-          "since": {
-            "title": "Since",
-            "type": "string"
-          }
-        },
-        "required": [
-          "since",
-          "data"
-        ],
-        "title": "AgentRunRecentOut",
-        "type": "object"
-      },
       "AgentRunReviewOut": {
         "description": "The run review of the run's answer (`agents.run_review`), shown while the\n`llm_model_routing` switch is on. Never the reviewer's reasons.",
         "properties": {
@@ -11845,6 +11860,12 @@
           "is_admin": {
             "default": false,
             "title": "Is Admin",
+            "type": "boolean"
+          },
+          "listing_available": {
+            "default": false,
+            "description": "Whether the caller can choose which shared agents their Agents list shows (Postgres only).",
+            "title": "Listing Available",
             "type": "boolean"
           },
           "run_cancel_enabled": {
@@ -54473,6 +54494,17 @@
             ],
             "title": "Size"
           },
+          "sleep_limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppSleepLimits"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The longest idle timeout an owner may choose and whether an owner may choose pause mode; null for a linked app."
+          },
           "sleep_mode": {
             "anyOf": [
               {
@@ -55856,6 +55888,17 @@
             ],
             "title": "Size"
           },
+          "sleep_limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppSleepLimits"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The longest idle timeout an owner may choose and whether an owner may choose pause mode; null for a linked app."
+          },
           "sleep_mode": {
             "anyOf": [
               {
@@ -56325,6 +56368,17 @@
               }
             ],
             "title": "Size"
+          },
+          "sleep_limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppSleepLimits"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The longest idle timeout an owner may choose and whether an owner may choose pause mode; null for a linked app."
           },
           "sleep_mode": {
             "anyOf": [
@@ -56814,6 +56868,25 @@
           "channel_id"
         ],
         "title": "DataAppSlackChannelOut",
+        "type": "object"
+      },
+      "DataAppSleepLimits": {
+        "description": "What an owner may choose for the app's sleep settings; an Admin is not bound by it.",
+        "properties": {
+          "max_idle_timeout_s": {
+            "title": "Max Idle Timeout S",
+            "type": "integer"
+          },
+          "owner_pause_allowed": {
+            "title": "Owner Pause Allowed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "max_idle_timeout_s",
+          "owner_pause_allowed"
+        ],
+        "title": "DataAppSleepLimits",
         "type": "object"
       },
       "DataAppStopOut": {
@@ -258740,7 +258813,7 @@
         ]
       },
       "patch": {
-        "description": "Update an app's description, data identity, and/or declared data\npackages \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). Only the owner or an Admin\nmay change it; a collaborator is refused (403\n``collaborator_cannot_change_data_identity``). Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. A draft follows its parent app's identity: it is\nset on the parent and propagated to every draft (their outcomes are\nunder ``redeploy.drafts``), and a direct PATCH on a draft is refused\n(400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403). Binding an app that is\nalready shared with a group to a service account answers 409\n``service_app_share_needs_confirmation`` unless ``confirm_broad_share`` is set, because\neveryone it is shared with then sees what the account may see.\n\n**data_package_ids** (**linked and external-hosted apps only**, issue\n#2554): an **internal-hosted** app sources this declarative claim from\nits own repo's ``agnes-config/tables.json`` at deploy time\n(``src.data_apps.tables_service.apply_tables_file``) \u2014 this write path\nexists for the two shapes that have no repo in Agnes for that hook to\nread: a ``linked`` app has no repo at all, and a ``repo_mode='external'``\napp's repo is cloned by the RUNNER, never fetched into Agnes, so\n``deploy_data_app`` skips the tables hook for it too. An internal-hosted\napp rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``\nrather than silently accepting a value the next deploy would overwrite.\nPostgres-backed instances only: the column is PG-only (A3), so on\nDuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501.\n\n**Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s``,\n``sleep_mode`` (``recreate``|``pause``) and ``files_cache_ttl_s`` take\neffect live; ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are\nbaked into the container, so the response carries ``redeploy_required``\nand ``redeploy_required_fields`` and a redeploy applies them. ``size`` is\none of ``xsmall``, ``small``, ``medium``, ``large`` and is set by an Admin\nonly (``403 admin_required_for_app_size``; an unknown name is ``422\ninvalid_app_size``); owners read it from ``GET /{slug}`` (``size`` and\n``resources``). ``files_cache_ttl_s`` (0-86400, 0 = off) sets the\n``Cache-Control`` max-age the app's own ``/_files/*`` route sends for\nFiles-feature content; Postgres app-state only (501 otherwise), same as\n``size``. ``env`` is NOT for secrets: it is stored in clear and readable\nby the owner and Admins in ``GET /{slug}``; use\n``PUT /{slug}/secrets/{name}`` for credentials.",
+        "description": "Update an app's description, data identity, and/or declared data\npackages \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). Only the owner or an Admin\nmay change it; a collaborator is refused (403\n``collaborator_cannot_change_data_identity``). Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. A draft follows its parent app's identity: it is\nset on the parent and propagated to every draft (their outcomes are\nunder ``redeploy.drafts``), and a direct PATCH on a draft is refused\n(400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403). Binding an app that is\nalready shared with a group to a service account answers 409\n``service_app_share_needs_confirmation`` unless ``confirm_broad_share`` is set, because\neveryone it is shared with then sees what the account may see.\n\n**data_package_ids** (**linked and external-hosted apps only**, issue\n#2554): an **internal-hosted** app sources this declarative claim from\nits own repo's ``agnes-config/tables.json`` at deploy time\n(``src.data_apps.tables_service.apply_tables_file``) \u2014 this write path\nexists for the two shapes that have no repo in Agnes for that hook to\nread: a ``linked`` app has no repo at all, and a ``repo_mode='external'``\napp's repo is cloned by the RUNNER, never fetched into Agnes, so\n``deploy_data_app`` skips the tables hook for it too. An internal-hosted\napp rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``\nrather than silently accepting a value the next deploy would overwrite.\nPostgres-backed instances only: the column is PG-only (A3), so on\nDuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501.\n\n**Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s``,\n``sleep_mode`` (``recreate``|``pause``) and ``files_cache_ttl_s`` take\neffect live. An owner may raise ``idle_timeout_s`` only up to\n``sleep_limits.max_idle_timeout_s`` (``403 idle_timeout_above_limit``) and\nmay choose ``pause`` only while ``sleep_limits.owner_pause_allowed`` is true\n(``403 admin_required_for_pause``); an Admin sets either on any app, and a\nvalue an app already has stays. ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are\nbaked into the container, so the response carries ``redeploy_required``\nand ``redeploy_required_fields`` and a redeploy applies them. ``size`` is\none of ``xsmall``, ``small``, ``medium``, ``large`` and is set by an Admin\nonly (``403 admin_required_for_app_size``; an unknown name is ``422\ninvalid_app_size``); owners read it from ``GET /{slug}`` (``size`` and\n``resources``). ``files_cache_ttl_s`` (0-86400, 0 = off) sets the\n``Cache-Control`` max-age the app's own ``/_files/*`` route sends for\nFiles-feature content; Postgres app-state only (501 otherwise), same as\n``size``. ``env`` is NOT for secrets: it is stored in clear and readable\nby the owner and Admins in ``GET /{slug}``; use\n``PUT /{slug}/secrets/{name}`` for credentials.",
         "operationId": "patch_data_app_api_data_apps__slug__patch",
         "parameters": [
           {
@@ -301761,86 +301834,6 @@
         ]
       }
     },
-    "/api/v1/agent-runs/recent": {
-      "get": {
-        "description": "What your own agents did since a moment \u2014 the Agents page's \"Today\" digest.\n\nEvery run of an agent you own that started or finished at or after\n`since`, newest first, whatever started it except a chat turn (a person\ntyping at the agent is not work the agent did on its own). Scoped to\n`owner_user_id`, like `GET /agent-runs/attention`: an agent shared with\nyou reports to its owner. `since` without a timezone is read as UTC and\nis clamped to the last seven days. A person only: an agent's or a\nsandbox's credential gets `403 session_required`.",
-        "operationId": "list_recent_agent_runs_api_v1_agent_runs_recent_get",
-        "parameters": [
-          {
-            "description": "Start of the window, e.g. the caller's local midnight.",
-            "in": "query",
-            "name": "since",
-            "required": true,
-            "schema": {
-              "description": "Start of the window, e.g. the caller's local midnight.",
-              "format": "date-time",
-              "title": "Since",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 200,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentRunRecentOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Recent Agent Runs",
-        "tags": [
-          "agent-runtime"
-        ]
-      }
-    },
     "/api/v1/agent-runs/{run_id}/cancel": {
       "post": {
         "description": "Request a stop of one agent run, by its id.\n\nAllowed for the person who started the run, the agent's owner for runs\nunder the owner's own permissions, and an Admin. Anyone else, and any\nagent credential, gets a uniform `404 run_not_found`. `200 stopped` means\nthe run was never handed to a runner and is closed; `202 requested` means\nit was dispatched and a stop was signalled, confirmed only on evidence (it\nmay stay `requested` on a provider that cannot verify termination);\n`200 already_cancelled` is a repeat after confirmation. A run that already\nfinished on its own verified end of turn answers `409 run_already_finished`;\na chat turn answers `409 run_is_chat_turn` (use Stop in the conversation).\n`payments` lists what the run's turn bought: `paid` (settled),\n`remaining_exposure` (signed, not yet settled), `reserved` and `refused`;\namounts are shown to the person who funded them and to an Admin, counts\nto everyone else. `409 feature_disabled` when run cancellation is disabled\nfor ordinary runs; `501` on a DuckDB app-state instance.",
@@ -305843,6 +305836,81 @@
           }
         },
         "summary": "Restore Instruction Revision",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/listing": {
+      "put": {
+        "description": "Add an agent shared with the caller to their Agents list, or take it off again.\n\nChanges only the caller's own list, never the share: an agent left off the list still opens by its link and\nstill runs. The caller's own agents are always listed (400 `own_agent`). Needs a Postgres-backed instance\n(501 otherwise).",
+        "operationId": "set_agent_listing_api_v1_agents__agent_id__listing_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentListingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentListingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Agent Listing",
         "tags": [
           "agents"
         ]

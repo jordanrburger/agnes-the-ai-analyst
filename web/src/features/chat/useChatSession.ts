@@ -38,6 +38,7 @@ import {
 import { EMPTY_CONTEXT, isEmptyContext, type ComposerContext } from './composerContext'
 import { quoteOf } from './contextSelection'
 import { historyFingerprint } from './fingerprint'
+import { historyKey, takePrefetchedHistory } from './historyCache'
 import { landingApi } from './landingApi'
 import type { Journeys } from './journeys'
 import {
@@ -186,8 +187,6 @@ const BUSY_RETRY_MS = 2000
 const PREWARM_GAP_MS = 20_000
 const PREPARATION_TTL_MS = 50_000
 const TURN_STATE_DEFER_MS = 2000
-
-const historyKey = (chatId: string) => ['chat', 'history', chatId] as const
 
 const isTransient = (error: unknown) => {
   const status = errorStatus(error)
@@ -1252,7 +1251,23 @@ export const useChatSession = ({
       setRevalidating(true)
     } else setLoading(true)
     opening.current = chatId
-    readHistory(chatId).then(
+    const fresh = takePrefetchedHistory(queryClient, chatId)
+    const prefetching = queryClient.getQueryState(historyKey(chatId))?.fetchStatus === 'fetching'
+    const first = fresh
+      ? Promise.resolve(fresh)
+      : prefetching
+        ? queryClient
+            .query({
+              queryKey: historyKey(chatId),
+              queryFn: () =>
+                live.current.client.messages(chatId, live.current.newestFirst === true),
+            })
+            .then((page) => {
+              takePrefetchedHistory(queryClient, chatId)
+              return live.current.chatId === chatId ? page : null
+            })
+        : readHistory(chatId)
+    first.then(
       (page) => {
         if (cancelled || !page) return
         opening.current = null
