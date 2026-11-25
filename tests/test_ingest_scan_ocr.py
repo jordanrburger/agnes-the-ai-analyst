@@ -769,7 +769,7 @@ def test_a_forked_child_gets_a_free_pdfium_lock():
             acquired = PDFIUM_LOCK._lock.acquire(blocking=False)
             os._exit(0 if acquired else 1)
         _, status = os.waitpid(pid, 0)
-    assert os.WEXITSTATUS(status) == 0
+    assert os.waitstatus_to_exitcode(status) == 0
 
 
 # ------------------------------------------------------- model resolution
