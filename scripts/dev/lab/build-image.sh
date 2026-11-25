@@ -6,20 +6,47 @@ ROOT="$(cd "$HERE/../../.." && pwd)"
 FLAVOUR=vm
 VERSION=""
 CLOUD_INIT="$ROOT/app/computer/cloud-init.yaml"
+CLEAN=0
 for arg in "$@"; do
     case "$arg" in
         --container) FLAVOUR=container ;;
         --version=*) VERSION="${arg#--version=}" ;;
         --cloud-init=*) CLOUD_INIT="${arg#--cloud-init=}" ;;
-        *) echo "usage: build-image.sh [--container] [--version=VERSION] [--cloud-init=PATH]" >&2; exit 2 ;;
+        --clean) CLEAN=1 ;;
+        *) echo "usage: build-image.sh [--container] [--version=VERSION] [--cloud-init=PATH] | --clean" >&2; exit 2 ;;
     esac
 done
-[[ -f "$CLOUD_INIT" ]] || { echo "build-image: no cloud-init file at $CLOUD_INIT" >&2; exit 1; }
 
 INCUS=(incus)
 if ! incus list >/dev/null 2>&1; then
     INCUS=(sudo incus)
 fi
+
+drop_unaliased_images() {
+    local images named fingerprint
+    images="$("${INCUS[@]}" image list --format csv -c f)" || return 0
+    named="$("${INCUS[@]}" image alias list --format csv | cut -d, -f2)" || return 0
+    for fingerprint in $images; do
+        if ! grep -qxF "$fingerprint" <<<"$named"; then
+            if "${INCUS[@]}" image delete "$fingerprint"; then
+                echo "build-image: deleted the image $fingerprint, which no alias names"
+            fi
+        fi
+    done
+}
+
+if [[ "$CLEAN" == 1 ]]; then
+    for name in agnes-computer-build agnes-computer-build-c; do
+        if "${INCUS[@]}" info "$name" >/dev/null 2>&1; then
+            if "${INCUS[@]}" delete -f "$name" >/dev/null; then
+                echo "build-image: deleted the leftover build instance $name"
+            fi
+        fi
+    done
+    drop_unaliased_images
+    exit 0
+fi
+[[ -f "$CLOUD_INIT" ]] || { echo "build-image: no cloud-init file at $CLOUD_INIT" >&2; exit 1; }
 
 if [[ -z "$VERSION" ]]; then
     VERSION="$(PYTHONPATH="$ROOT" python3 -c 'from app.version import APP_VERSION; print(APP_VERSION)' 2>/dev/null || true)"
@@ -43,8 +70,16 @@ fi
 "${INCUS[@]}" delete -f "$NAME" >/dev/null 2>&1 || true
 trap 'rc=$?; if [[ $rc -ne 0 ]]; then "${INCUS[@]}" delete -f "$NAME" >/dev/null 2>&1 || true; fi' EXIT
 
-timeout 600 "${INCUS[@]}" init images:ubuntu/24.04/cloud "$NAME" "${INIT_ARGS[@]}" \
-    -c cloud-init.user-data="$(cat "$CLOUD_INIT")"
+init_build() {
+    timeout 600 "${INCUS[@]}" init images:ubuntu/24.04/cloud "$NAME" "${INIT_ARGS[@]}" \
+        -c cloud-init.user-data="$(cat "$CLOUD_INIT")"
+}
+if ! init_build; then
+    echo "build-image: creating the build instance failed; deleting the images no alias names and downloading the base again"
+    "${INCUS[@]}" delete -f "$NAME" >/dev/null 2>&1 || true
+    drop_unaliased_images
+    init_build
+fi
 timeout 300 "${INCUS[@]}" start "$NAME"
 
 echo "build-image: waiting for the guest agent"
