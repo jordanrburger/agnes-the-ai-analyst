@@ -1173,7 +1173,7 @@ final class OfflineArtifactTests: XCTestCase {
     XCTAssertTrue(fallback.showsSaved)
     let shown = fallback.reader
     let revision = library.revision
-    clock.advance(7 * 24 * 3600)
+    clock.advance(14 * 24 * 3600)
     library.reassess()
     XCTAssertNotEqual(library.revision, revision)
     fallback.reassess()

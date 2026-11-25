@@ -6713,7 +6713,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "People can save an artifact on their iPhone and read it without a connection for up to 7 days "
+        "help": "People can save an artifact on their iPhone and read it without a connection for up to 14 days "
         "after the last check. Turning this off deletes the copies on a phone the next time it connects.",
         "control": "toggle",
     },
