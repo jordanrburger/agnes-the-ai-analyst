@@ -1500,7 +1500,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Ops export",
         "tier": "advanced",
         "unit": "hours",
-        "help": "Hours between runs, 1 to 168.",
+        "help": "Hours between runs, 1 to 168. At 24, 48 or another whole number of days a run starts shortly after midnight UTC.",
     },
     "ops_export.window_days": {
         "label": "Days re-sent each run",
