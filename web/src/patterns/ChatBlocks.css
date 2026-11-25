@@ -1547,6 +1547,7 @@ thead .chat-compare__cell {
   color: var(--ds-text-secondary);
   font-size: var(--fs-12, 12px);
   line-height: 18px;
+  white-space: nowrap;
 }
 
 .chat-view .chat-data__table .chat-view-table__act {
