@@ -6586,6 +6586,14 @@
             "title": "Tabs",
             "type": "array"
           },
+          "ui_targets": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Ui Targets",
+            "type": "array"
+          },
           "untrusted_data": {
             "default": true,
             "title": "Untrusted Data",
@@ -117621,6 +117629,20 @@
         "title": "PendingRestart",
         "type": "object"
       },
+      "PendingUiCommandsOut": {
+        "properties": {
+          "commands": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Commands",
+            "type": "array"
+          }
+        },
+        "title": "PendingUiCommandsOut",
+        "type": "object"
+      },
       "PeopleAgentFacts": {
         "properties": {
           "description": {
@@ -167885,6 +167907,70 @@
         "title": "TurnStatusResponse",
         "type": "object"
       },
+      "UiCommandAcceptedOut": {
+        "properties": {
+          "accepted": {
+            "default": true,
+            "title": "Accepted",
+            "type": "boolean"
+          }
+        },
+        "title": "UiCommandAcceptedOut",
+        "type": "object"
+      },
+      "UiCommandOut": {
+        "additionalProperties": true,
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
+          "open_url": {
+            "title": "Open Url",
+            "type": "string"
+          },
+          "result": {
+            "title": "Result"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "untrusted_data": {
+            "default": true,
+            "title": "Untrusted Data",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "app",
+          "target",
+          "status",
+          "open_url"
+        ],
+        "title": "UiCommandOut",
+        "type": "object"
+      },
       "UiPreviewFeedbackRow": {
         "properties": {
           "comment": {
@@ -174383,6 +174469,14 @@
               "type": "object"
             },
             "title": "Tabs",
+            "type": "array"
+          },
+          "ui_targets": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Ui Targets",
             "type": "array"
           },
           "untrusted_data": {
@@ -183480,6 +183574,12 @@
             "additionalProperties": true,
             "title": "Parameters",
             "type": "object"
+          },
+          "require_read_only": {
+            "default": false,
+            "description": "Refuse with 409 action_not_read_only unless the app's owner declared the action read_only.",
+            "title": "Require Read Only",
+            "type": "boolean"
           }
         },
         "title": "_CallActionBody",
@@ -183648,6 +183748,59 @@
           "expires_at"
         ],
         "title": "_TokenResponse",
+        "type": "object"
+      },
+      "_UiCommandBody": {
+        "properties": {
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          },
+          "require_non_destructive": {
+            "default": false,
+            "description": "Refuse with 409 ui_target_destructive when the target is declared destructive.",
+            "title": "Require Non Destructive",
+            "type": "boolean"
+          },
+          "target": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "title": "_UiCommandBody",
+        "type": "object"
+      },
+      "_UiCommandResultBody": {
+        "properties": {
+          "declined": {
+            "default": false,
+            "title": "Declined",
+            "type": "boolean"
+          },
+          "message": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "result": {
+            "title": "Result"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "_UiCommandResultBody",
         "type": "object"
       },
       "app__api__admin_dashboard__SetupStep": {
@@ -262030,6 +262183,237 @@
           }
         },
         "summary": "Trash Data App",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/ui-commands": {
+      "get": {
+        "operationId": "poll_data_app_ui_commands_api_data_apps__slug__ui_commands_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 30,
+              "minimum": 0,
+              "title": "Wait",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingUiCommandsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Poll Data App Ui Commands",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "post": {
+        "operationId": "send_data_app_ui_command_api_data_apps__slug__ui_commands_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_UiCommandBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiCommandOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Data App Ui Command",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/ui-commands/{command_id}/result": {
+      "post": {
+        "operationId": "report_data_app_ui_command_result_api_data_apps__slug__ui_commands__command_id__result_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "command_id",
+            "required": true,
+            "schema": {
+              "title": "Command Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_UiCommandResultBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiCommandAcceptedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Data App Ui Command Result",
         "tags": [
           "data-apps"
         ]
