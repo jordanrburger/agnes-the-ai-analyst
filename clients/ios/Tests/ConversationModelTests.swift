@@ -79,11 +79,32 @@ final class ScriptedTransport: WebSocketTransport, @unchecked Sendable {
   }
 }
 
+actor Pauses {
+  private(set) var delays: [TimeInterval] = []
+  private var held: [CheckedContinuation<Void, Never>] = []
+
+  nonisolated var pause: @Sendable (TimeInterval) async -> Void { { await self.hold($0) } }
+
+  func wake() {
+    let waiting = held
+    held = []
+    waiting.forEach { $0.resume() }
+  }
+
+  private func hold(_ delay: TimeInterval) async {
+    delays.append(delay)
+    await withCheckedContinuation { held.append($0) }
+  }
+}
+
 actor FakeServer: ConversationBackend {
   private var waiting: [CheckedContinuation<HistoryPage, Error>] = []
   private var immediate: HistoryPage?
   private(set) var readSeqs: [Int] = []
   private(set) var ticketCount = 0
+  private(set) var historyCount = 0
+  private var failure: APIError?
+  func fail(_ error: APIError?) { failure = error }
   private let transport: @Sendable () -> WebSocketTransport
 
   init(
@@ -94,6 +115,8 @@ actor FakeServer: ConversationBackend {
   }
 
   func history(sessionID: String, cursor: String?, limit: Int) async throws -> HistoryPage {
+    historyCount += 1
+    if let failure { throw failure }
     if let immediate { return immediate }
     return try await withCheckedThrowingContinuation { waiting.append($0) }
   }
@@ -153,6 +176,36 @@ final class ConversationModelTests: XCTestCase {
     ConversationModel(
       sessionID: session, readTarget: .main(agentSlug: "analyst"), api: FakeServer(),
       onUnauthorized: {}, onRead: { _, _ in }, drafts: drafts)
+  }
+
+  func testTheChatWaitsForItsOwnProcessAndAReturnOfTheOtherOneOnlyTriesOnce() async {
+    let server = FakeServer(immediate: page(["hello"]))
+    await server.fail(.server(status: 503, code: ServerSignal.code, message: nil))
+    let pauses = Pauses()
+    let model = ConversationModel(
+      sessionID: "s1", readTarget: .main(agentSlug: "analyst"), api: server,
+      onUnauthorized: {}, onRead: { _, _ in }, pause: pauses.pause)
+    model.activate()
+    var waiting = await eventually { await pauses.delays.count == 1 }
+    XCTAssertTrue(waiting)
+    XCTAssertEqual(model.patience.outage?.kind, .updating)
+    await pauses.wake()
+    waiting = await eventually { await pauses.delays.count == 2 }
+    XCTAssertTrue(waiting)
+    let waited = model.patience.outage?.waited ?? 0
+    XCTAssertGreaterThanOrEqual(waited, ServerBackoff.first)
+    model.serverReturned()
+    waiting = await eventually { await pauses.delays.count == 3 }
+    XCTAssertTrue(waiting)
+    XCTAssertEqual(model.patience.outage?.waited, waited)
+    let asked = await server.historyCount
+    XCTAssertEqual(asked, 3)
+    await server.fail(nil)
+    await pauses.wake()
+    let loaded = await eventually { await server.ticketCount > 0 }
+    XCTAssertTrue(loaded)
+    XCTAssertNotNil(model.patience.outage)
+    model.suspend()
   }
 
   func testAnUnsentDraftWaitsInItsConversationUntilItIsSent() {

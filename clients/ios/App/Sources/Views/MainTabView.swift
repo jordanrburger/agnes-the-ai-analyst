@@ -86,6 +86,11 @@ struct MainTabView: View {
       SignInView(notice: nil, adding: true)
     }
     .task { await probe() }
+    .onServerReturn {
+      loader?.serverReturned()
+      app.outbox.reconnected()
+      Task { await probe() }
+    }
   }
 
   private func probe() async {

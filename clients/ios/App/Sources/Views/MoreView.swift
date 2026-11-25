@@ -96,6 +96,7 @@ struct MoreView: View {
       .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
+      .serverBanner()
       .navigationTitle(PhoneText.moreTitle)
       .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
     }

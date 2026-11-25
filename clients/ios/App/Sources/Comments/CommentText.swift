@@ -108,9 +108,9 @@ enum CommentText {
 
   static func empty(_ status: CommentStatus) -> String { "No \(status.title.lowercased()) comments." }
 
-  static func buttonLabel(_ open: Int?) -> String {
-    guard let open else { return title }
-    return "Comments, \(open) open"
+  static func buttonLabel(_ open: Int?, waiting count: Int = 0) -> String {
+    ([open.map { "\(title), \($0) open" } ?? title] + (count > 0 ? ["\(count) waiting to be posted"] : []))
+      .joined(separator: ", ")
   }
 
   static func replies(_ count: Int) -> String { count == 1 ? "1 reply" : "\(count) replies" }
